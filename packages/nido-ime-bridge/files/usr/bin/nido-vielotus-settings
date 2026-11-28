@@ -60,7 +60,7 @@ PREEDIT_UNDERLINE="false"
 AUTOSTART="true"
 UI_LANGUAGE="auto"
 NIDO_BS_BACKEND="auto"
-NIDO_BS_DELAY_US="8000"
+NIDO_BS_DELAY_US="18000"
 
 has_nido_ime_bridge() {
     [ -x /usr/lib/ibus/nido-ibus-vielotus ] || [ -f /usr/share/ibus/component/nido-vielotus.xml ]
@@ -166,10 +166,10 @@ load_config() {
                 ;;
             NIDO_BS_DELAY_US)
                 case "${val}" in
-                    ''|*[!0-9]*) NIDO_BS_DELAY_US="8000" ;;
+                    ''|*[!0-9]*) NIDO_BS_DELAY_US="18000" ;;
                     *)
-                        if [ "${val}" -gt 50000 ] 2>/dev/null; then
-                            NIDO_BS_DELAY_US="50000"
+                        if [ "${val}" -gt 80000 ] 2>/dev/null; then
+                            NIDO_BS_DELAY_US="80000"
                         else
                             NIDO_BS_DELAY_US="${val}"
                         fi
@@ -1170,7 +1170,7 @@ if healthy_plugins == 0 and errors == 0:
 
 # Configuration files
 nido_bs_backend = "auto"
-nido_bs_delay = "8000"
+nido_bs_delay = "18000"
 if os.path.exists(cfg_path):
     print(f"• Cấu hình người dùng      : ✓ {cfg_path}")
     try:
@@ -1480,7 +1480,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.2"
+NIDO_BRIDGE_VERSION = "0.2.3"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -1512,7 +1512,7 @@ def reload_cfg_from_disk():
         "AUTOSTART": "true",
         "UI_LANGUAGE": "auto",
         "NIDO_BS_BACKEND": "auto",
-        "NIDO_BS_DELAY_US": "8000",
+        "NIDO_BS_DELAY_US": "18000",
     }
     cfg.update(defaults)
     if os.path.exists(config_path):
@@ -1529,12 +1529,12 @@ def reload_cfg_from_disk():
     cfg["UI_LANGUAGE"] = raw_ui_lang if raw_ui_lang in ("vi", "en") else "auto"
     raw_bs = cfg.get("NIDO_BS_BACKEND", "auto").strip().lower()
     cfg["NIDO_BS_BACKEND"] = raw_bs if raw_bs in ("auto", "forward", "uinput") else "auto"
-    raw_delay = cfg.get("NIDO_BS_DELAY_US", "8000").strip()
+    raw_delay = cfg.get("NIDO_BS_DELAY_US", "18000").strip()
     try:
-        d_int = max(0, min(50000, int(raw_delay)))
+        d_int = max(0, min(80000, int(raw_delay)))
         cfg["NIDO_BS_DELAY_US"] = str(d_int)
     except Exception:
-        cfg["NIDO_BS_DELAY_US"] = "8000"
+        cfg["NIDO_BS_DELAY_US"] = "18000"
     for bool_key, default_val in (
         ("SMART_BILINGUAL", "true"),
         ("MODERN_ORTHOGRAPHY", "true"),
@@ -3879,7 +3879,7 @@ def open_feedback_sheet(*_, auto_close=False):
             f"- **Bảng gõ tắt (Macros):** `{on_s if cfg['MACRO_ENABLED'] == 'true' else off_s}` (`{len(macros_data)}` items)",
             f"- **Chế độ Code (Developer Mode):** `{on_s if cfg['DEVELOPER_MODE'] == 'true' else off_s}`",
             f"- **Tốc gõ phụ âm (QuickTelex / RelaxedCoda):** `{cfg['QUICK_TELEX']} / {cfg['RELAXED_CODA']}`",
-            f"- **Cầu nối NidoOS Không gạch chân:** `{'nido-ime-bridge v' + NIDO_BRIDGE_VERSION + ' (backend=' + cfg.get('NIDO_BS_BACKEND', 'auto') + ', delay=' + cfg.get('NIDO_BS_DELAY_US', '8000') + 'us)' if NIDO_BRIDGE_ACTIVE else 'Không dùng (upstream)'}`",
+            f"- **Cầu nối NidoOS Không gạch chân:** `{'nido-ime-bridge v' + NIDO_BRIDGE_VERSION + ' (backend=' + cfg.get('NIDO_BS_BACKEND', 'auto') + ', delay=' + cfg.get('NIDO_BS_DELAY_US', '18000') + 'us)' if NIDO_BRIDGE_ACTIVE else 'Không dùng (upstream)'}`",
             f"- **Hiện gạch chân Preedit:** `{off_s + ' (0% trên NidoOS)' if NIDO_BRIDGE_ACTIVE else (on_s if cfg['PREEDIT_UNDERLINE'] == 'true' else off_s)}`",
             f"- **Trạng thái Daemon Linux:** `{st_t} — {st_s}`",
             f"- **Quy tắc Ứng dụng (typing-modes.yml):** `{len(app_rules)} rules`",
@@ -4542,7 +4542,7 @@ cfg = {
     "AUTOSTART": "true",
     "UI_LANGUAGE": "auto",
     "NIDO_BS_BACKEND": "auto",
-    "NIDO_BS_DELAY_US": "8000",
+    "NIDO_BS_DELAY_US": "18000",
 }
 if os.path.exists(config_path):
     with open(config_path, "r", encoding="utf-8", errors="ignore") as f:
