@@ -24,6 +24,7 @@
 #include <ibus.h>
 #include <linux/input-event-codes.h>
 #include <linux/uinput.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -33,16 +34,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.3"
+#define NIDO_IME_VERSION "0.2.4"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
 #define NIDO_KEY_QUEUE_CAP 64
 #define NIDO_BS_KEYCODE_EVDEV 14u
-#define NIDO_DEFAULT_BS_DELAY_US 18000u
-#define NIDO_MAX_BS_DELAY_US 80000u
+#define NIDO_DEFAULT_BS_DELAY_US 22000u
+#define NIDO_MAX_BS_DELAY_US 100000u
+#define NIDO_MULTI_BS_STEP_MS 6u
+#define NIDO_PRE_BS_SETTLE_US 30000
+#define NIDO_SPACE_CLEAR_SETTLE_MS 25u
 #define NIDO_SURROUNDING_SYNC_GRACE_US 350000
-#define NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS 45u
+#define NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS 60u
 #define NIDO_POST_COMMIT_FORWARD_DELAY_MS 6u
 #define NIDO_UINPUT_WARMUP_US 200000
 #define NIDO_UINPUT_POST_BARRIER_MS 12u
@@ -900,6 +904,7 @@ typedef struct {
     char ui_language[8];
     NidoBsBackend bs_backend;
     guint bs_delay_us;
+    bool trace_enabled;
 } NidoConfig;
 
 static void nido_config_defaults(NidoConfig *cfg) {
@@ -915,6 +920,48 @@ static void nido_config_defaults(NidoConfig *cfg) {
     strcpy(cfg->ui_language, "auto");
     cfg->bs_backend = NIDO_BS_AUTO;
     cfg->bs_delay_us = NIDO_DEFAULT_BS_DELAY_US;
+    cfg->trace_enabled = false;
+}
+
+static bool nido_env_trace_enabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char *v = g_getenv("NIDO_IME_TRACE");
+        cached = (v && (strcmp(v, "1") == 0 || g_ascii_strcasecmp(v, "true") == 0)) ? 1 : 0;
+    }
+    return cached == 1;
+}
+
+static void G_GNUC_PRINTF(2, 3) nido_trace(const NidoConfig *cfg, const char *fmt, ...) {
+    if ((!cfg || !cfg->trace_enabled) && !nido_env_trace_enabled()) {
+        return;
+    }
+    const char *rdir = g_get_user_runtime_dir();
+    gchar *path = g_build_filename((rdir && *rdir) ? rdir : "/tmp", "nido-ime-trace.log", NULL);
+    struct stat st;
+    int flags = O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW;
+    if (stat(path, &st) == 0 && st.st_size > 524288) {
+        flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW;
+    }
+    int fd = open(path, flags, 0600);
+    g_free(path);
+    if (fd < 0) {
+        return;
+    }
+    char body[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(body, sizeof(body), fmt, ap);
+    va_end(ap);
+    char line[600];
+    int n = snprintf(line, sizeof(line), "[%" G_GINT64_FORMAT "] %s\n",
+                     g_get_monotonic_time() / 1000, body);
+    if (n > 0) {
+        size_t wr_len = (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1;
+        ssize_t wr = write(fd, line, wr_len);
+        (void)wr;
+    }
+    close(fd);
 }
 
 static bool parse_bool_val(const char *val, bool fallback) {
@@ -1018,6 +1065,8 @@ static void parse_config_env_text(const char *text, NidoConfig *cfg) {
                 }
                 cfg->bs_delay_us = (guint)parsed;
             }
+        } else if (strcmp(key, "NIDO_IME_TRACE") == 0) {
+            cfg->trace_enabled = parse_bool_val(val, cfg->trace_enabled);
         }
     }
     g_strfreev(lines);
@@ -1354,21 +1403,45 @@ static void core_replay_raw_keys(NidoCoreState *st, const char *raw_keys) {
 
 typedef struct {
     gchar *last_text;
+    gchar *last_suffix;
     guint last_cursor;
     guint last_anchor;
     bool has_last;
     bool client_echo_verified;
+    bool autocomplete_suspected;
     bool expect_updates;
     gint64 last_key_time_us;
 } NidoSurGuard;
 
+static const char *extract_suffix_after_cursor(const char *txt, guint cursor_pos) {
+    if (!txt || !*txt) {
+        return "";
+    }
+    size_t len = utf8_codepoint_len(txt);
+    if ((size_t)cursor_pos >= len) {
+        return "";
+    }
+    return g_utf8_offset_to_pointer(txt, (glong)cursor_pos);
+}
+
+static bool suffix_looks_like_autocomplete(const char *suffix) {
+    if (!suffix || *suffix == '\0') {
+        return false;
+    }
+    gunichar c = g_utf8_get_char(suffix);
+    return g_unichar_isalnum(c) || c == '.' || c == '/' || c == '-' || c == '_' || c == ':';
+}
+
 static void sur_guard_clear(NidoSurGuard *sg) {
     g_free(sg->last_text);
     sg->last_text = NULL;
+    g_free(sg->last_suffix);
+    sg->last_suffix = NULL;
     sg->last_cursor = 0;
     sg->last_anchor = 0;
     sg->has_last = false;
     sg->client_echo_verified = false;
+    sg->autocomplete_suspected = false;
     sg->expect_updates = false;
     sg->last_key_time_us = 0;
 }
@@ -1433,6 +1506,21 @@ static bool sur_guard_on_update(
         sg->client_echo_verified = true;
     }
 
+    const char *new_suffix = extract_suffix_after_cursor(txt, sel_start);
+    bool suffix_changed = sg->has_last && (!sg->last_suffix || strcmp(new_suffix, sg->last_suffix) != 0);
+    if (cursor_pos != anchor_pos) {
+        sg->autocomplete_suspected = matches_shadow;
+    } else if (new_suffix[0] == '\0') {
+        sg->autocomplete_suspected = false;
+    } else if (matches_shadow && suffix_looks_like_autocomplete(new_suffix)) {
+        size_t sha_len = utf8_codepoint_len(st->shadow);
+        if (suffix_changed || (!sg->has_last && (size_t)cursor_pos == sha_len)) {
+            sg->autocomplete_suspected = true;
+        }
+    } else if (!matches_shadow && !pending_in_flight) {
+        sg->autocomplete_suspected = false;
+    }
+
     bool did_reset = false;
     if (!pending_in_flight && has_active && sg->client_echo_verified) {
         if (cursor_pos != anchor_pos) {
@@ -1467,10 +1555,46 @@ static bool sur_guard_on_update(
         g_free(sg->last_text);
         sg->last_text = g_strdup(txt);
     }
+    if (!sg->last_suffix || strcmp(sg->last_suffix, new_suffix) != 0) {
+        g_free(sg->last_suffix);
+        sg->last_suffix = g_strdup(new_suffix);
+    }
     sg->last_cursor = cursor_pos;
     sg->last_anchor = anchor_pos;
     sg->has_last = true;
     return did_reset;
+}
+
+static bool sur_guard_needs_space_clear(
+    const NidoSurGuard *sg,
+    const char *sur_str,
+    guint cursor_pos,
+    guint anchor_pos,
+    const char *match_shadow,
+    int bs
+) {
+    if (!sg || !sur_str || !match_shadow || bs <= 0) {
+        return false;
+    }
+    if (cursor_pos != anchor_pos) {
+        guint sel_start = cursor_pos < anchor_pos ? cursor_pos : anchor_pos;
+        return surrounding_matches_tail(sur_str, sel_start, match_shadow, bs);
+    }
+    const char *cur_suffix = extract_suffix_after_cursor(sur_str, cursor_pos);
+    if (cur_suffix[0] == '\0') {
+        return false;
+    }
+    if (!suffix_looks_like_autocomplete(cur_suffix)) {
+        return false;
+    }
+    if (sg->autocomplete_suspected) {
+        return true;
+    }
+    if (sg->has_last && (!sg->last_suffix || strcmp(cur_suffix, sg->last_suffix) != 0) &&
+        surrounding_matches_tail(sur_str, cursor_pos, match_shadow, bs)) {
+        return true;
+    }
+    return false;
 }
 
 static bool sur_guard_before_key(
@@ -1529,6 +1653,8 @@ static bool sur_guard_before_key(
 typedef struct {
     bool failed;
     bool probe_pending;
+    int orig_bs;
+    char inserted[NIDO_SHADOW_MAX];
     char expected[NIDO_SHADOW_MAX];
     char broken_concat[NIDO_SHADOW_MAX * 2];
     gint64 probe_time_us;
@@ -1537,6 +1663,8 @@ typedef struct {
 static void tier1_probe_clear(NidoTier1Probe *tp) {
     tp->failed = false;
     tp->probe_pending = false;
+    tp->orig_bs = 0;
+    tp->inserted[0] = '\0';
     tp->expected[0] = '\0';
     tp->broken_concat[0] = '\0';
     tp->probe_time_us = 0;
@@ -1545,6 +1673,7 @@ static void tier1_probe_clear(NidoTier1Probe *tp) {
 static void tier1_probe_arm(
     NidoTier1Probe *tp,
     const char *prev_shadow,
+    int orig_bs,
     const char *inserted_utf8,
     const char *expected_shadow,
     gint64 now_us
@@ -1554,6 +1683,8 @@ static void tier1_probe_arm(
         return;
     }
     tp->probe_pending = true;
+    tp->orig_bs = orig_bs;
+    g_strlcpy(tp->inserted, inserted_utf8 ? inserted_utf8 : "", sizeof(tp->inserted));
     g_strlcpy(tp->expected, expected_shadow, sizeof(tp->expected));
     if (prev_shadow && *prev_shadow && inserted_utf8 && *inserted_utf8) {
         snprintf(tp->broken_concat, sizeof(tp->broken_concat), "%s%s", prev_shadow, inserted_utf8);
@@ -1567,8 +1698,12 @@ static bool tier1_probe_observe(
     NidoTier1Probe *tp,
     const char *sur_str,
     guint cursor_pos,
-    guint anchor_pos
+    guint anchor_pos,
+    bool *out_needs_heal
 ) {
+    if (out_needs_heal) {
+        *out_needs_heal = false;
+    }
     if (!tp->probe_pending || !sur_str) {
         return false;
     }
@@ -1580,10 +1715,14 @@ static bool tier1_probe_observe(
     }
     if (tp->broken_concat[0] != '\0') {
         size_t brk_len = utf8_codepoint_len(tp->broken_concat);
+        guint sel_start = cursor_pos < anchor_pos ? cursor_pos : anchor_pos;
         if (brk_len > 0 &&
-            surrounding_matches_tail(sur_str, cursor_pos, tp->broken_concat, (int)brk_len)) {
+            surrounding_matches_tail(sur_str, sel_start, tp->broken_concat, (int)brk_len)) {
             tp->failed = true;
             tp->probe_pending = false;
+            if (out_needs_heal) {
+                *out_needs_heal = (tp->orig_bs > 0 && tp->inserted[0] != '\0');
+            }
             return true;
         }
     }
@@ -1596,6 +1735,29 @@ static bool tier1_probe_observe(
         }
     }
     return false;
+}
+
+static guint nido_compute_post_bs_delay_ms(guint bs_delay_us, int total_bs) {
+    guint base_ms = (bs_delay_us + 999u) / 1000u;
+    if (base_ms == 0 || total_bs <= 1) {
+        return base_ms;
+    }
+    guint scaled = base_ms + (guint)(total_bs - 1) * NIDO_MULTI_BS_STEP_MS;
+    guint max_ms = (NIDO_MAX_BS_DELAY_US + 999u) / 1000u;
+    return scaled > max_ms ? max_ms : scaled;
+}
+
+static guint nido_compute_pre_bs_wait_ms(gint64 last_commit_us, gint64 now_us, bool space_clear) {
+    if (space_clear) {
+        return NIDO_SPACE_CLEAR_SETTLE_MS;
+    }
+    if (last_commit_us > 0 && now_us >= last_commit_us) {
+        gint64 elapsed = now_us - last_commit_us;
+        if (elapsed < NIDO_PRE_BS_SETTLE_US) {
+            return (guint)((NIDO_PRE_BS_SETTLE_US - elapsed + 999) / 1000);
+        }
+    }
+    return 0;
 }
 
 static bool nido_should_ignore_engine_reset(
@@ -2440,7 +2602,10 @@ struct _NidoVielotusEngine {
     /* Ordered async commit queue (prevents BS/commit race & Wayland text-input-v3 overwrite) */
     gchar *pending_commit;
     guint pending_timer_id;
+    int pending_bs_count;
+    guint pending_bs_after_delay_ms;
     int expected_uinput_bs;
+    gint64 last_commit_text_us;
     gint64 synthetic_bs_guard_until_us;
     NidoKeyQueue queue;
 
@@ -2459,17 +2624,33 @@ struct _NidoVielotusEngineClass {
 G_DEFINE_TYPE(NidoVielotusEngine, nido_vielotus_engine, IBUS_TYPE_ENGINE)
 
 static gboolean on_pending_commit_timeout(gpointer user_data);
+static gboolean on_pending_bs_timeout(gpointer user_data);
 static void build_properties(NidoVielotusEngine *self);
+
+static void nido_emit_commit_text(NidoVielotusEngine *self, const char *utf8) {
+    if (!utf8 || !*utf8) {
+        return;
+    }
+    ibus_engine_commit_text(IBUS_ENGINE(self), ibus_text_new_from_string(utf8));
+    gint64 now_us = g_get_monotonic_time();
+    self->last_commit_text_us = now_us;
+    self->sur_guard.expect_updates = true;
+    self->sur_guard.last_key_time_us = now_us;
+    nido_trace(&self->core.cfg, "COMMIT text=\"%s\" shadow=\"%s\"", utf8, self->core.shadow);
+}
 
 static void flush_pending_now(NidoVielotusEngine *self, bool commit_text_if_any) {
     if (self->pending_timer_id != 0) {
         g_source_remove(self->pending_timer_id);
         self->pending_timer_id = 0;
     }
+    bool bs_not_sent_yet = (self->pending_bs_count > 0);
+    self->pending_bs_count = 0;
+    self->pending_bs_after_delay_ms = 0;
     self->expected_uinput_bs = 0;
     if (self->pending_commit) {
-        if (commit_text_if_any && *self->pending_commit) {
-            ibus_engine_commit_text(IBUS_ENGINE(self), ibus_text_new_from_string(self->pending_commit));
+        if (commit_text_if_any && !bs_not_sent_yet && *self->pending_commit) {
+            nido_emit_commit_text(self, self->pending_commit);
         }
         g_free(self->pending_commit);
         self->pending_commit = NULL;
@@ -2490,7 +2671,7 @@ static void engine_sink_commit(void *ctx, const char *utf8) {
         self->pending_commit = merged;
         return;
     }
-    ibus_engine_commit_text(IBUS_ENGINE(self), ibus_text_new_from_string(utf8));
+    nido_emit_commit_text(self, utf8);
 }
 
 static void schedule_delayed_commit(NidoVielotusEngine *self, const char *utf8, guint delay_ms) {
@@ -2500,6 +2681,109 @@ static void schedule_delayed_commit(NidoVielotusEngine *self, const char *utf8, 
         g_source_remove(self->pending_timer_id);
     }
     self->pending_timer_id = g_timeout_add(delay_ms, on_pending_commit_timeout, self);
+}
+
+static void emit_backspaces_and_schedule_commit(NidoVielotusEngine *self, int total_bs, guint scaled_delay_ms) {
+    IBusEngine *engine = IBUS_ENGINE(self);
+    gint64 now_us = g_get_monotonic_time();
+
+    /* Tier 3 (opt-in): /dev/uinput virtual BackSpace with echo-barrier sync */
+    if (self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
+        if (uinput_send_backspaces(&self->uinput, total_bs)) {
+            self->expected_uinput_bs = total_bs;
+            guint timeout_ms = scaled_delay_ms > 40u ? scaled_delay_ms : 40u;
+            self->synthetic_bs_guard_until_us = now_us + (gint64)(timeout_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
+            nido_trace(&self->core.cfg, "TIER3_UINPUT bs=%d wait=%ums", total_bs, timeout_ms);
+            if (self->pending_timer_id != 0) {
+                g_source_remove(self->pending_timer_id);
+            }
+            self->pending_timer_id = g_timeout_add(timeout_ms, on_pending_commit_timeout, self);
+            return;
+        }
+    }
+
+    /* Tier 2 (fallback): IBus forward_key_event + coalesced FIFO commit timer */
+    self->synthetic_bs_guard_until_us = now_us + (gint64)(scaled_delay_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
+    nido_trace(&self->core.cfg, "TIER2_BS bs=%d wait=%ums pending=\"%s\"",
+               total_bs, scaled_delay_ms, self->pending_commit ? self->pending_commit : "");
+    for (int i = 0; i < total_bs; i++) {
+        ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, NIDO_BS_KEYCODE_EVDEV, 0);
+        ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, NIDO_BS_KEYCODE_EVDEV, IBUS_RELEASE_MASK);
+    }
+
+    if (scaled_delay_ms == 0 && self->queue.len == 0) {
+        gchar *txt = self->pending_commit;
+        self->pending_commit = NULL;
+        if (txt && *txt) {
+            nido_emit_commit_text(self, txt);
+        }
+        g_free(txt);
+    } else {
+        guint delay = scaled_delay_ms > 0 ? scaled_delay_ms : 1u;
+        if (self->pending_timer_id != 0) {
+            g_source_remove(self->pending_timer_id);
+        }
+        self->pending_timer_id = g_timeout_add(delay, on_pending_commit_timeout, self);
+    }
+}
+
+static gboolean on_pending_bs_timeout(gpointer user_data) {
+    NidoVielotusEngine *self = NIDO_VIELOTUS_ENGINE(user_data);
+    self->pending_timer_id = 0;
+    int total_bs = self->pending_bs_count;
+    guint after_ms = self->pending_bs_after_delay_ms;
+    self->pending_bs_count = 0;
+    self->pending_bs_after_delay_ms = 0;
+
+    if (total_bs > 0) {
+        emit_backspaces_and_schedule_commit(self, total_bs, after_ms);
+        return G_SOURCE_REMOVE;
+    }
+    return on_pending_commit_timeout(user_data);
+}
+
+static void schedule_tier2_bs_and_commit(
+    NidoVielotusEngine *self,
+    int total_bs,
+    const char *text,
+    bool space_clear
+) {
+    if (self->pending_timer_id != 0) {
+        g_source_remove(self->pending_timer_id);
+        self->pending_timer_id = 0;
+    }
+    self->pending_bs_count = 0;
+    self->pending_bs_after_delay_ms = 0;
+    self->expected_uinput_bs = 0;
+
+    if (space_clear) {
+        /* Space-Clear protocol (mathematically invariant across selected autocomplete,
+         * end-of-line, and mid-text): committing " " collapses any hidden GTK3/Firefox
+         * URL-bar autocomplete selection before deleting (bs + 1) characters. */
+        total_bs += 1;
+        nido_trace(&self->core.cfg, "SPACE_CLEAR total_bs=%d text=\"%s\"", total_bs, text ? text : "");
+        nido_emit_commit_text(self, " ");
+    }
+
+    guint scaled_delay_ms = nido_compute_post_bs_delay_ms(self->core.cfg.bs_delay_us, total_bs);
+    gint64 now_us = g_get_monotonic_time();
+    guint pre_wait_ms = nido_compute_pre_bs_wait_ms(self->last_commit_text_us, now_us, space_clear);
+
+    g_free(self->pending_commit);
+    self->pending_commit = g_strdup(text ? text : "");
+
+    if (pre_wait_ms > 0) {
+        self->pending_bs_count = total_bs;
+        self->pending_bs_after_delay_ms = scaled_delay_ms;
+        self->synthetic_bs_guard_until_us =
+            now_us + (gint64)(pre_wait_ms + scaled_delay_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
+        nido_trace(&self->core.cfg, "PRE_BS_WAIT pre=%ums bs=%d post=%ums",
+                   pre_wait_ms, total_bs, scaled_delay_ms);
+        self->pending_timer_id = g_timeout_add(pre_wait_ms, on_pending_bs_timeout, self);
+        return;
+    }
+
+    emit_backspaces_and_schedule_commit(self, total_bs, scaled_delay_ms);
 }
 
 static void engine_sink_delete_and_commit(void *ctx, int bs, const char *utf8, const char *prev_shadow) {
@@ -2516,89 +2800,54 @@ static void engine_sink_delete_and_commit(void *ctx, int bs, const char *utf8, c
         return;
     }
 
-    int extra_selection_bs = 0;
+    bool has_sur = (engine->client_capabilities & IBUS_CAP_SURROUNDING_TEXT) &&
+                   self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL;
+    bool needs_space_clear = false;
 
-    /* Tier 1: Verified atomic surrounding-text replacement (0ms delay, 0 race) */
-    if (match_shadow &&
-        !self->tier1_probe.failed &&
-        self->core.cfg.bs_backend == NIDO_BS_AUTO &&
-        (engine->client_capabilities & IBUS_CAP_SURROUNDING_TEXT) &&
-        self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL) {
+    if (has_sur && match_shadow) {
         IBusText *stext = NULL;
         guint cursor_pos = 0;
         guint anchor_pos = 0;
         ibus_engine_get_surrounding_text(engine, &stext, &cursor_pos, &anchor_pos);
         const char *sur_str = stext ? ibus_text_get_text(stext) : NULL;
 
-        if (sur_str && cursor_pos == anchor_pos &&
+        needs_space_clear = sur_guard_needs_space_clear(
+            &self->sur_guard, sur_str, cursor_pos, anchor_pos, match_shadow, bs
+        );
+
+        /* Tier 1: Verified atomic surrounding-text replacement (0ms delay, 0 race) */
+        if (!needs_space_clear &&
+            !self->tier1_probe.failed &&
+            self->core.cfg.bs_backend == NIDO_BS_AUTO &&
+            sur_str && cursor_pos == anchor_pos &&
             surrounding_matches_tail(sur_str, cursor_pos, match_shadow, bs)) {
             tier1_probe_arm(
                 &self->tier1_probe,
                 match_shadow,
+                bs,
                 text,
                 self->core.shadow,
                 g_get_monotonic_time()
             );
+            nido_trace(&self->core.cfg, "TIER1 bs=%d text=\"%s\" sur=\"%s\" cur=%u anc=%u",
+                       bs, text, sur_str, cursor_pos, anchor_pos);
             ibus_engine_delete_surrounding_text(engine, -bs, (guint)bs);
             if (*text) {
-                ibus_engine_commit_text(engine, ibus_text_new_from_string(text));
+                nido_emit_commit_text(self, text);
             }
             return;
         }
-
-        /* URL bar autocomplete selection guard: 1st BackSpace clears selection */
-        if (sur_str && cursor_pos != anchor_pos) {
-            guint sel_start = cursor_pos < anchor_pos ? cursor_pos : anchor_pos;
-            if (surrounding_matches_tail(sur_str, sel_start, match_shadow, bs)) {
-                extra_selection_bs = 1;
-            }
-        }
     }
 
-    int total_bs = bs + extra_selection_bs;
-    guint base_delay_ms = (self->core.cfg.bs_delay_us + 999u) / 1000u;
-    guint scaled_delay_ms = base_delay_ms;
-    if (base_delay_ms > 0 && total_bs > 1) {
-        scaled_delay_ms += (guint)(total_bs - 1) * 2u;
-        guint max_ms = (NIDO_MAX_BS_DELAY_US + 999u) / 1000u;
-        if (scaled_delay_ms > max_ms) {
-            scaled_delay_ms = max_ms;
-        }
-    }
-
-    gint64 now_us = g_get_monotonic_time();
-
-    /* Tier 3 (opt-in): /dev/uinput virtual BackSpace with echo-barrier sync */
-    if (self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
-        if (uinput_send_backspaces(&self->uinput, total_bs)) {
-            self->expected_uinput_bs = total_bs;
-            guint timeout_ms = scaled_delay_ms > 35u ? scaled_delay_ms : 35u;
-            self->synthetic_bs_guard_until_us = now_us + (gint64)(timeout_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
-            schedule_delayed_commit(self, text, timeout_ms);
-            return;
-        }
-    }
-
-    /* Tier 2 (default fallback): IBus forward_key_event + coalesced FIFO commit timer */
-    self->synthetic_bs_guard_until_us = now_us + (gint64)(scaled_delay_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
-    for (int i = 0; i < total_bs; i++) {
-        ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, NIDO_BS_KEYCODE_EVDEV, 0);
-        ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, NIDO_BS_KEYCODE_EVDEV, IBUS_RELEASE_MASK);
-    }
-
-    if (scaled_delay_ms == 0) {
-        if (*text) {
-            ibus_engine_commit_text(engine, ibus_text_new_from_string(text));
-        }
-    } else {
-        schedule_delayed_commit(self, text, scaled_delay_ms);
-    }
+    schedule_tier2_bs_and_commit(self, bs, text, needs_space_clear);
 }
 
 static gboolean on_pending_commit_timeout(gpointer user_data) {
     NidoVielotusEngine *self = NIDO_VIELOTUS_ENGINE(user_data);
     IBusEngine *engine = IBUS_ENGINE(self);
     self->pending_timer_id = 0;
+    self->pending_bs_count = 0;
+    self->pending_bs_after_delay_ms = 0;
     self->expected_uinput_bs = 0;
 
     gchar *initial = self->pending_commit;
@@ -2612,7 +2861,11 @@ static gboolean on_pending_commit_timeout(gpointer user_data) {
         engine_sink_delete_and_commit(self, res.reschedule_bs, res.reschedule_text, NULL);
     } else {
         if (res.commit_out->len > 0) {
-            ibus_engine_commit_text(engine, ibus_text_new_from_string(res.commit_out->str));
+            nido_emit_commit_text(self, res.commit_out->str);
+            gint64 guard_end = g_get_monotonic_time() + (gint64)NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS * 1000;
+            if (guard_end > self->synthetic_bs_guard_until_us) {
+                self->synthetic_bs_guard_until_us = guard_end;
+            }
         }
         if (res.has_forward_key) {
             ibus_engine_forward_key_event(engine, res.forward_key.keyval, res.forward_key.keycode, res.forward_key.state);
@@ -2815,6 +3068,39 @@ static void build_properties(NidoVielotusEngine *self) {
     ibus_prop_list_append(self->prop_list, setup);
 }
 
+static void engine_maybe_heal_failed_tier1(
+    NidoVielotusEngine *self,
+    const char *sur_str,
+    guint cursor_pos,
+    guint anchor_pos
+) {
+    bool needs_heal = false;
+    bool tripped = tier1_probe_observe(
+        &self->tier1_probe, sur_str, cursor_pos, anchor_pos, &needs_heal
+    );
+    if (!tripped) {
+        return;
+    }
+    nido_trace(&self->core.cfg,
+               "TIER1_FAIL sur=\"%s\" cur=%u anc=%u exp=\"%s\" brk=\"%s\" heal=%d",
+               sur_str ? sur_str : "", cursor_pos, anchor_pos,
+               self->tier1_probe.expected, self->tier1_probe.broken_concat, needs_heal ? 1 : 0);
+    if (needs_heal &&
+        self->pending_commit == NULL &&
+        self->queue.len == 0 &&
+        self->tier1_probe.orig_bs > 0 &&
+        self->tier1_probe.inserted[0] != '\0' &&
+        strcmp(self->core.shadow, self->tier1_probe.expected) == 0) {
+        int ins_cp = (int)utf8_codepoint_len(self->tier1_probe.inserted);
+        int heal_bs = self->tier1_probe.orig_bs + ins_cp;
+        bool use_sc = (cursor_pos != anchor_pos) ||
+                      suffix_looks_like_autocomplete(extract_suffix_after_cursor(sur_str, cursor_pos));
+        nido_trace(&self->core.cfg, "TIER1_HEAL bs=%d text=\"%s\" sc=%d",
+                   heal_bs, self->tier1_probe.inserted, use_sc ? 1 : 0);
+        schedule_tier2_bs_and_commit(self, heal_bs, self->tier1_probe.inserted, use_sc);
+    }
+}
+
 static void engine_set_surrounding_text(
     IBusEngine *engine,
     IBusText *text,
@@ -2833,14 +3119,20 @@ static void engine_set_surrounding_text(
         return;
     }
     const char *sur_str = text ? ibus_text_get_text(text) : "";
-    tier1_probe_observe(&self->tier1_probe, sur_str, cursor_pos, anchor_pos);
+    gint64 now_us = g_get_monotonic_time();
+    nido_trace(&self->core.cfg, "SUR text=\"%s\" cur=%u anc=%u shadow=\"%s\" pend=%d",
+               sur_str, cursor_pos, anchor_pos, self->core.shadow,
+               self->pending_commit != NULL ? 1 : 0);
+    engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos);
+    bool in_flight = (self->pending_commit != NULL) ||
+                     (self->synthetic_bs_guard_until_us > 0 && now_us < self->synthetic_bs_guard_until_us);
     sur_guard_on_update(
         &self->sur_guard,
         &self->core,
         sur_str,
         cursor_pos,
         anchor_pos,
-        self->pending_commit != NULL
+        in_flight
     );
 }
 
@@ -2902,7 +3194,13 @@ static gboolean engine_process_key_event(
             guint anchor_pos = 0;
             ibus_engine_get_surrounding_text(engine, &stext, &cursor_pos, &anchor_pos);
             const char *sur_str = stext ? ibus_text_get_text(stext) : NULL;
-            tier1_probe_observe(&self->tier1_probe, sur_str, cursor_pos, anchor_pos);
+            engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos);
+            if (self->pending_commit != NULL) {
+                if (nido_queue_push(&self->queue, keyval, keycode, state)) {
+                    return TRUE;
+                }
+                flush_pending_now(self, true);
+            }
             sur_guard_before_key(
                 &self->sur_guard,
                 &self->core,
@@ -2924,14 +3222,35 @@ static gboolean engine_process_key_event(
                 if (core_try_adopt_surrounding_modifier(
                         &self->core, keyval, sur_str, cursor_pos, anchor_pos,
                         &del_offset, &del_len, &commit_txt)) {
-                    bool use_direct_sur_del = !self->tier1_probe.failed &&
+                    bool suspect_ac = self->sur_guard.autocomplete_suspected &&
+                                      suffix_looks_like_autocomplete(extract_suffix_after_cursor(sur_str, cursor_pos));
+                    bool use_direct_sur_del = !suspect_ac &&
+                                              !self->tier1_probe.failed &&
                                               self->core.cfg.bs_backend == NIDO_BS_AUTO;
                     if (use_direct_sur_del) {
+                        size_t sur_cp = utf8_codepoint_len(sur_str);
+                        if (del_offset == -(gint)del_len && del_len > 0 &&
+                            cursor_pos >= del_len && (size_t)cursor_pos <= sur_cp) {
+                            const char *slice_start = g_utf8_offset_to_pointer(sur_str, (glong)(cursor_pos - del_len));
+                            const char *slice_end = g_utf8_offset_to_pointer(sur_str, (glong)cursor_pos);
+                            gchar *prev_slice = g_strndup(slice_start, (gsize)(slice_end - slice_start));
+                            tier1_probe_arm(
+                                &self->tier1_probe,
+                                prev_slice,
+                                (int)del_len,
+                                commit_txt ? commit_txt : "",
+                                self->core.shadow,
+                                now_us
+                            );
+                            g_free(prev_slice);
+                        }
                         self->sur_guard.expect_updates = true;
                         self->sur_guard.last_key_time_us = now_us;
+                        nido_trace(&self->core.cfg, "ADOPT_TIER1 off=%d len=%u text=\"%s\"",
+                                   del_offset, del_len, commit_txt ? commit_txt : "");
                         ibus_engine_delete_surrounding_text(engine, del_offset, del_len);
                         if (commit_txt && *commit_txt) {
-                            ibus_engine_commit_text(engine, ibus_text_new_from_string(commit_txt));
+                            nido_emit_commit_text(self, commit_txt);
                         }
                         g_free(commit_txt);
                         return TRUE;
@@ -2939,7 +3258,7 @@ static gboolean engine_process_key_event(
                     if (del_offset == -(gint)del_len && del_len > 0) {
                         self->sur_guard.expect_updates = true;
                         self->sur_guard.last_key_time_us = now_us;
-                        engine_sink_delete_and_commit(self, (int)del_len, commit_txt, NULL);
+                        schedule_tier2_bs_and_commit(self, (int)del_len, commit_txt, suspect_ac);
                         g_free(commit_txt);
                         return TRUE;
                     }
@@ -2963,6 +3282,11 @@ static gboolean engine_process_key_event(
         .delete_and_commit = engine_sink_delete_and_commit,
     };
     bool consumed = core_process_key_press(&self->core, keyval, state, &sink, self, false);
+    nido_trace(&self->core.cfg, "KEY kv=0x%x st=0x%x cons=%d shadow=\"%s\" pend=%d ac=%d t1f=%d",
+               keyval, state, consumed ? 1 : 0, self->core.shadow,
+               self->pending_commit != NULL ? 1 : 0,
+               self->sur_guard.autocomplete_suspected ? 1 : 0,
+               self->tier1_probe.failed ? 1 : 0);
     if (!consumed && self->pending_commit != NULL) {
         if (nido_queue_push(&self->queue, keyval, keycode, state)) {
             return TRUE;
@@ -3000,6 +3324,7 @@ static void engine_focus_in_common(NidoVielotusEngine *self, const gchar *client
             const char *txt = ibus_text_get_text(stext);
             if (txt) {
                 self->sur_guard.last_text = g_strdup(txt);
+                self->sur_guard.last_suffix = g_strdup(extract_suffix_after_cursor(txt, cursor_pos));
                 self->sur_guard.last_cursor = cursor_pos;
                 self->sur_guard.last_anchor = anchor_pos;
                 self->sur_guard.has_last = true;
@@ -3015,6 +3340,8 @@ static void engine_focus_in_common(NidoVielotusEngine *self, const gchar *client
             }
         }
     }
+    nido_trace(&self->core.cfg, "FOCUS_IN client=\"%s\" purpose=%u caps=0x%x",
+               client_id ? client_id : "", self->core.purpose, engine->client_capabilities);
 }
 
 static void engine_focus_in(IBusEngine *engine) {
@@ -3063,14 +3390,20 @@ static void engine_reset(IBusEngine *engine) {
         /* Client reacted to our own synthetic BackSpace burst (Firefox, Electron
          * NidoOffice, GTK4 Terminal) by calling reset() mid-transaction. Keep
          * pending_commit, key queue, and active syllable intact! */
+        nido_trace(&self->core.cfg, "RESET_IGNORED pend=%d shadow=\"%s\"",
+                   self->pending_commit != NULL ? 1 : 0, self->core.shadow);
         IBUS_ENGINE_CLASS(nido_vielotus_engine_parent_class)->reset(engine);
         return;
     }
+    nido_trace(&self->core.cfg, "RESET shadow=\"%s\" tier1_failed=%d",
+               self->core.shadow, self->tier1_probe.failed ? 1 : 0);
     flush_pending_now(self, true);
     nido_queue_clear(&self->queue);
     core_reset(&self->core);
     sur_guard_clear(&self->sur_guard);
-    tier1_probe_clear(&self->tier1_probe);
+    /* Preserve tier1_probe.failed across reset() within the same focus session so
+     * clients like Firefox that call reset() don't keep re-failing Tier 1. */
+    self->tier1_probe.probe_pending = false;
     IBUS_ENGINE_CLASS(nido_vielotus_engine_parent_class)->reset(engine);
 }
 
@@ -3706,27 +4039,102 @@ static int run_self_test(const char *capi_path) {
             ok = false;
         }
 
-        /* 6e. Tier-1 self-verifying delete_surrounding_text probe */
+        /* 6e. Tier-1 self-verifying delete_surrounding_text probe + auto-heal signal */
         NidoTier1Probe tp;
+        bool needs_heal = false;
         tier1_probe_clear(&tp);
-        tier1_probe_arm(&tp, "tie", "ê", "tiê", 1000);
-        if (tier1_probe_observe(&tp, "ti", 2, 2) || tp.failed || !tp.probe_pending) {
+        tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 1000);
+        if (tier1_probe_observe(&tp, "ti", 2, 2, &needs_heal) || tp.failed || !tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe falsely failed on GTK phase-1 delete\n");
             ok = false;
         }
-        if (tier1_probe_observe(&tp, "tiê", 3, 3) || tp.failed || tp.probe_pending) {
+        if (tier1_probe_observe(&tp, "tiê", 3, 3, &needs_heal) || tp.failed || tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to accept GTK phase-2 commit\n");
             ok = false;
         }
-        tier1_probe_arm(&tp, "tie", "ê", "tiê", 2000);
-        if (!tier1_probe_observe(&tp, "tieê", 4, 4) || !tp.failed) {
-            fprintf(stderr, "[FAIL] Tier-1 probe failed to flag broken undeleted surrounding text\n");
+        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 2000);
+        if (!tier1_probe_observe(&tp, "goõ", 3, 3, &needs_heal) || !tp.failed || !needs_heal ||
+            tp.orig_bs != 1 || strcmp(tp.inserted, "õ") != 0) {
+            fprintf(stderr, "[FAIL] Tier-1 probe failed to flag & arm auto-heal for Firefox goõ\n");
             ok = false;
         }
         tier1_probe_clear(&tp);
-        tier1_probe_arm(&tp, "tie", "ê", "tiê", 3000);
-        if (!tier1_probe_observe(&tp, "tie", 2, 3) || !tp.failed) {
+        tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 3000);
+        if (!tier1_probe_observe(&tp, "tie", 2, 3, &needs_heal) || !tp.failed || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to flag Mozilla #1832876 unexpected selection\n");
+            ok = false;
+        }
+
+        /* 6f. GTK3/Firefox hidden URL-bar autocomplete detection vs normal mid-text editing (v0.2.4) */
+        {
+            NidoSurGuard sg;
+            memset(&sg, 0, sizeof(sg));
+            core_reset(&st);
+            sg.last_text = g_strdup("");
+            sg.last_suffix = g_strdup("");
+            sg.has_last = true;
+            core_set_shadow(&st, "g");
+            sg.expect_updates = true;
+            /* Firefox GTK3 lies anchor==cursor==1 while autocompleting "google.com" */
+            sur_guard_on_update(&sg, &st, "google.com", 1, 1, false);
+            if (!sg.autocomplete_suspected ||
+                !sur_guard_needs_space_clear(&sg, "google.com", 2, 2, "go", 1)) {
+                fprintf(stderr, "[FAIL] Hidden GTK3/Firefox URL-bar autocomplete not detected\n");
+                ok = false;
+            }
+            /* Once cursor reaches end (no trailing text), autocomplete flag clears */
+            core_set_shadow(&st, "gõ");
+            sur_guard_on_update(&sg, &st, "gõ", 2, 2, false);
+            if (sg.autocomplete_suspected ||
+                sur_guard_needs_space_clear(&sg, "gõ", 2, 2, "gõ", 1)) {
+                fprintf(stderr, "[FAIL] Autocomplete flag failed to clear at end-of-line\n");
+                ok = false;
+            }
+            /* Explicit selection (Chromium/GTK4 URL bar) triggers Space-Clear */
+            if (!sur_guard_needs_space_clear(&sg, "google.com", 2, 10, "go", 1)) {
+                fprintf(stderr, "[FAIL] Explicit selection failed to trigger Space-Clear\n");
+                ok = false;
+            }
+            sur_guard_clear(&sg);
+
+            /* Normal mid-text editing ("hello |world" -> "hello go|world") must NOT trigger Space-Clear */
+            core_reset(&st);
+            sg.last_text = g_strdup("hello world");
+            sg.last_suffix = g_strdup("world");
+            sg.last_cursor = 6;
+            sg.last_anchor = 6;
+            sg.has_last = true;
+            core_set_shadow(&st, "go");
+            sg.expect_updates = true;
+            sur_guard_on_update(&sg, &st, "hello goworld", 8, 8, false);
+            if (sg.autocomplete_suspected ||
+                sur_guard_needs_space_clear(&sg, "hello goworld", 8, 8, "go", 1)) {
+                fprintf(stderr, "[FAIL] Normal mid-text editing falsely triggered Space-Clear\n");
+                ok = false;
+            }
+            /* IDE auto-closed bracket ("(go|)") must NOT trigger Space-Clear */
+            sur_guard_clear(&sg);
+            sg.last_text = g_strdup("");
+            sg.last_suffix = g_strdup("");
+            sg.has_last = true;
+            core_set_shadow(&st, "go");
+            sur_guard_on_update(&sg, &st, "(go)", 3, 3, false);
+            if (sg.autocomplete_suspected ||
+                sur_guard_needs_space_clear(&sg, "(go)", 3, 3, "go", 1)) {
+                fprintf(stderr, "[FAIL] IDE auto-closed bracket falsely triggered Space-Clear\n");
+                ok = false;
+            }
+            sur_guard_clear(&sg);
+        }
+
+        /* 6g. Pre-BS settle & Multi-BS delay math (v0.2.4) */
+        if (nido_compute_pre_bs_wait_ms(100000, 110000, false) != 20u ||
+            nido_compute_pre_bs_wait_ms(100000, 135000, false) != 0u ||
+            nido_compute_pre_bs_wait_ms(0, 100000, true) != NIDO_SPACE_CLEAR_SETTLE_MS ||
+            nido_compute_post_bs_delay_ms(22000u, 1) != 22u ||
+            nido_compute_post_bs_delay_ms(22000u, 3) != 34u ||
+            nido_compute_post_bs_delay_ms(22000u, 20) != 100u) {
+            fprintf(stderr, "[FAIL] Pre-BS / Multi-BS delay calculation mismatch\n");
             ok = false;
         }
     }
