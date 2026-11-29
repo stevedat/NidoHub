@@ -34,7 +34,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.5"
+#define NIDO_IME_VERSION "0.2.6"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -50,7 +50,13 @@
 #define NIDO_TIER1_PROBE_TTL_US 1500000
 #define NIDO_POST_COMMIT_FORWARD_DELAY_MS 6u
 #define NIDO_UINPUT_WARMUP_US 200000
-#define NIDO_UINPUT_POST_BARRIER_MS 12u
+#define NIDO_UINPUT_RETRY_US 5000000
+#define NIDO_UINPUT_POST_BARRIER_BASE_MS 14u
+#define NIDO_UINPUT_POST_BARRIER_STEP_MS 4u
+#define NIDO_UINPUT_POST_BARRIER_MAX_MS 35u
+#define NIDO_UINPUT_ECHO_SAFETY_MS 120u
+#define NIDO_UINPUT_PRESS_ONLY_EXTRA_MS 12u
+#define NIDO_UINPUT_FWD_GUARD_US 250000
 #define NIDO_CONFIG_POLL_INTERVAL_US 500000
 #define NIDO_MAX_PRESENTATION_RULES 128
 #define NIDO_MAX_RULE_KEY_LEN 96
@@ -1215,15 +1221,28 @@ static bool surrounding_matches_tail(
 }
 
 /* ============================================================================
- * Optional Lazy /dev/uinput BackSpace Emitter (NIDO_BS_BACKEND=uinput)
+ * Process-Wide /dev/uinput Virtual Keyboard (Tier-2 Kernel BackSpace & Keys)
+ *
+ * On Ubuntu 26.04 LTS (Mutter 50.1), clutter_input_method_forward_key() passes
+ * source_device=NULL to clutter_event_key_new(), which rejects NULL via
+ * g_return_val_if_fail(CLUTTER_IS_INPUT_DEVICE(source_device), NULL) and drops
+ * 100% of ibus_engine_forward_key_event() calls on Wayland. Registering a full
+ * virtual keyboard (KEY_ESC..127 -> udev ID_INPUT_KEYBOARD=1) via /dev/uinput
+ * (accessible to the active seat via 70-nido-uinput.rules uaccess ACL) gives
+ * Mutter a real libinput ClutterInputDevice so BackSpace & deferred Enter/Tab
+ * work reliably across Firefox, NidoOffice Excel, Terminal, and GTK3/GTK4.
  * ============================================================================ */
 
 typedef struct {
     int fd;
     bool initialized;
-    bool failed;
+    bool fatal_error;
     gint64 created_at_us;
+    gint64 last_fail_us;
+    int last_errno;
 } NidoUinput;
+
+static NidoUinput g_uinput = { .fd = -1 };
 
 static void uinput_emit_event(int fd, uint16_t type, uint16_t code, int32_t value) {
     struct input_event ev;
@@ -1235,65 +1254,136 @@ static void uinput_emit_event(int fd, uint16_t type, uint16_t code, int32_t valu
     (void)wr;
 }
 
-static bool uinput_ensure_open(NidoUinput *ui) {
+static bool uinput_ensure_open(NidoUinput *ui, const NidoConfig *cfg) {
     if (ui->initialized) {
         return true;
     }
-    if (ui->failed) {
+    if (ui->fatal_error) {
+        return false;
+    }
+    gint64 now_us = g_get_monotonic_time();
+    if (ui->last_fail_us > 0 && now_us >= ui->last_fail_us &&
+        (now_us - ui->last_fail_us) < NIDO_UINPUT_RETRY_US) {
         return false;
     }
     int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
     if (fd < 0) {
-        ui->failed = true;
+        ui->last_fail_us = now_us;
+        ui->last_errno = errno;
+        nido_trace(cfg, "UINPUT_OPEN_FAIL errno=%d", ui->last_errno);
         return false;
     }
 
     bool ok = true;
     ok &= (ioctl(fd, UI_SET_EVBIT, EV_KEY) == 0);
     ok &= (ioctl(fd, UI_SET_EVBIT, EV_SYN) == 0);
-    ok &= (ioctl(fd, UI_SET_KEYBIT, KEY_BACKSPACE) == 0);
+    /* Register KEY_ESC (1) .. 127 so systemd udev-builtin-input_id sets
+     * ID_INPUT_KEYBOARD=1 (requires bits 1..31) and libinput attaches this
+     * device as a full keyboard capable of BackSpace, Enter, Tab, and arrows. */
+    for (int k = 1; k <= 127; k++) {
+        ok &= (ioctl(fd, UI_SET_KEYBIT, k) == 0);
+    }
 
     struct uinput_setup usetup;
     memset(&usetup, 0, sizeof(usetup));
     usetup.id.bustype = BUS_VIRTUAL;
     usetup.id.vendor = 0x1D6B;
     usetup.id.product = 0x564C; /* "VL" */
-    usetup.id.version = 1;
-    snprintf(usetup.name, UINPUT_MAX_NAME_SIZE, "NidoOS Sen Viet Virtual Backspace");
+    usetup.id.version = 2;
+    snprintf(usetup.name, UINPUT_MAX_NAME_SIZE, "NidoOS Sen Viet Virtual Keyboard");
 
     ok &= (ioctl(fd, UI_DEV_SETUP, &usetup) == 0);
     ok &= (ioctl(fd, UI_DEV_CREATE) == 0);
     if (!ok) {
+        int err_code = errno;
         close(fd);
-        ui->failed = true;
+        ui->fatal_error = true;
+        ui->last_errno = err_code;
+        nido_trace(cfg, "UINPUT_CREATE_FAIL errno=%d", err_code);
         return false;
     }
 
     ui->fd = fd;
     ui->initialized = true;
-    ui->created_at_us = g_get_monotonic_time();
+    ui->created_at_us = now_us;
+    ui->last_fail_us = 0;
+    ui->last_errno = 0;
+    nido_trace(cfg, "UINPUT_READY fd=%d", fd);
     return true;
 }
 
-static bool uinput_send_backspaces(NidoUinput *ui, int count) {
+static guint uinput_remaining_warmup_ms(const NidoUinput *ui, gint64 now_us) {
+    if (!ui || !ui->initialized || ui->created_at_us <= 0) {
+        return 0;
+    }
+    gint64 elapsed = now_us - ui->created_at_us;
+    if (elapsed < 0 || elapsed >= NIDO_UINPUT_WARMUP_US) {
+        return 0;
+    }
+    return (guint)((NIDO_UINPUT_WARMUP_US - elapsed + 999) / 1000);
+}
+
+static bool uinput_send_key_code(NidoUinput *ui, uint16_t evdev_code, int count, bool with_shift) {
     if (count <= 0) {
         return true;
     }
-    if (!uinput_ensure_open(ui)) {
+    if (!ui || !ui->initialized || ui->fd < 0 || evdev_code == 0 || evdev_code > 127) {
         return false;
     }
-    /* Wait for udev/libinput to attach the freshly created virtual keyboard;
-     * fall back to Tier 2 for the initial warmup burst rather than dropping BS. */
-    if ((g_get_monotonic_time() - ui->created_at_us) < NIDO_UINPUT_WARMUP_US) {
-        return false;
+    if (with_shift) {
+        uinput_emit_event(ui->fd, EV_KEY, KEY_LEFTSHIFT, 1);
+        uinput_emit_event(ui->fd, EV_SYN, SYN_REPORT, 0);
     }
     for (int i = 0; i < count; i++) {
-        uinput_emit_event(ui->fd, EV_KEY, KEY_BACKSPACE, 1);
+        uinput_emit_event(ui->fd, EV_KEY, evdev_code, 1);
         uinput_emit_event(ui->fd, EV_SYN, SYN_REPORT, 0);
-        uinput_emit_event(ui->fd, EV_KEY, KEY_BACKSPACE, 0);
+        uinput_emit_event(ui->fd, EV_KEY, evdev_code, 0);
+        uinput_emit_event(ui->fd, EV_SYN, SYN_REPORT, 0);
+    }
+    if (with_shift) {
+        uinput_emit_event(ui->fd, EV_KEY, KEY_LEFTSHIFT, 0);
         uinput_emit_event(ui->fd, EV_SYN, SYN_REPORT, 0);
     }
     return true;
+}
+
+static uint16_t uinput_map_keyval_to_evdev(guint keyval, guint keycode) {
+    if (keycode >= 1u && keycode <= 127u) {
+        return (uint16_t)keycode;
+    }
+    switch (keyval) {
+        case IBUS_KEY_BackSpace: return KEY_BACKSPACE;
+        case IBUS_KEY_Return:
+        case IBUS_KEY_Linefeed:
+        case '\r':
+        case '\n':               return KEY_ENTER;
+        case IBUS_KEY_KP_Enter:  return KEY_KPENTER;
+        case IBUS_KEY_Tab:
+        case IBUS_KEY_ISO_Left_Tab:
+        case IBUS_KEY_KP_Tab:
+        case '\t':               return KEY_TAB;
+        case IBUS_KEY_Escape:
+        case 0x1bu:              return KEY_ESC;
+        case IBUS_KEY_Delete:    return KEY_DELETE;
+        case IBUS_KEY_Home:      return KEY_HOME;
+        case IBUS_KEY_End:       return KEY_END;
+        case IBUS_KEY_Left:      return KEY_LEFT;
+        case IBUS_KEY_Right:     return KEY_RIGHT;
+        case IBUS_KEY_Up:        return KEY_UP;
+        case IBUS_KEY_Down:      return KEY_DOWN;
+        case IBUS_KEY_Page_Up:   return KEY_PAGEUP;
+        case IBUS_KEY_Page_Down: return KEY_PAGEDOWN;
+        default:                 return 0;
+    }
+}
+
+static guint nido_compute_uinput_post_barrier_ms(int total_bs) {
+    if (total_bs <= 1) {
+        return NIDO_UINPUT_POST_BARRIER_BASE_MS;
+    }
+    guint scaled = NIDO_UINPUT_POST_BARRIER_BASE_MS +
+                   (guint)(total_bs - 1) * NIDO_UINPUT_POST_BARRIER_STEP_MS;
+    return scaled > NIDO_UINPUT_POST_BARRIER_MAX_MS ? NIDO_UINPUT_POST_BARRIER_MAX_MS : scaled;
 }
 
 static void uinput_close(NidoUinput *ui) {
@@ -1303,8 +1393,10 @@ static void uinput_close(NidoUinput *ui) {
     }
     ui->fd = -1;
     ui->initialized = false;
-    ui->failed = false;
+    ui->fatal_error = false;
     ui->created_at_us = 0;
+    ui->last_fail_us = 0;
+    ui->last_errno = 0;
 }
 
 /* ============================================================================
@@ -1653,6 +1745,41 @@ static bool sur_guard_before_key(
 }
 
 /* ============================================================================
+ * Clean Client Surrounding-Text Snapshot (Immune to libibus Anchor Cache Bug)
+ *
+ * Upstream ibus_engine_delete_surrounding_text() mutates libibus's private
+ * surrounding_cursor_pos without updating selection_anchor_pos, synthesizing a
+ * fake selection (cursor != anchor) until the next async set_surrounding_text
+ * callback arrives. Tracking only real client updates eliminates false resets
+ * and false Tier-1 probe failures during rapid multi-diacritic typing.
+ * ============================================================================ */
+
+typedef struct {
+    gchar *text;
+    guint cursor_pos;
+    guint anchor_pos;
+    uint64_t seq;
+    bool valid;
+} NidoSurCache;
+
+static void sur_cache_clear(NidoSurCache *sc) {
+    g_free(sc->text);
+    sc->text = NULL;
+    sc->cursor_pos = 0;
+    sc->anchor_pos = 0;
+    sc->valid = false;
+}
+
+static void sur_cache_set(NidoSurCache *sc, const char *text, guint cursor_pos, guint anchor_pos) {
+    g_free(sc->text);
+    sc->text = g_strdup(text ? text : "");
+    sc->cursor_pos = cursor_pos;
+    sc->anchor_pos = anchor_pos;
+    sc->seq++;
+    sc->valid = true;
+}
+
+/* ============================================================================
  * Self-Verifying Tier-1 Surrounding Delete Probe (Wayland Firefox/Electron)
  * ============================================================================ */
 
@@ -1664,6 +1791,7 @@ typedef struct {
     char expected[NIDO_SHADOW_MAX];
     char broken_concat[NIDO_SHADOW_MAX * 2];
     gint64 probe_time_us;
+    uint64_t armed_sur_seq;
 } NidoTier1Probe;
 
 static void tier1_probe_clear(NidoTier1Probe *tp) {
@@ -1674,6 +1802,7 @@ static void tier1_probe_clear(NidoTier1Probe *tp) {
     tp->expected[0] = '\0';
     tp->broken_concat[0] = '\0';
     tp->probe_time_us = 0;
+    tp->armed_sur_seq = 0;
 }
 
 static void tier1_probe_arm(
@@ -1682,7 +1811,8 @@ static void tier1_probe_arm(
     int orig_bs,
     const char *inserted_utf8,
     const char *expected_shadow,
-    gint64 now_us
+    gint64 now_us,
+    uint64_t sur_seq
 ) {
     if (!expected_shadow || !*expected_shadow) {
         tp->probe_pending = false;
@@ -1698,6 +1828,7 @@ static void tier1_probe_arm(
         tp->broken_concat[0] = '\0';
     }
     tp->probe_time_us = now_us;
+    tp->armed_sur_seq = sur_seq;
 }
 
 static bool tier1_probe_observe(
@@ -1706,12 +1837,17 @@ static bool tier1_probe_observe(
     guint cursor_pos,
     guint anchor_pos,
     gint64 now_us,
+    uint64_t sur_seq,
     bool *out_needs_heal
 ) {
     if (out_needs_heal) {
         *out_needs_heal = false;
     }
     if (!tp->probe_pending) {
+        return false;
+    }
+    /* Ignore stale snapshots captured before the Tier-1 operation was emitted. */
+    if (sur_seq <= tp->armed_sur_seq) {
         return false;
     }
     if (tp->probe_time_us > 0 && now_us > tp->probe_time_us &&
@@ -1754,11 +1890,13 @@ static bool tier1_probe_observe(
     }
     if (cursor_pos != anchor_pos && exp_len > 0) {
         guint sel_start = cursor_pos < anchor_pos ? cursor_pos : anchor_pos;
-        if (!surrounding_matches_tail(sur_str, sel_start, tp->expected, (int)exp_len)) {
-            tp->failed = true;
+        if (surrounding_matches_tail(sur_str, sel_start, tp->expected, (int)exp_len)) {
             tp->probe_pending = false;
-            return true;
+            return false;
         }
+        tp->failed = true;
+        tp->probe_pending = false;
+        return true;
     }
     return false;
 }
@@ -2630,12 +2768,16 @@ struct _NidoVielotusEngine {
     guint pending_timer_id;
     int pending_bs_count;
     guint pending_bs_after_delay_ms;
-    int expected_uinput_bs;
+    int expected_uinput_bs_press;
+    int expected_uinput_bs_release;
+    int pending_uinput_total_bs;
+    guint expected_uinput_fwd_keyval;
+    gint64 expected_uinput_fwd_until_us;
     gint64 last_commit_text_us;
     gint64 synthetic_bs_guard_until_us;
     NidoKeyQueue queue;
 
-    NidoUinput uinput;
+    NidoSurCache sur_cache;
     NidoSurGuard sur_guard;
     NidoTier1Probe tier1_probe;
 };
@@ -2673,7 +2815,11 @@ static void flush_pending_now(NidoVielotusEngine *self, bool commit_text_if_any)
     bool bs_not_sent_yet = (self->pending_bs_count > 0);
     self->pending_bs_count = 0;
     self->pending_bs_after_delay_ms = 0;
-    self->expected_uinput_bs = 0;
+    self->expected_uinput_bs_press = 0;
+    self->expected_uinput_bs_release = 0;
+    self->pending_uinput_total_bs = 0;
+    self->expected_uinput_fwd_keyval = 0;
+    self->expected_uinput_fwd_until_us = 0;
     if (self->pending_commit) {
         if (commit_text_if_any && !bs_not_sent_yet && *self->pending_commit) {
             nido_emit_commit_text(self, self->pending_commit);
@@ -2709,28 +2855,79 @@ static void schedule_delayed_commit(NidoVielotusEngine *self, const char *utf8, 
     self->pending_timer_id = g_timeout_add(delay_ms, on_pending_commit_timeout, self);
 }
 
+static void emit_forwarded_key(NidoVielotusEngine *self, QueuedKey qk) {
+    IBusEngine *engine = IBUS_ENGINE(self);
+    const guint non_shift_mods = IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_MOD4_MASK |
+                                 IBUS_SUPER_MASK | IBUS_META_MASK | IBUS_HYPER_MASK;
+    uint16_t evdev_code = uinput_map_keyval_to_evdev(qk.keyval, qk.keycode);
+    gint64 now_us = g_get_monotonic_time();
+
+    if (self->core.cfg.bs_backend != NIDO_BS_FORWARD &&
+        evdev_code > 0 &&
+        (qk.state & non_shift_mods) == 0 &&
+        uinput_ensure_open(&g_uinput, &self->core.cfg) &&
+        uinput_remaining_warmup_ms(&g_uinput, now_us) == 0) {
+        bool with_shift = ((qk.state & IBUS_SHIFT_MASK) != 0) ||
+                          (qk.keyval == IBUS_KEY_ISO_Left_Tab);
+        self->expected_uinput_fwd_keyval = qk.keyval;
+        self->expected_uinput_fwd_until_us = now_us + NIDO_UINPUT_FWD_GUARD_US;
+        nido_trace(&self->core.cfg, "FWD_UINPUT kv=0x%x ev=%u sh=%d",
+                   qk.keyval, (unsigned)evdev_code, with_shift ? 1 : 0);
+        uinput_send_key_code(&g_uinput, evdev_code, 1, with_shift);
+        return;
+    }
+
+    nido_trace(&self->core.cfg, "FWD_IBUS kv=0x%x kc=%u st=0x%x", qk.keyval, qk.keycode, qk.state);
+    ibus_engine_forward_key_event(engine, qk.keyval, qk.keycode, qk.state);
+    ibus_engine_forward_key_event(engine, qk.keyval, qk.keycode, qk.state | IBUS_RELEASE_MASK);
+}
+
 static void emit_backspaces_and_schedule_commit(NidoVielotusEngine *self, int total_bs, guint scaled_delay_ms) {
     IBusEngine *engine = IBUS_ENGINE(self);
     gint64 now_us = g_get_monotonic_time();
 
-    /* Tier 3 (opt-in): /dev/uinput virtual BackSpace with echo-barrier sync */
-    if (self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
-        if (uinput_send_backspaces(&self->uinput, total_bs)) {
-            self->expected_uinput_bs = total_bs;
-            guint timeout_ms = scaled_delay_ms > 40u ? scaled_delay_ms : 40u;
-            self->synthetic_bs_guard_until_us = now_us + (gint64)(timeout_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
-            nido_trace(&self->core.cfg, "TIER3_UINPUT bs=%d wait=%ums", total_bs, timeout_ms);
-            if (self->pending_timer_id != 0) {
-                g_source_remove(self->pending_timer_id);
+    /* Tier 2 primary (auto + uinput): /dev/uinput virtual keyboard with echo-barrier sync.
+     * Works around Mutter 50.1 (Ubuntu 26.04) dropping ibus_engine_forward_key_event()
+     * because clutter_event_key_new() rejects source_device == NULL. */
+    if (self->core.cfg.bs_backend == NIDO_BS_AUTO ||
+        self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
+        if (uinput_ensure_open(&g_uinput, &self->core.cfg)) {
+            guint warmup_ms = uinput_remaining_warmup_ms(&g_uinput, now_us);
+            if (warmup_ms > 0) {
+                self->pending_bs_count = total_bs;
+                self->pending_bs_after_delay_ms = scaled_delay_ms;
+                self->synthetic_bs_guard_until_us =
+                    now_us + (gint64)(warmup_ms + NIDO_UINPUT_ECHO_SAFETY_MS + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
+                nido_trace(&self->core.cfg, "UINPUT_WARMUP_WAIT wait=%ums bs=%d", warmup_ms, total_bs);
+                if (self->pending_timer_id != 0) {
+                    g_source_remove(self->pending_timer_id);
+                }
+                self->pending_timer_id = g_timeout_add(warmup_ms, on_pending_bs_timeout, self);
+                return;
             }
-            self->pending_timer_id = g_timeout_add(timeout_ms, on_pending_commit_timeout, self);
-            return;
+            if (uinput_send_key_code(&g_uinput, KEY_BACKSPACE, total_bs, false)) {
+                self->expected_uinput_bs_press = total_bs;
+                self->expected_uinput_bs_release = total_bs;
+                self->pending_uinput_total_bs = total_bs;
+                guint safety_ms = scaled_delay_ms > NIDO_UINPUT_ECHO_SAFETY_MS
+                    ? scaled_delay_ms
+                    : NIDO_UINPUT_ECHO_SAFETY_MS;
+                self->synthetic_bs_guard_until_us =
+                    now_us + (gint64)(safety_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
+                nido_trace(&self->core.cfg, "TIER2_UINPUT bs=%d safety=%ums pending=\"%s\"",
+                           total_bs, safety_ms, self->pending_commit ? self->pending_commit : "");
+                if (self->pending_timer_id != 0) {
+                    g_source_remove(self->pending_timer_id);
+                }
+                self->pending_timer_id = g_timeout_add(safety_ms, on_pending_commit_timeout, self);
+                return;
+            }
         }
     }
 
-    /* Tier 2 (fallback): IBus forward_key_event + coalesced FIFO commit timer */
+    /* Tier 2 legacy fallback: IBus forward_key_event (explicit `forward` mode or no /dev/uinput) */
     self->synthetic_bs_guard_until_us = now_us + (gint64)(scaled_delay_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
-    nido_trace(&self->core.cfg, "TIER2_BS bs=%d wait=%ums pending=\"%s\"",
+    nido_trace(&self->core.cfg, "TIER2_FORWARD bs=%d wait=%ums pending=\"%s\"",
                total_bs, scaled_delay_ms, self->pending_commit ? self->pending_commit : "");
     for (int i = 0; i < total_bs; i++) {
         ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, NIDO_BS_KEYCODE_EVDEV, 0);
@@ -2780,7 +2977,11 @@ static void schedule_tier2_bs_and_commit(
     }
     self->pending_bs_count = 0;
     self->pending_bs_after_delay_ms = 0;
-    self->expected_uinput_bs = 0;
+    self->expected_uinput_bs_press = 0;
+    self->expected_uinput_bs_release = 0;
+    self->pending_uinput_total_bs = 0;
+    /* Disarm any pending Tier-1 probe since screen state is now governed by Tier 2. */
+    self->tier1_probe.probe_pending = false;
 
     if (space_clear) {
         /* Space-Clear protocol (mathematically invariant across selected autocomplete,
@@ -2827,15 +3028,14 @@ static void engine_sink_delete_and_commit(void *ctx, int bs, const char *utf8, c
     }
 
     bool has_sur = (engine->client_capabilities & IBUS_CAP_SURROUNDING_TEXT) &&
-                   self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL;
+                   self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL &&
+                   self->sur_cache.valid;
     bool needs_space_clear = false;
 
     if (has_sur && match_shadow) {
-        IBusText *stext = NULL;
-        guint cursor_pos = 0;
-        guint anchor_pos = 0;
-        ibus_engine_get_surrounding_text(engine, &stext, &cursor_pos, &anchor_pos);
-        const char *sur_str = stext ? ibus_text_get_text(stext) : NULL;
+        const char *sur_str = self->sur_cache.text;
+        guint cursor_pos = self->sur_cache.cursor_pos;
+        guint anchor_pos = self->sur_cache.anchor_pos;
 
         needs_space_clear = sur_guard_needs_space_clear(
             &self->sur_guard, sur_str, cursor_pos, anchor_pos, match_shadow, bs
@@ -2853,10 +3053,11 @@ static void engine_sink_delete_and_commit(void *ctx, int bs, const char *utf8, c
                 bs,
                 text,
                 self->core.shadow,
-                g_get_monotonic_time()
+                g_get_monotonic_time(),
+                self->sur_cache.seq
             );
-            nido_trace(&self->core.cfg, "TIER1 bs=%d text=\"%s\" sur=\"%s\" cur=%u anc=%u",
-                       bs, text, sur_str, cursor_pos, anchor_pos);
+            nido_trace(&self->core.cfg, "TIER1 bs=%d text=\"%s\" sur=\"%s\" cur=%u anc=%u seq=%" G_GUINT64_FORMAT,
+                       bs, text, sur_str, cursor_pos, anchor_pos, self->sur_cache.seq);
             ibus_engine_delete_surrounding_text(engine, -bs, (guint)bs);
             if (*text) {
                 nido_emit_commit_text(self, text);
@@ -2870,11 +3071,12 @@ static void engine_sink_delete_and_commit(void *ctx, int bs, const char *utf8, c
 
 static gboolean on_pending_commit_timeout(gpointer user_data) {
     NidoVielotusEngine *self = NIDO_VIELOTUS_ENGINE(user_data);
-    IBusEngine *engine = IBUS_ENGINE(self);
     self->pending_timer_id = 0;
     self->pending_bs_count = 0;
     self->pending_bs_after_delay_ms = 0;
-    self->expected_uinput_bs = 0;
+    self->expected_uinput_bs_press = 0;
+    self->expected_uinput_bs_release = 0;
+    self->pending_uinput_total_bs = 0;
 
     gchar *initial = self->pending_commit;
     self->pending_commit = NULL;
@@ -2894,8 +3096,7 @@ static gboolean on_pending_commit_timeout(gpointer user_data) {
             }
         }
         if (res.has_forward_key) {
-            ibus_engine_forward_key_event(engine, res.forward_key.keyval, res.forward_key.keycode, res.forward_key.state);
-            ibus_engine_forward_key_event(engine, res.forward_key.keyval, res.forward_key.keycode, res.forward_key.state | IBUS_RELEASE_MASK);
+            emit_forwarded_key(self, res.forward_key);
         }
         if (res.need_post_commit_tick) {
             schedule_delayed_commit(self, "", NIDO_POST_COMMIT_FORWARD_DELAY_MS);
@@ -2952,8 +3153,9 @@ static void reload_user_config_if_changed(NidoVielotusEngine *self, bool force, 
                     self->core.method = self->core.cfg.config_method;
                 }
                 core_apply_config(&self->core);
-                if (self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
-                    uinput_ensure_open(&self->uinput);
+                if (self->core.cfg.bs_backend == NIDO_BS_AUTO ||
+                    self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
+                    uinput_ensure_open(&g_uinput, &self->core.cfg);
                 }
                 sync_properties_ui(self);
             }
@@ -3098,18 +3300,19 @@ static void engine_maybe_heal_failed_tier1(
     NidoVielotusEngine *self,
     const char *sur_str,
     guint cursor_pos,
-    guint anchor_pos
+    guint anchor_pos,
+    uint64_t sur_seq
 ) {
     bool needs_heal = false;
     bool tripped = tier1_probe_observe(
-        &self->tier1_probe, sur_str, cursor_pos, anchor_pos, g_get_monotonic_time(), &needs_heal
+        &self->tier1_probe, sur_str, cursor_pos, anchor_pos, g_get_monotonic_time(), sur_seq, &needs_heal
     );
     if (!tripped) {
         return;
     }
     nido_trace(&self->core.cfg,
-               "TIER1_FAIL sur=\"%s\" cur=%u anc=%u exp=\"%s\" brk=\"%s\" heal=%d",
-               sur_str ? sur_str : "", cursor_pos, anchor_pos,
+               "TIER1_FAIL sur=\"%s\" cur=%u anc=%u seq=%" G_GUINT64_FORMAT " exp=\"%s\" brk=\"%s\" heal=%d",
+               sur_str ? sur_str : "", cursor_pos, anchor_pos, sur_seq,
                self->tier1_probe.expected, self->tier1_probe.broken_concat, needs_heal ? 1 : 0);
     if (needs_heal &&
         self->pending_commit == NULL &&
@@ -3145,11 +3348,12 @@ static void engine_set_surrounding_text(
         return;
     }
     const char *sur_str = text ? ibus_text_get_text(text) : "";
+    sur_cache_set(&self->sur_cache, sur_str, cursor_pos, anchor_pos);
     gint64 now_us = g_get_monotonic_time();
-    nido_trace(&self->core.cfg, "SUR text=\"%s\" cur=%u anc=%u shadow=\"%s\" pend=%d",
-               sur_str, cursor_pos, anchor_pos, self->core.shadow,
+    nido_trace(&self->core.cfg, "SUR text=\"%s\" cur=%u anc=%u seq=%" G_GUINT64_FORMAT " shadow=\"%s\" pend=%d",
+               sur_str, cursor_pos, anchor_pos, self->sur_cache.seq, self->core.shadow,
                self->pending_commit != NULL ? 1 : 0);
-    engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos);
+    engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos, self->sur_cache.seq);
     bool in_flight = (self->pending_commit != NULL) ||
                      (self->synthetic_bs_guard_until_us > 0 && now_us < self->synthetic_bs_guard_until_us);
     sur_guard_on_update(
@@ -3170,18 +3374,51 @@ static gboolean engine_process_key_event(
 ) {
     NidoVielotusEngine *self = NIDO_VIELOTUS_ENGINE(engine);
 
-    /* Handle synthetic /dev/uinput BackSpace echoes before anything else */
-    if (self->expected_uinput_bs > 0 && keyval == IBUS_KEY_BackSpace) {
-        if (state & IBUS_RELEASE_MASK) {
-            self->expected_uinput_bs--;
-            if (self->expected_uinput_bs == 0 && self->pending_commit != NULL) {
+    /* Handle synthetic /dev/uinput BackSpace echoes (press + release barrier) */
+    if (keyval == IBUS_KEY_BackSpace) {
+        if ((state & IBUS_RELEASE_MASK) == 0 && self->expected_uinput_bs_press > 0) {
+            self->expected_uinput_bs_press--;
+            if (self->expected_uinput_bs_press == 0 && self->pending_commit != NULL) {
+                guint post_ms = nido_compute_uinput_post_barrier_ms(self->pending_uinput_total_bs);
+                guint press_fallback_ms = post_ms + NIDO_UINPUT_PRESS_ONLY_EXTRA_MS;
+                gint64 now_us = g_get_monotonic_time();
+                self->synthetic_bs_guard_until_us =
+                    now_us + (gint64)(press_fallback_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
                 if (self->pending_timer_id != 0) {
                     g_source_remove(self->pending_timer_id);
                 }
-                self->pending_timer_id = g_timeout_add(NIDO_UINPUT_POST_BARRIER_MS, on_pending_commit_timeout, self);
+                self->pending_timer_id = g_timeout_add(press_fallback_ms, on_pending_commit_timeout, self);
             }
+            return FALSE;
         }
-        return FALSE;
+        if ((state & IBUS_RELEASE_MASK) != 0 && self->expected_uinput_bs_release > 0) {
+            self->expected_uinput_bs_release--;
+            if (self->expected_uinput_bs_release == 0 && self->pending_commit != NULL) {
+                guint post_ms = nido_compute_uinput_post_barrier_ms(self->pending_uinput_total_bs);
+                gint64 now_us = g_get_monotonic_time();
+                self->synthetic_bs_guard_until_us =
+                    now_us + (gint64)(post_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
+                if (self->pending_timer_id != 0) {
+                    g_source_remove(self->pending_timer_id);
+                }
+                self->pending_timer_id = g_timeout_add(post_ms, on_pending_commit_timeout, self);
+            }
+            return FALSE;
+        }
+    }
+
+    /* Handle synthetic /dev/uinput deferred key echoes (e.g. Enter/Tab after commit) */
+    if (self->expected_uinput_fwd_keyval != 0 && keyval == self->expected_uinput_fwd_keyval) {
+        gint64 now_us = g_get_monotonic_time();
+        if (now_us < self->expected_uinput_fwd_until_us) {
+            if ((state & IBUS_RELEASE_MASK) == 0) {
+                self->expected_uinput_fwd_keyval = 0;
+                self->expected_uinput_fwd_until_us = 0;
+            }
+            return FALSE;
+        }
+        self->expected_uinput_fwd_keyval = 0;
+        self->expected_uinput_fwd_until_us = 0;
     }
 
     if (state & IBUS_RELEASE_MASK) {
@@ -3212,15 +3449,14 @@ static gboolean engine_process_key_event(
         bool has_sur = (engine->client_capabilities & IBUS_CAP_SURROUNDING_TEXT) &&
                        self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL &&
                        !purpose_requires_passthrough(self->core.purpose) &&
-                       self->core.active_presentation_mode != VL_PRESENTATION_PASSTHROUGH;
+                       self->core.active_presentation_mode != VL_PRESENTATION_PASSTHROUGH &&
+                       self->sur_cache.valid;
 
         if (!(state & shortcut_mask) && !keyval_is_navigation_reset_key(keyval) && has_sur) {
-            IBusText *stext = NULL;
-            guint cursor_pos = 0;
-            guint anchor_pos = 0;
-            ibus_engine_get_surrounding_text(engine, &stext, &cursor_pos, &anchor_pos);
-            const char *sur_str = stext ? ibus_text_get_text(stext) : NULL;
-            engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos);
+            const char *sur_str = self->sur_cache.text;
+            guint cursor_pos = self->sur_cache.cursor_pos;
+            guint anchor_pos = self->sur_cache.anchor_pos;
+            engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos, self->sur_cache.seq);
             if (self->pending_commit != NULL) {
                 if (nido_queue_push(&self->queue, keyval, keycode, state)) {
                     return TRUE;
@@ -3266,14 +3502,15 @@ static gboolean engine_process_key_event(
                                 (int)del_len,
                                 commit_txt ? commit_txt : "",
                                 self->core.shadow,
-                                now_us
+                                now_us,
+                                self->sur_cache.seq
                             );
                             g_free(prev_slice);
                         }
                         self->sur_guard.expect_updates = true;
                         self->sur_guard.last_key_time_us = now_us;
-                        nido_trace(&self->core.cfg, "ADOPT_TIER1 off=%d len=%u text=\"%s\"",
-                                   del_offset, del_len, commit_txt ? commit_txt : "");
+                        nido_trace(&self->core.cfg, "ADOPT_TIER1 off=%d len=%u text=\"%s\" seq=%" G_GUINT64_FORMAT,
+                                   del_offset, del_len, commit_txt ? commit_txt : "", self->sur_cache.seq);
                         ibus_engine_delete_surrounding_text(engine, del_offset, del_len);
                         if (commit_txt && *commit_txt) {
                             nido_emit_commit_text(self, commit_txt);
@@ -3330,10 +3567,15 @@ static void engine_focus_in_common(NidoVielotusEngine *self, const gchar *client
     nido_queue_clear(&self->queue);
     self->synthetic_bs_guard_until_us = 0;
     core_reset(&self->core);
+    sur_cache_clear(&self->sur_cache);
     sur_guard_clear(&self->sur_guard);
     tier1_probe_clear(&self->tier1_probe);
     self->last_cfg_poll_us = g_get_monotonic_time();
     reload_user_config_if_changed(self, false, true);
+    if (self->core.cfg.bs_backend == NIDO_BS_AUTO ||
+        self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
+        uinput_ensure_open(&g_uinput, &self->core.cfg);
+    }
 
     const char *app_candidate = (client_id && client_id[0] != '\0') ? client_id : g_getenv("VIELOTUS_APP_ID");
     self->core.active_presentation_mode = vl_presentation_rules_resolve(&self->presentation_rules, app_candidate);
@@ -3351,25 +3593,28 @@ static void engine_focus_in_common(NidoVielotusEngine *self, const gchar *client
         if (stext) {
             const char *txt = ibus_text_get_text(stext);
             if (txt) {
-                self->sur_guard.last_text = g_strdup(txt);
-                self->sur_guard.last_suffix = g_strdup(extract_suffix_after_cursor(txt, cursor_pos));
-                self->sur_guard.last_cursor = cursor_pos;
-                self->sur_guard.last_anchor = anchor_pos;
-                self->sur_guard.has_last = true;
-            }
-            if (g_vl.sync_armed_word && txt && cursor_pos > 0 && cursor_pos == anchor_pos) {
                 size_t len = utf8_codepoint_len(txt);
-                if (cursor_pos <= len) {
+                if (cursor_pos <= len && anchor_pos <= len) {
+                    sur_cache_set(&self->sur_cache, txt, cursor_pos, anchor_pos);
+                    self->sur_guard.last_text = g_strdup(txt);
+                    self->sur_guard.last_suffix = g_strdup(extract_suffix_after_cursor(txt, cursor_pos));
+                    self->sur_guard.last_cursor = cursor_pos;
+                    self->sur_guard.last_anchor = anchor_pos;
+                    self->sur_guard.has_last = true;
+                }
+                if (g_vl.sync_armed_word && cursor_pos > 0 && cursor_pos == anchor_pos && cursor_pos <= len) {
                     const char *end = g_utf8_offset_to_pointer(txt, (glong)cursor_pos);
                     gchar *prefix = g_strndup(txt, (gsize)(end - txt));
                     g_vl.sync_armed_word(self->core.session, prefix);
                     g_free(prefix);
                 }
             }
+            g_object_unref(stext);
         }
     }
-    nido_trace(&self->core.cfg, "FOCUS_IN client=\"%s\" purpose=%u caps=0x%x",
-               client_id ? client_id : "", self->core.purpose, engine->client_capabilities);
+    nido_trace(&self->core.cfg, "FOCUS_IN client=\"%s\" purpose=%u caps=0x%x uinput=%d",
+               client_id ? client_id : "", self->core.purpose, engine->client_capabilities,
+               g_uinput.initialized ? 1 : 0);
 }
 
 static void engine_focus_in(IBusEngine *engine) {
@@ -3393,6 +3638,7 @@ static void engine_focus_out_common(NidoVielotusEngine *self) {
     nido_queue_clear(&self->queue);
     self->core.active_presentation_mode = VL_PRESENTATION_AUTOMATIC;
     core_reset(&self->core);
+    sur_cache_clear(&self->sur_cache);
     sur_guard_clear(&self->sur_guard);
     tier1_probe_clear(&self->tier1_probe);
 }
@@ -3430,6 +3676,7 @@ static void engine_reset(IBusEngine *engine) {
     flush_pending_now(self, true);
     nido_queue_clear(&self->queue);
     core_reset(&self->core);
+    sur_cache_clear(&self->sur_cache);
     sur_guard_clear(&self->sur_guard);
     /* Preserve tier1_probe.failed across reset() within the same focus session so
      * clients like Firefox that call reset() don't keep re-failing Tier 1. */
@@ -3446,8 +3693,9 @@ static void engine_enable(IBusEngine *engine) {
         ? VIELOTUS_INPUT_VNI
         : VIELOTUS_INPUT_TELEX;
     core_apply_config(&self->core);
-    if (self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
-        uinput_ensure_open(&self->uinput);
+    if (self->core.cfg.bs_backend == NIDO_BS_AUTO ||
+        self->core.cfg.bs_backend == NIDO_BS_UINPUT) {
+        uinput_ensure_open(&g_uinput, &self->core.cfg);
     }
     if (save_config_key_atomic(self->config_dir, "INPUT_METHOD",
                                self->core.method == VIELOTUS_INPUT_VNI ? "vni" : "telex")) {
@@ -3463,9 +3711,7 @@ static void engine_enable(IBusEngine *engine) {
         ibus_engine_register_properties(engine, self->prop_list);
     }
     if (engine->client_capabilities & IBUS_CAP_SURROUNDING_TEXT) {
-        IBusText *stext = NULL;
-        guint cpos = 0, apos = 0;
-        ibus_engine_get_surrounding_text(engine, &stext, &cpos, &apos);
+        ibus_engine_get_surrounding_text(engine, NULL, NULL, NULL);
     }
     IBUS_ENGINE_CLASS(nido_vielotus_engine_parent_class)->enable(engine);
 }
@@ -3477,6 +3723,7 @@ static void engine_disable(IBusEngine *engine) {
     flush_pending_now(self, true);
     nido_queue_clear(&self->queue);
     core_reset(&self->core);
+    sur_cache_clear(&self->sur_cache);
     sur_guard_clear(&self->sur_guard);
     tier1_probe_clear(&self->tier1_probe);
     IBUS_ENGINE_CLASS(nido_vielotus_engine_parent_class)->disable(engine);
@@ -3491,6 +3738,7 @@ static void engine_set_content_type(IBusEngine *engine, guint purpose, guint hin
         flush_pending_now(self, false);
         nido_queue_clear(&self->queue);
         core_reset(&self->core);
+        sur_cache_clear(&self->sur_cache);
         sur_guard_clear(&self->sur_guard);
         tier1_probe_clear(&self->tier1_probe);
     }
@@ -3600,9 +3848,9 @@ static void engine_finalize(GObject *obj) {
     self->synthetic_bs_guard_until_us = 0;
     flush_pending_now(self, false);
     nido_queue_clear(&self->queue);
+    sur_cache_clear(&self->sur_cache);
     sur_guard_clear(&self->sur_guard);
     tier1_probe_clear(&self->tier1_probe);
-    uinput_close(&self->uinput);
     if (self->core.session) {
         g_vl.destroy_session(self->core.session);
         self->core.session = NULL;
@@ -3618,6 +3866,7 @@ static void engine_finalize(GObject *obj) {
 
 static void nido_vielotus_engine_init(NidoVielotusEngine *self) {
     memset(&self->core, 0, sizeof(self->core));
+    memset(&self->sur_cache, 0, sizeof(self->sur_cache));
     memset(&self->sur_guard, 0, sizeof(self->sur_guard));
     memset(&self->tier1_probe, 0, sizeof(self->tier1_probe));
     memset(&self->queue, 0, sizeof(self->queue));
@@ -3628,7 +3877,6 @@ static void nido_vielotus_engine_init(NidoVielotusEngine *self) {
     self->core.active_presentation_mode = VL_PRESENTATION_AUTOMATIC;
     self->core.session = g_vl.create_session();
     self->config_dir = get_vielotus_config_dir();
-    self->uinput.fd = -1;
     build_properties(self);
 }
 
@@ -4073,24 +4321,24 @@ static int run_self_test(const char *capi_path) {
         NidoTier1Probe tp;
         bool needs_heal = false;
         tier1_probe_clear(&tp);
-        tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 1000);
-        if (tier1_probe_observe(&tp, "ti", 2, 2, 2000, &needs_heal) || tp.failed || !tp.probe_pending || needs_heal) {
+        tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 1000, 10);
+        if (tier1_probe_observe(&tp, "ti", 2, 2, 2000, 11, &needs_heal) || tp.failed || !tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe falsely failed on GTK phase-1 delete\n");
             ok = false;
         }
-        if (tier1_probe_observe(&tp, "tiê", 3, 3, 2500, &needs_heal) || tp.failed || tp.probe_pending || needs_heal) {
+        if (tier1_probe_observe(&tp, "tiê", 3, 3, 2500, 12, &needs_heal) || tp.failed || tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to accept GTK phase-2 commit\n");
             ok = false;
         }
-        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 2000);
-        if (!tier1_probe_observe(&tp, "goõ", 3, 3, 3000, &needs_heal) || !tp.failed || !needs_heal ||
+        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 2000, 12);
+        if (!tier1_probe_observe(&tp, "goõ", 3, 3, 3000, 13, &needs_heal) || !tp.failed || !needs_heal ||
             tp.orig_bs != 1 || strcmp(tp.inserted, "õ") != 0) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to flag & arm auto-heal for Firefox goõ\n");
             ok = false;
         }
         tier1_probe_clear(&tp);
-        tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 3000);
-        if (!tier1_probe_observe(&tp, "tie", 2, 3, 4000, &needs_heal) || !tp.failed || needs_heal) {
+        tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 3000, 13);
+        if (!tier1_probe_observe(&tp, "tie", 2, 3, 4000, 14, &needs_heal) || !tp.failed || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to flag Mozilla #1832876 unexpected selection\n");
             ok = false;
         }
@@ -4170,15 +4418,15 @@ static int run_self_test(const char *capi_path) {
 
         /* 6h. Trailing-char Tier-1 failure detection, stale TTL expiry & post-reset Space-Clear (v0.2.5) */
         tier1_probe_clear(&tp);
-        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 10000);
-        if (!tier1_probe_observe(&tp, "goõ ", 4, 4, 20000, &needs_heal) ||
+        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 10000, 20);
+        if (!tier1_probe_observe(&tp, "goõ ", 4, 4, 20000, 21, &needs_heal) ||
             !tp.failed || tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 trailing-space failure (goõ ) failed\n");
             ok = false;
         }
         tier1_probe_clear(&tp);
-        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 10000);
-        if (tier1_probe_observe(&tp, "goõ", 3, 3, 10000 + NIDO_TIER1_PROBE_TTL_US + 1, &needs_heal) ||
+        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 10000, 21);
+        if (tier1_probe_observe(&tp, "goõ", 3, 3, 10000 + NIDO_TIER1_PROBE_TTL_US + 1, 22, &needs_heal) ||
             tp.failed || tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 stale probe expiry failed\n");
             ok = false;
@@ -4192,6 +4440,83 @@ static int run_self_test(const char *capi_path) {
             }
             if (sur_guard_needs_space_clear(&sg_reset, "hello goworld", 8, 8, "go", 1)) {
                 fprintf(stderr, "[FAIL] Post-reset mid-text (hello go|world) falsely triggered Space-Clear\n");
+                ok = false;
+            }
+        }
+
+        /* 6i. Regression for libibus anchor cache desync (`gõ đuoc` + `j` + fast `w` -> `gõ được`),
+         *     NidoSurCache monotonic seq, and /dev/uinput barrier + keycode helpers (v0.2.6) */
+        {
+            NidoSurCache sc_cache;
+            memset(&sc_cache, 0, sizeof(sc_cache));
+            sur_cache_set(&sc_cache, "gõ đuoc", 7, 7);
+            if (!sc_cache.valid || sc_cache.seq != 1 || strcmp(sc_cache.text, "gõ đuoc") != 0) {
+                fprintf(stderr, "[FAIL] NidoSurCache initial set failed\n");
+                ok = false;
+            }
+            tier1_probe_clear(&tp);
+            tier1_probe_arm(&tp, "đuoc", 2, "ọc", "đuọc", 50000, sc_cache.seq);
+            /* Same-seq pre-echo observation (even with bogus cursor!=anchor) must NEVER trip Tier 1 */
+            if (tier1_probe_observe(&tp, "gõ đu", 5, 7, 51000, sc_cache.seq, &needs_heal) ||
+                tp.failed || !tp.probe_pending) {
+                fprintf(stderr, "[FAIL] Tier-1 probe tripped on stale same-seq snapshot\n");
+                ok = false;
+            }
+            /* Real GTK3 phase-1 client update (cursor==anchor==5) must NOT trip Tier 1 or reset core */
+            sur_cache_set(&sc_cache, "gõ đu", 5, 5);
+            if (tier1_probe_observe(&tp, sc_cache.text, sc_cache.cursor_pos, sc_cache.anchor_pos, 52000, sc_cache.seq, &needs_heal) ||
+                tp.failed || !tp.probe_pending) {
+                fprintf(stderr, "[FAIL] Tier-1 probe tripped on GTK3 phase-1 delete (gõ đu)\n");
+                ok = false;
+            }
+            NidoSurGuard sg_fast;
+            memset(&sg_fast, 0, sizeof(sg_fast));
+            TestScreen sc_fast = { .buf = g_string_new("gõ ") };
+            const NidoSink fast_sink = { .commit_text = test_sink_commit, .delete_and_commit = test_sink_delete_and_commit };
+            core_reset(&st);
+            const char *dduocj = "dduocj";
+            for (const char *p = dduocj; *p; p++) {
+                bool c = core_process_key_press(&st, (guint)(unsigned char)*p, 0, &fast_sink, &sc_fast, false);
+                if (!c) {
+                    g_string_append_c(sc_fast.buf, *p);
+                }
+            }
+            sg_fast.client_echo_verified = true;
+            sg_fast.has_last = true;
+            sg_fast.last_text = g_strdup("gõ đuoc");
+            sg_fast.last_cursor = 7;
+            sg_fast.last_anchor = 7;
+            sg_fast.expect_updates = true;
+            sg_fast.last_key_time_us = 50000;
+            if (sur_guard_on_update(&sg_fast, &st, sc_cache.text, sc_cache.cursor_pos, sc_cache.anchor_pos, false) ||
+                sur_guard_before_key(&sg_fast, &st, 'w', sc_cache.text, sc_cache.cursor_pos, sc_cache.anchor_pos, 52000) ||
+                strcmp(st.shadow, "đuọc") != 0) {
+                fprintf(stderr, "[FAIL] sur_guard falsely reset 'đuọc' during fast j+w typing\n");
+                ok = false;
+            }
+            bool w_cons = core_process_key_press(&st, 'w', 0, &fast_sink, &sc_fast, false);
+            if (!w_cons || strcmp(sc_fast.buf->str, "gõ được") != 0 || strcmp(st.shadow, "được") != 0) {
+                fprintf(stderr, "[FAIL] Fast dduocjw failed: cons=%d screen=\"%s\" shadow=\"%s\"\n",
+                        w_cons ? 1 : 0, sc_fast.buf->str, st.shadow);
+                ok = false;
+            }
+            sur_guard_clear(&sg_fast);
+            g_string_free(sc_fast.buf, TRUE);
+            uint64_t prev_seq = sc_cache.seq;
+            sur_cache_clear(&sc_cache);
+            if (sc_cache.valid || sc_cache.seq != prev_seq) {
+                fprintf(stderr, "[FAIL] NidoSurCache clear failed to preserve monotonic seq\n");
+                ok = false;
+            }
+            if (nido_compute_uinput_post_barrier_ms(1) != NIDO_UINPUT_POST_BARRIER_BASE_MS ||
+                nido_compute_uinput_post_barrier_ms(3) != 22u ||
+                nido_compute_uinput_post_barrier_ms(10) != NIDO_UINPUT_POST_BARRIER_MAX_MS ||
+                uinput_map_keyval_to_evdev(IBUS_KEY_Return, 0) != KEY_ENTER ||
+                uinput_map_keyval_to_evdev(IBUS_KEY_Tab, 0) != KEY_TAB ||
+                uinput_map_keyval_to_evdev(IBUS_KEY_BackSpace, 0) != KEY_BACKSPACE ||
+                uinput_map_keyval_to_evdev(IBUS_KEY_Escape, 0) != KEY_ESC ||
+                uinput_map_keyval_to_evdev(IBUS_KEY_a, 30) != 30u) {
+                fprintf(stderr, "[FAIL] uinput post-barrier or evdev keymap check failed\n");
                 ok = false;
             }
         }
@@ -4358,6 +4683,7 @@ int main(int argc, char **argv) {
 
     ibus_main();
 
+    uinput_close(&g_uinput);
     g_object_unref(factory);
     g_object_unref(bus);
     return 0;

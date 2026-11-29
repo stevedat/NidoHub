@@ -1483,7 +1483,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.5"
+NIDO_BRIDGE_VERSION = "0.2.6"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -3486,13 +3486,13 @@ def open_linux_sheet(*_, auto_close=False):
         cb_pu.get_style_context().add_class("bento-chip")
         cb_pu.set_tooltip_text(tr(
             "Bấm để chuyển cơ chế thay chữ không gạch chân trên NidoOS:\n"
-            "• Tự động (0ms): Ưu tiên xoá trực tiếp (surrounding-text) + dự phòng IBus\n"
-            "• IBus Forward: Gửi phím BackSpace tuần tự qua IBus\n"
-            "• uinput (Nhân): Mô phỏng phím qua /dev/uinput cho ứng dụng đặc biệt",
+            "• Tự động (0ms): Ưu tiên xoá trực tiếp (surrounding-text) + dự phòng /dev/uinput\n"
+            "• IBus Forward: Gửi phím BackSpace tuần tự qua IBus (chế độ cũ)\n"
+            "• uinput (Nhân): Luôn mô phỏng phím qua /dev/uinput cho mọi ứng dụng",
             "Click to cycle NidoOS zero-underline replacement pipeline:\n"
-            "• Auto (0ms): Verified direct surrounding-text delete + IBus fallback\n"
-            "• IBus Forward: Ordered IBus BackSpace forwarding\n"
-            "• Kernel uinput: /dev/uinput synthesis for special apps"
+            "• Auto (0ms): Verified direct surrounding-text delete + /dev/uinput fallback\n"
+            "• IBus Forward: Legacy ordered IBus BackSpace forwarding\n"
+            "• Kernel uinput: Always synthesize BackSpace via /dev/uinput"
         ))
     else:
         cb_pu = Gtk.ToggleButton()
