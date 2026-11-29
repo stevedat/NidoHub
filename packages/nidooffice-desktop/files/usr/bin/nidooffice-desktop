@@ -104,7 +104,17 @@ if [ "$HAS_GPU_FLAG" -eq 0 ] && _nido_is_software_gpu_vm; then
   EXTRA_ARGS+=(--disable-gpu)
 fi
 
-if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+FORCE_X11=0
+case "${ELECTRON_OZONE_PLATFORM_HINT}" in
+  x11|X11) FORCE_X11=1 ;;
+esac
+for arg in "$@"; do
+  case "$arg" in
+    --ozone-platform=x11|--ozone-platform-hint=x11) FORCE_X11=1 ;;
+  esac
+done
+
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ "$FORCE_X11" -eq 0 ]; then
   HAS_IME=0
   HAS_TI_VER=0
   for arg in "$@"; do

@@ -435,8 +435,11 @@ def refresh_ibus_registry_if_needed(
         _run([systemctl, "--user", verb, IBus_SYSTEMD_UNIT], env, timeout=5.0)
         reloaded = True
     else:
-        _run([ibus_bin, "restart", "--type=direct"], discover_ibus_env(home_dir, env), timeout=4.0)
-        reloaded = True
+        desktop = (env.get("XDG_CURRENT_DESKTOP") or "").lower()
+        is_gnome_wayland = bool(env.get("WAYLAND_DISPLAY")) and ("gnome" in desktop or "ubuntu" in desktop)
+        if not is_gnome_wayland:
+            _run([ibus_bin, "restart", "--type=direct"], discover_ibus_env(home_dir, env), timeout=4.0)
+            reloaded = True
 
     post_deadline = min(overall_deadline, time.monotonic() + 4.0)
     return _poll_ibus_until(ibus_bin, home_dir, env, post_deadline), reloaded

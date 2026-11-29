@@ -750,7 +750,10 @@ reload_live_ibus_if_needed() {
         discover_live_ibus_address
     fi
     if ! ibus list-engine 2>/dev/null | grep -q "${_ibus_probe}"; then
-        ibus restart --type=direct >/dev/null 2>&1 || ibus restart >/dev/null 2>&1 || true
+        # Never run `ibus restart` on GNOME Wayland (it disconnects GNOME Shell's IBusManager).
+        if [ -z "${WAYLAND_DISPLAY:-}" ] || ! is_gnome_desktop; then
+            ibus restart --type=direct >/dev/null 2>&1 || ibus restart >/dev/null 2>&1 || true
+        fi
     fi
     i=0
     while [ "${i}" -lt 12 ]; do
@@ -1480,7 +1483,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.4"
+NIDO_BRIDGE_VERSION = "0.2.5"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",

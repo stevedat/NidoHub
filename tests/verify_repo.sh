@@ -118,11 +118,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
-    "nido-desktop-settings_0.2.1_all.deb",
+    "nido-desktop-settings_0.2.2_all.deb",
     "nido-hub_0.2.1_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
-    "nidooffice-desktop_0.13.1-1_all.deb",
-    "nido-desktop_0.2.1_all.deb",
+    "nidooffice-desktop_0.13.1-2_all.deb",
+    "nido-desktop_0.2.2_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -173,7 +173,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.1_all.deb":
+        elif fname == "nido-desktop-settings_0.2.2_all.deb":
             for req_cfg in (
                 "./etc/dconf/profile/user",
                 "./etc/dconf/profile/gdm",
@@ -258,7 +258,7 @@ for fname in expected:
             assert "Unified Nido Account (SSO), AI quota inspection" not in acct_py, (
                 f"{fname}: Stage 1 Python hardening did not strip docstring in nido_account.py"
             )
-        elif fname == "nido-desktop_0.2.1_all.deb":
+        elif fname == "nido-desktop_0.2.2_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -271,7 +271,7 @@ for fname in expected:
                 ctrl_tar = ctrl_raw
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
-                for dep in ("nido-desktop-settings", "nido-hub", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.4)", "nidobox (>= 1.5.1)", "wl-clipboard", "xclip", "geary", "showtime | totem"):
+                for dep in ("nido-desktop-settings (>= 0.2.2)", "nido-hub", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.5)", "nidobox (>= 1.5.1)", "wl-clipboard", "xclip", "geary", "showtime | totem"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
             for req_st in (
                 "./usr/libexec/ubuntu-nido/showtime-launch",
@@ -280,7 +280,7 @@ for fname in expected:
                 "./usr/lib/systemd/system/nido-native-first-cleanup.service",
             ):
                 assert req_st in names, f"{fname}: missing {req_st}"
-        elif fname == "nidooffice-desktop_0.13.1-1_all.deb":
+        elif fname == "nidooffice-desktop_0.13.1-2_all.deb":
             for req_od in (
                 "./etc/apparmor.d/nidooffice",
                 "./usr/bin/nidooffice-desktop",
@@ -386,10 +386,10 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
-    "nido-desktop-settings_0.2.1_all.deb",
+    "nido-desktop-settings_0.2.2_all.deb",
     "nido-hub_0.2.1_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
-    "nidooffice-desktop_0.13.1-1_all.deb",
+    "nidooffice-desktop_0.13.1-2_all.deb",
 ):
     raw = (dist / deb_name).read_bytes()
     pos = 8
@@ -1980,6 +1980,8 @@ for req_ime_guard in (
     "vl_dev_code_on_backtick",
     "vl_ui_is_english",
     "vl_is_numpad_digit_keysym",
+    "NIDO_TIER1_PROBE_TTL_US",
+    "FOCUS_OUT",
 ):
     assert req_ime_guard in ime_c_src, f"nido-ibus-vielotus.c missing regression guard: {req_ime_guard}"
 nido_vl_settings = root / "packages/nido-ime-bridge/files/usr/bin/nido-vielotus-settings"
@@ -2001,6 +2003,12 @@ nido_vl_postinst = (root / "packages/nido-ime-bridge/DEBIAN/postinst").read_text
 nido_vl_postrm = (root / "packages/nido-ime-bridge/DEBIAN/postrm").read_text(encoding="utf-8")
 assert "dpkg-divert --package nido-ime-bridge --add" in nido_vl_postinst, "postinst must dpkg-divert vielotus-settings"
 assert "dpkg-divert --package nido-ime-bridge --remove" in nido_vl_postrm, "postrm must clean up vielotus-settings diversion"
+
+hook_0100_txt = (root / "iso-builder/config/hooks/live/0100-nido-gnome-setup.hook.chroot").read_text(encoding="utf-8")
+settings_postinst_txt = (root / "packages/nido-desktop-settings/DEBIAN/postinst").read_text(encoding="utf-8")
+assert "os-release.ubuntu" in hook_0100_txt and "lsb-release.ubuntu" in hook_0100_txt, "0100 hook must dpkg-divert os-release and lsb-release"
+assert "if [ -f /etc/nido-release ]; then" in settings_postinst_txt, "nido-desktop-settings postinst must guard os-release diversion with /etc/nido-release"
+assert "os-release.ubuntu" in settings_postinst_txt and "lsb-release.ubuntu" in settings_postinst_txt, "nido-desktop-settings postinst must dpkg-divert os-release and lsb-release"
 subprocess.run(["bash", str(root / "scripts/build_ime_bridge.sh"), "--dry-run"], check=True)
 subprocess.run(["bash", str(root / "scripts/build_installer_vi.sh"), "--dry-run"], check=True)
 
@@ -2120,6 +2128,24 @@ with tempfile.TemporaryDirectory() as otmp:
         capture_output=True, text=True, check=True,
     ).stdout.splitlines()
     assert "--disable-gpu" not in ov_args, f"Explicit --enable-gpu must suppress --disable-gpu: {ov_args}"
+    wl_auto_args = subprocess.run(
+        ["bash", str(office_launcher), "doc.docx"],
+        env={**base_oenv, "WAYLAND_DISPLAY": "wayland-0", "ELECTRON_OZONE_PLATFORM_HINT": "auto", "NIDO_VM_VIRT_TYPE": "none", "NIDO_DRM_SYSFS": str(otmp_path / "vm")},
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    assert "--enable-wayland-ime" in wl_auto_args and "--wayland-text-input-version=3" in wl_auto_args, f"Wayland auto mode must inject IME flags: {wl_auto_args}"
+    x11_env_args = subprocess.run(
+        ["bash", str(office_launcher), "doc.docx"],
+        env={**base_oenv, "WAYLAND_DISPLAY": "wayland-0", "ELECTRON_OZONE_PLATFORM_HINT": "x11", "NIDO_VM_VIRT_TYPE": "none", "NIDO_DRM_SYSFS": str(otmp_path / "vm")},
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    assert "--enable-wayland-ime" not in x11_env_args and "--wayland-text-input-version=3" not in x11_env_args, f"X11 hint must suppress Wayland IME flags: {x11_env_args}"
+    x11_cli_args = subprocess.run(
+        ["bash", str(office_launcher), "--ozone-platform=x11", "doc.docx"],
+        env={**base_oenv, "WAYLAND_DISPLAY": "wayland-0", "NIDO_VM_VIRT_TYPE": "none", "NIDO_DRM_SYSFS": str(otmp_path / "vm")},
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    assert "--enable-wayland-ime" not in x11_cli_args and "--wayland-text-input-version=3" not in x11_cli_args, f"--ozone-platform=x11 must suppress Wayland IME flags: {x11_cli_args}"
 
 welcome_script = root / "packages/nido-desktop-settings/files/usr/local/bin/nido-welcome"
 with tempfile.TemporaryDirectory() as wtmp:

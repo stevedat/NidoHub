@@ -21,6 +21,81 @@ if [ -f "$SRC_FILE" ] && [ -f /etc/os-release ]; then
   sed -i "s|^Suites: .*|Suites: ${SUITE}|" "$SRC_FILE"
 fi
 
+if [ -f /etc/nido-release ]; then
+  NIDO_VER="0.2.1"
+  NIDO_CODENAME="resolute"
+  UBUNTU_VER="26.04"
+  # Read NidoOS release identity before touching /usr/lib/os-release
+  _nido_vals="$(
+    # shellcheck disable=SC1091
+    . /etc/nido-release >/dev/null 2>&1 || true
+    printf '%s|%s\n' "${VERSION_ID:-0.2.1}" "${UBUNTU_CODENAME:-resolute}"
+  )"
+  NIDO_VER="${_nido_vals%%|*}"
+  NIDO_CODENAME="${_nido_vals#*|}"
+  [ -n "$NIDO_VER" ] || NIDO_VER="0.2.1"
+  [ -n "$NIDO_CODENAME" ] || NIDO_CODENAME="resolute"
+
+  for _osr_src in /usr/lib/os-release.ubuntu /usr/lib/os-release; do
+    if [ -f "$_osr_src" ]; then
+      _u_ver="$(
+        # shellcheck disable=SC1090
+        . "$_osr_src" >/dev/null 2>&1 || true
+        printf '%s\n' "${VERSION_ID:-}"
+      )"
+      case "$_u_ver" in
+        26.04*|24.04*)
+          UBUNTU_VER="$_u_ver"
+          break
+          ;;
+      esac
+    fi
+  done
+
+  if ! dpkg-divert --list /usr/lib/os-release 2>/dev/null | grep -q '/usr/lib/os-release.ubuntu'; then
+    if [ -e /usr/lib/os-release ]; then
+      dpkg-divert --local --rename --divert /usr/lib/os-release.ubuntu --add /usr/lib/os-release >/dev/null 2>&1 || true
+    else
+      dpkg-divert --local --no-rename --divert /usr/lib/os-release.ubuntu --add /usr/lib/os-release >/dev/null 2>&1 || true
+    fi
+  fi
+  if ! dpkg-divert --list /etc/lsb-release 2>/dev/null | grep -q '/etc/lsb-release.ubuntu'; then
+    if [ -e /etc/lsb-release ]; then
+      dpkg-divert --local --rename --divert /etc/lsb-release.ubuntu --add /etc/lsb-release >/dev/null 2>&1 || true
+    else
+      dpkg-divert --local --no-rename --divert /etc/lsb-release.ubuntu --add /etc/lsb-release >/dev/null 2>&1 || true
+    fi
+  fi
+
+  mkdir -p /usr/lib
+  if [ ! -f /usr/lib/os-release ] || ! grep -qs '^NAME="NidoOS"$' /usr/lib/os-release 2>/dev/null; then
+    cat > /usr/lib/os-release <<OSREL
+PRETTY_NAME="NidoOS ${NIDO_VER} LTS"
+NAME="NidoOS"
+VERSION_ID="${UBUNTU_VER}"
+VERSION="${NIDO_VER} LTS"
+VERSION_CODENAME=${NIDO_CODENAME}
+ID=nidoos
+ID_LIKE="ubuntu debian"
+HOME_URL="https://nido-holdings.com"
+SUPPORT_URL="https://nido-holdings.com"
+BUG_REPORT_URL="https://github.com/stevedat/NidoHub/issues"
+UBUNTU_CODENAME=${NIDO_CODENAME}
+LOGO=nidoos-logo
+OSREL
+    ln -sf ../usr/lib/os-release /etc/os-release
+  fi
+
+  if [ ! -f /etc/lsb-release ] || ! grep -qs '^DISTRIB_ID=NidoOS$' /etc/lsb-release 2>/dev/null; then
+    cat > /etc/lsb-release <<LSBREL
+DISTRIB_ID=NidoOS
+DISTRIB_RELEASE=${NIDO_VER}
+DISTRIB_CODENAME=${NIDO_CODENAME}
+DISTRIB_DESCRIPTION="NidoOS ${NIDO_VER} LTS"
+LSBREL
+  fi
+fi
+
 if [ -d /etc/dconf/db/local.d ] && command -v dconf >/dev/null 2>&1; then
   dconf compile /etc/dconf/db/local /etc/dconf/db/local.d >/dev/null 2>&1 || dconf update >/dev/null 2>&1 || true
 fi

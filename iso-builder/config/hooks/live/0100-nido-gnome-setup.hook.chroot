@@ -3,7 +3,7 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
-NIDO_VERSION="${NIDO_VERSION:-0.2.0}"
+NIDO_VERSION="${NIDO_VERSION:-0.2.1}"
 BASE_UBUNTU_VERSION="${UBUNTU_VERSION:-}"
 UBUNTU_CODENAME="${UBUNTU_CODENAME:-resolute}"
 
@@ -84,6 +84,20 @@ HOME_URL="https://nido-holdings.com"
 NIDOREL
 
 mkdir -p /usr/lib
+if ! dpkg-divert --list /usr/lib/os-release 2>/dev/null | grep -q '/usr/lib/os-release.ubuntu'; then
+  if [ -e /usr/lib/os-release ]; then
+    dpkg-divert --local --rename --divert /usr/lib/os-release.ubuntu --add /usr/lib/os-release >/dev/null 2>&1 || true
+  else
+    dpkg-divert --local --no-rename --divert /usr/lib/os-release.ubuntu --add /usr/lib/os-release >/dev/null 2>&1 || true
+  fi
+fi
+if ! dpkg-divert --list /etc/lsb-release 2>/dev/null | grep -q '/etc/lsb-release.ubuntu'; then
+  if [ -e /etc/lsb-release ]; then
+    dpkg-divert --local --rename --divert /etc/lsb-release.ubuntu --add /etc/lsb-release >/dev/null 2>&1 || true
+  else
+    dpkg-divert --local --no-rename --divert /etc/lsb-release.ubuntu --add /etc/lsb-release >/dev/null 2>&1 || true
+  fi
+fi
 cat > /usr/lib/os-release <<OSREL
 PRETTY_NAME="NidoOS ${NIDO_VERSION} LTS"
 NAME="NidoOS"

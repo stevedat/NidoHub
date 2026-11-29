@@ -34,7 +34,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.4"
+#define NIDO_IME_VERSION "0.2.5"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -47,6 +47,7 @@
 #define NIDO_SPACE_CLEAR_SETTLE_MS 25u
 #define NIDO_SURROUNDING_SYNC_GRACE_US 350000
 #define NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS 60u
+#define NIDO_TIER1_PROBE_TTL_US 1500000
 #define NIDO_POST_COMMIT_FORWARD_DELAY_MS 6u
 #define NIDO_UINPUT_WARMUP_US 200000
 #define NIDO_UINPUT_POST_BARRIER_MS 12u
@@ -1590,6 +1591,11 @@ static bool sur_guard_needs_space_clear(
     if (sg->autocomplete_suspected) {
         return true;
     }
+    if (!sg->has_last &&
+        (size_t)cursor_pos == utf8_codepoint_len(match_shadow) &&
+        surrounding_matches_tail(sur_str, cursor_pos, match_shadow, bs)) {
+        return true;
+    }
     if (sg->has_last && (!sg->last_suffix || strcmp(cur_suffix, sg->last_suffix) != 0) &&
         surrounding_matches_tail(sur_str, cursor_pos, match_shadow, bs)) {
         return true;
@@ -1699,12 +1705,21 @@ static bool tier1_probe_observe(
     const char *sur_str,
     guint cursor_pos,
     guint anchor_pos,
+    gint64 now_us,
     bool *out_needs_heal
 ) {
     if (out_needs_heal) {
         *out_needs_heal = false;
     }
-    if (!tp->probe_pending || !sur_str) {
+    if (!tp->probe_pending) {
+        return false;
+    }
+    if (tp->probe_time_us > 0 && now_us > tp->probe_time_us &&
+        (now_us - tp->probe_time_us) > NIDO_TIER1_PROBE_TTL_US) {
+        tp->probe_pending = false;
+        return false;
+    }
+    if (!sur_str) {
         return false;
     }
     size_t exp_len = utf8_codepoint_len(tp->expected);
@@ -1724,6 +1739,17 @@ static bool tier1_probe_observe(
                 *out_needs_heal = (tp->orig_bs > 0 && tp->inserted[0] != '\0');
             }
             return true;
+        }
+        /* Fast typists may emit trailing characters (e.g. "goõ ") before Firefox echoes.
+         * Flag Tier 1 as failed without auto-healing so trailing user text stays intact. */
+        if (brk_len > 0) {
+            for (guint trail = 1; trail <= 4 && trail < sel_start; trail++) {
+                if (surrounding_matches_tail(sur_str, sel_start - trail, tp->broken_concat, (int)brk_len)) {
+                    tp->failed = true;
+                    tp->probe_pending = false;
+                    return true;
+                }
+            }
         }
     }
     if (cursor_pos != anchor_pos && exp_len > 0) {
@@ -3076,7 +3102,7 @@ static void engine_maybe_heal_failed_tier1(
 ) {
     bool needs_heal = false;
     bool tripped = tier1_probe_observe(
-        &self->tier1_probe, sur_str, cursor_pos, anchor_pos, &needs_heal
+        &self->tier1_probe, sur_str, cursor_pos, anchor_pos, g_get_monotonic_time(), &needs_heal
     );
     if (!tripped) {
         return;
@@ -3258,6 +3284,8 @@ static gboolean engine_process_key_event(
                     if (del_offset == -(gint)del_len && del_len > 0) {
                         self->sur_guard.expect_updates = true;
                         self->sur_guard.last_key_time_us = now_us;
+                        nido_trace(&self->core.cfg, "ADOPT_TIER2 len=%u text=\"%s\" sc=%d",
+                                   del_len, commit_txt ? commit_txt : "", suspect_ac ? 1 : 0);
                         schedule_tier2_bs_and_commit(self, (int)del_len, commit_txt, suspect_ac);
                         g_free(commit_txt);
                         return TRUE;
@@ -3358,6 +3386,8 @@ static void engine_focus_in_id(IBusEngine *engine, const gchar *object_path, con
 }
 
 static void engine_focus_out_common(NidoVielotusEngine *self) {
+    nido_trace(&self->core.cfg, "FOCUS_OUT pend=%d qlen=%zu shadow=\"%s\"",
+               self->pending_commit != NULL ? 1 : 0, self->queue.len, self->core.shadow);
     self->synthetic_bs_guard_until_us = 0;
     flush_pending_now(self, true);
     nido_queue_clear(&self->queue);
@@ -3453,8 +3483,8 @@ static void engine_disable(IBusEngine *engine) {
 }
 
 static void engine_set_content_type(IBusEngine *engine, guint purpose, guint hints) {
-    (void)hints;
     NidoVielotusEngine *self = NIDO_VIELOTUS_ENGINE(engine);
+    nido_trace(&self->core.cfg, "CONTENT_TYPE purpose=%u hints=0x%x", purpose, hints);
     self->core.purpose = purpose;
     if (purpose_requires_passthrough(purpose)) {
         self->synthetic_bs_guard_until_us = 0;
@@ -4044,23 +4074,23 @@ static int run_self_test(const char *capi_path) {
         bool needs_heal = false;
         tier1_probe_clear(&tp);
         tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 1000);
-        if (tier1_probe_observe(&tp, "ti", 2, 2, &needs_heal) || tp.failed || !tp.probe_pending || needs_heal) {
+        if (tier1_probe_observe(&tp, "ti", 2, 2, 2000, &needs_heal) || tp.failed || !tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe falsely failed on GTK phase-1 delete\n");
             ok = false;
         }
-        if (tier1_probe_observe(&tp, "tiê", 3, 3, &needs_heal) || tp.failed || tp.probe_pending || needs_heal) {
+        if (tier1_probe_observe(&tp, "tiê", 3, 3, 2500, &needs_heal) || tp.failed || tp.probe_pending || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to accept GTK phase-2 commit\n");
             ok = false;
         }
         tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 2000);
-        if (!tier1_probe_observe(&tp, "goõ", 3, 3, &needs_heal) || !tp.failed || !needs_heal ||
+        if (!tier1_probe_observe(&tp, "goõ", 3, 3, 3000, &needs_heal) || !tp.failed || !needs_heal ||
             tp.orig_bs != 1 || strcmp(tp.inserted, "õ") != 0) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to flag & arm auto-heal for Firefox goõ\n");
             ok = false;
         }
         tier1_probe_clear(&tp);
         tier1_probe_arm(&tp, "tie", 1, "ê", "tiê", 3000);
-        if (!tier1_probe_observe(&tp, "tie", 2, 3, &needs_heal) || !tp.failed || needs_heal) {
+        if (!tier1_probe_observe(&tp, "tie", 2, 3, 4000, &needs_heal) || !tp.failed || needs_heal) {
             fprintf(stderr, "[FAIL] Tier-1 probe failed to flag Mozilla #1832876 unexpected selection\n");
             ok = false;
         }
@@ -4136,6 +4166,34 @@ static int run_self_test(const char *capi_path) {
             nido_compute_post_bs_delay_ms(22000u, 20) != 100u) {
             fprintf(stderr, "[FAIL] Pre-BS / Multi-BS delay calculation mismatch\n");
             ok = false;
+        }
+
+        /* 6h. Trailing-char Tier-1 failure detection, stale TTL expiry & post-reset Space-Clear (v0.2.5) */
+        tier1_probe_clear(&tp);
+        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 10000);
+        if (!tier1_probe_observe(&tp, "goõ ", 4, 4, 20000, &needs_heal) ||
+            !tp.failed || tp.probe_pending || needs_heal) {
+            fprintf(stderr, "[FAIL] Tier-1 trailing-space failure (goõ ) failed\n");
+            ok = false;
+        }
+        tier1_probe_clear(&tp);
+        tier1_probe_arm(&tp, "go", 1, "õ", "gõ", 10000);
+        if (tier1_probe_observe(&tp, "goõ", 3, 3, 10000 + NIDO_TIER1_PROBE_TTL_US + 1, &needs_heal) ||
+            tp.failed || tp.probe_pending || needs_heal) {
+            fprintf(stderr, "[FAIL] Tier-1 stale probe expiry failed\n");
+            ok = false;
+        }
+        {
+            NidoSurGuard sg_reset;
+            memset(&sg_reset, 0, sizeof(sg_reset));
+            if (!sur_guard_needs_space_clear(&sg_reset, "google.com", 2, 2, "go", 1)) {
+                fprintf(stderr, "[FAIL] Post-reset URL-bar autocomplete (go|ogle.com) did not trigger Space-Clear\n");
+                ok = false;
+            }
+            if (sur_guard_needs_space_clear(&sg_reset, "hello goworld", 8, 8, "go", 1)) {
+                fprintf(stderr, "[FAIL] Post-reset mid-text (hello go|world) falsely triggered Space-Clear\n");
+                ok = false;
+            }
         }
     }
 

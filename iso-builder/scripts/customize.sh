@@ -514,6 +514,8 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     test ! -e /etc/apt/apt.conf.d/51nidoos-unattended-upgrades
     grep -q "^NAME=\"NidoOS\"\$" /etc/os-release
     grep -q "^LOGO=nidoos-logo\$" /etc/os-release
+    dpkg-divert --list /usr/lib/os-release | grep -q "/usr/lib/os-release.ubuntu"
+    dpkg-divert --list /etc/lsb-release | grep -q "/etc/lsb-release.ubuntu"
     apt-get clean
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
     date -u +"%Y-%m-%dT%H:%M:%SZ" > /etc/ubuntu-nido-customized
