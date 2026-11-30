@@ -18,8 +18,10 @@ gir1.2-adw-1
 gir1.2-gtk-3.0
 gir1.2-gtk-4.0
 git
-gnome-terminal
 gpg
+gstreamer1.0-libav
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-ugly
 ibus
 ibus-gtk
 ibus-gtk3

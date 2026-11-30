@@ -30,7 +30,7 @@ sha256sum -c SHA256SUMS.txt
 | **CPU Intel** | Core i3/i5/i7 thế hệ 6 (Skylake) trở lên | Core i thế hệ 8+ / Core Ultra |
 | **CPU AMD** | Ryzen 1000 trở lên | Ryzen 2000+ |
 | **RAM** | 6 GB (4 GB chỉ ở diện thử nghiệm tối ưu riêng) | 8–16 GB+ |
-| **Ổ cứng** | SSD 64 GB | SSD 128 GB+ |
+| **Ổ cứng** | SSD 25 GB | SSD 64 GB+ |
 | **Đồ họa (GPU)** | Đồ họa tích hợp tương thích | GPU được hỗ trợ tăng tốc phần cứng |
 | **Kiến trúc & Firmware** | 64-bit `x86_64` hoặc `ARM64` chuẩn UEFI (Apple Silicon VM, Snapdragon X) | UEFI + TPM 2.0 |
 

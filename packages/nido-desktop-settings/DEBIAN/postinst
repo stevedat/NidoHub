@@ -96,6 +96,17 @@ LSBREL
   fi
 fi
 
+if [ ! -f /usr/share/applications/org.gnome.Ptyxis.desktop ] \
+  && [ -f /usr/share/applications/org.gnome.Terminal.desktop ] \
+  && [ -d /etc/dconf/db/local.d ]; then
+  cat > /etc/dconf/db/local.d/05-nido-terminal-fallback <<'DCONF_TERM'
+[org/gnome/shell]
+favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop', 'org.gnome.Terminal.desktop']
+DCONF_TERM
+else
+  rm -f /etc/dconf/db/local.d/05-nido-terminal-fallback
+fi
+
 if [ -d /etc/dconf/db/local.d ] && command -v dconf >/dev/null 2>&1; then
   dconf compile /etc/dconf/db/local /etc/dconf/db/local.d >/dev/null 2>&1 || dconf update >/dev/null 2>&1 || true
 fi

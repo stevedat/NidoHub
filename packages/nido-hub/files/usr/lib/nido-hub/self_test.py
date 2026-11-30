@@ -1045,6 +1045,25 @@ def run_self_test(app_mod: Any) -> int:
                 _os.environ.pop("NIDOAGENT_ALLOW_UNCONFIGURED_TEST", None)
             else:
                 _os.environ["NIDOAGENT_ALLOW_UNCONFIGURED_TEST"] = prev_allow_env
+
+        # Verify probe_hardware_drivers PCI vendor detection (empty vs NVIDIA 0x10de)
+        pci_empty = root / "pci_empty"
+        pci_empty.mkdir()
+        no_hw = app_mod.probe_hardware_drivers(
+            sys_pci_root=pci_empty,
+            runner=lambda *_a: CommandResult(0, "", ""),
+        )
+        assert no_hw["hasNvidia"] is False and no_hw["needsInstall"] is False, no_hw
+
+        pci_nv = root / "pci_nv"
+        (pci_nv / "0000:01:00.0").mkdir(parents=True)
+        (pci_nv / "0000:01:00.0" / "vendor").write_text("0x10de\n", encoding="utf-8")
+        nv_hw = app_mod.probe_hardware_drivers(
+            sys_pci_root=pci_nv,
+            runner=lambda *_a: CommandResult(0, "driver   : nvidia-driver-570 - third-party non-free recommended\n", ""),
+        )
+        assert nv_hw["hasNvidia"] is True and nv_hw["needsInstall"] is True, nv_hw
+        assert "nvidia-driver-570" in nv_hw["recommended"], nv_hw
     print("nido-hub self-test passed.")
     return 0
 

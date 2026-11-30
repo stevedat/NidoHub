@@ -516,8 +516,12 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     grep -q "^LOGO=nidoos-logo\$" /etc/os-release
     dpkg-divert --list /usr/lib/os-release | grep -q "/usr/lib/os-release.ubuntu"
     dpkg-divert --list /etc/lsb-release | grep -q "/etc/lsb-release.ubuntu"
+    apt-get autoremove -y --purge || true
     apt-get clean
-    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin \
+      /var/cache/debconf/*-old /var/lib/dpkg/*-old \
+      /var/log/*.log /var/log/apt/* /root/.cache \
+      /tmp/* /var/tmp/*
     date -u +"%Y-%m-%dT%H:%M:%SZ" > /etc/ubuntu-nido-customized
   '
 

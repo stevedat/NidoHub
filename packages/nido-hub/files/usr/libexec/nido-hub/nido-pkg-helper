@@ -451,6 +451,8 @@ def main(argv: list[str] | None = None) -> int:
     p_cp.add_argument("--uri", required=True)
     p_cp.add_argument("--model", required=True)
 
+    sub.add_parser("install-hardware-drivers")
+
     args = parser.parse_args(argv)
 
     try:
@@ -680,6 +682,38 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print((res.stderr or res.stdout).strip(), file=sys.stderr)
             return res.returncode
+
+        if args.action == "install-hardware-drivers":
+            if args.dry_run:
+                emit_progress("done", 100, False, "Dry-run OK: install-hardware-drivers")
+                return 0
+            ud_bin = shutil.which("ubuntu-drivers")
+            if not ud_bin:
+                rc = run_apt_update()
+                if rc != 0:
+                    return rc
+                rc = _run_apt_streaming(
+                    [
+                        "apt-get",
+                        "-o",
+                        "DPkg::Lock::Timeout=120",
+                        "install",
+                        "-y",
+                        "--no-install-recommends",
+                        "ubuntu-drivers-common",
+                    ],
+                    "apt-install",
+                    20,
+                    45,
+                )
+                if rc != 0:
+                    return rc
+                ud_bin = shutil.which("ubuntu-drivers") or "/usr/bin/ubuntu-drivers"
+            emit_progress("drivers", 50, True, "Đang quét và cài đặt trình điều khiển phần cứng tối ưu...")
+            rc = _run_apt_streaming([ud_bin, "autoinstall"], "drivers", 50, 98)
+            if rc == 0:
+                emit_progress("done", 100, False, "Đã hoàn tất kiểm tra và cài đặt trình điều khiển phần cứng.")
+            return rc
 
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

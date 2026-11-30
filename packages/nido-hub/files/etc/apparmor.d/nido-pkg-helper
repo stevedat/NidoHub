@@ -37,6 +37,7 @@ profile nido-pkg-helper /usr/libexec/nido-hub/nido-pkg-helper {
   /usr/bin/systemctl PUx,
   /usr/sbin/lpadmin PUx,
   /usr/bin/debconf-set-selections PUx,
+  /usr/bin/ubuntu-drivers PUx,
 
   # APT repo configuration written by helper
   /etc/apt/** rw,

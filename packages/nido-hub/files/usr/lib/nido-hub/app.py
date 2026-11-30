@@ -123,6 +123,67 @@ def resolve_page_name(raw: str | None) -> str:
     """Resolve canonical or legacy --page identifiers to the 3-tab NidoHub layout."""
     return PAGE_ALIASES.get(str(raw or "").strip().lower(), "assistant")
 
+
+def probe_hardware_drivers(
+    sys_pci_root: Path | None = None,
+    runner: Any = None,
+) -> dict[str, Any]:
+    """Detect NVIDIA/Broadcom PCI hardware and optional ubuntu-drivers recommendations."""
+    pci_dir = sys_pci_root or Path("/sys/bus/pci/devices")
+    has_nvidia = False
+    has_broadcom = False
+    if pci_dir.is_dir():
+        for vendor_file in pci_dir.glob("*/vendor"):
+            try:
+                vid = vendor_file.read_text(encoding="utf-8", errors="ignore").strip().lower()
+            except OSError:
+                continue
+            if vid == "0x10de":
+                has_nvidia = True
+            elif vid == "0x14e4":
+                has_broadcom = True
+
+    recommended: list[str] = []
+    ud_bin = shutil.which("ubuntu-drivers")
+    if ud_bin or runner is not None:
+        cmd = [ud_bin or "ubuntu-drivers", "devices"]
+        try:
+            if runner is not None:
+                res = runner(cmd, None, 4.0)
+                rc = getattr(res, "returncode", 1)
+                out = getattr(res, "stdout", "") or ""
+            else:
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=4.0)
+                rc = proc.returncode
+                out = proc.stdout or ""
+            if rc == 0:
+                for line in out.splitlines():
+                    low = line.lower()
+                    if "driver" in low and "recommended" in low and ":" in line:
+                        pkg = line.split(":", 1)[1].strip().split()[0]
+                        if pkg and pkg not in recommended:
+                            recommended.append(pkg)
+        except Exception:
+            pass
+
+    needs_install = bool(recommended or has_nvidia or has_broadcom)
+    if recommended:
+        summary = f"Phát hiện driver khuyến nghị: {', '.join(recommended)}"
+    elif has_nvidia:
+        summary = "Phát hiện card đồ họa NVIDIA — có thể cài driver tối ưu ngay tại đây."
+    elif has_broadcom:
+        summary = "Phát hiện thiết bị Wi-Fi Broadcom — có thể cài driver bổ sung nếu cần."
+    else:
+        summary = "Đang sử dụng trình điều khiển sẵn có của NidoOS (không cần cài thêm)."
+
+    return {
+        "hasNvidia": has_nvidia,
+        "hasBroadcom": has_broadcom,
+        "recommended": recommended,
+        "needsInstall": needs_install,
+        "summary": summary,
+    }
+
 NIDO_HUB_CSS = """
 .nido-status-tile {
     background-color: @card_bg_color;
@@ -985,6 +1046,19 @@ class NidoHubBackend:
         op = handle or _lazy_attr("OperationHandle")(label=f"Cấu hình máy in {queue_name}")
         return self.app_store._run_streaming_helper(
             ["configure-printer", "--name", queue_name, "--uri", uri, "--model", model],
+            op,
+            on_progress=on_progress,
+        )
+
+    def install_hardware_drivers(
+        self,
+        handle: Any = None,
+        on_progress: Any = None,
+    ) -> tuple[bool, str, bool]:
+        """Install recommended NVIDIA/Wi-Fi drivers via nido-pkg-helper."""
+        op = handle or _lazy_attr("OperationHandle")(label="Cài đặt trình điều khiển phần cứng")
+        return self.app_store._run_streaming_helper(
+            ["install-hardware-drivers"],
             op,
             on_progress=on_progress,
         )
@@ -3074,8 +3148,49 @@ def run_gtk_app(
 
                 printer_refresh_btn.connect("clicked", lambda _b: _refresh_printers_ui())
                 lan_add_btn.connect("clicked", _on_add_lan_printer)
+
+                hw_driver_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Trình điều khiển đồ họa & Wi-Fi",
+                    "Đang kiểm tra phần cứng...",
+                )
+                hw_driver_btn = Gtk.Button(label="Kiểm tra & cài", valign=Gtk.Align.CENTER)
+                hw_driver_row.add_suffix(hw_driver_btn)
+                printers_group.add(hw_driver_row)
+
+                def _refresh_hw_drivers_ui() -> None:
+                    hw_driver_btn.set_sensitive(False)
+
+                    def worker() -> None:
+                        info = probe_hardware_drivers()
+
+                        def _apply() -> bool:
+                            hw_driver_btn.set_sensitive(True)
+                            hw_driver_row.set_subtitle(info["summary"])
+                            if info["needsInstall"]:
+                                hw_driver_btn.set_label("Cài driver tối ưu")
+                                hw_driver_btn.add_css_class("suggested-action")
+                            else:
+                                hw_driver_btn.set_label("Kiểm tra & cài")
+                                hw_driver_btn.remove_css_class("suggested-action")
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                hw_driver_btn.connect(
+                    "clicked",
+                    lambda _b: start_store_operation(
+                        "Cài đặt trình điều khiển phần cứng",
+                        lambda h, cb: backend.install_hardware_drivers(handle=h, on_progress=cb),
+                        on_done=_refresh_hw_drivers_ui,
+                    ),
+                )
+
                 apps_page.append(printers_group)
                 _refresh_printers_ui()
+                _refresh_hw_drivers_ui()
 
                 ui_hooks["start_store_operation"] = start_store_operation
                 page_hosts["apps"].set_child(apps_outer)

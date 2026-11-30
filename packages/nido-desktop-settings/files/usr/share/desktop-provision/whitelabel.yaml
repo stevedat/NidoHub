@@ -19,6 +19,14 @@ pages:
   try-or-install:
     image: "nidoos-mascot-light.svg"
     image-dark: "nidoos-mascot-dark.svg"
+  accessibility:
+    visible: false
+    image: "nidoos-mascot-light.svg"
+    image-dark: "nidoos-mascot-dark.svg"
+  autoinstall:
+    visible: false
+    image: "nidoos-mascot-light.svg"
+    image-dark: "nidoos-mascot-dark.svg"
   refresh:
     visible: false
     image: "nidoos-mascot-light.svg"

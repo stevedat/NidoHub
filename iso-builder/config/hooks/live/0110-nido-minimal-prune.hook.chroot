@@ -59,6 +59,16 @@ PRUNE_PATTERNS=(
   'thunderbird'
 )
 
+if dpkg -s ptyxis >/dev/null 2>&1; then
+  apt-mark manual ptyxis >/dev/null 2>&1 || true
+  PRUNE_PATTERNS+=(
+    'gnome-terminal'
+    'gnome-terminal-data'
+    'nautilus-extension-gnome-terminal'
+    'xterm'
+  )
+fi
+
 mapfile -t PRUNE_PKGS < <(
   dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\n' "${PRUNE_PATTERNS[@]}" 2>/dev/null \
     | awk '$1 ~ /^i/ { print $2 }' \
@@ -84,6 +94,13 @@ rm -f \
   /usr/share/applications/org.gnome.DejaDup*.desktop \
   /etc/xdg/autostart/org.gnome.DejaDup*.desktop \
   /etc/xdg/autostart/ubuntu-report-on-upgrade.desktop
+
+if dpkg -s ptyxis >/dev/null 2>&1; then
+  rm -f \
+    /usr/share/applications/org.gnome.Terminal.desktop \
+    /usr/share/applications/debian-xterm.desktop \
+    /usr/share/applications/debian-uxterm.desktop
+fi
 
 # Hide "Ubuntu Desktop" panel in GNOME Settings (permanently via dpkg-divert so
 # future gnome-control-center upgrades never re-expose it).
@@ -232,5 +249,9 @@ dpkg -s bluez >/dev/null
 dpkg -s cups >/dev/null 2>&1 || dpkg -s cups-daemon >/dev/null 2>&1 || dpkg -s legacy-printer-app >/dev/null
 test -x /usr/bin/gnome-shell
 test -x /usr/bin/nautilus
+if dpkg -s ptyxis >/dev/null 2>&1; then
+  test -x /usr/bin/ptyxis
+  ! dpkg -s gnome-terminal >/dev/null 2>&1
+fi
 
 echo "[Ubuntu-Nido] Nido Minimal Desktop profile hook completed."

@@ -73,9 +73,24 @@ repack_layered_live_overlays() {
         | awk "\$1 ~ /^i/ && \$2 != \"vielotus\" { print \$2 }" \
         | sort -u || true
     )
+    if dpkg -s ptyxis >/dev/null 2>&1; then
+      mapfile -t TERM_PURGE < <(
+        dpkg-query -W -f="\${db:Status-Abbrev}\t\${Package}\n" \
+          "gnome-terminal" "gnome-terminal-data" "nautilus-extension-gnome-terminal" "xterm" 2>/dev/null \
+          | awk "\$1 ~ /^i/ { print \$2 }" \
+          | sort -u || true
+      )
+      LIVE_PURGE+=("${TERM_PURGE[@]}")
+    fi
     if [ "${#LIVE_PURGE[@]}" -gt 0 ]; then
       apt-get purge -y "${LIVE_PURGE[@]}" || true
       apt-get autoremove -y --purge || true
+    fi
+    if dpkg -s ptyxis >/dev/null 2>&1; then
+      rm -f \
+        /usr/share/applications/org.gnome.Terminal.desktop \
+        /usr/share/applications/debian-xterm.desktop \
+        /usr/share/applications/debian-uxterm.desktop
     fi
     rm -rf /usr/lib/libreoffice /etc/libreoffice /usr/share/libreoffice \
       /usr/share/applications/libreoffice*.desktop \
@@ -217,6 +232,10 @@ repack_layered_live_overlays() {
     ! dpkg -s rhythmbox >/dev/null 2>&1
     ! dpkg -s transmission-gtk >/dev/null 2>&1
     ! dpkg -s shotwell >/dev/null 2>&1
+    if dpkg -s ptyxis >/dev/null 2>&1; then
+      test -x /usr/bin/ptyxis
+      ! dpkg -s gnome-terminal >/dev/null 2>&1
+    fi
   '
 
   umount_layers
@@ -228,7 +247,7 @@ repack_layered_live_overlays() {
   mksquashfs "$WORK_DIR/live_delta" "$casper_dir/minimal.standard.live.squashfs" \
     -comp "$SQUASHFS_COMP" "${SQUASHFS_OPTS[@]}"
   local live_bytes
-  live_bytes="$(du -sx --block-size=1 "$WORK_DIR/live_delta" | cut -f1)"
+  live_bytes="$(du -sxb "$WORK_DIR/live_delta" | cut -f1)"
   printf '%s' "$live_bytes" > "$casper_dir/minimal.standard.live.size"
 
   rm -rf "${WORK_DIR:?}/live_delta" "${WORK_DIR:?}/live_work" \
@@ -258,7 +277,8 @@ step_repack_squashfs() {
   ok "SquashFS packed."
 
   local root_bytes
-  root_bytes="$(du -sx --block-size=1 "$WORK_DIR/squashfs" | cut -f1)"
+  root_bytes="$(du -sxb "$WORK_DIR/squashfs" | cut -f1)"
+  info "  → Rootfs apparent size: $(awk -v b="$root_bytes" 'BEGIN { printf "%.2f GiB", b / 1073741824 }') (Subiquity min disk ≈ $(awk -v b="$root_bytes" 'BEGIN { printf "%.2f GiB", (b * 1.5 + 2443182080) / 1073741824 }'))"
   if [ "$casper_mode" = "layered" ]; then
     printf '%s' "$root_bytes" > "$WORK_DIR/custom/casper/minimal.size"
     if [ "$has_live_layer" = "1" ] && [ -f "$WORK_DIR/orig_live.squashfs" ]; then

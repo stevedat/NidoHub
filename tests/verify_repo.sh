@@ -118,11 +118,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
-    "nido-desktop-settings_0.2.3_all.deb",
-    "nido-hub_0.2.1_all.deb",
+    "nido-desktop-settings_0.2.4_all.deb",
+    "nido-hub_0.2.2_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
     "nidooffice-desktop_0.13.1-2_all.deb",
-    "nido-desktop_0.2.6_all.deb",
+    "nido-desktop_0.2.8_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -173,7 +173,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.3_all.deb":
+        elif fname == "nido-desktop-settings_0.2.4_all.deb":
             for req_cfg in (
                 "./etc/dconf/profile/user",
                 "./etc/dconf/profile/gdm",
@@ -233,7 +233,7 @@ for fname in expected:
             ufw_app = tf.extractfile("./etc/ufw/applications.d/nidoos").read().decode("utf-8")
             assert "[NidoKVM]" in ufw_app and "54322/tcp" in ufw_app, f"{fname}: ufw profile missing NidoKVM 54322/tcp"
             assert "[NidoCast]" in ufw_app and "54323/udp" in ufw_app, f"{fname}: ufw profile missing NidoCast 54323/udp"
-        elif fname == "nido-hub_0.2.1_all.deb":
+        elif fname == "nido-hub_0.2.2_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
@@ -259,7 +259,7 @@ for fname in expected:
             assert "Unified Nido Account (SSO), AI quota inspection" not in acct_py, (
                 f"{fname}: Stage 1 Python hardening did not strip docstring in nido_account.py"
             )
-        elif fname == "nido-desktop_0.2.6_all.deb":
+        elif fname == "nido-desktop_0.2.8_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -272,8 +272,9 @@ for fname in expected:
                 ctrl_tar = ctrl_raw
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
-                for dep in ("nido-desktop-settings (>= 0.2.3)", "nido-hub", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.8)", "nidobox (>= 1.5.3)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "wl-clipboard", "xclip", "geary", "showtime | totem"):
+                for dep in ("nido-desktop-settings (>= 0.2.4)", "nido-hub (>= 0.2.2)", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.8)", "nidobox (>= 1.5.4)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
+                assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
                 "./usr/libexec/ubuntu-nido/showtime-launch",
                 "./usr/libexec/ubuntu-nido/org.gnome.Showtime.service",
@@ -320,7 +321,7 @@ for suite in ("resolute", "noble"):
             base = v.split("-", 1)[0].split("+", 1)[0]
             return tuple(int(x) for x in base.split(".") if x.isdigit())
 
-        for v_pkg, min_ver in (("nidobox", (1, 5, 3)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 2))):
+        for v_pkg, min_ver in (("nidobox", (1, 5, 4)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 2))):
             vendor_debs = sorted((repo.parent / "packages" / "vendor").glob(f"{v_pkg}_*_{arch}.deb"))
             if not vendor_debs:
                 continue
@@ -346,7 +347,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.1+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.2+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -355,9 +356,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.1\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.1"
+assert "Version: 0.2.2\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.2"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.1+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.2+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -387,8 +388,8 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
-    "nido-desktop-settings_0.2.3_all.deb",
-    "nido-hub_0.2.1_all.deb",
+    "nido-desktop-settings_0.2.4_all.deb",
+    "nido-hub_0.2.2_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
     "nidooffice-desktop_0.13.1-2_all.deb",
 ):
@@ -1895,8 +1896,27 @@ gdm_txt = (root / "packages/nido-desktop-settings/files/etc/dconf/db/gdm.d/01-ni
 assert "accent-color='teal'" in gdm_txt and "logo='/usr/share/pixmaps/nidoos-logo.png'" in gdm_txt
 
 wl_txt = (root / "packages/nido-desktop-settings/files/usr/share/desktop-provision/whitelabel.yaml").read_text(encoding="utf-8")
-for wl_tok in ('accent-color: "#0D9488"', 'nidoos-logo-dark.svg', 'nidoos-logo-light.svg', 'nidoos-storage-icon.svg', 'source-selection:'):
+for wl_tok in ('accent-color: "#0D9488"', 'nidoos-logo-dark.svg', 'nidoos-logo-light.svg', 'nidoos-storage-icon.svg', 'source-selection:', 'autoinstall:', 'accessibility:'):
     assert wl_tok in wl_txt, f"Missing expected whitelabel token: {wl_tok}"
+
+dconf_txt = (root / "packages/nido-desktop-settings/files/etc/dconf/db/local.d/00-ubuntu-nido-settings").read_text(encoding="utf-8")
+assert "org.gnome.Ptyxis.desktop" in dconf_txt and "org.gnome.Terminal.desktop" not in dconf_txt, "00-ubuntu-nido-settings must standardize dock terminal on org.gnome.Ptyxis.desktop"
+pkgs_txt = (root / "iso-builder/config/packages.txt").read_text(encoding="utf-8")
+assert "gnome-terminal" not in pkgs_txt.splitlines(), "packages.txt must not force-install legacy gnome-terminal"
+for req_codec in ("gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly"):
+    assert req_codec in pkgs_txt.splitlines(), f"packages.txt must pre-install codec package {req_codec}"
+biv_txt = (root / "scripts/build_installer_vi.sh").read_text(encoding="utf-8")
+assert "ubuntu('NidoOS')," in biv_txt and '"brandName"' in biv_txt, "build_installer_vi.sh must patch ubuntu_flavor to NidoOS and stamp brandName"
+assert "skipCodecsAndDrivers" in biv_txt and "model.setInstallCodecs(false)" in biv_txt, "build_installer_vi.sh must skip CodecsAndDriversPage cleanly"
+aa_helper = (root / "packages/nido-hub/files/etc/apparmor.d/nido-pkg-helper").read_text(encoding="utf-8")
+assert "/usr/bin/ubuntu-drivers PUx," in aa_helper, "AppArmor profile for nido-pkg-helper must permit /usr/bin/ubuntu-drivers PUx"
+dr_res = subprocess.run(
+    [sys.executable, str(root / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper"), "--dry-run", "install-hardware-drivers"],
+    check=True,
+    capture_output=True,
+    text=True,
+)
+assert "Dry-run OK: install-hardware-drivers" in dr_res.stdout, f"Unexpected driver helper dry-run output: {dr_res.stdout}"
 
 # Verify installer icon branding & installation speed fixes across hooks, cleanup, and build.sh
 ply_hook = (root / "iso-builder/config/hooks/live/0900-nido-plymouth.hook.chroot").read_text(encoding="utf-8")
@@ -1910,7 +1930,7 @@ assert "51nidoos-unattended-upgrades.conf" in nf_cleanup and "/etc/apt/apt.conf.
 build_sh_txt = (root / "iso-builder/build.sh").read_text(encoding="utf-8")
 assert 'SQUASHFS_COMP="xz"' not in build_sh_txt and "-Xcompression-level 15" in build_sh_txt, "Release ISO must use fast-decompress zstd instead of slow xz"
 repack_sh_txt = (root / "iso-builder/scripts/repack.sh").read_text(encoding="utf-8")
-assert "Icon=nidoos-logo" in repack_sh_txt and '--size-bytes "$root_bytes"' in repack_sh_txt, "repack.sh must brand installer icon and pass uncompressed root_bytes to install-sources.yaml"
+assert "Icon=nidoos-logo" in repack_sh_txt and 'du -sxb "$WORK_DIR/squashfs"' in repack_sh_txt and '--size-bytes "$root_bytes"' in repack_sh_txt, "repack.sh must brand installer icon and pass apparent root_bytes to install-sources.yaml"
 
 # Functional test: nido-welcome Live shortcut branding replaces Icon=ubiquity -> Icon=nidoos-logo
 with tempfile.TemporaryDirectory(prefix="nido-welcome-test-") as wtd:

@@ -19,7 +19,7 @@
   "accessibilityDesktopZoomLabel": "Phóng to màn hình nền",
   "errorPageTitle": "Đã xảy ra sự cố",
   "errorPageUnexpected": "Rất tiếc, không thể xác định nguyên nhân lỗi. Bạn có thể khởi động lại máy tính và thử cài đặt lại, hoặc <a>báo cáo sự cố</a>.",
-  "errorPageUbuntuBug": "Để gửi báo cáo lỗi kèm nhật ký chẩn đoán, hãy chạy lệnh <pre>sudo ubuntu-bug {SNAP}</pre> trong cửa sổ dòng lệnh (Terminal) hoặc nhấn Alt+F2.",
+  "errorPageUbuntuBug": "Nếu cần hỗ trợ kỹ thuật cho gói {SNAP}, hãy chụp lại màn hình hoặc sao chép nhật ký bên dưới để gửi cho nhóm hỗ trợ NidoOS.",
   "errorPageShowLog": "Hiện nhật ký",
   "errorPageHideLog": "Ẩn nhật ký",
   "errorPageTechnicalDetails": "Chi tiết kỹ thuật",

@@ -30,7 +30,7 @@ sha256sum -c SHA256SUMS.txt
 | **Intel CPU** | Core i3/i5/i7 Gen 6 (Skylake)+ | Core i Gen 8+ / Core Ultra |
 | **AMD CPU** | Ryzen 1000+ | Ryzen 2000+ |
 | **RAM** | 6 GB (4 GB experimental only) | 8–16 GB+ |
-| **Storage** | 64 GB SSD | 128 GB+ SSD |
+| **Storage** | 25 GB SSD | 64 GB+ SSD |
 | **Graphics** | Compatible integrated GPU | Hardware-accelerated GPU |
 | **Architecture & Firmware** | 64-bit `x86_64` or standard UEFI `ARM64` (Apple Silicon VM, Snapdragon X) | UEFI + TPM 2.0 |
 

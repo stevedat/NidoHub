@@ -6,8 +6,12 @@ if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v nido-hub >/dev/null
   exec nido-hub --page assistant
 fi
 
-# Fallback: open terminal chat
-if command -v gnome-terminal >/dev/null 2>&1; then
+# Fallback: open unified terminal chat (Ptyxis on Ubuntu 26.04, fallback to xdg-terminal-exec / gnome-terminal on 24.04)
+if command -v ptyxis >/dev/null 2>&1; then
+  exec ptyxis -- nidoagent chat
+elif command -v xdg-terminal-exec >/dev/null 2>&1; then
+  exec xdg-terminal-exec nidoagent chat
+elif command -v gnome-terminal >/dev/null 2>&1; then
   exec gnome-terminal -- nidoagent chat
 fi
 exec nidoagent chat

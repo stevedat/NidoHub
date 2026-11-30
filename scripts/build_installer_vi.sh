@@ -138,6 +138,8 @@ ok = (
     and m.get("commit") == sys.argv[3]
     and m.get("flutter") == sys.argv[4]
     and m.get("arbSha256") == sys.argv[5]
+    and m.get("brandName") == "NidoOS"
+    and m.get("skipCodecsAndDrivers") is True
 )
 raise SystemExit(0 if ok else 1)
 PY
@@ -200,6 +202,36 @@ if [[ "$PATCHED_LOC_COUNT" -eq 0 ]]; then
   exit 1
 fi
 
+# 4b. Patch UbuntuFlavor.ubuntu displayName ('Ubuntu' -> 'NidoOS') inside isolated PUB_CACHE
+# so every {DISTRO} placeholder in ubuntu_provision & ubuntu_bootstrap renders "NidoOS".
+PATCHED_FLAVOR_COUNT=0
+shopt -s nullglob
+for flavor_file in "${PUB_CACHE}/hosted/pub.dev"/ubuntu_flavor-*/lib/src/ubuntu_flavor.dart; do
+  [[ -f "$flavor_file" ]] || continue
+  echo "==> Patching UbuntuFlavor.ubuntu displayName -> NidoOS in ${flavor_file}..."
+  python3 - "$flavor_file" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+src = p.read_text(encoding="utf-8")
+old = "ubuntu('Ubuntu'),"
+new = "ubuntu('NidoOS'),"
+if old not in src and new not in src:
+    raise SystemExit(f"ERROR: Unexpected ubuntu_flavor.dart content in {p}")
+p.write_text(src.replace(old, new, 1), encoding="utf-8")
+PY
+  grep -q "ubuntu('NidoOS')," "$flavor_file" || {
+    echo "ERROR: ubuntu_flavor.dart NidoOS brand patch verification failed in ${flavor_file}" >&2
+    exit 1
+  }
+  PATCHED_FLAVOR_COUNT=$((PATCHED_FLAVOR_COUNT + 1))
+done
+shopt -u nullglob
+if [[ "$PATCHED_FLAVOR_COUNT" -eq 0 ]]; then
+  echo "ERROR: ubuntu_flavor package not found in isolated PUB_CACHE (${PUB_CACHE})" >&2
+  exit 1
+fi
+
 # 5. Overlay 100% Vietnamese ARBs into ubuntu_provision & ubuntu_bootstrap and regenerate l10n
 echo "==> Applying Vietnamese l10n into ubuntu_provision (116/116) & ubuntu_bootstrap (447/447)..."
 cp "${L10N_DIR}/ubuntu_provision_vi.arb" "${SRC_DIR}/packages/ubuntu_provision/lib/src/l10n/ubuntu_provision_vi.arb"
@@ -214,6 +246,62 @@ grep -q "Tạo tài khoản của bạn" "${SRC_DIR}/packages/ubuntu_provision/l
 }
 grep -q "Sẵn sàng cài đặt" "${SRC_DIR}/apps/ubuntu_bootstrap/lib/l10n/ubuntu_bootstrap_localizations_vi.dart" || {
   echo "ERROR: ubuntu_bootstrap Vietnamese codegen verification failed" >&2
+  exit 1
+}
+
+# 5b. Auto-skip CodecsAndDriversPage (MP3/MP4/MOV codecs are pre-installed in ISO;
+# proprietary GPU/Wi-Fi drivers can be installed cleanly post-install via NidoHub)
+echo "==> Patching installer to pre-commit default source and skip CodecsAndDriversPage..."
+python3 - \
+  "${SRC_DIR}/apps/ubuntu_bootstrap/lib/pages/source/codecs_and_drivers_page.dart" \
+  "${SRC_DIR}/apps/ubuntu_bootstrap/lib/app/installation_step.dart" <<'PY'
+import sys
+from pathlib import Path
+
+cad_path = Path(sys.argv[1])
+cad_src = cad_path.read_text(encoding="utf-8")
+old_load = """  @override
+  Future<bool> load(BuildContext context, WidgetRef ref) {
+    return ref.read(sourceModelProvider).init().then((_) => true);
+  }"""
+new_load = """  @override
+  Future<bool> load(BuildContext context, WidgetRef ref) async {
+    final model = ref.read(sourceModelProvider);
+    await model.init();
+    if (model.sourceId == null && model.sources.isNotEmpty) {
+      await model.setSourceId(model.sources.first.id);
+    }
+    if (model.sourceId == null) {
+      return true;
+    }
+    model.setInstallDrivers(false);
+    model.setInstallCodecs(false);
+    await model.save();
+    return false;
+  }"""
+if old_load not in cad_src:
+    raise SystemExit(f"ERROR: Could not locate load() in {cad_path}")
+cad_path.write_text(cad_src.replace(old_load, new_load, 1), encoding="utf-8")
+
+step_path = Path(sys.argv[2])
+step_src = step_path.read_text(encoding="utf-8")
+old_step = "codecsAndDrivers(CodecsAndDriversPage.new),"
+new_step = "codecsAndDrivers(CodecsAndDriversPage.new, discreteStep: false),"
+if old_step not in step_src:
+    raise SystemExit(f"ERROR: Could not locate codecsAndDrivers enum entry in {step_path}")
+step_path.write_text(step_src.replace(old_step, new_step, 1), encoding="utf-8")
+PY
+
+grep -q "model.setInstallCodecs(false);" "${SRC_DIR}/apps/ubuntu_bootstrap/lib/pages/source/codecs_and_drivers_page.dart" || {
+  echo "ERROR: CodecsAndDriversPage auto-skip patch failed" >&2
+  exit 1
+}
+grep -q "await model.save();" "${SRC_DIR}/apps/ubuntu_bootstrap/lib/pages/source/codecs_and_drivers_page.dart" || {
+  echo "ERROR: CodecsAndDriversPage source commit patch failed" >&2
+  exit 1
+}
+grep -q "codecsAndDrivers(CodecsAndDriversPage.new, discreteStep: false)," "${SRC_DIR}/apps/ubuntu_bootstrap/lib/app/installation_step.dart" || {
+  echo "ERROR: installation_step.dart discreteStep patch failed" >&2
   exit 1
 }
 
@@ -236,6 +324,8 @@ from pathlib import Path
 
 blob = Path(sys.argv[1]).read_bytes()
 required = [
+    # Brand flavor override
+    "NidoOS",
     # ubuntu_bootstrap
     "Thiết lập ổ đĩa",
     "Sẵn sàng cài đặt",
@@ -273,6 +363,8 @@ Path(sys.argv[1]).write_text(
             "commit": sys.argv[3],
             "flutter": sys.argv[4],
             "arbSha256": sys.argv[5],
+            "brandName": "NidoOS",
+            "skipCodecsAndDrivers": True,
             "localeCoverage": {"ubuntu_bootstrap": 447, "ubuntu_provision": 116, "ubuntu_localizations": 121},
         },
         indent=2,
