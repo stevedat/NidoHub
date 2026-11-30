@@ -124,11 +124,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.3_all.deb",
     "nidoagent-cli_0.2.3_all.deb",
-    "nido-desktop-settings_0.2.9_all.deb",
+    "nido-desktop-settings_0.2.10_all.deb",
     "nido-hub_0.2.9_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
-    "nido-desktop_0.2.15_all.deb",
+    "nido-desktop_0.2.16_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -196,9 +196,10 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.9_all.deb":
+        elif fname == "nido-desktop-settings_0.2.10_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
+                "./etc/goa.conf",
                 "./etc/dconf/profile/user",
                 "./etc/dconf/profile/gdm",
                 "./etc/dconf/db/local.d/00-ubuntu-nido-settings",
@@ -262,6 +263,8 @@ for fname in expected:
             assert "[NidoCast]" in ufw_app and "54323/udp" in ufw_app, f"{fname}: ufw profile missing NidoCast 54323/udp"
             never_auto = tf.extractfile("./etc/apt/apt.conf.d/50-nidoos-never-autoremove").read().decode("utf-8")
             assert "APT::NeverAutoRemove" in never_auto and '"^nido-hub$"' in never_auto, f"{fname}: invalid 50-nidoos-never-autoremove"
+            goa_conf = tf.extractfile("./etc/goa.conf").read().decode("utf-8")
+            assert "[providers]" in goa_conf and "disable=exchange;kerberos" in goa_conf, f"{fname}: invalid /etc/goa.conf"
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
@@ -298,7 +301,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.15_all.deb":
+        elif fname == "nido-desktop_0.2.16_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -312,7 +315,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.9)", "nido-hub (>= 0.2.9)", "nidoagent-cli (>= 0.2.3)", "nidoai-gateway (>= 0.2.3)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.9)", "nidobox (>= 1.5.6)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem"):
+                for dep in ("nido-desktop-settings (>= 0.2.10)", "nido-hub (>= 0.2.9)", "nidoagent-cli (>= 0.2.3)", "nidoai-gateway (>= 0.2.3)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.9)", "nidobox (>= 1.5.6)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -443,7 +446,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.3_all.deb",
     "nidoagent-cli_0.2.3_all.deb",
-    "nido-desktop-settings_0.2.9_all.deb",
+    "nido-desktop-settings_0.2.10_all.deb",
     "nido-hub_0.2.9_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
@@ -2119,10 +2122,13 @@ assert "dpkg-divert --package nido-ime-bridge --add" in nido_vl_postinst, "posti
 assert "dpkg-divert --package nido-ime-bridge --remove" in nido_vl_postrm, "postrm must clean up vielotus-settings diversion"
 
 hook_0100_txt = (root / "iso-builder/config/hooks/live/0100-nido-gnome-setup.hook.chroot").read_text(encoding="utf-8")
+hook_0110_txt = (root / "iso-builder/config/hooks/live/0110-nido-minimal-prune.hook.chroot").read_text(encoding="utf-8")
 settings_postinst_txt = (root / "packages/nido-desktop-settings/DEBIAN/postinst").read_text(encoding="utf-8")
 assert "os-release.ubuntu" in hook_0100_txt and "lsb-release.ubuntu" in hook_0100_txt, "0100 hook must dpkg-divert os-release and lsb-release"
 assert "if [ -f /etc/nido-release ]; then" in settings_postinst_txt, "nido-desktop-settings postinst must guard os-release diversion with /etc/nido-release"
 assert "os-release.ubuntu" in settings_postinst_txt and "lsb-release.ubuntu" in settings_postinst_txt, "nido-desktop-settings postinst must dpkg-divert os-release and lsb-release"
+assert "org.gnome.Evolution-alarm-notify.desktop" not in hook_0110_txt, "0110 hook must preserve Evolution alarm notifications for Online Accounts calendar reminders"
+assert "org.gnome.Evolution-alarm-notify.desktop.nido-disabled" in settings_postinst_txt and "dpkg-divert --local --rename --remove /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop" in settings_postinst_txt, "nido-desktop-settings postinst must restore diverted Evolution alarm-notify"
 subprocess.run(["bash", str(root / "scripts/build_ime_bridge.sh"), "--dry-run"], check=True)
 subprocess.run(["bash", str(root / "scripts/build_installer_vi.sh"), "--dry-run"], check=True)
 

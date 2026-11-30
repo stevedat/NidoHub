@@ -124,7 +124,6 @@ for divert_path in \
   /etc/xdg/autostart/update-notifier.desktop \
   /etc/xdg/autostart/ubuntu-advantage-notification.desktop \
   /etc/xdg/autostart/localsearch-3.desktop \
-  /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop \
   /etc/xdg/autostart/snap-userd-autostart.desktop; do
   if [ -e "$divert_path" ]; then
     if ! dpkg-divert --list "$divert_path" 2>/dev/null | grep -q "$(basename "$divert_path")"; then

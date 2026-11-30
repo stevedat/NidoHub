@@ -195,6 +195,9 @@ repack_layered_live_overlays() {
     fi
     test -x /usr/local/bin/himalaya
     dpkg -s geary >/dev/null
+    test -f /etc/goa.conf
+    grep -q "^disable=exchange;kerberos$" /etc/goa.conf
+    dpkg -s gnome-calendar >/dev/null
     test -f /etc/xdg/autostart/ubuntu-nido-ime-sync.desktop
     grep -q "vielotus-vni" /etc/dconf/db/local.d/00-ubuntu-nido-settings
     grep -q "vielotus" /usr/share/glib-2.0/schemas/90_nidoos-input-sources.gschema.override

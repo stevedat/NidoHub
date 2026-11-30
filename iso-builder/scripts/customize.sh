@@ -407,7 +407,9 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     test ! -e /etc/xdg/autostart/update-notifier.desktop
     test ! -e /etc/xdg/autostart/ubuntu-advantage-notification.desktop
     test ! -e /etc/xdg/autostart/localsearch-3.desktop
-    test ! -e /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop
+    test -f /etc/goa.conf
+    grep -q "^disable=exchange;kerberos$" /etc/goa.conf
+    test -f /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop
     test ! -e /etc/xdg/autostart/snap-userd-autostart.desktop
     test ! -e /etc/apt/apt.conf.d/20packagekit
     test ! -e /etc/apt/apt.conf.d/20packagekit.nido-disabled
@@ -430,6 +432,10 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     grep -q "dock-position='\''BOTTOM'\''" /etc/dconf/db/local.d/00-ubuntu-nido-settings
     test -x /usr/local/bin/himalaya
     dpkg -s geary >/dev/null 2>&1
+    dpkg -s gnome-calendar >/dev/null 2>&1
+    if dpkg --compare-versions "$(dpkg-query -W -f="\${Version}" evolution-data-server 2>/dev/null || echo 0)" ge "3.56~"; then
+      dpkg -s evolution-ews-core >/dev/null 2>&1
+    fi
     test -f /usr/share/plymouth/themes/spinner/bgrt-fallback.png
     test -x /usr/bin/nidoai
     test -x /usr/libexec/nidoai/gateway-daemon

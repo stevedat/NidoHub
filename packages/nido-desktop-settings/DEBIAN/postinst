@@ -133,6 +133,13 @@ if [ -e /etc/xdg/autostart/vielotus-onboard.desktop ]; then
   rm -f /etc/xdg/autostart/vielotus-onboard.desktop
 fi
 
+# Restore Evolution calendar alarm notifications so Google/Microsoft 365/Nextcloud reminders work
+if dpkg-divert --list /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop 2>/dev/null \
+  | grep -q '/etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop.nido-disabled'; then
+  rm -f /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop
+  dpkg-divert --local --rename --remove /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop >/dev/null 2>&1 || true
+fi
+
 if [ -f /usr/lib/systemd/system/nido-installer-fonts.service ]; then
   mkdir -p /etc/systemd/system/graphical.target.wants
   ln -snf /usr/lib/systemd/system/nido-installer-fonts.service \
