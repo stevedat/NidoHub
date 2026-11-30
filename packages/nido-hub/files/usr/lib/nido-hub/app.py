@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.5"
+NIDO_HUB_VERSION = "0.2.6"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -231,6 +231,9 @@ PROTECTED_LOCAL_PACKAGES = frozenset(
         "nido-ime-bridge",
         "nidoagent-cli",
         "nidoai-gateway",
+        "nidobox",
+        "nidooffice-cli",
+        "nidooffice-desktop",
         "pipewire",
         "polkitd",
         "snapd",
@@ -3394,13 +3397,20 @@ def run_gtk_app(
                 maint_probed = [False]
                 apps_page.append(maint_group)
 
+                system_apps_group = _make_group(
+                    title="Ứng dụng hệ thống NidoOS",
+                    description="Thành phần cốt lõi tích hợp sẵn trong NidoOS — tự động bảo vệ, không thể gỡ bỏ.",
+                )
+                apps_page.append(system_apps_group)
+
                 apps_group = _make_group(
                     title="Kho ứng dụng",
-                    description="Chỉ hiển thị các ứng dụng được kiểm duyệt và tương thích với thiết bị này.",
+                    description="Ứng dụng cài thêm được kiểm duyệt và tương thích với thiết bị này.",
                 )
                 apps_page.append(apps_group)
 
                 active_op: dict[str, Any] = {"handle": None}
+                rendered_sys_rows: list[Any] = []
                 rendered_rows: list[Any] = []
                 current_items: list[dict[str, Any]] = backend.load_catalog_items(include_arch_probe=False)
 
@@ -3499,7 +3509,90 @@ def run_gtk_app(
                             ),
                         )
 
+                def _build_app_row(item: dict[str, Any]) -> Any:
+                    is_sys = bool(item.get("systemApp") or item.get("source") == "nido-apt")
+                    is_prot = bool(item.get("protected") or is_sys)
+                    is_inst = bool(item.get("installed"))
+                    has_update = bool(is_inst and item.get("updateAvailable"))
+                    upd_checked = bool(item.get("updateChecked", False))
+                    inst_ver = str(item.get("installedVersion") or "").strip()
+                    cand_ver = str(item.get("candidateVersion") or "").strip()
+
+                    source_tag = "Hệ thống NidoOS" if is_sys else str(item.get("sourceLabel") or "")
+                    if is_inst:
+                        if has_update:
+                            ver_tag = f"Có bản mới {cand_ver}" if cand_ver else "Có bản cập nhật"
+                        elif inst_ver:
+                            ver_tag = f"v{inst_ver}"
+                        else:
+                            ver_tag = "Đã cài"
+                        sub = f"{source_tag} · {ver_tag} — {item['description']}"
+                    else:
+                        note_raw = str(item.get("archNote") or "").strip()
+                        keep_note = bool(note_raw and ("MB" in note_raw or "không" in note_raw.lower()))
+                        extra = f" · {note_raw}" if keep_note else ""
+                        sub = f"{source_tag}{extra} — {item['description']}"
+
+                    row = _make_plain_row(Adw.ActionRow(), item["name"], sub)
+
+                    btn_box_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    btn_box_row.set_valign(Gtk.Align.CENTER)
+
+                    if not is_inst:
+                        act_btn = Gtk.Button(label="Cài đặt", valign=Gtk.Align.CENTER)
+                        act_btn.add_css_class("suggested-action")
+                        act_btn.connect(
+                            "clicked",
+                            lambda _b, target=item: start_store_operation(
+                                f"Cài đặt {target['name']}",
+                                lambda h, cb, t=target: backend.app_store.install_item(
+                                    t, handle=h, on_progress=cb
+                                ),
+                            ),
+                        )
+                        btn_box_row.append(act_btn)
+                    elif has_update:
+                        upd_btn = Gtk.Button(label="Cập nhật", valign=Gtk.Align.CENTER)
+                        upd_btn.add_css_class("suggested-action")
+                        upd_btn.connect(
+                            "clicked",
+                            lambda _b, target=item: start_store_operation(
+                                f"Cập nhật {target['name']}",
+                                lambda h, cb, t=target: backend.app_store.install_item(
+                                    t, handle=h, on_progress=cb
+                                ),
+                            ),
+                        )
+                        btn_box_row.append(upd_btn)
+                    else:
+                        status_pill = Gtk.Label(
+                            label="Đã mới nhất" if upd_checked else "Đã cài",
+                            valign=Gtk.Align.CENTER,
+                        )
+                        status_pill.add_css_class("nido-status-badge")
+                        status_pill.add_css_class("nido-badge-ok" if upd_checked else "nido-badge-muted")
+                        btn_box_row.append(status_pill)
+
+                    if is_inst and not is_prot:
+                        rem_btn = Gtk.Button(label="Gỡ", valign=Gtk.Align.CENTER)
+                        rem_btn.connect(
+                            "clicked",
+                            lambda _b, target=item: start_store_operation(
+                                f"Gỡ {target['name']}",
+                                lambda h, cb, t=target: backend.app_store.remove_item(
+                                    t, handle=h, on_progress=cb
+                                ),
+                            ),
+                        )
+                        btn_box_row.append(rem_btn)
+
+                    row.add_suffix(btn_box_row)
+                    return row
+
                 def render_app_rows(items_to_show: list[dict[str, Any]]) -> None:
+                    for old_r in rendered_sys_rows:
+                        system_apps_group.remove(old_r)
+                    rendered_sys_rows.clear()
                     for old_r in rendered_rows:
                         apps_group.remove(old_r)
                     rendered_rows.clear()
@@ -3518,50 +3611,19 @@ def run_gtk_app(
                             if q_low not in hay:
                                 continue
 
-                        state_badge = "Đã cài" if item["installed"] else "Chưa cài"
-                        arch_part = f" · {item['archNote']}" if item.get("archNote") else ""
-                        sub = f"{item['sourceLabel']} · {state_badge}{arch_part} — {item['description']}"
-                        row = _make_plain_row(Adw.ActionRow(), item["name"], sub)
+                        row = _build_app_row(item)
+                        if item.get("systemApp") or item.get("source") == "nido-apt":
+                            system_apps_group.add(row)
+                            rendered_sys_rows.append(row)
+                        else:
+                            apps_group.add(row)
+                            rendered_rows.append(row)
 
-                        btn_box_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-                        btn_box_row.set_valign(Gtk.Align.CENTER)
+                    system_apps_group.set_visible(bool(rendered_sys_rows))
+                    apps_group.set_visible(selected_cat != "nido" or bool(rendered_rows))
 
-                        act_btn = Gtk.Button(
-                            label="Cập nhật" if item["installed"] else "Cài đặt",
-                            valign=Gtk.Align.CENTER,
-                        )
-                        if not item["installed"]:
-                            act_btn.add_css_class("suggested-action")
-
-                        act_btn.connect(
-                            "clicked",
-                            lambda _b, target=item: start_store_operation(
-                                f"{'Cập nhật' if target['installed'] else 'Cài đặt'} {target['name']}",
-                                lambda h, cb, t=target: backend.app_store.install_item(
-                                    t, handle=h, on_progress=cb
-                                ),
-                            ),
-                        )
-                        btn_box_row.append(act_btn)
-
-                        if item["installed"] and not item.get("protected"):
-                            rem_btn = Gtk.Button(label="Gỡ", valign=Gtk.Align.CENTER)
-                            rem_btn.connect(
-                                "clicked",
-                                lambda _b, target=item: start_store_operation(
-                                    f"Gỡ {target['name']}",
-                                    lambda h, cb, t=target: backend.app_store.remove_item(
-                                        t, handle=h, on_progress=cb
-                                    ),
-                                ),
-                            )
-                            btn_box_row.append(rem_btn)
-
-                        row.add_suffix(btn_box_row)
-                        apps_group.add(row)
-                        rendered_rows.append(row)
-
-                    if not rendered_rows:
+                    if not rendered_rows and not rendered_sys_rows:
+                        apps_group.set_visible(True)
                         empty_row = _make_plain_row(
                             Adw.ActionRow(),
                             "Không tìm thấy ứng dụng tương thích",

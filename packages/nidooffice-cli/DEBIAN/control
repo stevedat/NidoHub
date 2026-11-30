@@ -1,7 +1,8 @@
 Package: nidooffice-cli
-Version: 0.2.1
+Version: 0.2.2
 Section: office
 Priority: optional
+Protected: yes
 Architecture: all
 Depends: python3
 Recommends: nidoagent-cli, nodejs

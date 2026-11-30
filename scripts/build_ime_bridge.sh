@@ -91,7 +91,7 @@ assemble_deb() {
   cp "$bin_path" "${work_tmp}/files/usr/lib/ibus/nido-ibus-vielotus"
   chmod 755 "${work_tmp}/files/usr/lib/ibus/nido-ibus-vielotus" \
     "${work_tmp}/files/usr/bin/nido-vielotus-settings" \
-    "${work_tmp}/DEBIAN/postinst" "${work_tmp}/DEBIAN/postrm"
+    "${work_tmp}/DEBIAN/postinst" "${work_tmp}/DEBIAN/prerm" "${work_tmp}/DEBIAN/postrm"
 
   python3 - "${work_tmp}/DEBIAN/control" "$arch" <<'PY'
 import sys

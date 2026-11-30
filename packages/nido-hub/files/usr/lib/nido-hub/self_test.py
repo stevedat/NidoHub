@@ -48,6 +48,8 @@ from app_store import (  # noqa: E402
     NidoAppStore,
     OperationHandle,
     has_populated_apt_lists,
+    is_version_newer,
+    parse_apt_policy_output,
 )
 from markdown_render import (  # noqa: E402
     parse_inline_spans,
@@ -1110,6 +1112,35 @@ def run_self_test(app_mod: Any) -> int:
             runner=lambda *_a: CommandResult(0, "Inst nido-hub [0.2.3]\n", ""),
         )
         assert not override_res["blocked"] and override_res["isCoreOverride"], override_res
+
+        # Verify locale-safe apt-cache policy parsing, version comparison, and system-app removal protection
+        inst_v, cand_v = parse_apt_policy_output(
+            "vielotus:\n  Installed: 2.0.11\n  Candidate: 2.0.11\n  Version table:\n"
+        )
+        assert inst_v == "2.0.11" and cand_v == "2.0.11"
+        assert is_version_newer("2.0.11", "2.0.11") is False
+        assert is_version_newer("0.2.12", "0.2.11") is True
+        assert is_version_newer("0.13.1-3", "0.13.1-2") is True
+        assert is_version_newer("1.5.5", "1.5.6") is False
+        inst_none, cand_avail = parse_apt_policy_output(
+            "vlc:\n  Installed: (none)\n  Candidate: 3.0.21-1\n"
+        )
+        assert inst_none == "" and cand_avail == "3.0.21-1"
+        assert is_version_newer(cand_avail, inst_none) is False
+
+        ok_rem_sys, msg_rem_sys, _ = store_arm64.remove_item(
+            {"id": "nidobox", "name": "NidoBox", "source": "nido-apt", "protected": False, "packages": ["nidobox"]}
+        )
+        assert not ok_rem_sys and "cốt lõi" in msg_rem_sys, (ok_rem_sys, msg_rem_sys)
+        nidobox_conflict = app_mod.evaluate_local_deb_safety(
+            dummy_deb,
+            "bad-app",
+            "arm64",
+            "arm64",
+            runner=lambda *_a: CommandResult(0, "Remv nidobox [1.5.5]\nRemv nidooffice-desktop [0.13.1-2]\n", ""),
+        )
+        assert nidobox_conflict["blocked"] and "nidobox" in nidobox_conflict["blockedRemovals"]
+        assert "nidooffice-desktop" in nidobox_conflict["blockedRemovals"]
 
         # Verify NidoHubBackend privacy/telemetry & feedback integration against local loopback HTTP
         env_tel = (os.environ.get("NIDO_TELEMETRY_BIN") or "").strip()

@@ -58,3 +58,13 @@ jobs:
           dpkg -s nido-desktop >/dev/null
           dpkg -s nido-ime-bridge >/dev/null
           dpkg -s showtime >/dev/null 2>&1 || dpkg -s totem >/dev/null 2>&1
+          # Verify Layer 3 (Protected: yes) & Layer 4 (prerm guard) block core package removal even as root
+          if sudo DEBIAN_FRONTEND=noninteractive apt-get remove -y nido-hub; then
+            echo "ERROR: apt-get remove nido-hub succeeded unexpectedly!" >&2
+            exit 1
+          fi
+          if sudo dpkg -r nido-hub; then
+            echo "ERROR: dpkg -r nido-hub succeeded unexpectedly!" >&2
+            exit 1
+          fi
+          dpkg-query -W -f='${Status}\n' nido-hub | grep -q "install ok installed"

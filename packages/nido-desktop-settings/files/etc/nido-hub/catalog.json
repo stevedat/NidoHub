@@ -9,6 +9,7 @@
       "name": "Nido Minimal Desktop",
       "category": "nido",
       "source": "nido-apt",
+      "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings", "geary"],
@@ -19,7 +20,8 @@
       "name": "NidoOffice (Bộ Văn phòng AI & CLI)",
       "category": "nido",
       "source": "nido-apt",
-      "protected": false,
+      "systemApp": true,
+      "protected": true,
       "status": "available",
       "packages": ["nidooffice-cli", "nidooffice-desktop"],
       "description": "Bộ ứng dụng văn phòng mặc định cho Word (.docx), Excel (.xlsx), Slide (.pptx), PDF & Markdown."
@@ -29,9 +31,10 @@
       "name": "Bộ gõ Sen Việt (VieLotusIM — IBus)",
       "category": "nido",
       "source": "nido-apt",
+      "systemApp": true,
       "protected": true,
       "status": "available",
-      "packages": ["vielotus"],
+      "packages": ["vielotus", "nido-ime-bridge"],
       "description": "Bộ gõ tiếng Việt Telex & VNI tốc độ cao tích hợp trực tiếp qua GNOME IBus."
     },
     {
@@ -39,7 +42,8 @@
       "name": "NidoBox Utility Suite",
       "category": "nido",
       "source": "nido-apt",
-      "protected": false,
+      "systemApp": true,
+      "protected": true,
       "status": "available",
       "packages": ["nidobox"],
       "description": "NidoDrop LAN QR, Capture Studio + OCR Tiếng Việt, đổi ảnh đa luồng, giải nén giữ dấu & mở khoá ổ NTFS."

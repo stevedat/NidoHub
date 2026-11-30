@@ -87,7 +87,7 @@ else
   cat > "${STAGE_DIR}/usr/lib/nidoai/package.json" <<'PKG'
 {
   "name": "nidoai-gateway",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module"
 }
 PKG
@@ -107,9 +107,11 @@ chmod 755 \
   "${SCRIPT_DIR}/nidoai-gateway/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nidoai-gateway/files/usr/bin/nidoai" \
   "${SCRIPT_DIR}/nidoai-gateway/files/usr/libexec/nidoai/gateway-daemon" \
+  "${SCRIPT_DIR}/nidoagent-cli/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nidoagent-cli/files/usr/bin/nidoagent" \
   "${SCRIPT_DIR}/nidoagent-cli/files/usr/lib/nidoagent-cli/cli.mjs" \
   "${SCRIPT_DIR}/nido-desktop-settings/DEBIAN/postinst" \
+  "${SCRIPT_DIR}/nido-desktop-settings/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/bind-installer-fonts" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-vietnamese-ime" \
@@ -128,14 +130,17 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-hub/files/usr/bin/nido-hub" \
   "${SCRIPT_DIR}/nido-hub/files/usr/lib/nido-hub/app.py" \
   "${SCRIPT_DIR}/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper" \
+  "${SCRIPT_DIR}/nidooffice-cli/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nidooffice-cli/files/usr/bin/nidooffice" \
   "${SCRIPT_DIR}/nidooffice-cli/files/usr/lib/nidooffice-cli/engine.py" \
   "${SCRIPT_DIR}/nidooffice-desktop/DEBIAN/postinst" \
+  "${SCRIPT_DIR}/nidooffice-desktop/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nidooffice-desktop/DEBIAN/postrm" \
   "${SCRIPT_DIR}/nidooffice-desktop/files/usr/bin/nidooffice-desktop" \
   "${SCRIPT_DIR}/nidooffice-desktop/files/usr/bin/pkcs11-helper" \
   "${SCRIPT_DIR}/nidooffice-desktop/files/usr/lib/nidooffice-desktop/install-runtime.sh" \
   "${SCRIPT_DIR}/nido-desktop/DEBIAN/postinst" \
+  "${SCRIPT_DIR}/nido-desktop/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nido-desktop/DEBIAN/postrm" \
   "${SCRIPT_DIR}/nido-desktop/files/usr/libexec/ubuntu-nido/showtime-launch" \
   "${SCRIPT_DIR}/nido-desktop/files/usr/libexec/ubuntu-nido/native-first-cleanup"
@@ -177,47 +182,47 @@ python3 "$DEB_BUILDER" \
   --extra-files "$STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoai-gateway_0.2.2${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoai-gateway_0.2.3${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidoagent-cli" \
   --extra-files "$NIDOAGENT_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoagent-cli_0.2.2${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoagent-cli_0.2.3${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop-settings" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.6${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.7${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.2.5${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.2.6${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
   --extra-files "$NIDOOFFICE_CLI_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidooffice-cli_0.2.1${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidooffice-cli_0.2.2${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidooffice-desktop_0.13.1-2${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidooffice-desktop_0.13.1-3${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.11${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.12${DEB_VERSION_SUFFIX}_all.deb"
 
 if [[ -n "$VIELOTUS_BIN_DIR" && -d "$VIELOTUS_BIN_DIR" ]]; then
   mkdir -p "${SCRIPT_DIR}/vendor"

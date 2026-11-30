@@ -48,7 +48,7 @@ SOURCE_LABELS = {
 
 CATEGORY_LABELS = {
     "all": "Tất cả",
-    "nido": "Hệ sinh thái Nido",
+    "nido": "Ứng dụng hệ thống",
     "browser": "Trình duyệt",
     "dev": "Lập trình",
     "media": "Đồ họa & Media",
@@ -68,6 +68,70 @@ ProgressCallback = Callable[[int, str, bool], None]
 UrlFetcher = Callable[[str, float], bytes]
 JsonPoster = Callable[[str, dict[str, Any], float], dict[str, Any]]
 AptCandidateProber = Callable[[str, str], bool | None]
+
+
+def _c_locale_env() -> dict[str, str]:
+    """Force POSIX/C.UTF-8 locale so apt-cache/dpkg output is never localized."""
+    env = os.environ.copy()
+    env["LC_ALL"] = "C.UTF-8"
+    env["LANG"] = "C.UTF-8"
+    return env
+
+
+def parse_apt_policy_output(stdout: str) -> tuple[str, str]:
+    """Parse ``Installed`` and ``Candidate`` versions from ``LC_ALL=C.UTF-8 apt-cache policy``."""
+    installed = ""
+    candidate = ""
+    for line in (stdout or "").splitlines():
+        s = line.strip()
+        if s.startswith("Installed:"):
+            val = s.split(":", 1)[1].strip()
+            installed = "" if (not val or val == "(none)") else val
+        elif s.startswith("Candidate:"):
+            val = s.split(":", 1)[1].strip()
+            candidate = "" if (not val or val == "(none)") else val
+    return installed, candidate
+
+
+def _fallback_deb_version_key(ver: str) -> tuple[int, list[tuple[int, int | str]]]:
+    clean = str(ver or "").strip()
+    epoch = 0
+    if ":" in clean:
+        ep_raw, rest = clean.split(":", 1)
+        if ep_raw.isdigit():
+            epoch = int(ep_raw)
+            clean = rest
+    tokens: list[tuple[int, int | str]] = []
+    for part in re.findall(r"\d+|~|[A-Za-z]+|[^0-9A-Za-z~]+", clean):
+        if part == "~":
+            tokens.append((-1, ""))
+        elif part.isdigit():
+            tokens.append((1, int(part)))
+        else:
+            tokens.append((0, part))
+    return epoch, tokens
+
+
+def is_version_newer(candidate: str, installed: str) -> bool:
+    """Return True strictly when Debian version ``candidate`` is greater than ``installed``."""
+    cand = str(candidate or "").strip()
+    inst = str(installed or "").strip()
+    if not cand or not inst or cand == inst:
+        return False
+    dpkg = shutil.which("dpkg")
+    if dpkg:
+        try:
+            res = subprocess.run(
+                [dpkg, "--compare-versions", cand, "gt", inst],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=_c_locale_env(),
+            )
+            return res.returncode == 0
+        except OSError:
+            pass
+    return _fallback_deb_version_key(cand) > _fallback_deb_version_key(inst)
 
 
 def has_populated_apt_lists(
@@ -300,6 +364,7 @@ class NidoAppStore:
         self.apt_candidate_prober = apt_candidate_prober
         self.apt_lists_dir = apt_lists_dir or Path("/var/lib/apt/lists")
         self._arch_cache: dict[str, tuple[float, bool | None, str]] = {}
+        self._flatpak_updates_cache: tuple[float, set[str]] | None = None
         self._cache_ttl_sec = 300.0
 
     def load_vendors(self) -> dict[str, dict[str, Any]]:
@@ -321,6 +386,7 @@ class NidoAppStore:
             check=False,
             capture_output=True,
             text=True,
+            env=_c_locale_env(),
         )
         return res.returncode == 0 and "install ok installed" in res.stdout
 
@@ -333,33 +399,132 @@ class NidoAppStore:
             check=False,
             capture_output=True,
             text=True,
+            env=_c_locale_env(),
         )
         return res.returncode == 0
 
-    def probe_apt_candidate_available(
+    def probe_apt_package_policy(
         self, pkg_name: str, source: str = "ubuntu-apt"
-    ) -> bool | None:
+    ) -> dict[str, Any]:
+        """Inspect Installed & Candidate versions via locale-safe ``apt-cache policy``."""
         if self.apt_candidate_prober is not None:
-            return self.apt_candidate_prober(pkg_name, source)
+            avail_override = self.apt_candidate_prober(pkg_name, source)
+            return {
+                "available": avail_override,
+                "installedVersion": "",
+                "candidateVersion": "",
+                "updateAvailable": False,
+            }
         apt_cache = shutil.which("apt-cache")
         if not apt_cache:
-            return None
+            return {
+                "available": None,
+                "installedVersion": "",
+                "candidateVersion": "",
+                "updateAvailable": False,
+            }
         res = subprocess.run(
             [apt_cache, "policy", pkg_name],
             check=False,
             capture_output=True,
             text=True,
+            env=_c_locale_env(),
         )
+        installed_ver = ""
+        candidate_ver = ""
         if res.returncode == 0:
-            for line in res.stdout.splitlines():
-                s = line.strip()
-                if s.startswith("Candidate:"):
-                    cand = s.split(":", 1)[1].strip()
-                    if cand and cand != "(none)":
-                        return True
-        if not has_populated_apt_lists(source, self.apt_lists_dir):
-            return None
-        return False
+            installed_ver, candidate_ver = parse_apt_policy_output(res.stdout)
+        if candidate_ver:
+            avail: bool | None = True
+        elif not has_populated_apt_lists(source, self.apt_lists_dir):
+            avail = None
+        else:
+            avail = False
+        return {
+            "available": avail,
+            "installedVersion": installed_ver,
+            "candidateVersion": candidate_ver,
+            "updateAvailable": bool(
+                installed_ver and candidate_ver and is_version_newer(candidate_ver, installed_ver)
+            ),
+        }
+
+    def probe_apt_candidate_available(
+        self, pkg_name: str, source: str = "ubuntu-apt"
+    ) -> bool | None:
+        return self.probe_apt_package_policy(pkg_name, source=source)["available"]
+
+    def probe_flatpak_updates(self) -> set[str]:
+        now = time.monotonic()
+        if self._flatpak_updates_cache is not None:
+            ts, cached_ids = self._flatpak_updates_cache
+            if now - ts < self._cache_ttl_sec:
+                return set(cached_ids)
+        fp = shutil.which("flatpak")
+        updates: set[str] = set()
+        if fp:
+            try:
+                res = subprocess.run(
+                    [fp, "remote-ls", "--user", "--updates", "--columns=application"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=6,
+                    env=_c_locale_env(),
+                )
+                if res.returncode == 0:
+                    for ln in res.stdout.splitlines():
+                        app_id = ln.strip()
+                        if app_id:
+                            updates.add(app_id)
+            except Exception:
+                pass
+        self._flatpak_updates_cache = (now, set(updates))
+        return updates
+
+    def probe_item_update_status(
+        self, item: dict[str, Any], installed: bool
+    ) -> dict[str, Any]:
+        """Check whether an installed item actually has a newer version available."""
+        if not installed:
+            return {
+                "updateAvailable": False,
+                "updateChecked": True,
+                "installedVersion": "",
+                "candidateVersion": "",
+            }
+        source = str(item.get("source", "nido-apt"))
+        if source == "flatpak":
+            app_id = str(item.get("flatpakId", "")).strip()
+            has_upd = bool(app_id and app_id in self.probe_flatpak_updates())
+            return {
+                "updateAvailable": has_upd,
+                "updateChecked": True,
+                "installedVersion": "",
+                "candidateVersion": "",
+            }
+        pkgs = [str(p) for p in item.get("packages", []) if p]
+        first_inst = ""
+        first_cand = ""
+        for pkg in pkgs:
+            pol = self.probe_apt_package_policy(pkg, source=source)
+            if not first_inst and pol["installedVersion"]:
+                first_inst = str(pol["installedVersion"])
+            if not first_cand and pol["candidateVersion"]:
+                first_cand = str(pol["candidateVersion"])
+            if pol["updateAvailable"]:
+                return {
+                    "updateAvailable": True,
+                    "updateChecked": True,
+                    "installedVersion": str(pol["installedVersion"]),
+                    "candidateVersion": str(pol["candidateVersion"]),
+                }
+        return {
+            "updateAvailable": False,
+            "updateChecked": True,
+            "installedVersion": first_inst,
+            "candidateVersion": first_cand,
+        }
 
     def probe_vendor_arch_support(self, vendor_id: str) -> tuple[bool | None, str]:
         """Dynamically check host architecture support from the vendor's live Release index."""
@@ -506,8 +671,17 @@ class NidoAppStore:
 
             arch_supported: bool | None = None
             arch_note = ""
+            update_available = False
+            update_checked = False
+            installed_ver = ""
+            candidate_ver = ""
             if include_arch_probe:
                 arch_supported, arch_note = self.check_item_arch_support(entry)
+                upd = self.probe_item_update_status(entry, installed)
+                update_available = bool(upd["updateAvailable"])
+                update_checked = bool(upd["updateChecked"])
+                installed_ver = str(upd["installedVersion"])
+                candidate_ver = str(upd["candidateVersion"])
             else:
                 cached = self._cached_arch_support(entry)
                 if cached is not None:
@@ -521,6 +695,9 @@ class NidoAppStore:
             if hide_unsupported and arch_supported is False and not installed:
                 continue
 
+            is_system_app = bool(entry.get("systemApp", source == "nido-apt"))
+            is_protected = bool(entry.get("protected", False) or is_system_app or source == "nido-apt")
+
             items.append(
                 {
                     "id": str(entry.get("id", "")),
@@ -533,8 +710,13 @@ class NidoAppStore:
                     "packages": pkgs,
                     "flatpakId": flatpak_id,
                     "arches": list(declared_arches),
-                    "protected": bool(entry.get("protected", source == "nido-apt")),
+                    "systemApp": is_system_app,
+                    "protected": is_protected,
                     "installed": installed,
+                    "updateAvailable": update_available,
+                    "updateChecked": update_checked,
+                    "installedVersion": installed_ver,
+                    "candidateVersion": candidate_ver,
                     "archSupported": arch_supported,
                     "archNote": arch_note,
                 }
@@ -587,6 +769,7 @@ class NidoAppStore:
                 text=True,
                 check=False,
                 timeout=5,
+                env=_c_locale_env(),
             )
             if res.returncode == 0:
                 added_apt = 0
@@ -618,6 +801,12 @@ class NidoAppStore:
                     ):
                         continue
                     seen_keys.add(f"apt:{pkg_name}")
+                    is_inst = self.is_deb_installed(pkg_name)
+                    upd_st = self.probe_apt_package_policy(pkg_name, source="ubuntu-apt") if is_inst else {
+                        "updateAvailable": False,
+                        "installedVersion": "",
+                        "candidateVersion": "",
+                    }
                     results.append(
                         {
                             "id": f"apt-{pkg_name}",
@@ -629,10 +818,15 @@ class NidoAppStore:
                             "vendorId": "",
                             "packages": [pkg_name],
                             "flatpakId": "",
+                            "systemApp": False,
                             "protected": False,
-                            "installed": self.is_deb_installed(pkg_name),
+                            "installed": is_inst,
+                            "updateAvailable": bool(upd_st["updateAvailable"]),
+                            "updateChecked": True,
+                            "installedVersion": str(upd_st["installedVersion"]),
+                            "candidateVersion": str(upd_st["candidateVersion"]),
                             "archSupported": True,
-                            "archNote": f"Có sẵn gói .deb native ({self.host_arch})",
+                            "archNote": "",
                         }
                     )
                     added_apt += 1
@@ -679,8 +873,13 @@ class NidoAppStore:
                             "packages": [],
                             "flatpakId": app_id,
                             "arches": list(arches) if isinstance(arches, list) else [],
+                            "systemApp": False,
                             "protected": False,
                             "installed": is_installed,
+                            "updateAvailable": bool(is_installed and app_id in self.probe_flatpak_updates()),
+                            "updateChecked": True,
+                            "installedVersion": "",
+                            "candidateVersion": "",
                             "archSupported": arch_ok,
                             "archNote": arch_note,
                         }
@@ -830,7 +1029,7 @@ class NidoAppStore:
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
         op = handle or OperationHandle(label=f"Gỡ {item.get('name', '')}")
-        if item.get("protected"):
+        if item.get("protected") or item.get("systemApp") or item.get("source") == "nido-apt":
             return False, "Không thể gỡ thành phần cốt lõi của hệ thống.", False
 
         source = item.get("source", "nido-apt")

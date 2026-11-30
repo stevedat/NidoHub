@@ -1,7 +1,12 @@
 #!/bin/sh
 set -e
 
-if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
+  if [ "${NIDOOS_FORCE_REMOVE_CORE:-0}" != "1" ]; then
+    echo "NidoOS: 'nidoai-gateway' la thanh phan he thong cot loi va khong duoc phep go bo." >&2
+    echo "NidoOS: Thao tac go goi da bi chan de bao ve he dieu hanh." >&2
+    exit 1
+  fi
   rm -f /etc/systemd/user/default.target.wants/nidoai-gateway.service \
     /etc/systemd/user/sockets.target.wants/nidoai-gateway.socket || true
   if command -v apparmor_parser >/dev/null 2>&1 && [ -f /etc/apparmor.d/nidoai-gateway ]; then

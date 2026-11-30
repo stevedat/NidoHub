@@ -1,7 +1,8 @@
 Package: nido-ime-bridge
-Version: 0.2.8
+Version: 0.2.9
 Section: utils
 Priority: optional
+Protected: yes
 Architecture: @ARCH@
 Depends: libc6 (>= 2.38), libglib2.0-0t64 | libglib2.0-0, libibus-1.0-5 (>= 1.5.25), vielotus (>= 2.0.11)
 Recommends: ibus

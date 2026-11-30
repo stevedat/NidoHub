@@ -55,7 +55,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "=== Stage 2 Native Build Dry-Run (${a}) ==="
     python3 "${SCRIPT_DIR}/compile_hub_cython.py" \
       --arch "$a" \
-      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.2.5_${a}.deb" \
+      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.2.6_${a}.deb" \
       --dry-run
     bash "${SCRIPT_DIR}/build_gateway_sea.sh" "$a" "${REPO_ROOT}/packages/dist/native/${a}" --dry-run
   done
@@ -118,7 +118,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-hub_0.2.5${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-hub_0.2.6${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 2. Native nidoai-gateway_<ver>_<arch>.deb (Node 22 SEA multi-call ELF binary, zero raw JS source)
   local gw_work="${work_tmp}/nidoai-gateway"
@@ -143,7 +143,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoai-gateway_0.2.2${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoai-gateway_0.2.3${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 3. Native nidoagent-cli_<ver>_<arch>.deb (delegates to unified SEA binary, zero raw JS source)
   local ag_work="${work_tmp}/nidoagent-cli"
@@ -162,7 +162,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoagent-cli_0.2.2${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoagent-cli_0.2.3${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   rm -rf "$work_tmp"
 }
@@ -190,10 +190,14 @@ run_compile_in_container() {
       bash -euxc "
         export DEBIAN_FRONTEND=noninteractive
         rm -f /etc/apt/apt.conf.d/docker-clean
-        apt-get update
-        apt-get -o dir::cache::archives=/cache/apt install -y --no-install-recommends \
-          binutils build-essential ca-certificates curl cython3 dpkg-dev \
-          file gcc gnupg python3-dev python3-setuptools xz-utils
+        if ls /cache/apt/*.deb >/dev/null 2>&1 && dpkg -i --force-depends /cache/apt/*.deb >/dev/null 2>&1 && dpkg --configure -a >/dev/null 2>&1 && command -v cython3 >/dev/null 2>&1 && command -v gcc >/dev/null 2>&1; then
+          echo '==> Installed cached Stage 2 toolchain from /cache/apt (offline fast path)'
+        else
+          apt-get update
+          apt-get -o dir::cache::archives=/cache/apt install -y --no-install-recommends \
+            binutils build-essential ca-certificates curl cython3 dpkg-dev \
+            file gcc gnupg python3-dev python3-setuptools xz-utils
+        fi
         case '${arch}' in
           amd64) node_arch='x64'; expected_sha='cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8' ;;
           arm64) node_arch='arm64'; expected_sha='2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09' ;;
