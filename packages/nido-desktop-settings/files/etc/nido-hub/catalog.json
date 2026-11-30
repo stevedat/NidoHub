@@ -12,7 +12,7 @@
       "systemApp": true,
       "protected": true,
       "status": "available",
-      "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings", "geary"],
+      "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings"],
       "description": "Gói tổng hợp Nido Minimal Desktop (NidoAI Gateway, NidoAgent, Geary Mail, Himalaya CLI và Trung tâm NidoHub)."
     },
     {

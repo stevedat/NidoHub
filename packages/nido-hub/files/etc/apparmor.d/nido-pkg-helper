@@ -30,8 +30,11 @@ profile nido-pkg-helper /usr/libexec/nido-hub/nido-pkg-helper {
 
   # Package management & printer utilities invoked via explicit argv
   /usr/bin/apt-get PUx,
+  /usr/bin/apt-cache PUx,
+  /usr/bin/apt-mark PUx,
   /usr/bin/dpkg PUx,
   /usr/bin/dpkg-deb PUx,
+  /usr/bin/dpkg-query PUx,
   /usr/bin/gpg PUx,
   /usr/bin/flatpak PUx,
   /usr/bin/systemctl PUx,

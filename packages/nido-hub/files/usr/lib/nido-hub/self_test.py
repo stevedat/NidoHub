@@ -47,10 +47,13 @@ from app_store import (  # noqa: E402
     SOURCE_LABELS,
     NidoAppStore,
     OperationHandle,
+    classify_apt_update_origin,
     did_package_version_change,
     has_populated_apt_lists,
     is_version_newer,
     parse_apt_policy_output,
+    parse_apt_upgradable_sim,
+    summarize_update_buckets,
 )
 from markdown_render import (  # noqa: E402
     parse_inline_spans,
@@ -1147,6 +1150,59 @@ def run_self_test(app_mod: Any) -> int:
         assert did_package_version_change("0.2.7", "0.2.7") is False
         assert did_package_version_change("", "0.2.7") is False
 
+        sim_sample = "\n".join(
+            [
+                "Inst nido-hub [0.2.7] (0.2.8 Ubuntu-Nido:resolute [arm64])",
+                "Inst nido-newdep (1.0 Ubuntu-Nido:resolute [all])",
+                "Inst libssl3t64 [3.3.2-1] (3.3.2-1ubuntu0.1 Ubuntu:26.04/resolute-security [arm64])",
+                "Inst mesa-vulkan-drivers [24.2.1] (24.2.2 Ubuntu:26.04/resolute-updates [arm64])",
+                "Inst firefox [135.0] (136.0 Mozilla:mozilla [arm64])",
+            ]
+        )
+        assert classify_apt_update_origin("nido-hub", "Ubuntu-Nido:resolute") == "nido"
+        assert classify_apt_update_origin("libssl3t64", "Ubuntu:26.04/resolute-security") == "ubuntu-security"
+        assert classify_apt_update_origin("mesa-vulkan-drivers", "Ubuntu:26.04/resolute-updates") == "ubuntu-system"
+        assert classify_apt_update_origin("firefox", "Mozilla:mozilla") == "apps"
+
+        parsed_up = parse_apt_upgradable_sim(sim_sample)
+        assert [p["package"] for p in parsed_up] == [
+            "nido-hub",
+            "libssl3t64",
+            "mesa-vulkan-drivers",
+            "firefox",
+        ], parsed_up
+
+        rb_flag = root / "reboot-required"
+        rb_flag.write_text("*** System restart required ***\n", encoding="utf-8")
+        buckets_res = summarize_update_buckets(
+            parsed_up,
+            flatpak_updates={"org.telegram.desktop"},
+            reboot_required=rb_flag.is_file(),
+            checked=True,
+        )
+        assert len(buckets_res["nido"]) == 1 and buckets_res["nido"][0]["package"] == "nido-hub"
+        assert len(buckets_res["ubuntuSecurity"]) == 1 and buckets_res["ubuntuSecurity"][0]["package"] == "libssl3t64"
+        assert len(buckets_res["ubuntuSystem"]) == 1 and buckets_res["ubuntuSystem"][0]["package"] == "mesa-vulkan-drivers"
+        assert len(buckets_res["ubuntuAll"]) == 2
+        assert len(buckets_res["thirdPartyApt"]) == 1 and buckets_res["thirdPartyApt"][0]["package"] == "firefox"
+        assert buckets_res["flatpak"] == ["org.telegram.desktop"]
+        assert buckets_res["totalCount"] == 5
+        assert buckets_res["rebootRequired"] is True
+
+        probed_res = store_arm64.probe_update_buckets(
+            sim_output_override=sim_sample,
+            reboot_flag_path=rb_flag,
+        )
+        assert probed_res["checked"] is True and probed_res["totalCount"] == 4, probed_res
+
+        self_parents_repo = Path(__file__).resolve().parents
+        if len(self_parents_repo) > 4:
+            repo_catalog = self_parents_repo[4] / "nido-desktop-settings/files/etc/nido-hub/catalog.json"
+            if repo_catalog.is_file():
+                raw_cat = json.loads(repo_catalog.read_text(encoding="utf-8"))
+                core_ed = next(e for e in raw_cat["editions"] if e["id"] == "core")
+                assert "geary" not in core_ed["packages"], core_ed["packages"]
+
         helper_candidates: list[Path] = []
         self_parents_all = Path(__file__).resolve().parents
         if len(self_parents_all) > 2:
@@ -1180,6 +1236,22 @@ def run_self_test(app_mod: Any) -> int:
 
             dg_cmd = h_mod.build_install_apt_cmd(["firefox"], allow_downgrades=True)
             assert "--allow-downgrades" in dg_cmd, dg_cmd
+
+            assert h_mod.select_upgradable_packages_for_scope(sim_sample, "nido") == ["nido-hub"]
+            assert h_mod.select_upgradable_packages_for_scope(sim_sample, "security") == ["libssl3t64"]
+            assert h_mod.select_upgradable_packages_for_scope(sim_sample, "ubuntu") == [
+                "libssl3t64",
+                "mesa-vulkan-drivers",
+            ]
+            sc_cmd = h_mod.build_scoped_upgrade_cmd(["nido-hub"])
+            for req_tok in (
+                "--only-upgrade",
+                "Dpkg::Options::=--force-confdef",
+                "Dpkg::Options::=--force-confold",
+                "--",
+                "nido-hub",
+            ):
+                assert req_tok in sc_cmd, f"Missing {req_tok!r} in scoped cmd: {sc_cmd}"
 
         # Verify NidoHubBackend privacy/telemetry & feedback integration against local loopback HTTP
         env_tel = (os.environ.get("NIDO_TELEMETRY_BIN") or "").strip()

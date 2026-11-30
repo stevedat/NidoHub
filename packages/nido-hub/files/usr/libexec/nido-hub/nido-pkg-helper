@@ -102,6 +102,72 @@ APT_NONINTERACTIVE_OPTS = (
     "Dpkg::Options::=--force-confold",
 )
 
+NIDO_CORE_PACKAGE_NAMES = frozenset(
+    {
+        "nido-desktop",
+        "nido-desktop-settings",
+        "nido-hub",
+        "nidoai-gateway",
+        "nidoagent-cli",
+        "nidooffice-cli",
+        "nidooffice-desktop",
+        "nidobox",
+        "vielotus",
+        "nido-ime-bridge",
+    }
+)
+UPGRADE_SCOPES = ("nido", "ubuntu", "security")
+INST_UPGRADE_RE = re.compile(
+    r"^Inst\s+([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\s+\[([^\]]+)\]\s+\((\S+)\s+(.+?)\s+\[([^\]]+)\]\)\s*$"
+)
+REMV_PKG_RE = re.compile(r"^Remv\s+([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\b")
+
+
+def classify_apt_update_origin(pkg_name: str, origin: str) -> str:
+    o = origin.strip().lower()
+    pkg = pkg_name.strip().lower()
+    if o.startswith(("ubuntu-nido:", "nidoos:")) or "ubuntu-nido-apt" in o or pkg in NIDO_CORE_PACKAGE_NAMES:
+        return "nido"
+    if (o.startswith(("ubuntu:", "ubuntuesm")) or "ubuntu" in o) and ("-security" in o or "/security" in o):
+        return "ubuntu-security"
+    if o.startswith(("ubuntu:", "ubuntuesm")):
+        return "ubuntu-system"
+    return "apps"
+
+
+def parse_apt_upgradable_sim(sim_output: str) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    for raw in (sim_output or "").splitlines():
+        m = INST_UPGRADE_RE.match(raw.strip())
+        if not m:
+            continue
+        pkg, old_v, new_v, origin, arch = m.groups()
+        items.append(
+            {
+                "package": pkg,
+                "oldVersion": old_v,
+                "newVersion": new_v,
+                "origin": origin.strip(),
+                "arch": arch,
+                "bucket": classify_apt_update_origin(pkg, origin),
+            }
+        )
+    return items
+
+
+def select_upgradable_packages_for_scope(sim_output: str, scope: str) -> list[str]:
+    if scope not in UPGRADE_SCOPES:
+        raise ValueError(f"Unsupported upgrade scope: {scope!r}")
+    allowed_buckets = {
+        "nido": {"nido"},
+        "security": {"ubuntu-security"},
+        "ubuntu": {"ubuntu-security", "ubuntu-system"},
+    }[scope]
+    selected = sorted(
+        {entry["package"] for entry in parse_apt_upgradable_sim(sim_output) if entry["bucket"] in allowed_buckets}
+    )
+    return validate_pkg_names(selected) if selected else []
+
 
 def build_install_apt_cmd(pkgs: list[str], allow_downgrades: bool = False) -> list[str]:
     cmd = ["apt-get", *APT_NONINTERACTIVE_OPTS, "install", "-y"]
@@ -113,6 +179,10 @@ def build_install_apt_cmd(pkgs: list[str], allow_downgrades: bool = False) -> li
 
 def build_upgrade_apt_cmd() -> list[str]:
     return ["apt-get", *APT_NONINTERACTIVE_OPTS, "upgrade", "--with-new-pkgs", "-y"]
+
+
+def build_scoped_upgrade_cmd(pkgs: list[str]) -> list[str]:
+    return ["apt-get", *APT_NONINTERACTIVE_OPTS, "install", "-y", "--only-upgrade", "--", *pkgs]
 
 
 def emit_progress(phase: str, pct: int, safe_to_cancel: bool, message: str) -> None:
@@ -506,6 +576,9 @@ def main(argv: list[str] | None = None) -> int:
     p_rem.add_argument("packages", nargs="+")
 
     sub.add_parser("upgrade-apt")
+    sub.add_parser("refresh-apt")
+    p_us = sub.add_parser("upgrade-scope")
+    p_us.add_argument("scope", choices=UPGRADE_SCOPES)
     sub.add_parser("repair-apt")
 
     p_sv = sub.add_parser("setup-vendor")
@@ -621,6 +694,118 @@ def main(argv: list[str] | None = None) -> int:
             )
             if rc == 0:
                 emit_progress("done", 100, False, "Đã cập nhật toàn bộ gói hệ thống APT.")
+            return rc
+
+        if args.action == "refresh-apt":
+            if args.dry_run:
+                emit_progress("done", 100, False, "Dry-run OK: refresh-apt")
+                return 0
+            rc = run_apt_update()
+            if rc == 0:
+                emit_progress("done", 100, False, "Đã làm mới danh sách bản cập nhật.")
+            return rc
+
+        if args.action == "upgrade-scope":
+            scope = str(args.scope)
+            if args.dry_run:
+                emit_progress("done", 100, False, f"Dry-run OK: upgrade-scope {scope}")
+                return 0
+            rc = run_apt_update()
+            if rc != 0:
+                return rc
+            sim_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
+            sim = subprocess.run(
+                ["apt-get", "-s", "-o", "Debug::NoLocking=true", "upgrade", "--with-new-pkgs"],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=sim_env,
+                timeout=30,
+            )
+            if sim.returncode != 0:
+                err_txt = (sim.stderr or sim.stdout or "").strip()
+                if err_txt:
+                    print(err_txt, file=sys.stderr)
+                return sim.returncode or 1
+
+            targets = select_upgradable_packages_for_scope(sim.stdout or "", scope)
+            empty_msgs = {
+                "nido": "Các gói hệ thống NidoOS đều đang ở phiên bản mới nhất.",
+                "security": "Không có bản vá bảo mật Ubuntu mới.",
+                "ubuntu": "Hệ thống nền tảng Ubuntu đều đang ở phiên bản mới nhất.",
+            }
+            if not targets:
+                emit_progress("done", 100, False, empty_msgs[scope])
+                return 0
+
+            # Block scoped upgrade if APT would remove any protected core system package
+            sim_scoped = subprocess.run(
+                [
+                    "apt-get",
+                    "-s",
+                    "-o",
+                    "Debug::NoLocking=true",
+                    "install",
+                    "--only-upgrade",
+                    "--",
+                    *targets,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=sim_env,
+                timeout=30,
+            )
+            blocked_remv: list[str] = []
+            for raw_line in (sim_scoped.stdout or "").splitlines():
+                m_rem = REMV_PKG_RE.match(raw_line.strip())
+                if m_rem and m_rem.group(1) in PROTECTED_PACKAGES and m_rem.group(1) not in blocked_remv:
+                    blocked_remv.append(m_rem.group(1))
+            if blocked_remv:
+                raise ValueError(
+                    f"Thao tác cập nhật bị chặn vì ảnh hưởng gói hệ thống quan trọng: {', '.join(blocked_remv)}"
+                )
+
+            auto_before: set[str] = set()
+            apt_mark = shutil.which("apt-mark")
+            if apt_mark:
+                am_res = subprocess.run(
+                    [apt_mark, "showauto"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=sim_env,
+                    timeout=15,
+                )
+                if am_res.returncode == 0:
+                    auto_before = {
+                        ln.split(":", 1)[0].strip() for ln in (am_res.stdout or "").splitlines() if ln.strip()
+                    }
+
+            rc = _run_apt_streaming(
+                build_scoped_upgrade_cmd(targets),
+                "apt-upgrade",
+                46,
+                95,
+            )
+            if rc == 0:
+                if apt_mark:
+                    restore_auto = [p for p in targets if p in auto_before]
+                    if restore_auto:
+                        subprocess.run(
+                            [apt_mark, "auto", *restore_auto],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                            env=sim_env,
+                            timeout=15,
+                        )
+                done_msgs = {
+                    "nido": "Đã cập nhật xong các gói NidoOS.",
+                    "security": "Đã cài đặt xong các bản vá bảo mật Ubuntu.",
+                    "ubuntu": "Đã cập nhật xong bảo mật và nền tảng Ubuntu.",
+                }
+                emit_progress("done", 100, False, done_msgs[scope])
             return rc
 
         if args.action == "repair-apt":

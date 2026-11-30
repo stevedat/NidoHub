@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.7"
+NIDO_HUB_VERSION = "0.2.8"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -3261,10 +3261,15 @@ def run_gtk_app(
                 )
                 cat_keys = list(_lazy_attr("CATEGORY_LABELS").keys())
                 cat_dropdown = Gtk.DropDown.new_from_strings([_lazy_attr("CATEGORY_LABELS")[k] for k in cat_keys])
-                sys_update_btn = Gtk.Button(label="Cập nhật hệ thống")
+                refresh_updates_btn = Gtk.Button(
+                    icon_name="view-refresh-symbolic",
+                    tooltip_text="Kiểm tra bản cập nhật mới",
+                )
+                sys_update_btn = Gtk.Button(label="Cập nhật tất cả")
                 sys_update_btn.add_css_class("suggested-action")
                 apps_ctrl.append(search_entry)
                 apps_ctrl.append(cat_dropdown)
+                apps_ctrl.append(refresh_updates_btn)
                 apps_ctrl.append(sys_update_btn)
                 apps_outer.append(_wrap_clamped(apps_ctrl, max_width=860))
 
@@ -3407,9 +3412,8 @@ def run_gtk_app(
 
                 maint_group = _make_group(
                     title="Cập nhật & Bảo trì hệ thống",
-                    description="Đang kiểm tra kiến trúc, vá bảo mật tự động và cập nhật phần cứng...",
+                    description="Tách riêng bản cập nhật NidoOS với vá bảo mật và nền tảng Ubuntu.",
                 )
-                maint_probed = [False]
                 apps_page.append(maint_group)
 
                 system_apps_group = _make_group(
@@ -3426,6 +3430,7 @@ def run_gtk_app(
 
                 active_op: dict[str, Any] = {"handle": None}
                 startup_hub_ver: list[str] = [backend.app_store.get_installed_deb_version("nido-hub")]
+                rendered_maint_rows: list[Any] = []
                 rendered_sys_rows: list[Any] = []
                 rendered_rows: list[Any] = []
                 current_items: list[dict[str, Any]] = backend.load_catalog_items(include_arch_probe=False)
@@ -3516,10 +3521,17 @@ def run_gtk_app(
                         lambda h, cb: backend.app_store.repair_apt(handle=h, on_progress=cb),
                     ),
                 )
+                refresh_updates_btn.connect(
+                    "clicked",
+                    lambda _b: start_store_operation(
+                        "Kiểm tra bản cập nhật mới",
+                        lambda h, cb: backend.app_store.refresh_apt_index(handle=h, on_progress=cb),
+                    ),
+                )
                 sys_update_btn.connect(
                     "clicked",
                     lambda _b: start_store_operation(
-                        "Cập nhật toàn bộ hệ thống",
+                        "Cập nhật tất cả hệ thống và ứng dụng",
                         lambda h, cb: backend.app_store.upgrade_system(handle=h, on_progress=cb),
                     ),
                 )
@@ -3668,22 +3680,177 @@ def run_gtk_app(
                         apps_group.add(empty_row)
                         rendered_rows.append(empty_row)
 
+                def _make_maint_pill(text: str, css_variant: str) -> Gtk.Label:
+                    lbl = Gtk.Label(label=text, valign=Gtk.Align.CENTER)
+                    lbl.add_css_class("nido-status-badge")
+                    lbl.add_css_class(css_variant)
+                    return lbl
+
+                def render_maint_rows(
+                    maint_status: dict[str, Any] | None,
+                    buckets: dict[str, Any] | None,
+                ) -> None:
+                    for old_mr in rendered_maint_rows:
+                        maint_group.remove(old_mr)
+                    rendered_maint_rows.clear()
+
+                    # 1. NidoOS core updates
+                    if buckets is None or not buckets.get("checked", True):
+                        nido_sub = "Đang kiểm tra bản cập nhật NidoOS..." if buckets is None else "Chưa thể kiểm tra kho gói NidoOS lúc này."
+                        nido_row = _make_plain_row(Adw.ActionRow(), "Cập nhật NidoOS", nido_sub)
+                        nido_row.add_suffix(_make_maint_pill("Đang kiểm tra" if buckets is None else "Chưa rõ", "nido-badge-muted"))
+                    else:
+                        nido_pkgs = buckets.get("nido", [])
+                        if nido_pkgs:
+                            sample = ", ".join(str(p.get("package", "")) for p in nido_pkgs[:3])
+                            more = ", ..." if len(nido_pkgs) > 3 else ""
+                            nido_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Cập nhật NidoOS",
+                                f"Có {len(nido_pkgs)} gói NidoOS có bản mới ({sample}{more}).",
+                            )
+                            nido_btn = Gtk.Button(label="Cập nhật NidoOS", valign=Gtk.Align.CENTER)
+                            nido_btn.connect(
+                                "clicked",
+                                lambda _b: start_store_operation(
+                                    "Cập nhật NidoOS",
+                                    lambda h, cb: backend.app_store.upgrade_scope("nido", handle=h, on_progress=cb),
+                                ),
+                            )
+                            nido_row.add_suffix(nido_btn)
+                        else:
+                            nido_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Cập nhật NidoOS",
+                                "Các thành phần cốt lõi của NidoOS đều đang ở phiên bản mới nhất.",
+                            )
+                            nido_row.add_suffix(_make_maint_pill("Đã mới nhất", "nido-badge-ok"))
+                    maint_group.add(nido_row)
+                    rendered_maint_rows.append(nido_row)
+
+                    # 2. Ubuntu security & base system updates
+                    sec_auto = bool((maint_status or {}).get("securityUpdatesAuto"))
+                    sec_note = (
+                        "Vá bảo mật tự động đang bật."
+                        if sec_auto
+                        else "Vá bảo mật tự động chưa bật."
+                    )
+                    if buckets is None or not buckets.get("checked", True):
+                        ub_sub = f"Đang kiểm tra bản vá bảo mật và nền tảng Ubuntu. {sec_note}"
+                        ub_row = _make_plain_row(Adw.ActionRow(), "Vá bảo mật & nền tảng Ubuntu", ub_sub)
+                        ub_row.add_suffix(_make_maint_pill("Đang kiểm tra" if buckets is None else "Chưa rõ", "nido-badge-muted"))
+                    else:
+                        ub_sec = buckets.get("ubuntuSecurity", [])
+                        ub_sys = buckets.get("ubuntuSystem", [])
+                        n_sec = len(ub_sec)
+                        n_sys = len(ub_sys)
+                        if n_sec > 0 and n_sys > 0:
+                            ub_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Vá bảo mật & nền tảng Ubuntu",
+                                f"Có {n_sec} bản vá bảo mật và {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
+                            )
+                            ub_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                            ub_btns.set_valign(Gtk.Align.CENTER)
+                            sec_btn = Gtk.Button(label="Vá bảo mật", valign=Gtk.Align.CENTER)
+                            sec_btn.connect(
+                                "clicked",
+                                lambda _b: start_store_operation(
+                                    "Cài đặt bản vá bảo mật Ubuntu",
+                                    lambda h, cb: backend.app_store.upgrade_scope("security", handle=h, on_progress=cb),
+                                ),
+                            )
+                            ub_btn = Gtk.Button(label="Cập nhật Ubuntu", valign=Gtk.Align.CENTER)
+                            ub_btn.connect(
+                                "clicked",
+                                lambda _b: start_store_operation(
+                                    "Cập nhật bảo mật & nền tảng Ubuntu",
+                                    lambda h, cb: backend.app_store.upgrade_scope("ubuntu", handle=h, on_progress=cb),
+                                ),
+                            )
+                            ub_btns.append(sec_btn)
+                            ub_btns.append(ub_btn)
+                            ub_row.add_suffix(ub_btns)
+                        elif n_sec > 0:
+                            ub_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Vá bảo mật & nền tảng Ubuntu",
+                                f"Có {n_sec} bản vá bảo mật Ubuntu cần cài đặt. {sec_note}",
+                            )
+                            sec_btn = Gtk.Button(label="Vá bảo mật", valign=Gtk.Align.CENTER)
+                            sec_btn.connect(
+                                "clicked",
+                                lambda _b: start_store_operation(
+                                    "Cài đặt bản vá bảo mật Ubuntu",
+                                    lambda h, cb: backend.app_store.upgrade_scope("security", handle=h, on_progress=cb),
+                                ),
+                            )
+                            ub_row.add_suffix(sec_btn)
+                        elif n_sys > 0:
+                            ub_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Vá bảo mật & nền tảng Ubuntu",
+                                f"Có {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
+                            )
+                            ub_btn = Gtk.Button(label="Cập nhật Ubuntu", valign=Gtk.Align.CENTER)
+                            ub_btn.connect(
+                                "clicked",
+                                lambda _b: start_store_operation(
+                                    "Cập nhật bảo mật & nền tảng Ubuntu",
+                                    lambda h, cb: backend.app_store.upgrade_scope("ubuntu", handle=h, on_progress=cb),
+                                ),
+                            )
+                            ub_row.add_suffix(ub_btn)
+                        else:
+                            ub_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Vá bảo mật & nền tảng Ubuntu",
+                                f"Hệ thống nền tảng Ubuntu đã mới nhất. {sec_note}",
+                            )
+                            ub_row.add_suffix(_make_maint_pill("Đã mới nhất", "nido-badge-ok"))
+                    maint_group.add(ub_row)
+                    rendered_maint_rows.append(ub_row)
+
+                    # 3. Extra third-party apps (when available)
+                    if buckets is not None:
+                        n_extra = len(buckets.get("thirdPartyApt", [])) + len(buckets.get("flatpak", []))
+                        if n_extra > 0:
+                            extra_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Ứng dụng cài thêm",
+                                f"Có {n_extra} ứng dụng cài thêm có phiên bản mới.",
+                            )
+                            extra_btn = Gtk.Button(label="Cập nhật tất cả", valign=Gtk.Align.CENTER)
+                            extra_btn.connect(
+                                "clicked",
+                                lambda _b: start_store_operation(
+                                    "Cập nhật tất cả hệ thống và ứng dụng",
+                                    lambda h, cb: backend.app_store.upgrade_system(handle=h, on_progress=cb),
+                                ),
+                            )
+                            extra_row.add_suffix(extra_btn)
+                            maint_group.add(extra_row)
+                            rendered_maint_rows.append(extra_row)
+
+                        if buckets.get("rebootRequired"):
+                            rb_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Cần khởi động lại máy",
+                                "Bản cập nhật nhân hệ thống mới đã được cài đặt và sẽ áp dụng sau khi khởi động lại.",
+                            )
+                            rb_row.add_suffix(_make_maint_pill("Chờ khởi động lại", "nido-badge-warn"))
+                            maint_group.add(rb_row)
+                            rendered_maint_rows.append(rb_row)
+
                 def reload_catalog_view(query: str = "", online_search: bool = False) -> None:
                     def worker() -> None:
-                        maint_desc: str | None = None
-                        if not maint_probed[0]:
-                            maint_probed[0] = True
-                            ms = backend.app_store.probe_system_maintenance_status()
-                            sec_t = (
-                                "Đang bật tự động"
-                                if ms["securityUpdatesAuto"]
-                                else ("Đã cài đặt" if ms["securityUpdatesInstalled"] else "Chưa bật")
-                            )
-                            fw_t = "Sẵn sàng" if ms["fwupdAvailable"] else "Chưa bật"
-                            maint_desc = (
-                                f"Kiến trúc {ms['hostArch']} · Vá bảo mật tự động: {sec_t} · "
-                                f"Cập nhật phần cứng: {fw_t}."
-                            )
+                        ms = backend.app_store.probe_system_maintenance_status()
+                        buckets = backend.app_store.probe_update_buckets()
+                        fw_t = "Sẵn sàng" if ms["fwupdAvailable"] else "Chưa bật"
+                        maint_desc = (
+                            f"Tách riêng bản cập nhật NidoOS với vá bảo mật và nền tảng Ubuntu "
+                            f"({ms['hostArch']} · Phần cứng: {fw_t})."
+                        )
                         if online_search and query.strip():
                             fetched = backend.app_store.search_packages_native_first(
                                 query.strip(), include_flathub=True
@@ -3692,8 +3859,9 @@ def run_gtk_app(
                             fetched = backend.load_catalog_items(include_arch_probe=True)
 
                         def _apply() -> bool:
-                            if maint_desc is not None and hasattr(maint_group, "set_description"):
+                            if hasattr(maint_group, "set_description"):
                                 maint_group.set_description(escape_markup(maint_desc))
+                            render_maint_rows(ms, buckets)
                             current_items[:] = fetched
                             render_app_rows(current_items)
                             return False
@@ -3702,6 +3870,7 @@ def run_gtk_app(
 
                     threading.Thread(target=worker, daemon=True).start()
 
+                render_maint_rows(None, None)
                 render_app_rows(current_items)
                 # Dynamically probe vendor & Flathub architecture compatibility in background
                 reload_catalog_view("", online_search=False)

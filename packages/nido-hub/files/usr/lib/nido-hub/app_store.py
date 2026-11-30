@@ -58,6 +58,100 @@ CATEGORY_LABELS = {
 
 PKG_HELPER_DEFAULT = Path("/usr/libexec/nido-hub/nido-pkg-helper")
 VENDORS_DEFAULT = Path("/usr/share/nido-hub/vendors.json")
+
+NIDO_CORE_PACKAGE_NAMES = frozenset(
+    {
+        "nido-desktop",
+        "nido-desktop-settings",
+        "nido-hub",
+        "nidoai-gateway",
+        "nidoagent-cli",
+        "nidooffice-cli",
+        "nidooffice-desktop",
+        "nidobox",
+        "vielotus",
+        "nido-ime-bridge",
+    }
+)
+INST_UPGRADE_RE = re.compile(
+    r"^Inst\s+([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\s+\[([^\]]+)\]\s+\((\S+)\s+(.+?)\s+\[([^\]]+)\]\)\s*$"
+)
+
+
+def classify_apt_update_origin(pkg_name: str, origin: str) -> str:
+    """Classify an APT upgrade origin string into nido / ubuntu-security / ubuntu-system / apps."""
+    o = origin.strip().lower()
+    pkg = pkg_name.strip().lower()
+    if o.startswith(("ubuntu-nido:", "nidoos:")) or "ubuntu-nido-apt" in o or pkg in NIDO_CORE_PACKAGE_NAMES:
+        return "nido"
+    if (o.startswith(("ubuntu:", "ubuntuesm")) or "ubuntu" in o) and ("-security" in o or "/security" in o):
+        return "ubuntu-security"
+    if o.startswith(("ubuntu:", "ubuntuesm")):
+        return "ubuntu-system"
+    return "apps"
+
+
+def parse_apt_upgradable_sim(sim_output: str) -> list[dict[str, str]]:
+    """Parse `apt-get -s upgrade --with-new-pkgs` Inst lines for already-installed packages."""
+    items: list[dict[str, str]] = []
+    for raw in (sim_output or "").splitlines():
+        m = INST_UPGRADE_RE.match(raw.strip())
+        if not m:
+            continue
+        pkg, old_v, new_v, origin, arch = m.groups()
+        items.append(
+            {
+                "package": pkg,
+                "oldVersion": old_v,
+                "newVersion": new_v,
+                "origin": origin.strip(),
+                "arch": arch,
+                "bucket": classify_apt_update_origin(pkg, origin),
+            }
+        )
+    return items
+
+
+def summarize_update_buckets(
+    apt_updates: list[dict[str, str]],
+    flatpak_updates: set[str] | list[str] = (),
+    reboot_required: bool = False,
+    checked: bool = True,
+) -> dict[str, Any]:
+    """Group pending APT & Flatpak updates into NidoOS, Ubuntu security, Ubuntu base, and app buckets."""
+    nido: list[dict[str, str]] = []
+    ubuntu_sec: list[dict[str, str]] = []
+    ubuntu_sys: list[dict[str, str]] = []
+    third_party_apt: list[dict[str, str]] = []
+    seen_pkgs: set[str] = set()
+    for entry in apt_updates:
+        pkg = str(entry.get("package") or "").strip()
+        if not pkg or pkg in seen_pkgs:
+            continue
+        seen_pkgs.add(pkg)
+        bucket = entry.get("bucket") or classify_apt_update_origin(pkg, str(entry.get("origin") or ""))
+        item = dict(entry, bucket=bucket)
+        if bucket == "nido":
+            nido.append(item)
+        elif bucket == "ubuntu-security":
+            ubuntu_sec.append(item)
+        elif bucket == "ubuntu-system":
+            ubuntu_sys.append(item)
+        else:
+            third_party_apt.append(item)
+    ubuntu_all = [*ubuntu_sec, *ubuntu_sys]
+    flatpak_list = sorted({str(a).strip() for a in flatpak_updates if str(a).strip()})
+    return {
+        "nido": nido,
+        "ubuntuSecurity": ubuntu_sec,
+        "ubuntuSystem": ubuntu_sys,
+        "ubuntuAll": ubuntu_all,
+        "thirdPartyApt": third_party_apt,
+        "flatpak": flatpak_list,
+        "totalCount": len(nido) + len(ubuntu_all) + len(third_party_apt) + len(flatpak_list),
+        "rebootRequired": bool(reboot_required),
+        "checked": bool(checked),
+    }
 FLATHUB_API_BASE = "https://flathub.org/api/v2"
 FLATHUB_REPO_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 
@@ -1006,6 +1100,20 @@ class NidoAppStore:
             )
         return False, joined_err or f"Thao tác gói thất bại (mã lỗi {rc}).", needs_repair
 
+    def invalidate_caches(self) -> None:
+        self._flatpak_updates_cache = None
+
+    def _run_mutating_helper(
+        self,
+        helper_args: list[str],
+        handle: OperationHandle,
+        on_progress: ProgressCallback | None = None,
+    ) -> tuple[bool, str, bool]:
+        ok, msg, needs_rep = self._run_streaming_helper(helper_args, handle, on_progress=on_progress)
+        if ok:
+            self.invalidate_caches()
+        return ok, msg, needs_rep
+
     def install_item(
         self,
         item: dict[str, Any],
@@ -1023,7 +1131,7 @@ class NidoAppStore:
             ok_arch, arch_note = self.probe_vendor_arch_support(vendor_id)
             if ok_arch is False:
                 return False, arch_note, False
-            return self._run_streaming_helper(
+            return self._run_mutating_helper(
                 ["install-vendor", vendor_id, *pkgs], op, on_progress=on_progress
             )
 
@@ -1031,7 +1139,7 @@ class NidoAppStore:
             pkgs = [str(p) for p in item.get("packages", []) if p]
             if not pkgs:
                 return False, "Danh sách gói trống.", False
-            return self._run_streaming_helper(
+            return self._run_mutating_helper(
                 ["install-apt", *pkgs], op, on_progress=on_progress
             )
 
@@ -1042,7 +1150,10 @@ class NidoAppStore:
             ok_arch, arch_note = self.probe_flathub_arch_support(app_id)
             if ok_arch is False:
                 return False, arch_note, False
-            return self._install_flatpak_user(app_id, op, on_progress=on_progress)
+            ok_fp, msg_fp, rep_fp = self._install_flatpak_user(app_id, op, on_progress=on_progress)
+            if ok_fp:
+                self.invalidate_caches()
+            return ok_fp, msg_fp, rep_fp
 
         return False, f"Nguồn cài đặt không hỗ trợ: {source}", False
 
@@ -1072,13 +1183,14 @@ class NidoAppStore:
                 check=False,
             )
             if res.returncode == 0:
+                self.invalidate_caches()
                 if on_progress:
                     on_progress(100, f"Đã gỡ {app_id}.", False)
                 return True, f"Đã gỡ thành công {item.get('name', app_id)}.", False
             return False, (res.stderr or res.stdout or "Lỗi gỡ Flatpak").strip(), False
 
         pkgs = [str(p) for p in item.get("packages", []) if p]
-        return self._run_streaming_helper(["remove-apt", *pkgs], op, on_progress=on_progress)
+        return self._run_mutating_helper(["remove-apt", *pkgs], op, on_progress=on_progress)
 
     def _install_flatpak_user(
         self,
@@ -1139,13 +1251,37 @@ class NidoAppStore:
             return True, f"Đã cài đặt thành công {app_id} (Flathub).", False
         return False, (" | ".join(list(last_lines)[-2:]) or f"Lỗi cài Flatpak (mã {rc})"), False
 
+    def refresh_apt_index(
+        self,
+        handle: OperationHandle | None = None,
+        on_progress: ProgressCallback | None = None,
+    ) -> tuple[bool, str, bool]:
+        op = handle or OperationHandle(label="Kiểm tra bản cập nhật mới")
+        return self._run_mutating_helper(["refresh-apt"], op, on_progress=on_progress)
+
+    def upgrade_scope(
+        self,
+        scope: str,
+        handle: OperationHandle | None = None,
+        on_progress: ProgressCallback | None = None,
+    ) -> tuple[bool, str, bool]:
+        if scope not in ("nido", "ubuntu", "security"):
+            return False, f"Phạm vi cập nhật không hợp lệ: {scope!r}", False
+        labels = {
+            "nido": "Cập nhật NidoOS",
+            "security": "Cài đặt bản vá bảo mật Ubuntu",
+            "ubuntu": "Cập nhật bảo mật & nền tảng Ubuntu",
+        }
+        op = handle or OperationHandle(label=labels[scope])
+        return self._run_mutating_helper(["upgrade-scope", scope], op, on_progress=on_progress)
+
     def upgrade_system(
         self,
         handle: OperationHandle | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
         op = handle or OperationHandle(label="Cập nhật hệ thống")
-        ok, msg, needs_rep = self._run_streaming_helper(["upgrade-apt"], op, on_progress=on_progress)
+        ok, msg, needs_rep = self._run_mutating_helper(["upgrade-apt"], op, on_progress=on_progress)
         if not ok:
             return False, msg, needs_rep
 
@@ -1159,9 +1295,47 @@ class NidoAppStore:
                 text=True,
                 check=False,
             )
+            self.invalidate_caches()
         if on_progress:
             on_progress(100, "Hệ thống đã được cập nhật mới nhất.", False)
         return True, "Đã cập nhật xong các gói APT và Flatpak.", False
+
+    def probe_update_buckets(
+        self,
+        sim_output_override: str | None = None,
+        reboot_flag_path: Path | None = None,
+    ) -> dict[str, Any]:
+        """Classify pending APT/Flatpak updates into NidoOS, Ubuntu security, Ubuntu base, and app buckets."""
+        checked = False
+        apt_updates: list[dict[str, str]] = []
+        if sim_output_override is not None:
+            checked = True
+            apt_updates = parse_apt_upgradable_sim(sim_output_override)
+        else:
+            apt_get = shutil.which("apt-get")
+            if apt_get:
+                try:
+                    res = subprocess.run(
+                        [apt_get, "-s", "-o", "Debug::NoLocking=true", "upgrade", "--with-new-pkgs"],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                        env=_c_locale_env(),
+                    )
+                    if res.returncode == 0:
+                        checked = True
+                        apt_updates = parse_apt_upgradable_sim(res.stdout)
+                except Exception:
+                    checked = False
+        flatpak_updates = set() if sim_output_override is not None else self.probe_flatpak_updates()
+        reboot_flag = (reboot_flag_path or Path("/var/run/reboot-required")).is_file()
+        return summarize_update_buckets(
+            apt_updates,
+            flatpak_updates=flatpak_updates,
+            reboot_required=reboot_flag,
+            checked=checked,
+        )
 
     def repair_apt(
         self,
@@ -1216,7 +1390,7 @@ class NidoAppStore:
         if not resolved.is_file() or resolved.suffix.lower() != ".deb":
             return False, f"Tệp gói .deb không hợp lệ: {resolved}", False
         op = handle or OperationHandle(label=f"Cài đặt {resolved.name}")
-        return self._run_streaming_helper(
+        return self._run_mutating_helper(
             ["install-local-deb", str(resolved)], op, on_progress=on_progress
         )
 

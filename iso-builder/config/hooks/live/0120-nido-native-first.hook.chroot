@@ -46,6 +46,7 @@ fi
 # of MB of `-updates` packages and rebuilding initramfs during standard installation.
 mkdir -p /usr/share/ubuntu-nido
 cat > /usr/share/ubuntu-nido/51nidoos-unattended-upgrades.conf <<'UNATT'
+#clear Unattended-Upgrade::Allowed-Origins;
 Unattended-Upgrade::Allowed-Origins {
   "Ubuntu:${distro_codename}-security";
   "UbuntuESMApps:${distro_codename}-apps-security";
