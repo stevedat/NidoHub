@@ -118,11 +118,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
-    "nido-desktop-settings_0.2.2_all.deb",
+    "nido-desktop-settings_0.2.3_all.deb",
     "nido-hub_0.2.1_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
     "nidooffice-desktop_0.13.1-2_all.deb",
-    "nido-desktop_0.2.3_all.deb",
+    "nido-desktop_0.2.4_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -173,7 +173,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.2_all.deb":
+        elif fname == "nido-desktop-settings_0.2.3_all.deb":
             for req_cfg in (
                 "./etc/dconf/profile/user",
                 "./etc/dconf/profile/gdm",
@@ -232,6 +232,7 @@ for fname in expected:
             assert 'TAG+="uaccess"' in uinput_active and "0666" not in uinput_active, f"{fname}: uinput rule must use uaccess (not 0666)"
             ufw_app = tf.extractfile("./etc/ufw/applications.d/nidoos").read().decode("utf-8")
             assert "[NidoKVM]" in ufw_app and "54322/tcp" in ufw_app, f"{fname}: ufw profile missing NidoKVM 54322/tcp"
+            assert "[NidoCast]" in ufw_app and "54323/udp" in ufw_app, f"{fname}: ufw profile missing NidoCast 54323/udp"
         elif fname == "nido-hub_0.2.1_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
@@ -258,7 +259,7 @@ for fname in expected:
             assert "Unified Nido Account (SSO), AI quota inspection" not in acct_py, (
                 f"{fname}: Stage 1 Python hardening did not strip docstring in nido_account.py"
             )
-        elif fname == "nido-desktop_0.2.3_all.deb":
+        elif fname == "nido-desktop_0.2.4_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -271,7 +272,7 @@ for fname in expected:
                 ctrl_tar = ctrl_raw
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
-                for dep in ("nido-desktop-settings (>= 0.2.2)", "nido-hub", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.6)", "nidobox (>= 1.5.1)", "wl-clipboard", "xclip", "geary", "showtime | totem"):
+                for dep in ("nido-desktop-settings (>= 0.2.3)", "nido-hub", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.6)", "nidobox (>= 1.5.3)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "wl-clipboard", "xclip", "geary", "showtime | totem"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
             for req_st in (
                 "./usr/libexec/ubuntu-nido/showtime-launch",
@@ -319,7 +320,7 @@ for suite in ("resolute", "noble"):
             base = v.split("-", 1)[0].split("+", 1)[0]
             return tuple(int(x) for x in base.split(".") if x.isdigit())
 
-        for v_pkg, min_ver in (("nidobox", (1, 5, 0)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 2))):
+        for v_pkg, min_ver in (("nidobox", (1, 5, 3)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 2))):
             vendor_debs = sorted((repo.parent / "packages" / "vendor").glob(f"{v_pkg}_*_{arch}.deb"))
             if not vendor_debs:
                 continue
@@ -386,7 +387,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
-    "nido-desktop-settings_0.2.2_all.deb",
+    "nido-desktop-settings_0.2.3_all.deb",
     "nido-hub_0.2.1_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
     "nidooffice-desktop_0.13.1-2_all.deb",

@@ -45,7 +45,7 @@ NidoOS v0.2.0 implements a 4-layer defense-in-depth architecture to protect user
   - `nidoai-gateway.service` executes `/usr/libexec/nidoai/gateway-daemon` with unprivileged-safe hardening (`NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK`, `RestrictNamespaces=yes`, `LockPersonality=yes`, `LimitCORE=0`, `UMask=0077`, and memory/CPU bounds), delegating filesystem confinement to AppArmor.
   - Enforcing AppArmor profiles protect `/usr/libexec/nidoai/gateway-daemon` + `/usr/libexec/nidoai/nidoai-sea` (`etc/apparmor.d/nidoai-gateway`), `/usr/libexec/nido-hub/nido-pkg-helper` (`etc/apparmor.d/nido-pkg-helper`), and NidoOffice (`/etc/apparmor.d/nidooffice`).
 - **UFW Firewall (`/usr/libexec/ubuntu-nido/configure-firewall`)**:
-  - Default `deny incoming`, `allow outgoing`, allowing only multicast mDNS (`5353/udp`) and NidoDrop LAN (`54321/tcp`) scoped strictly to RFC1918 and link-local IPv6 subnets.
+  - Default `deny incoming`, `allow outgoing`, allowing only multicast mDNS (`5353/udp`), NidoDrop LAN (`54321/tcp`), NidoKVM LAN (`54322/tcp`), and NidoCast WebRTC LAN (`54323/udp`, DTLS-SRTP encrypted media) scoped strictly to RFC1918 and link-local IPv6 subnets.
 - **Signed Package Integrity Manifests & Auditing**:
   - Every NidoOS `.deb` includes `/usr/share/nido-security/manifests/<pkg>.sha256` (plus detached GPG signature `.asc` signed by key `AC980631CB8BA9D2602A0990528AF2083F61DC2F`).
   - `nido-security-verify` and `nido-doctor` verify file hashes, permissions, root ownership, GPG signatures, sysctl values, AppArmor status, and keyring usage.

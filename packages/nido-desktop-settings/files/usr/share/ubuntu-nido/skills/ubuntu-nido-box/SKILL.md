@@ -85,7 +85,7 @@ nidobox drop stop --json
 ```
 
 In the desktop GUI (`nidobox`), the NidoDrop tab also provides:
-- **Live View & Touch-back:** stage an image or cast the screen to LAN mobile/tablet browsers with optional remote touch/trackpad & Vietnamese Unicode keyboard input (powered by `/dev/uinput` with automatic `systemd-logind` `uaccess` ACL + `wl-clipboard`/`xclip`).
+- **Live View, NidoCast WebRTC & Touch-back (`54321/tcp` + `54323/udp` DTLS-SRTP, RFC1918 LAN-only via UFW):** stage an image or cast/extend the display via PipeWire ScreenCast (`VIRTUAL` or `MONITOR`) to LAN mobile/tablet browsers with optional remote touch/trackpad & Vietnamese Unicode keyboard input (powered by `/dev/uinput` with automatic `systemd-logind` `uaccess` ACL + `wl-clipboard`/`xclip`).
 - **NidoKVM (TCP `54322`, RFC1918 LAN-only via UFW):** share mouse, keyboard, and 2-way clipboard across macOS, Windows, and Linux machines on the same LAN. Client mode works immediately via `/dev/uinput`; Host mode requires adding the user to the `input` group (`sudo usermod -aG input "$USER"` + re-login) to read `/dev/input/event*`.
 
 ### 5. External & NTFS Drives (Read-Only)

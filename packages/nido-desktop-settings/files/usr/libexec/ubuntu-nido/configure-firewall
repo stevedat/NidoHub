@@ -31,14 +31,16 @@ run_self_test() {
   grep -Fq "224.0.0.251 port 5353" <<< "$out"
   grep -Fq "192.168.0.0/16 to any port 54321 proto tcp" <<< "$out"
   grep -Fq "192.168.0.0/16 to any port 54322 proto tcp" <<< "$out"
+  grep -Fq "192.168.0.0/16 to any port 54323 proto udp" <<< "$out"
   grep -Fq "ufw --force enable" <<< "$out"
-  if grep -Eq "allow in from (0\.0\.0\.0/0|any) to any port (54321|54322)" <<< "$out"; then
-    echo "ERROR: NidoDrop/NidoKVM rules must be restricted to RFC1918/link-local LAN subnets" >&2
+  if grep -Eq "allow in from (0\.0\.0\.0/0|any) to any port (54321|54322|54323)" <<< "$out"; then
+    echo "ERROR: NidoDrop/NidoKVM/NidoCast rules must be restricted to RFC1918/link-local LAN subnets" >&2
     exit 1
   fi
   local ensure_out
   ensure_out="$("$0" --dry-run --ensure-rules)"
   grep -Fq "192.168.0.0/16 to any port 54322 proto tcp" <<< "$ensure_out"
+  grep -Fq "192.168.0.0/16 to any port 54323 proto udp" <<< "$ensure_out"
   if grep -Fq "ufw --force enable" <<< "$ensure_out"; then
     echo "ERROR: --ensure-rules must not re-run default policy or force-enable" >&2
     exit 1
@@ -99,6 +101,10 @@ run_ufw allow in from 10.0.0.0/8 to any port 54322 proto tcp comment 'NidoKVM LA
 run_ufw allow in from 172.16.0.0/12 to any port 54322 proto tcp comment 'NidoKVM LAN'
 run_ufw allow in from 192.168.0.0/16 to any port 54322 proto tcp comment 'NidoKVM LAN'
 run_ufw allow in from fe80::/10 to any port 54322 proto tcp comment 'NidoKVM LAN IPv6'
+run_ufw allow in from 10.0.0.0/8 to any port 54323 proto udp comment 'NidoCast WebRTC LAN'
+run_ufw allow in from 172.16.0.0/12 to any port 54323 proto udp comment 'NidoCast WebRTC LAN'
+run_ufw allow in from 192.168.0.0/16 to any port 54323 proto udp comment 'NidoCast WebRTC LAN'
+run_ufw allow in from fe80::/10 to any port 54323 proto udp comment 'NidoCast WebRTC LAN IPv6'
 if [ "$ENSURE_RULES" -eq 0 ]; then
   run_ufw --force enable
 fi

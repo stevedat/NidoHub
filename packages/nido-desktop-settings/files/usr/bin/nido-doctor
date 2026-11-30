@@ -345,6 +345,48 @@ def check_disk_space(target: str = "/") -> CheckResult:
         return CheckResult("Root Disk Space", "WARN", str(exc))
 
 
+def check_nidocast_readiness(root: Path = Path("/")) -> CheckResult:
+    """Verify NidoCast Wayland helper, UFW 54323/udp profile, and GStreamer H.264 stack."""
+    issues: list[str] = []
+    notes: list[str] = []
+    helper = root / "usr/lib/nidobox/cast_wayland.py"
+    if helper.is_file() and os.access(helper, os.X_OK):
+        notes.append("helper=ok")
+    else:
+        issues.append("missing cast_wayland.py")
+
+    ufw_prof = root / "etc/ufw/applications.d/nidoos"
+    if ufw_prof.is_file():
+        txt = ufw_prof.read_text(encoding="utf-8", errors="replace")
+        if "[NidoCast]" in txt and "54323/udp" in txt:
+            notes.append("ufw=54323/udp")
+        else:
+            issues.append("NidoCast UFW rule missing")
+    else:
+        issues.append("missing nidoos UFW profile")
+
+    if root == Path("/") and shutil.which("gst-inspect-1.0"):
+        rc_pw, _, _ = _run(["gst-inspect-1.0", "pipewiresrc"], timeout=4.0)
+        if rc_pw == 0:
+            notes.append("pipewiresrc=ok")
+        else:
+            issues.append("missing gstreamer1.0-pipewire")
+        enc_found = ""
+        for cand in ("vah264lpenc", "vah264enc", "nvh264enc", "x264enc", "openh264enc"):
+            rc_e, _, _ = _run(["gst-inspect-1.0", cand], timeout=3.0)
+            if rc_e == 0:
+                enc_found = cand
+                break
+        if enc_found:
+            notes.append(f"h264={enc_found}")
+        else:
+            issues.append("no H.264 GStreamer encoder (MJPEG fallback only)")
+
+    if issues:
+        return CheckResult("NidoCast Readiness", "WARN", "; ".join(issues + notes))
+    return CheckResult("NidoCast Readiness", "PASS", ", ".join(notes))
+
+
 def check_package_integrity(root: Path = Path("/")) -> CheckResult:
     verifier = shutil.which("nido-security-verify")
     manifests_dir = root / "usr/share/nido-security/manifests"
@@ -645,6 +687,7 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
     if not is_live:
         results.append(check_gateway_and_sso())
     results.append(check_nidooffice_runtime())
+    results.append(check_nidocast_readiness())
     results.append(check_disk_space("/"))
     results.append(check_package_integrity())
     results.append(check_security_hardening())
@@ -707,6 +750,19 @@ def run_self_test() -> int:
         (fake_office / "resources/app.asar").write_bytes(b"bundle...nidoos_gateway...fetchUbuntuNidoGatewayAccount")
         office_res = check_nidooffice_runtime(fake_office)
         assert office_res.status == "PASS" and "0.13.1" in office_res.detail and "SSO verified" in office_res.detail, office_res
+
+        # NidoCast readiness check (missing -> WARN; helper + UFW 54323/udp -> PASS)
+        cast_root = root / "cast-root"
+        assert check_nidocast_readiness(root=cast_root).status == "WARN"
+        (cast_root / "usr/lib/nidobox").mkdir(parents=True)
+        helper_p = cast_root / "usr/lib/nidobox/cast_wayland.py"
+        helper_p.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        helper_p.chmod(0o755)
+        (cast_root / "etc/ufw/applications.d").mkdir(parents=True)
+        (cast_root / "etc/ufw/applications.d/nidoos").write_text(
+            "[NidoCast]\nports=54323/udp\n", encoding="utf-8"
+        )
+        assert check_nidocast_readiness(root=cast_root).status == "PASS"
 
         # Disk space check
         disk_res = check_disk_space(str(root))

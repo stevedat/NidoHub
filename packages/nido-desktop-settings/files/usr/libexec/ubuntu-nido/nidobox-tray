@@ -230,26 +230,28 @@ def render_fallback_icon_pixmap(size: int = 22) -> bytes:
     return bytes(out)
 
 
-def probe_nidodrop_state(
+def _resolve_runtime_base(runtime_dir: Path | None) -> Path:
+    if runtime_dir is not None:
+        return runtime_dir
+    xdg_rt = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg_rt:
+        return Path(xdg_rt)
+    import tempfile
+
+    return Path(tempfile.gettempdir())
+
+
+def probe_nidodrop_live_meta(
     runtime_dir: Path | None = None,
     uid: int | None = None,
     timeout: float = 0.15,
-) -> tuple[bool, str]:
-    """Query active NidoDrop LAN station quickly without spawning a subprocess."""
-    if runtime_dir is not None:
-        base = runtime_dir
-    else:
-        xdg_rt = os.environ.get("XDG_RUNTIME_DIR")
-        if xdg_rt:
-            base = Path(xdg_rt)
-        else:
-            import tempfile
-
-            base = Path(tempfile.gettempdir())
+) -> tuple[bool, str, str, str, bool, str]:
+    """Query active NidoDrop LAN station + Cast URL + Live View state without spawning a subprocess."""
+    base = _resolve_runtime_base(runtime_dir)
     real_uid = os.getuid() if uid is None else uid
     state_file = base / f"nidobox-drop-{real_uid}.json"
     if not state_file.is_file():
-        return (False, "")
+        return (False, "", "", "off", False, "")
     import json
     import socket
 
@@ -257,9 +259,9 @@ def probe_nidodrop_state(
         st = json.loads(state_file.read_text(encoding="utf-8"))
         port = int(st.get("controlPort", 0))
     except Exception:
-        return (False, "")
+        return (False, "", "", "off", False, "")
     if port <= 0:
-        return (False, "")
+        return (False, "", "", "off", False, "")
 
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
@@ -267,16 +269,92 @@ def probe_nidodrop_state(
             sock.sendall(b'{"cmd":"snapshot"}\n')
             line = sock.makefile("r", encoding="utf-8").readline()
         if not line:
-            return (False, "")
+            return (False, "", "", "off", False, "")
         resp = json.loads(line)
         if not resp.get("ok"):
-            return (False, "")
+            return (False, "", "", "off", False, "")
         snap = resp.get("snapshot") or {}
         if not bool(snap.get("isRunning", True)):
-            return (False, "")
-        return (True, str(snap.get("baseUrl") or snap.get("url") or "").strip())
+            return (False, "", "", "off", False, "")
+        base_url = str(snap.get("baseUrl") or snap.get("url") or "").strip()
+        cast_url = str(snap.get("castUrl") or "").strip()
+        live = snap.get("live")
+        if isinstance(live, dict):
+            live_mode = str(live.get("mode") or "off").strip().lower()
+            if live_mode not in ("cast", "image"):
+                live_mode = "off"
+            live_virtual = bool(live.get("isVirtualDisplay", False))
+            live_title = str(live.get("title") or "").strip().replace("_", " ")
+        else:
+            live_mode = "off"
+            live_virtual = False
+            live_title = ""
+        return (True, base_url, cast_url, live_mode, live_virtual, live_title)
     except Exception:
-        return (False, "")
+        return (False, "", "", "off", False, "")
+
+
+def probe_nidodrop_detail(
+    runtime_dir: Path | None = None,
+    uid: int | None = None,
+    timeout: float = 0.15,
+) -> tuple[bool, str, str, bool, str]:
+    """Query active NidoDrop LAN station + Live View/Cast state quickly without spawning a subprocess."""
+    running, base_url, _cast_url, live_mode, live_virtual, live_title = probe_nidodrop_live_meta(
+        runtime_dir=runtime_dir,
+        uid=uid,
+        timeout=timeout,
+    )
+    return (running, base_url, live_mode, live_virtual, live_title)
+
+
+def probe_nidodrop_state(
+    runtime_dir: Path | None = None,
+    uid: int | None = None,
+    timeout: float = 0.15,
+) -> tuple[bool, str]:
+    """Query active NidoDrop LAN station quickly without spawning a subprocess."""
+    running, url, _mode, _virt, _title = probe_nidodrop_detail(
+        runtime_dir=runtime_dir,
+        uid=uid,
+        timeout=timeout,
+    )
+    return (running, url)
+
+
+def stop_nidodrop_live(
+    runtime_dir: Path | None = None,
+    uid: int | None = None,
+    timeout: float = 1.5,
+) -> bool:
+    """Stop active NidoDrop Live View / NidoCast session over its loopback control socket."""
+    base = _resolve_runtime_base(runtime_dir)
+    real_uid = os.getuid() if uid is None else uid
+    state_file = base / f"nidobox-drop-{real_uid}.json"
+    if not state_file.is_file():
+        return False
+    import json
+    import socket
+
+    try:
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        port = int(st.get("controlPort", 0))
+    except Exception:
+        return False
+    if port <= 0:
+        return False
+
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(b'{"cmd":"stop_live_view"}\n')
+            line = sock.makefile("r", encoding="utf-8").readline()
+        if not line:
+            return False
+        resp = json.loads(line)
+        return bool(resp.get("ok"))
+    except Exception:
+        return False
 
 
 def probe_nidokvm_state(
@@ -422,13 +500,20 @@ def build_menu_items(
     kvm_running: bool = False,
     kvm_role: str = "",
     kvm_peer: str = "",
+    live_mode: str = "off",
+    live_virtual: bool = False,
+    live_title: str = "",
+    cast_url: str = "",
 ) -> list[dict[str, Any]]:
     """Return ordered flat menu specification for com.canonical.dbusmenu."""
-    share_label = (
-        "Đang chia sẻ LAN — Mở mã QR"
-        if drop_running
-        else "Chia sẻ nhanh qua mạng LAN"
-    )
+    if drop_running and live_mode == "cast" and live_virtual:
+        share_label = "Đang mở rộng màn hình — Mở mã QR"
+    elif drop_running and live_mode == "cast":
+        share_label = "Đang chiếu màn hình — Mở mã QR"
+    elif drop_running:
+        share_label = "Đang chia sẻ LAN — Mở mã QR"
+    else:
+        share_label = "Chia sẻ nhanh qua mạng LAN"
     items: list[dict[str, Any]] = [
         {
             "id": 1,
@@ -450,6 +535,46 @@ def build_menu_items(
         },
     ]
     if drop_running:
+        if live_mode == "cast":
+            clean_title = (live_title or "").replace("_", " ").strip()[:24]
+            stop_live_lbl = "Dừng mở rộng màn hình" if live_virtual else "Dừng chiếu màn hình"
+            if clean_title:
+                stop_live_lbl = f"{stop_live_lbl} · {clean_title}"
+            items.append(
+                {
+                    "id": 6,
+                    "type": "standard",
+                    "label": stop_live_lbl,
+                    "icon-name": "video-display-symbolic",
+                    "visible": True,
+                    "enabled": True,
+                    "action": "stop_live",
+                }
+            )
+            if (cast_url or "").strip():
+                items.append(
+                    {
+                        "id": 7,
+                        "type": "standard",
+                        "label": "Chép liên kết màn hình phụ",
+                        "icon-name": "edit-copy-symbolic",
+                        "visible": True,
+                        "enabled": True,
+                        "action": "copy_cast_url",
+                    }
+                )
+        elif live_mode == "image":
+            items.append(
+                {
+                    "id": 6,
+                    "type": "standard",
+                    "label": "Dừng chiếu ảnh Live View",
+                    "icon-name": "image-x-generic-symbolic",
+                    "visible": True,
+                    "enabled": True,
+                    "action": "stop_live",
+                }
+            )
         if (drop_url or "").strip():
             items.append(
                 {
@@ -623,6 +748,10 @@ def run_tray() -> int:
         "revision": 1,
         "drop_running": False,
         "drop_url": "",
+        "cast_url": "",
+        "live_mode": "off",
+        "live_virtual": False,
+        "live_title": "",
         "kvm_running": False,
         "kvm_role": "",
         "kvm_peer": "",
@@ -670,13 +799,17 @@ def run_tray() -> int:
             pass
 
     def _refresh_items() -> bool:
-        running, url = probe_nidodrop_state()
+        running, url, cast_url, live_mode, live_virtual, live_title = probe_nidodrop_live_meta()
         kvm_running, kvm_role, kvm_peer = probe_nidokvm_state()
         prev_active = bool(state["drop_running"] or state["kvm_running"])
         now_active = bool(running or kvm_running)
         changed = (
             (running != bool(state["drop_running"]))
             or (url != state["drop_url"])
+            or (cast_url != state["cast_url"])
+            or (live_mode != state["live_mode"])
+            or (live_virtual != bool(state["live_virtual"]))
+            or (live_title != state["live_title"])
             or (kvm_running != bool(state["kvm_running"]))
             or (kvm_role != state["kvm_role"])
             or (kvm_peer != state["kvm_peer"])
@@ -684,10 +817,24 @@ def run_tray() -> int:
         if changed:
             state["drop_running"] = running
             state["drop_url"] = url
+            state["cast_url"] = cast_url
+            state["live_mode"] = live_mode
+            state["live_virtual"] = live_virtual
+            state["live_title"] = live_title
             state["kvm_running"] = kvm_running
             state["kvm_role"] = kvm_role
             state["kvm_peer"] = kvm_peer
-            state["items"] = build_menu_items(running, url, kvm_running, kvm_role, kvm_peer)
+            state["items"] = build_menu_items(
+                running,
+                url,
+                kvm_running,
+                kvm_role,
+                kvm_peer,
+                live_mode,
+                live_virtual,
+                live_title,
+                cast_url,
+            )
             state["revision"] += 1
             if now_active != prev_active:
                 _emit_icon_updated()
@@ -792,6 +939,18 @@ def run_tray() -> int:
 
                 threading.Thread(target=copy_worker, daemon=True).start()
             return True
+        if action == "copy_cast_url":
+            cast_url = str(state.get("cast_url") or "").strip()
+            if cast_url:
+                import threading
+
+                def copy_cast_worker() -> None:
+                    copied = _copy_text_to_clipboard(cast_url)
+                    if copied:
+                        _send_notification_blocking("NidoBox", f"Đã chép liên kết màn hình phụ: {cast_url}")
+
+                threading.Thread(target=copy_cast_worker, daemon=True).start()
+            return True
         if action == "stop_drop":
             nb = _find_binary("nidobox", ("/usr/bin/nidobox", "/usr/local/bin/nidobox"))
             if nb:
@@ -822,6 +981,30 @@ def run_tray() -> int:
                     GLib.idle_add(after_stop)
 
                 threading.Thread(target=worker, daemon=True).start()
+            return True
+        if action == "stop_live":
+            import threading
+
+            was_virtual = bool(state.get("live_virtual", False))
+
+            def live_worker() -> None:
+                ok_stop = stop_nidodrop_live()
+                if ok_stop:
+                    msg = (
+                        "Đã dừng mở rộng màn hình."
+                        if was_virtual
+                        else "Đã dừng chiếu màn hình."
+                    )
+                    _send_notification_blocking("NidoBox", msg)
+
+                def after_live_stop() -> bool:
+                    if _refresh_items():
+                        _emit_layout_updated()
+                    return False
+
+                GLib.idle_add(after_live_stop)
+
+            threading.Thread(target=live_worker, daemon=True).start()
             return True
         if action == "stop_kvm":
             import threading
@@ -1196,6 +1379,65 @@ def run_self_test() -> int:
         finally:
             kt.join(timeout=2.0)
             kvm_srv.close()
+
+        # Verify NidoCast / Live View detail probe, menu label sanitization, and stop control
+        cast_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        cast_srv.bind(("127.0.0.1", 0))
+        cast_srv.listen(2)
+        cast_port = cast_srv.getsockname()[1]
+
+        def serve_cast() -> None:
+            for _ in range(2):
+                conn, _ = cast_srv.accept()
+                with conn:
+                    req = conn.recv(256).decode("utf-8", errors="replace")
+                    if '"stop_live_view"' in req:
+                        payload = json.dumps({"ok": True, "snapshot": {"isRunning": True, "live": {"mode": "off"}}})
+                    else:
+                        payload = json.dumps(
+                            {
+                                "ok": True,
+                                "snapshot": {
+                                    "isRunning": True,
+                                    "baseUrl": "http://192.168.1.50:54321",
+                                    "castUrl": "http://192.168.1.50:54321/cast?k=abc",
+                                    "live": {
+                                        "mode": "cast",
+                                        "isVirtualDisplay": True,
+                                        "title": "iPad_Pro",
+                                    },
+                                },
+                            }
+                        )
+                    conn.sendall((payload + "\n").encode("utf-8"))
+
+        ct = threading.Thread(target=serve_cast, daemon=True)
+        ct.start()
+        (rdir / "nidobox-drop-1000.json").write_text(json.dumps({"controlPort": cast_port}), encoding="utf-8")
+        try:
+            c_run, c_url, c_cast_url, c_mode, c_virt, c_title = probe_nidodrop_live_meta(
+                runtime_dir=rdir, uid=1000, timeout=1.0
+            )
+            assert (c_run, c_url, c_cast_url, c_mode, c_virt, c_title) == (
+                True,
+                "http://192.168.1.50:54321",
+                "http://192.168.1.50:54321/cast?k=abc",
+                "cast",
+                True,
+                "iPad Pro",
+            ), (c_run, c_url, c_cast_url, c_mode, c_virt, c_title)
+            cast_items = build_menu_items(c_run, c_url, False, "", "", c_mode, c_virt, c_title, c_cast_url)
+            assert [it["id"] for it in cast_items] == [1, 2, 6, 7, 4, 3, 10, 11, 12, 20, 21], cast_items
+            assert any(it["id"] == 7 and it["action"] == "copy_cast_url" for it in cast_items)
+            assert any(it["id"] == 2 and "Đang mở rộng màn hình" in it["label"] for it in cast_items)
+            assert any(
+                it["id"] == 6 and it["label"] == "Dừng mở rộng màn hình · iPad Pro" and "_" not in it["label"]
+                for it in cast_items
+            )
+            assert stop_nidodrop_live(runtime_dir=rdir, uid=1000, timeout=1.0) is True
+        finally:
+            ct.join(timeout=2.0)
+            cast_srv.close()
 
     print("nidobox-tray self-test passed.")
     return 0

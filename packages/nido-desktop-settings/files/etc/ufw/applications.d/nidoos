@@ -8,6 +8,11 @@ title=NidoKVM LAN Mouse, Keyboard & Clipboard Sharing
 description=Cross-device LAN mouse, keyboard, and clipboard sharing in NidoBox
 ports=54322/tcp
 
+[NidoCast]
+title=NidoCast LAN Screen Cast & Extended Display (WebRTC)
+description=Local Wi-Fi / LAN encrypted WebRTC screen casting and virtual display in NidoBox
+ports=54323/udp
+
 [NidoOS-mDNS]
 title=NidoOS mDNS / Printer & LAN Discovery
 description=Multicast DNS discovery for CUPS printers and local devices
