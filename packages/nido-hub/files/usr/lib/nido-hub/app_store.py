@@ -184,6 +184,13 @@ def default_json_poster(url: str, payload: dict[str, Any], timeout: float = 5.0)
         return data if isinstance(data, dict) else {}
 
 
+def did_package_version_change(before_ver: str, after_ver: str) -> bool:
+    """Return True when a package transitions cleanly from one non-empty version to another."""
+    b = str(before_ver or "").strip()
+    a = str(after_ver or "").strip()
+    return bool(b and a and b != a)
+
+
 def normalize_arch_name(arch: str) -> str:
     val = str(arch or "").strip().lower()
     mapping = {
@@ -389,6 +396,23 @@ class NidoAppStore:
             env=_c_locale_env(),
         )
         return res.returncode == 0 and "install ok installed" in res.stdout
+
+    def get_installed_deb_version(self, pkg_name: str) -> str:
+        """Return installed Debian package version or empty string when not installed."""
+        dpkg_query = shutil.which("dpkg-query")
+        if not dpkg_query:
+            return ""
+        res = subprocess.run(
+            [dpkg_query, "-W", "-f=${Status}\t${Version}", pkg_name],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=_c_locale_env(),
+        )
+        if res.returncode != 0 or "\t" not in res.stdout:
+            return ""
+        status, ver = res.stdout.split("\t", 1)
+        return ver.strip() if "ok installed" in status else ""
 
     def is_flatpak_installed(self, app_id: str) -> bool:
         fp = shutil.which("flatpak")

@@ -47,6 +47,7 @@ from app_store import (  # noqa: E402
     SOURCE_LABELS,
     NidoAppStore,
     OperationHandle,
+    did_package_version_change,
     has_populated_apt_lists,
     is_version_newer,
     parse_apt_policy_output,
@@ -1141,6 +1142,44 @@ def run_self_test(app_mod: Any) -> int:
         )
         assert nidobox_conflict["blocked"] and "nidobox" in nidobox_conflict["blockedRemovals"]
         assert "nidooffice-desktop" in nidobox_conflict["blockedRemovals"]
+
+        assert did_package_version_change("0.2.6", "0.2.7") is True
+        assert did_package_version_change("0.2.7", "0.2.7") is False
+        assert did_package_version_change("", "0.2.7") is False
+
+        helper_candidates: list[Path] = []
+        self_parents_all = Path(__file__).resolve().parents
+        if len(self_parents_all) > 2:
+            helper_candidates.append(self_parents_all[2] / "libexec/nido-hub/nido-pkg-helper")
+        helper_candidates.append(Path("/usr/libexec/nido-hub/nido-pkg-helper"))
+        helper_script = next((p for p in helper_candidates if p.is_file()), None)
+        if helper_script is not None:
+            import importlib.machinery
+            import importlib.util
+
+            h_loader = importlib.machinery.SourceFileLoader("nido_pkg_helper_test_mod", str(helper_script))
+            h_spec = importlib.util.spec_from_loader("nido_pkg_helper_test_mod", h_loader)
+            assert h_spec is not None
+            h_mod = importlib.util.module_from_spec(h_spec)
+            h_loader.exec_module(h_mod)
+
+            up_cmd = h_mod.build_upgrade_apt_cmd()
+            for req_tok in (
+                "--with-new-pkgs",
+                "Dpkg::Options::=--force-confdef",
+                "Dpkg::Options::=--force-confold",
+                "upgrade",
+                "-y",
+            ):
+                assert req_tok in up_cmd, f"Missing {req_tok!r} in upgrade cmd: {up_cmd}"
+
+            in_cmd = h_mod.build_install_apt_cmd(["nido-hub"])
+            assert "Dpkg::Options::=--force-confdef" in in_cmd
+            assert "Dpkg::Options::=--force-confold" in in_cmd
+            assert in_cmd[-2:] == ["--", "nido-hub"], in_cmd
+
+            dg_cmd = h_mod.build_install_apt_cmd(["firefox"], allow_downgrades=True)
+            assert "--allow-downgrades" in dg_cmd, dg_cmd
 
         # Verify NidoHubBackend privacy/telemetry & feedback integration against local loopback HTTP
         env_tel = (os.environ.get("NIDO_TELEMETRY_BIN") or "").strip()

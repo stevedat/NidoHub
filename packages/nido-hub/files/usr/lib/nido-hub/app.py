@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.6"
+NIDO_HUB_VERSION = "0.2.7"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -67,6 +67,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "SOURCE_LABELS": ("app_store", "SOURCE_LABELS"),
     "NidoAppStore": ("app_store", "NidoAppStore"),
     "OperationHandle": ("app_store", "OperationHandle"),
+    "did_package_version_change": ("app_store", "did_package_version_change"),
     "normalize_arch_name": ("app_store", "normalize_arch_name"),
     # markdown_render
     "parse_inline_spans": ("markdown_render", "parse_inline_spans"),
@@ -1723,6 +1724,8 @@ def run_gtk_app(
             self.selected_files: list[str] = []
             self._win: Any = None
             self._reopen_handler: Any = None
+            self._restart_requested: bool = False
+            self._restart_page: str = "apps"
             self._initial_req = (
                 initial_page,
                 package_file,
@@ -3224,9 +3227,21 @@ def run_gtk_app(
                 op_repair_btn = Gtk.Button(label="Khôi phục hệ thống gói")
                 op_repair_btn.add_css_class("destructive-action")
                 op_repair_btn.set_visible(False)
+                op_restart_btn = Gtk.Button(label="Khởi động lại NidoHub")
+                op_restart_btn.add_css_class("suggested-action")
+                op_restart_btn.set_visible(False)
+
+                def _on_restart_hub(_b: Gtk.Button) -> None:
+                    self._restart_requested = True
+                    self._restart_page = "apps"
+                    allow_close[0] = True
+                    self.quit()
+
+                op_restart_btn.connect("clicked", _on_restart_hub)
                 op_top_row.append(op_status_lbl)
                 op_top_row.append(op_cancel_btn)
                 op_top_row.append(op_repair_btn)
+                op_top_row.append(op_restart_btn)
 
                 op_progress = Gtk.ProgressBar()
                 op_box.append(op_top_row)
@@ -3410,6 +3425,7 @@ def run_gtk_app(
                 apps_page.append(apps_group)
 
                 active_op: dict[str, Any] = {"handle": None}
+                startup_hub_ver: list[str] = [backend.app_store.get_installed_deb_version("nido-hub")]
                 rendered_sys_rows: list[Any] = []
                 rendered_rows: list[Any] = []
                 current_items: list[dict[str, Any]] = backend.load_catalog_items(include_arch_probe=False)
@@ -3427,8 +3443,10 @@ def run_gtk_app(
                     active_tasks["store"] = handle
                     op_box.set_visible(True)
                     op_repair_btn.set_visible(False)
+                    op_restart_btn.set_visible(False)
                     op_cancel_btn.set_visible(True)
                     op_cancel_btn.set_sensitive(True)
+                    op_progress.set_visible(True)
                     op_progress.set_fraction(0.05)
                     op_status_lbl.set_text(f"{label}...")
 
@@ -3442,18 +3460,36 @@ def run_gtk_app(
                         _ui_idle(_ui)
 
                     def worker() -> None:
+                        before_ver = startup_hub_ver[0] or backend.app_store.get_installed_deb_version("nido-hub")
                         ok_op, msg_op, needs_repair = fn(handle, on_prog)
+                        after_ver = backend.app_store.get_installed_deb_version("nido-hub") if ok_op else ""
+                        hub_upgraded = bool(
+                            ok_op and _lazy_attr("did_package_version_change")(before_ver, after_ver)
+                        )
 
                         def _finish() -> bool:
                             active_op["handle"] = None
                             active_tasks["store"] = None
                             op_cancel_btn.set_visible(False)
                             op_progress.set_fraction(1.0 if ok_op else 0.0)
-                            op_status_lbl.set_text(msg_op[:160])
-                            op_repair_btn.set_visible(bool(needs_repair))
-                            if ok_op:
-                                op_box.set_visible(False)
-                            _add_toast(toast_overlay, msg_op[:140])
+                            if ok_op and hub_upgraded:
+                                op_box.set_visible(True)
+                                op_progress.set_visible(False)
+                                op_repair_btn.set_visible(False)
+                                op_restart_btn.set_visible(True)
+                                op_status_lbl.set_text(
+                                    f"NidoHub đã nâng cấp lên v{after_ver} — khởi động lại để dùng phiên bản mới."
+                                )
+                                _add_toast(
+                                    toast_overlay,
+                                    f"NidoHub đã nâng cấp lên v{after_ver} — bấm Khởi động lại NidoHub để tải giao diện mới.",
+                                )
+                            else:
+                                op_status_lbl.set_text(msg_op[:160])
+                                op_repair_btn.set_visible(bool(needs_repair))
+                                if ok_op:
+                                    op_box.set_visible(False)
+                                _add_toast(toast_overlay, msg_op[:140])
                             reload_catalog_view(search_entry.get_text(), online_search=False)
                             if on_done is not None:
                                 on_done()
@@ -4737,7 +4773,14 @@ def run_gtk_app(
         app.get_flags() & Gio.ApplicationFlags.HANDLES_COMMAND_LINE
     )
     run_argv = list(cli_argv) if (cli_argv is not None and supports_cmd_line) else []
-    return int(app.run(run_argv))
+    rc = int(app.run(run_argv))
+    if getattr(app, "_restart_requested", False):
+        target_page = resolve_page_name(getattr(app, "_restart_page", "apps"))
+        nido_bin = shutil.which("nido-hub")
+        if nido_bin:
+            os.execv(nido_bin, [nido_bin, "--page", target_page])
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "--page", target_page])
+    return rc
 
 
 def enable_process_anti_dump() -> None:

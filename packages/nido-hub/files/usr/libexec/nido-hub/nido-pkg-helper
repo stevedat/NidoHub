@@ -93,6 +93,27 @@ PROTECTED_PACKAGES = frozenset(
 DEFAULT_VENDORS_PATH = Path("/usr/share/nido-hub/vendors.json")
 FLATHUB_REPO_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 
+APT_NONINTERACTIVE_OPTS = (
+    "-o",
+    "DPkg::Lock::Timeout=120",
+    "-o",
+    "Dpkg::Options::=--force-confdef",
+    "-o",
+    "Dpkg::Options::=--force-confold",
+)
+
+
+def build_install_apt_cmd(pkgs: list[str], allow_downgrades: bool = False) -> list[str]:
+    cmd = ["apt-get", *APT_NONINTERACTIVE_OPTS, "install", "-y"]
+    if allow_downgrades:
+        cmd.append("--allow-downgrades")
+    cmd.extend(["--", *pkgs])
+    return cmd
+
+
+def build_upgrade_apt_cmd() -> list[str]:
+    return ["apt-get", *APT_NONINTERACTIVE_OPTS, "upgrade", "--with-new-pkgs", "-y"]
+
 
 def emit_progress(phase: str, pct: int, safe_to_cancel: bool, message: str) -> None:
     clamped = max(0, min(100, int(pct)))
@@ -533,12 +554,10 @@ def main(argv: list[str] | None = None) -> int:
             rc = run_apt_update()
             if rc != 0:
                 return rc
-            install_cmd = ["apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y"]
-            # Vendors with pinPriority >= 1000 (e.g., Mozilla Firefox DEB replacing Ubuntu's
-            # epoch-1 transitional 1:1snap1 wrapper) intentionally downgrade the epoch-1 stub.
-            if int(vendors[args.vendor_id].get("pinPriority", 500)) >= 1000:
-                install_cmd.append("--allow-downgrades")
-            install_cmd.extend(["--", *pkgs])
+            install_cmd = build_install_apt_cmd(
+                pkgs,
+                allow_downgrades=int(vendors[args.vendor_id].get("pinPriority", 500)) >= 1000,
+            )
             rc = _run_apt_streaming(
                 install_cmd,
                 "apt-install",
@@ -558,7 +577,7 @@ def main(argv: list[str] | None = None) -> int:
             if rc != 0:
                 return rc
             rc = _run_apt_streaming(
-                ["apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--", *pkgs],
+                build_install_apt_cmd(pkgs),
                 "apt-install",
                 46,
                 98,
@@ -595,7 +614,7 @@ def main(argv: list[str] | None = None) -> int:
             if rc != 0:
                 return rc
             rc = _run_apt_streaming(
-                ["apt-get", "-o", "DPkg::Lock::Timeout=120", "upgrade", "-y"],
+                build_upgrade_apt_cmd(),
                 "apt-upgrade",
                 46,
                 98,
@@ -612,7 +631,7 @@ def main(argv: list[str] | None = None) -> int:
             rc1 = _run_apt_streaming(["dpkg", "--configure", "-a"], "apt-repair", 15, 55)
             emit_progress("apt-repair", 56, False, "Đang chạy apt-get install -f -y...")
             rc2 = _run_apt_streaming(
-                ["apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-f", "-y"],
+                ["apt-get", *APT_NONINTERACTIVE_OPTS, "install", "-f", "-y"],
                 "apt-repair",
                 56,
                 98,
@@ -666,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
                     sim_output=sim_res.stdout or "",
                 )
             rc = _run_apt_streaming(
-                ["apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--", str(deb_file)],
+                ["apt-get", *APT_NONINTERACTIVE_OPTS, "install", "-y", "--", str(deb_file)],
                 "apt-install",
                 20,
                 98,
