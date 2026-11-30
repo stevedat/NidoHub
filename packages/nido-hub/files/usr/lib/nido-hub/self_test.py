@@ -1202,6 +1202,94 @@ def run_self_test(app_mod: Any) -> int:
                 raw_cat = json.loads(repo_catalog.read_text(encoding="utf-8"))
                 core_ed = next(e for e in raw_cat["editions"] if e["id"] == "core")
                 assert "geary" not in core_ed["packages"], core_ed["packages"]
+            repo_vendors = self_parents_repo[4] / "nido-hub/files/usr/share/nido-hub/vendors.json"
+            if repo_vendors.is_file():
+                raw_vnd = json.loads(repo_vendors.read_text(encoding="utf-8"))["vendors"]
+                for req_v in ("tailscale", "microsoft-edge"):
+                    assert req_v in raw_vnd, f"Missing vendor {req_v} in {repo_vendors}"
+                    fprs = raw_vnd[req_v]["expectedFingerprints"]
+                    assert fprs and all(
+                        len(f) == 40 and all(ch in "0123456789ABCDEF" for ch in f.upper())
+                        for f in fprs
+                    ), fprs
+
+        # Verify zero-root WebApp install / detection / removal & vendor supportedArches override
+        wa_home = root / "wa_home"
+        wa_home.mkdir()
+        wa_vendors = root / "wa_vendors.json"
+        wa_vendors.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "vendors": {
+                        "edge-sim": {
+                            "id": "edge-sim",
+                            "name": "Microsoft Edge",
+                            "uri": "https://packages.microsoft.com/repos/edge",
+                            "suites": ["stable"],
+                            "components": ["main"],
+                            "supportedArches": ["amd64"],
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        wa_cat = root / "wa_catalog.json"
+        wa_cat.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "editions": [],
+                    "apps": [
+                        {
+                            "id": "zalo-web",
+                            "name": "Zalo Web",
+                            "category": "social",
+                            "source": "webapp",
+                            "webappId": "zalo",
+                            "webappUrl": "https://chat.zalo.me/",
+                            "webappColor": "#0068FF",
+                            "webappGlyph": "Z",
+                            "description": "Zalo Web desktop window",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        wa_store = NidoAppStore(
+            catalog_path=wa_cat,
+            vendors_path=wa_vendors,
+            host_arch="arm64",
+            home_dir=wa_home,
+            url_fetcher=lambda _u, _t: b"Architectures: amd64 arm64\n",
+        )
+        ok_edge_arm64, _ = wa_store.probe_vendor_arch_support("edge-sim")
+        assert ok_edge_arm64 is False, "vendor supportedArches=['amd64'] must block arm64 even if Release lists arm64"
+        wa_entries0 = wa_store.load_catalog_entries(include_arch_probe=True)
+        assert len(wa_entries0) == 1 and wa_entries0[0]["installed"] is False
+        ok_wa_i, msg_wa_i, _ = wa_store.install_item(wa_entries0[0])
+        assert ok_wa_i, msg_wa_i
+        assert wa_store.is_webapp_installed("zalo") is True
+        wa_desk = wa_home / ".local/share/applications/nido-webapp-zalo.desktop"
+        wa_bin = wa_home / ".local/bin/nido-webapp-zalo"
+        wa_svg = wa_home / ".local/share/icons/hicolor/scalable/apps/nido-webapp-zalo.svg"
+        assert wa_desk.is_file() and "StartupWMClass=nido-webapp-zalo" in wa_desk.read_text(encoding="utf-8")
+        assert wa_bin.is_file() and os.access(wa_bin, os.X_OK) and "https://chat.zalo.me/" in wa_bin.read_text(encoding="utf-8")
+        assert wa_svg.is_file() and "#0068FF" in wa_svg.read_text(encoding="utf-8")
+        ok_bad_url, _, _ = wa_store.install_item(
+            {"id": "bad", "name": "Bad", "source": "webapp", "webappId": "bad", "webappUrl": "http://insecure.example"}
+        )
+        assert ok_bad_url is False
+        ok_bad_id, _, _ = wa_store.install_item(
+            {"id": "bad2", "name": "Bad", "source": "webapp", "webappId": "../bad", "webappUrl": "https://example.com/"}
+        )
+        assert ok_bad_id is False
+        ok_wa_r, msg_wa_r, _ = wa_store.remove_item(wa_entries0[0])
+        assert ok_wa_r, msg_wa_r
+        assert not wa_desk.exists() and not wa_bin.exists() and not wa_svg.exists()
+        assert wa_store.is_webapp_installed("zalo") is False
 
         helper_candidates: list[Path] = []
         self_parents_all = Path(__file__).resolve().parents

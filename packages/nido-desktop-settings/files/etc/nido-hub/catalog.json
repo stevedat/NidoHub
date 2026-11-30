@@ -52,123 +52,106 @@
   "apps": [
     {
       "id": "firefox-deb",
-      "name": "Mozilla Firefox (Official DEB)",
+      "name": "Mozilla Firefox",
       "category": "browser",
       "source": "vendor-apt",
       "vendorId": "mozilla",
       "packages": ["firefox"],
-      "description": "Trình duyệt Firefox bản .deb chính chủ từ Mozilla APT (không dùng Snap, cập nhật tự động qua APT)."
+      "description": "Trình duyệt Firefox bản cài trực tiếp từ Mozilla với hiệu năng mượt và cập nhật tự động."
     },
     {
       "id": "google-chrome",
-      "name": "Google Chrome (Official DEB)",
+      "name": "Google Chrome",
       "category": "browser",
       "source": "vendor-apt",
       "vendorId": "google-chrome",
+      "arches": ["amd64"],
       "packages": ["google-chrome-stable"],
-      "description": "Trình duyệt Google Chrome bản .deb chính chủ từ Google APT (tự kiểm tra tương thích kiến trúc động)."
+      "description": "Trình duyệt Google Chrome chính chủ đồng bộ tài khoản Google mượt mà."
     },
     {
-      "id": "brave-browser",
-      "name": "Brave Browser (Official DEB)",
+      "id": "microsoft-edge",
+      "name": "Microsoft Edge",
       "category": "browser",
       "source": "vendor-apt",
-      "vendorId": "brave",
-      "packages": ["brave-browser"],
-      "description": "Trình duyệt Brave chặn quảng cáo bản .deb chính chủ từ Brave APT."
+      "vendorId": "microsoft-edge",
+      "arches": ["amd64"],
+      "packages": ["microsoft-edge-stable"],
+      "description": "Trình duyệt Microsoft Edge tối ưu cho bộ Microsoft 365 và tài khoản công việc."
     },
     {
-      "id": "vscode",
-      "name": "Visual Studio Code (Official DEB)",
-      "category": "dev",
+      "id": "telegram-flatpak",
+      "name": "Telegram Desktop",
+      "category": "social",
+      "source": "flatpak",
+      "flatpakId": "org.telegram.desktop",
+      "description": "Ứng dụng nhắn tin và gửi tệp dung lượng lớn Telegram cài riêng cho tài khoản hiện tại."
+    },
+    {
+      "id": "zoom-flatpak",
+      "name": "Zoom Workplace",
+      "category": "social",
+      "source": "flatpak",
+      "arches": ["amd64"],
+      "flatpakId": "us.zoom.Zoom",
+      "description": "Ứng dụng họp video trực tuyến và hội thảo Zoom Workplace."
+    },
+    {
+      "id": "zalo-web",
+      "name": "Zalo Web",
+      "category": "social",
+      "source": "webapp",
+      "webappId": "zalo",
+      "webappUrl": "https://chat.zalo.me/",
+      "webappColor": "#0068FF",
+      "webappGlyph": "Z",
+      "description": "Ứng dụng cửa sổ riêng cho Zalo Web có biểu tượng trực tiếp trong menu ứng dụng."
+    },
+    {
+      "id": "teams-web",
+      "name": "Microsoft Teams",
+      "category": "social",
+      "source": "webapp",
+      "webappId": "teams",
+      "webappUrl": "https://teams.microsoft.com/",
+      "webappColor": "#505AC9",
+      "webappGlyph": "T",
+      "description": "Ứng dụng cửa sổ riêng cho Microsoft Teams hỗ trợ họp và trao đổi công việc trực tuyến."
+    },
+    {
+      "id": "rustdesk-flatpak",
+      "name": "RustDesk",
+      "category": "system",
+      "source": "flatpak",
+      "flatpakId": "com.rustdesk.RustDesk",
+      "description": "Công cụ điều khiển và hỗ trợ máy tính từ xa gọn nhẹ, thay thế UltraViewer và AnyDesk."
+    },
+    {
+      "id": "tailscale",
+      "name": "Tailscale",
+      "category": "system",
       "source": "vendor-apt",
-      "vendorId": "vscode",
-      "packages": ["code"],
-      "description": "Trình soạn thảo mã nguồn VS Code bản .deb chính chủ từ Microsoft APT (chạy native không bị kẹt sandbox)."
+      "vendorId": "tailscale",
+      "packages": ["tailscale"],
+      "description": "Mạng riêng ảo VPN nội bộ kết nối an toàn giữa các thiết bị chỉ với một chạm."
     },
     {
       "id": "docker-ce",
-      "name": "Docker Engine & Compose (Official DEB)",
+      "name": "Docker Engine & Compose",
       "category": "dev",
       "source": "vendor-apt",
       "vendorId": "docker",
       "packages": ["docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"],
-      "description": "Nền tảng container Docker CE chính chủ cho lập trình và triển khai dịch vụ."
-    },
-    {
-      "id": "dev-essentials",
-      "name": "Bộ công cụ lập trình cơ bản (Git, Build, jq)",
-      "category": "dev",
-      "source": "ubuntu-apt",
-      "packages": ["git", "build-essential", "curl", "jq"],
-      "description": "Các gói .deb chuẩn từ Ubuntu APT cho biên dịch và quản trị mã nguồn."
-    },
-    {
-      "id": "vlc",
-      "name": "VLC Media Player (Ubuntu DEB)",
-      "category": "media",
-      "source": "ubuntu-apt",
-      "packages": ["vlc"],
-      "description": "Trình phát đa phương tiện mã nguồn mở hỗ trợ hầu hết định dạng video và âm thanh."
-    },
-    {
-      "id": "gimp",
-      "name": "GIMP — Chỉnh sửa ảnh (Ubuntu DEB)",
-      "category": "media",
-      "source": "ubuntu-apt",
-      "packages": ["gimp"],
-      "description": "Phần mềm chỉnh sửa ảnh chuyên nghiệp bản .deb chuẩn Ubuntu."
-    },
-    {
-      "id": "obs-studio",
-      "name": "OBS Studio — Quay màn hình & Livestream (Ubuntu DEB)",
-      "category": "media",
-      "source": "ubuntu-apt",
-      "packages": ["obs-studio"],
-      "description": "Công cụ quay màn hình và phát trực tiếp bản .deb gốc từ Ubuntu APT."
-    },
-    {
-      "id": "gnome-tweaks",
-      "name": "GNOME Tweaks (Ubuntu DEB)",
-      "category": "system",
-      "source": "ubuntu-apt",
-      "packages": ["gnome-tweaks"],
-      "description": "Tùy chỉnh phông chữ, giao diện và hành vi nâng cao cho GNOME Desktop."
-    },
-    {
-      "id": "telegram-flatpak",
-      "name": "Telegram Desktop (Flathub)",
-      "category": "social",
-      "source": "flatpak",
-      "flatpakId": "org.telegram.desktop",
-      "description": "Ứng dụng nhắn tin Telegram qua Flathub (cài riêng cho người dùng hiện tại, không cần mật khẩu root)."
-    },
-    {
-      "id": "discord-flatpak",
-      "name": "Discord (Flathub)",
-      "category": "social",
-      "source": "flatpak",
-      "flatpakId": "com.discordapp.Discord",
-      "arches": ["amd64"],
-      "description": "Ứng dụng trò chuyện nhóm và gọi thoại Discord qua Flathub."
+      "description": "Nền tảng container Docker chính chủ cho lập trình và triển khai dịch vụ."
     },
     {
       "id": "spotify-flatpak",
-      "name": "Spotify (Flathub)",
+      "name": "Spotify",
       "category": "media",
       "source": "flatpak",
+      "arches": ["amd64"],
       "flatpakId": "com.spotify.Client",
-      "arches": ["amd64"],
-      "description": "Nghe nhạc trực tuyến Spotify qua Flathub."
-    },
-    {
-      "id": "blender-flatpak",
-      "name": "Blender 3D (Flathub)",
-      "category": "media",
-      "source": "flatpak",
-      "flatpakId": "org.blender.Blender",
-      "arches": ["amd64"],
-      "description": "Bộ công cụ thiết kế đồ họa 3D mã nguồn mở Blender bản mới nhất từ Flathub."
+      "description": "Ứng dụng nghe nhạc và podcast trực tuyến Spotify."
     }
   ]
 }

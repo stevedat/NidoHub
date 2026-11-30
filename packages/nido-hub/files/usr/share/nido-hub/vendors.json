@@ -36,8 +36,28 @@
         "google-chrome-stable",
         "google-chrome-beta"
       ],
+      "supportedArches": ["amd64"],
       "pinPriority": 500,
       "suppressVendorSelfSource": "google-chrome"
+    },
+    "microsoft-edge": {
+      "id": "microsoft-edge",
+      "name": "Microsoft Edge Official APT",
+      "uri": "https://packages.microsoft.com/repos/edge",
+      "suites": ["stable"],
+      "components": ["main"],
+      "keyUrl": "https://packages.microsoft.com/keys/microsoft.asc",
+      "expectedFingerprints": [
+        "BC528686B50D79E339D3721CEB3E94ADBE1229CF"
+      ],
+      "pinOrigin": "packages.microsoft.com",
+      "allowedPackages": [
+        "microsoft-edge-stable",
+        "microsoft-edge-beta"
+      ],
+      "supportedArches": ["amd64"],
+      "pinPriority": 500,
+      "suppressVendorSelfSource": "microsoft-edge"
     },
     "brave": {
       "id": "brave",
@@ -92,6 +112,24 @@
         "containerd.io",
         "docker-buildx-plugin",
         "docker-compose-plugin"
+      ],
+      "pinPriority": 500
+    },
+    "tailscale": {
+      "id": "tailscale",
+      "name": "Tailscale Official APT",
+      "uri": "https://pkgs.tailscale.com/stable/ubuntu",
+      "suites": ["{codename}"],
+      "components": ["main"],
+      "keyUrl": "https://pkgs.tailscale.com/stable/ubuntu/{codename}.noarmor.gpg",
+      "expectedFingerprints": [
+        "2596A99EAAB33821893C0A79458CA832957F5868",
+        "2F625B3A774B946822EDDBEEB1547A3DDAAF03C6"
+      ],
+      "pinOrigin": "pkgs.tailscale.com",
+      "allowedPackages": [
+        "tailscale",
+        "tailscale-archive-keyring"
       ],
       "pinPriority": 500
     }

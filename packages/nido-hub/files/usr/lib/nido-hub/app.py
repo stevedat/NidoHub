@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.8"
+NIDO_HUB_VERSION = "0.2.9"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -495,7 +495,10 @@ class NidoHubBackend:
     @property
     def app_store(self) -> Any:
         if self._app_store is None:
-            self._app_store = _lazy_attr("NidoAppStore")(catalog_path=self.catalog_path)
+            self._app_store = _lazy_attr("NidoAppStore")(
+                catalog_path=self.catalog_path,
+                home_dir=self.home_dir,
+            )
         return self._app_store
 
     @app_store.setter

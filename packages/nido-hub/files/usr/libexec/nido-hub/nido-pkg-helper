@@ -415,8 +415,9 @@ def setup_vendor_repo(
     if key_file_override is not None:
         raw_key = key_file_override.read_bytes()
     else:
+        key_url = str(vendor["keyUrl"]).replace("{codename}", codename)
         req = urllib.request.Request(
-            vendor["keyUrl"],
+            key_url,
             headers={"User-Agent": "NidoHub-PkgHelper/1.0"},
         )
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -441,6 +442,13 @@ def setup_vendor_repo(
         default_chrome = root_dir / "etc/default/google-chrome"
         atomic_write_bytes(
             default_chrome,
+            b'repo_add_once="false"\nrepo_reenable_on_distupgrade="false"\n',
+            mode=0o644,
+        )
+    elif suppress == "microsoft-edge":
+        default_edge = root_dir / "etc/default/microsoft-edge"
+        atomic_write_bytes(
+            default_edge,
             b'repo_add_once="false"\nrepo_reenable_on_distupgrade="false"\n',
             mode=0o644,
         )

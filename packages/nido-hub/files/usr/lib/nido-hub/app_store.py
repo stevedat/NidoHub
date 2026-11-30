@@ -17,9 +17,11 @@ Features:
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -37,6 +39,7 @@ SOURCE_PRIORITY = {
     "vendor-apt": 1,
     "ubuntu-apt": 2,
     "flatpak": 3,
+    "webapp": 4,
 }
 
 SOURCE_LABELS = {
@@ -44,6 +47,7 @@ SOURCE_LABELS = {
     "vendor-apt": "Chính hãng",
     "ubuntu-apt": "Hệ thống",
     "flatpak": "Flathub",
+    "webapp": "Ứng dụng Web",
 }
 
 CATEGORY_LABELS = {
@@ -278,6 +282,82 @@ def default_json_poster(url: str, payload: dict[str, Any], timeout: float = 5.0)
         return data if isinstance(data, dict) else {}
 
 
+WEBAPP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+WEBAPP_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def validate_webapp_spec(webapp_id: str, url: str) -> tuple[str, str]:
+    wid = str(webapp_id or "").strip().lower()
+    if not WEBAPP_ID_RE.match(wid):
+        raise ValueError(f"Mã ứng dụng web không hợp lệ: {webapp_id!r}")
+    clean_url = str(url or "").strip()
+    if (
+        not clean_url.startswith("https://")
+        or len(clean_url) <= 8
+        or any(c.isspace() or ord(c) < 32 for c in clean_url)
+    ):
+        raise ValueError(f"Địa chỉ ứng dụng web không hợp lệ: {url!r}")
+    return wid, clean_url
+
+
+def render_webapp_svg(glyph: str, color: str) -> str:
+    safe_color = color.strip() if WEBAPP_COLOR_RE.match(str(color or "").strip()) else "#0D9488"
+    raw_glyph = str(glyph or "W").strip()[:2] or "W"
+    safe_glyph = html.escape(raw_glyph, quote=True)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">\n'
+        f'  <rect x="8" y="8" width="112" height="112" rx="28" fill="{safe_color}"/>\n'
+        '  <text x="64" y="82" text-anchor="middle" fill="#FFFFFF" '
+        'font-family="Be Vietnam Pro, Noto Sans, sans-serif" font-size="60" font-weight="700">'
+        f"{safe_glyph}</text>\n"
+        "</svg>\n"
+    )
+
+
+def render_webapp_launcher(webapp_id: str, url: str) -> str:
+    wid, clean_url = validate_webapp_spec(webapp_id, url)
+    q_url = shlex.quote(clean_url)
+    q_app_flag = shlex.quote(f"--app={clean_url}")
+    q_cls = shlex.quote(f"--class=nido-webapp-{wid}")
+    profile_dir = f"$HOME/.local/share/nido-webapps/{wid}"
+    return (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f'mkdir -p "{profile_dir}"\n'
+        "for browser in google-chrome-stable google-chrome microsoft-edge-stable microsoft-edge brave-browser chromium chromium-browser; do\n"
+        '  if command -v "$browser" >/dev/null 2>&1; then\n'
+        f'    exec "$browser" {q_app_flag} {q_cls} --user-data-dir="{profile_dir}" "$@"\n'
+        "  fi\n"
+        "done\n"
+        "if command -v firefox >/dev/null 2>&1; then\n"
+        f"  exec firefox --new-window {q_url}\n"
+        "fi\n"
+        f"exec xdg-open {q_url}\n"
+    )
+
+
+def render_webapp_desktop_entry(webapp_id: str, name: str, description: str, exec_path: str) -> str:
+    wid = webapp_id.strip().lower()
+    if not WEBAPP_ID_RE.match(wid):
+        raise ValueError(f"Mã ứng dụng web không hợp lệ: {webapp_id!r}")
+    safe_name = str(name or wid).replace("\n", " ").replace("\r", " ").strip()
+    safe_desc = str(description or safe_name).replace("\n", " ").replace("\r", " ").strip()
+    safe_exec = str(exec_path).replace("\n", " ").replace("\r", " ").strip()
+    return (
+        "[Desktop Entry]\n"
+        "Version=1.0\n"
+        "Type=Application\n"
+        f"Name={safe_name}\n"
+        f"Comment={safe_desc}\n"
+        f"Exec={safe_exec}\n"
+        f"Icon=nido-webapp-{wid}\n"
+        "Terminal=false\n"
+        "Categories=Network;InstantMessaging;\n"
+        f"StartupWMClass=nido-webapp-{wid}\n"
+        "StartupNotify=true\n"
+    )
+
+
 def did_package_version_change(before_ver: str, after_ver: str) -> bool:
     """Return True when a package transitions cleanly from one non-empty version to another."""
     b = str(before_ver or "").strip()
@@ -449,6 +529,7 @@ class NidoAppStore:
         json_poster: JsonPoster | None = None,
         apt_candidate_prober: AptCandidateProber | None = None,
         apt_lists_dir: Path | None = None,
+        home_dir: Path | None = None,
     ) -> None:
         self.catalog_path = catalog_path
         self.vendors_path = vendors_path or Path(
@@ -464,6 +545,7 @@ class NidoAppStore:
         self.json_poster = json_poster or default_json_poster
         self.apt_candidate_prober = apt_candidate_prober
         self.apt_lists_dir = apt_lists_dir or Path("/var/lib/apt/lists")
+        self.home_dir = home_dir or Path.home()
         self._arch_cache: dict[str, tuple[float, bool | None, str]] = {}
         self._flatpak_updates_cache: tuple[float, set[str]] | None = None
         self._cache_ttl_sec = 300.0
@@ -520,6 +602,14 @@ class NidoAppStore:
             env=_c_locale_env(),
         )
         return res.returncode == 0
+
+    def is_webapp_installed(self, webapp_id: str) -> bool:
+        wid = str(webapp_id or "").strip().lower()
+        if not WEBAPP_ID_RE.match(wid):
+            return False
+        return (
+            self.home_dir / ".local/share/applications" / f"nido-webapp-{wid}.desktop"
+        ).is_file()
 
     def probe_apt_package_policy(
         self, pkg_name: str, source: str = "ubuntu-apt"
@@ -612,6 +702,13 @@ class NidoAppStore:
                 "candidateVersion": "",
             }
         source = str(item.get("source", "nido-apt"))
+        if source == "webapp":
+            return {
+                "updateAvailable": False,
+                "updateChecked": True,
+                "installedVersion": "",
+                "candidateVersion": "",
+            }
         if source == "flatpak":
             app_id = str(item.get("flatpakId", "")).strip()
             has_upd = bool(app_id and app_id in self.probe_flatpak_updates())
@@ -657,6 +754,15 @@ class NidoAppStore:
         vendor = vendors.get(vendor_id)
         if not vendor:
             return False, f"Không tìm thấy định nghĩa kho hãng '{vendor_id}'"
+
+        declared_vendor_arches = vendor.get("supportedArches")
+        if is_declared_arch_supported(declared_vendor_arches, self.host_arch) is False:
+            res: tuple[bool | None, str] = (
+                False,
+                f"Kho {vendor['name']} hiện hỗ trợ: {', '.join(str(a) for a in declared_vendor_arches)} (không có {self.host_arch})",
+            )
+            self._arch_cache[cache_key] = (now, res[0], res[1])
+            return res
 
         uri = str(vendor["uri"]).rstrip("/")
         suites = [str(s).replace("{codename}", self.codename) for s in vendor.get("suites", [])]
@@ -735,6 +841,8 @@ class NidoAppStore:
             live_ok, live_note = self.probe_vendor_arch_support(str(item["vendorId"]))
         elif source == "flatpak" and item.get("flatpakId"):
             live_ok, live_note = self.probe_flathub_arch_support(str(item["flatpakId"]))
+        elif source == "webapp":
+            return True, "Ứng dụng web tương thích mọi kiến trúc"
         elif source in ("ubuntu-apt", "nido-apt"):
             pkgs = item.get("packages", [])
             if pkgs:
@@ -780,10 +888,16 @@ class NidoAppStore:
             pkgs = [str(p) for p in entry.get("packages", []) if p]
             flatpak_id = str(entry.get("flatpakId", "")).strip()
             vendor_id = str(entry.get("vendorId", "")).strip()
+            webapp_id = str(entry.get("webappId", "")).strip().lower()
+            webapp_url = str(entry.get("webappUrl", "")).strip()
+            webapp_color = str(entry.get("webappColor", "#0D9488")).strip()
+            webapp_glyph = str(entry.get("webappGlyph", "")).strip()
             declared_arches = entry.get("arches") if isinstance(entry.get("arches"), list) else []
 
             if source == "flatpak" and flatpak_id:
                 installed = self.is_flatpak_installed(flatpak_id)
+            elif source == "webapp" and webapp_id:
+                installed = self.is_webapp_installed(webapp_id)
             else:
                 installed = bool(pkgs) and all(self.is_deb_installed(p) for p in pkgs)
 
@@ -827,6 +941,10 @@ class NidoAppStore:
                     "vendorId": vendor_id,
                     "packages": pkgs,
                     "flatpakId": flatpak_id,
+                    "webappId": webapp_id,
+                    "webappUrl": webapp_url,
+                    "webappColor": webapp_color,
+                    "webappGlyph": webapp_glyph,
                     "arches": list(declared_arches),
                     "systemApp": is_system_app,
                     "protected": is_protected,
@@ -1155,6 +1273,46 @@ class NidoAppStore:
                 self.invalidate_caches()
             return ok_fp, msg_fp, rep_fp
 
+        if source == "webapp":
+            try:
+                wid, clean_url = validate_webapp_spec(
+                    str(item.get("webappId", "")), str(item.get("webappUrl", ""))
+                )
+            except ValueError as exc:
+                return False, str(exc), False
+            name = str(item.get("name") or wid)
+            desc = str(item.get("description") or name)
+            color = str(item.get("webappColor") or "#0D9488")
+            glyph = str(item.get("webappGlyph") or name[:1] or "W")
+            if on_progress:
+                on_progress(35, f"Đang tạo lối tắt ứng dụng web {name}...", False)
+            icon_dir = self.home_dir / ".local/share/icons/hicolor/scalable/apps"
+            bin_dir = self.home_dir / ".local/bin"
+            apps_dir = self.home_dir / ".local/share/applications"
+            icon_dir.mkdir(parents=True, exist_ok=True)
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            apps_dir.mkdir(parents=True, exist_ok=True)
+
+            icon_path = icon_dir / f"nido-webapp-{wid}.svg"
+            bin_path = bin_dir / f"nido-webapp-{wid}"
+            desktop_path = apps_dir / f"nido-webapp-{wid}.desktop"
+
+            icon_path.write_text(render_webapp_svg(glyph, color), encoding="utf-8")
+            bin_path.write_text(render_webapp_launcher(wid, clean_url), encoding="utf-8")
+            os.chmod(bin_path, 0o755)
+            desktop_path.write_text(
+                render_webapp_desktop_entry(wid, name, desc, str(bin_path)),
+                encoding="utf-8",
+            )
+            os.chmod(desktop_path, 0o644)
+            upd_db = shutil.which("update-desktop-database")
+            if upd_db:
+                subprocess.run([upd_db, str(apps_dir)], capture_output=True, check=False)
+            self.invalidate_caches()
+            if on_progress:
+                on_progress(100, f"Đã cài đặt ứng dụng web {name}.", False)
+            return True, f"Đã cài đặt ứng dụng web {name}.", False
+
         return False, f"Nguồn cài đặt không hỗ trợ: {source}", False
 
     def remove_item(
@@ -1168,6 +1326,27 @@ class NidoAppStore:
             return False, "Không thể gỡ thành phần cốt lõi của hệ thống.", False
 
         source = item.get("source", "nido-apt")
+        if source == "webapp":
+            wid = str(item.get("webappId", "")).strip().lower()
+            if not WEBAPP_ID_RE.match(wid):
+                return False, f"Mã ứng dụng web không hợp lệ: {item.get('webappId')!r}", False
+            apps_dir = self.home_dir / ".local/share/applications"
+            targets = (
+                apps_dir / f"nido-webapp-{wid}.desktop",
+                self.home_dir / ".local/bin" / f"nido-webapp-{wid}",
+                self.home_dir / ".local/share/icons/hicolor/scalable/apps" / f"nido-webapp-{wid}.svg",
+            )
+            for p in targets:
+                if p.exists() or p.is_symlink():
+                    p.unlink()
+            upd_db = shutil.which("update-desktop-database")
+            if upd_db and apps_dir.is_dir():
+                subprocess.run([upd_db, str(apps_dir)], capture_output=True, check=False)
+            self.invalidate_caches()
+            name = str(item.get("name") or wid)
+            if on_progress:
+                on_progress(100, f"Đã gỡ {name}.", False)
+            return True, f"Đã gỡ {name}.", False
         if source == "flatpak":
             app_id = str(item.get("flatpakId", "")).strip()
             fp = shutil.which("flatpak")

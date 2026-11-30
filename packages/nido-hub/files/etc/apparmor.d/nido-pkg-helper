@@ -45,6 +45,7 @@ profile nido-pkg-helper /usr/libexec/nido-hub/nido-pkg-helper {
   # APT repo configuration written by helper
   /etc/apt/** rw,
   /etc/default/google-chrome rw,
+  /etc/default/microsoft-edge rw,
   /var/lib/dpkg/** r,
   /var/lib/apt/** rw,
   /var/cache/apt/** rw,
