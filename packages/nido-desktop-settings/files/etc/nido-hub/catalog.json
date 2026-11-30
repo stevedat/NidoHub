@@ -28,14 +28,14 @@
     },
     {
       "id": "sen-viet",
-      "name": "Bộ gõ Sen Việt (VieLotusIM — IBus)",
+      "name": "Bàn phím SenBoard (8 ngôn ngữ — IBus)",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["vielotus", "nido-ime-bridge"],
-      "description": "Bộ gõ tiếng Việt Telex & VNI tốc độ cao tích hợp trực tiếp qua GNOME IBus."
+      "description": "Bàn phím đa ngôn ngữ SenBoard (Tiếng Việt Telex/VNI + 7 ngôn ngữ Latin toàn cầu, hoàn tác 1 phím, không gạch chân) tích hợp trực tiếp qua GNOME IBus."
     },
     {
       "id": "nidobox",

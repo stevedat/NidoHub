@@ -2362,7 +2362,7 @@ def run_gtk_app(
                 sync_expander = _make_plain_row(
                     Adw.ExpanderRow(),
                     "Đồng bộ & sao lưu cài đặt",
-                    "Lưu hoặc khôi phục bảng gõ tắt Sen Việt, tùy chọn NidoBox và cấu hình AI.",
+                    "Lưu hoặc khôi phục bảng gõ tắt SenBoard, tùy chọn NidoBox và cấu hình AI.",
                 )
                 if hasattr(sync_expander, "set_expanded"):
                     sync_expander.set_expanded(False)
@@ -2394,7 +2394,7 @@ def run_gtk_app(
                 sync_export_row = _make_plain_row(
                     Adw.ActionRow(),
                     "Sao lưu cài đặt ra tệp",
-                    "Xuất bảng gõ tắt Sen Việt, tùy chọn NidoBox và cài đặt AI (không bao gồm mật khẩu hay khóa).",
+                    "Xuất bảng gõ tắt SenBoard, tùy chọn NidoBox và cài đặt AI (không bao gồm mật khẩu hay khóa).",
                 )
                 sync_export_btn = Gtk.Button(label="Sao lưu...", valign=Gtk.Align.CENTER)
 

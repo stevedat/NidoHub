@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
-# Sen Việt (VieLotusIM v2.0.11) — NidoOS Customized Linux Settings, Macro/App Rules & Doctor
-# Based on upstream VieLotusIM v2.0.11 Bento UI with NidoOS customizations:
-#   - Teal-Slate aesthetic & Be Vietnam Pro typography (Yaru-prussiangreen-dark parity)
+# SenBoard (VieLotusIM v2.0.11+ Global 8-Language) — NidoOS Customized Linux Settings & Doctor
+# Based on upstream SenBoard (VieLotusIM v2.0.11) Bento UI with NidoOS customizations:
+#   - Teal-Slate aesthetic (#2DD4BF) & Be Vietnam Pro typography (Yaru-prussiangreen-dark parity)
 #   - Zero-underline NidoOS IBus engine protection (nido-vielotus / nido-vielotus-vni)
 #   - NidoOS Backspace pipeline tuning (NIDO_BS_BACKEND / NIDO_BS_DELAY_US)
 # License: MIT / Expat (100% Clean-Room Native Implementation)
@@ -59,6 +59,9 @@ DEVELOPER_MODE="false"
 PREEDIT_UNDERLINE="false"
 AUTOSTART="true"
 UI_LANGUAGE="auto"
+TYPING_LANGUAGE="vi"
+ENABLED_LANGUAGES="vi,en"
+LATIN_AUTO_ACCENT="true"
 NIDO_BS_BACKEND="auto"
 NIDO_BS_DELAY_US="22000"
 
@@ -69,7 +72,7 @@ has_nido_ime_bridge() {
 vl_cli_is_en() {
     case "${UI_LANGUAGE:-auto}" in
         vi|VI) return 1 ;;
-        en|EN) return 0 ;;
+        en|EN|es|ES|pt|PT|fr|FR|de|DE|id|ID|it|IT) return 0 ;;
     esac
     _loc="${LC_ALL:-${LANGUAGE%%:*}}"
     [ -z "${_loc}" ] && _loc="${LC_MESSAGES:-${LANG:-}}"
@@ -154,7 +157,40 @@ load_config() {
                 case "${val}" in
                     vi|VI) UI_LANGUAGE="vi" ;;
                     en|EN) UI_LANGUAGE="en" ;;
+                    es|ES) UI_LANGUAGE="es" ;;
+                    pt|PT) UI_LANGUAGE="pt" ;;
+                    fr|FR) UI_LANGUAGE="fr" ;;
+                    de|DE) UI_LANGUAGE="de" ;;
+                    id|ID) UI_LANGUAGE="id" ;;
+                    it|IT) UI_LANGUAGE="it" ;;
                     *) UI_LANGUAGE="auto" ;;
+                esac
+                ;;
+            TYPING_LANGUAGE)
+                case "${val}" in
+                    vi|VI) TYPING_LANGUAGE="vi" ;;
+                    en|EN) TYPING_LANGUAGE="en" ;;
+                    es|ES) TYPING_LANGUAGE="es" ;;
+                    pt|PT) TYPING_LANGUAGE="pt" ;;
+                    fr|FR) TYPING_LANGUAGE="fr" ;;
+                    de|DE) TYPING_LANGUAGE="de" ;;
+                    id|ID) TYPING_LANGUAGE="id" ;;
+                    it|IT) TYPING_LANGUAGE="it" ;;
+                    *) TYPING_LANGUAGE="vi" ;;
+                esac
+                ;;
+            ENABLED_LANGUAGES)
+                _clean_langs=$(printf '%s' "${val}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z,')
+                if [ -n "${_clean_langs}" ]; then
+                    ENABLED_LANGUAGES="${_clean_langs}"
+                else
+                    ENABLED_LANGUAGES="vi,en"
+                fi
+                ;;
+            LATIN_AUTO_ACCENT)
+                case "${val}" in
+                    false|False|FALSE|0) LATIN_AUTO_ACCENT="false" ;;
+                    *) LATIN_AUTO_ACCENT="true" ;;
                 esac
                 ;;
             NIDO_BS_BACKEND)
@@ -195,6 +231,9 @@ merge_save_config_env() {
             "${PREEDIT_UNDERLINE}" \
             "${AUTOSTART}" \
             "${UI_LANGUAGE}" \
+            "${TYPING_LANGUAGE}" \
+            "${ENABLED_LANGUAGES}" \
+            "${LATIN_AUTO_ACCENT}" \
             "${NIDO_BS_BACKEND}" \
             "${NIDO_BS_DELAY_US}" <<'MERGE_PYEOF'
 import os, sys, tempfile
@@ -212,8 +251,11 @@ ordered_keys = [
     ("PREEDIT_UNDERLINE", sys.argv[10]),
     ("AUTOSTART", sys.argv[11]),
     ("UI_LANGUAGE", sys.argv[12]),
-    ("NIDO_BS_BACKEND", sys.argv[13]),
-    ("NIDO_BS_DELAY_US", sys.argv[14]),
+    ("TYPING_LANGUAGE", sys.argv[13]),
+    ("ENABLED_LANGUAGES", sys.argv[14]),
+    ("LATIN_AUTO_ACCENT", sys.argv[15]),
+    ("NIDO_BS_BACKEND", sys.argv[16]),
+    ("NIDO_BS_DELAY_US", sys.argv[17]),
 ]
 updates = dict(ordered_keys)
 seen = set()
@@ -261,7 +303,7 @@ MERGE_PYEOF
         (
             umask 077
             if [ -f "${CONFIG_FILE}" ]; then
-                grep -v -E '^[[:space:]]*(INPUT_METHOD|GRAMMAR_PROFILE|SMART_BILINGUAL|MODERN_ORTHOGRAPHY|QUICK_TELEX|RELAXED_CODA|MACRO_ENABLED|DEVELOPER_MODE|PREEDIT_UNDERLINE|AUTOSTART|UI_LANGUAGE|NIDO_BS_BACKEND|NIDO_BS_DELAY_US)[[:space:]]*=' "${CONFIG_FILE}" > "${TMP_ENV}" 2>/dev/null || : > "${TMP_ENV}"
+                grep -v -E '^[[:space:]]*(INPUT_METHOD|GRAMMAR_PROFILE|SMART_BILINGUAL|MODERN_ORTHOGRAPHY|QUICK_TELEX|RELAXED_CODA|MACRO_ENABLED|DEVELOPER_MODE|PREEDIT_UNDERLINE|AUTOSTART|UI_LANGUAGE|TYPING_LANGUAGE|ENABLED_LANGUAGES|LATIN_AUTO_ACCENT|NIDO_BS_BACKEND|NIDO_BS_DELAY_US)[[:space:]]*=' "${CONFIG_FILE}" > "${TMP_ENV}" 2>/dev/null || : > "${TMP_ENV}"
             else
                 : > "${TMP_ENV}"
             fi
@@ -277,6 +319,9 @@ DEVELOPER_MODE="${DEVELOPER_MODE}"
 PREEDIT_UNDERLINE="${PREEDIT_UNDERLINE}"
 AUTOSTART="${AUTOSTART}"
 UI_LANGUAGE="${UI_LANGUAGE}"
+TYPING_LANGUAGE="${TYPING_LANGUAGE}"
+ENABLED_LANGUAGES="${ENABLED_LANGUAGES}"
+LATIN_AUTO_ACCENT="${LATIN_AUTO_ACCENT}"
 NIDO_BS_BACKEND="${NIDO_BS_BACKEND}"
 NIDO_BS_DELAY_US="${NIDO_BS_DELAY_US}"
 ENV_EOF
@@ -731,18 +776,18 @@ discover_live_ibus_address() {
 reload_live_ibus_if_needed() {
     IBUS_WAS_RELOADED=0
     command -v ibus >/dev/null 2>&1 || return 0
-    rm -f "${HOME_DIR}/.cache/ibus/bus/registry"* 2>/dev/null || true
-    ibus write-cache >/dev/null 2>&1 || true
-    pgrep -x ibus-daemon >/dev/null 2>&1 || return 0
     _ibus_probe="vielotus"
     if has_nido_ime_bridge; then
         _ibus_probe="nido-vielotus"
     fi
+    rm -f "${HOME_DIR}/.cache/ibus/bus/registry"* 2>/dev/null || true
+    ibus write-cache >/dev/null 2>&1 || true
+    pgrep -x ibus-daemon >/dev/null 2>&1 || return 0
     discover_live_ibus_address
     if ibus list-engine 2>/dev/null | grep -q "${_ibus_probe}"; then
         return 0
     fi
-    # Live ibus-daemon has not loaded component XML into RAM yet.
+    # Live ibus-daemon has not loaded /usr/share/ibus/component/nido-vielotus.xml yet.
     # Reload cleanly via user systemd unit (if active) or direct IBus D-Bus restart.
     if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet org.freedesktop.IBus.session.GNOME.service 2>/dev/null; then
         systemctl --user restart org.freedesktop.IBus.session.GNOME.service >/dev/null 2>&1 || true
@@ -750,10 +795,7 @@ reload_live_ibus_if_needed() {
         discover_live_ibus_address
     fi
     if ! ibus list-engine 2>/dev/null | grep -q "${_ibus_probe}"; then
-        # Never run `ibus restart` on GNOME Wayland (it disconnects GNOME Shell's IBusManager).
-        if [ -z "${WAYLAND_DISPLAY:-}" ] || ! is_gnome_desktop; then
-            ibus restart --type=direct >/dev/null 2>&1 || ibus restart >/dev/null 2>&1 || true
-        fi
+        ibus restart --type=direct >/dev/null 2>&1 || ibus restart >/dev/null 2>&1 || true
     fi
     i=0
     while [ "${i}" -lt 12 ]; do
@@ -779,19 +821,17 @@ repair_and_sync_gnome_sources() {
     fi
     python3 - "${TARGET_ENGINE_ID}" "${REPAIR_ONLY}" "${FORCE_REBIND}" <<'PYEOF' 2>/dev/null || true
 import ast, glob, os, subprocess, sys, time
-engine_id = sys.argv[1]
-repair_only = sys.argv[2] == "1"
-force_rebind = sys.argv[3] == "1"
-
 use_nido = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
 telex_id = "nido-vielotus" if use_nido else "vielotus"
 vni_id = "nido-vielotus-vni" if use_nido else "vielotus-vni"
 all_vl_ids = ("nido-vielotus", "nido-vielotus-vni", "vielotus", "vielotus-vni")
+raw_engine_id = sys.argv[1]
 if use_nido:
-    if engine_id == "vielotus":
-        engine_id = telex_id
-    elif engine_id == "vielotus-vni":
-        engine_id = vni_id
+    engine_id = vni_id if "vni" in raw_engine_id else telex_id
+else:
+    engine_id = raw_engine_id
+repair_only = sys.argv[2] == "1"
+force_rebind = sys.argv[3] == "1"
 
 # Ensure user IBus component cache has the latest '🇻🇳 tex' / '🇻🇳 vni' symbols
 ibus_cache_dir = os.path.expanduser("~/.cache/ibus/bus")
@@ -801,7 +841,7 @@ if os.path.isdir(ibus_cache_dir):
         try:
             with open(reg_file, "rb") as rf:
                 data = rf.read()
-            if b"vielotus" in data and b"\xf0\x9f\x87\xbb\xf0\x9f\x87\xb3 tex" not in data:
+            if (b"vielotus" in data and b"\xf0\x9f\x87\xbb\xf0\x9f\x87\xb3 tex" not in data) or (use_nido and b"nido-vielotus" not in data):
                 os.unlink(reg_file)
                 cache_refreshed = True
         except Exception:
@@ -845,7 +885,7 @@ if not vl_indices:
 else:
     new_sources = list(sources)
     if len(vl_indices) >= 2:
-        # Auto-repair duplicate entries so #1 is Telex and #2 is VNI (preserving NidoOS zero-underline IDs)
+        # Auto-repair duplicate entries so entry #1 is Telex and entry #2 is VNI (preserving NidoOS zero-underline IDs)
         repaired = []
         vl_seen = 0
         for s in sources:
@@ -863,8 +903,8 @@ else:
         idx = vl_indices[0]
         if not repair_only:
             new_sources[idx] = ("ibus", engine_id)
-        elif use_nido and new_sources[idx][1] in ("vielotus", "vielotus-vni"):
-            new_sources[idx] = ("ibus", vni_id if new_sources[idx][1] == "vielotus-vni" else telex_id)
+        elif use_nido and sources[idx][1] in ("vielotus", "vielotus-vni"):
+            new_sources[idx] = ("ibus", vni_id if "vni" in sources[idx][1] else telex_id)
 
 if repair_only:
     if new_sources != sources:
@@ -891,8 +931,7 @@ for s in new_sources:
         new_mru.append(s)
 
 if force_rebind and vl_indices:
-    # Force GNOME Shell & gnome-control-center to drop stale raw IDs and
-    # re-resolve IBusEngineDesc ('Sen Việt - Telex' / '🇻🇳 tex') from reloaded ibus-daemon
+    # Force GNOME Shell & gnome-control-center to drop stale raw IDs and re-resolve IBusEngineDesc
     without_vl = [s for s in new_sources if not (s[0] == "ibus" and s[1] in all_vl_ids)]
     if not without_vl:
         without_vl = [("xkb", "us")]
@@ -998,7 +1037,7 @@ cfg_path, macros_path, modes_path = sys.argv[1], sys.argv[2], sys.argv[3]
 warnings = 0
 errors = 0
 
-print("✦ === Chẩn đoán Môi trường Sen Việt (VieLotusIM Doctor) ===")
+print("✦ === Chẩn đoán Môi trường SenBoard (VieLotusIM Doctor) ===")
 print(f"• Hệ điều hành / Kiến trúc : {platform.system()} {platform.release()} ({platform.machine()})")
 
 session_type = os.environ.get("XDG_SESSION_TYPE", "").strip()
@@ -1062,13 +1101,12 @@ fcitx_so = find_first([
     "/usr/lib/*-linux-gnu/fcitx5/vielotus.so",
 ])
 ibus_bin = find_first([
+    "/usr/lib/ibus/nido-ibus-vielotus",
     "/usr/lib/ibus/ibus-engine-vielotus",
     "/usr/libexec/ibus-engine-vielotus",
     "/usr/lib64/ibus/ibus-engine-vielotus",
 ])
-nido_ibus_bin = find_first([
-    "/usr/lib/ibus/nido-ibus-vielotus",
-])
+nido_ibus_bin = find_first(["/usr/lib/ibus/nido-ibus-vielotus"])
 
 is_kde = any(k in desktop.upper() for k in ("KDE", "PLASMA"))
 is_gnome = "GNOME" in desktop.upper()
@@ -1095,11 +1133,9 @@ def inspect_elf_link(path):
 core_issue = inspect_elf_link(core_so)
 fcitx_issue = inspect_elf_link(fcitx_so)
 ibus_issue = inspect_elf_link(ibus_bin)
-nido_ibus_issue = inspect_elf_link(nido_ibus_bin)
 
 fcitx_healthy = bool(fcitx_so) and fcitx_issue == ""
-nido_ibus_healthy = bool(nido_ibus_bin) and nido_ibus_issue == ""
-ibus_healthy = (bool(ibus_bin) and ibus_issue == "") or nido_ibus_healthy
+ibus_healthy = bool(ibus_bin) and ibus_issue == ""
 healthy_plugins = (1 if fcitx_healthy else 0) + (1 if ibus_healthy else 0)
 
 # 1. Core C-ABI library
@@ -1134,17 +1170,9 @@ else:
         errors += 1
         print(f"• {'Plugin Fcitx5':<24} : ✗ Lỗi liên kết động tại {fcitx_so} ({fcitx_issue})")
 
-# 3. NidoOS Zero-Underline IBus Bridge & Upstream IBus Engine
-if nido_ibus_healthy:
-    print(f"• {'Cầu nối NidoOS (0% gạch)':<24} : ✓ Khỏe mạnh ({nido_ibus_bin})")
-elif nido_ibus_bin:
-    errors += 1
-    print(f"• {'Cầu nối NidoOS (0% gạch)':<24} : ✗ Lỗi liên kết động tại {nido_ibus_bin} ({nido_ibus_issue})")
-
-if bool(ibus_bin) and ibus_issue == "":
-    print(f"• {'Engine IBus gốc':<24} : ✓ Khỏe mạnh ({ibus_bin})")
-elif nido_ibus_healthy:
-    print(f"• {'Engine IBus':<24} : ✓ Đang dùng cầu nối NidoOS Không gạch chân")
+# 3. IBus engine
+if ibus_healthy:
+    print(f"• {'Engine IBus':<24} : ✓ Khỏe mạnh ({ibus_bin})")
 elif not ibus_bin:
     if is_gnome or (ibus_up and not fcitx_up):
         if fcitx_healthy:
@@ -1271,17 +1299,17 @@ if ibus_up and ibus_cli:
             timeout=2,
         ).decode("utf-8", errors="replace")
         if nido_ibus_bin and "nido-vielotus" in eng_out:
-            print("• Đăng ký Engine IBus      : ✓ Đã nạp cầu nối NidoOS Không gạch chân (nido-vielotus / nido-vielotus-vni)")
+            print("• Đăng ký Engine IBus      : ✓ Đã nạp cầu nối SenBoard NidoOS Không gạch chân (nido-vielotus / nido-vielotus-vni)")
         elif "vielotus" in eng_out:
-            print("• Đăng ký Engine IBus      : ✓ Đã nạp vào phiên hiện tại (Sen Việt - Telex / VNI)")
+            print("• Đăng ký Engine IBus      : ✓ Đã nạp vào phiên hiện tại (SenBoard - Telex / VNI)")
         else:
             warnings += 1
-            print("• Đăng ký Engine IBus      : ⚠ ibus-daemon phiên hiện tại chưa nạp danh mục Sen Việt mới")
+            print("• Đăng ký Engine IBus      : ⚠ ibus-daemon phiên hiện tại chưa nạp danh mục SenBoard mới")
             print("  ↳ Giải pháp: Bấm 'Tự sửa & Kích hoạt' (vielotus-settings --doctor --fix) hoặc Đăng xuất (Log Out) & Đăng nhập lại 1 lần.")
     except Exception:
         pass
 
-# GNOME Input Sources check (warns if raw XKB 'vn' layout is active instead of IBus 'vielotus')
+# GNOME Input Sources check (warns if raw XKB 'vn' layout is active instead of IBus 'nido-vielotus'/'vielotus')
 gsettings_bin = shutil.which("gsettings")
 if gsettings_bin and ("gnome" in desktop.lower() or "ubuntu" in desktop.lower()):
     try:
@@ -1296,17 +1324,17 @@ if gsettings_bin and ("gnome" in desktop.lower() or "ubuntu" in desktop.lower())
         mru_list = list(ast.literal_eval(mru_raw)) if mru_raw else []
         if mru_list and mru_list[0] == ("xkb", "vn"):
             warnings += 1
-            print("• Nguồn gõ GNOME đang bật  : ⚠ Đang chọn bàn phím tĩnh 'Vietnamese (vi)' xuất mã NFD rời dấu — hãy chuyển sang 'Sen Việt (🇻🇳 tex)'!")
+            print("• Nguồn gõ GNOME đang bật  : ⚠ Đang chọn bàn phím tĩnh 'Vietnamese (vi)' xuất mã NFD rời dấu — hãy chuyển sang 'SenBoard (🇻🇳 tex)'!")
         elif any(s[0] == "ibus" and s[1] in ("nido-vielotus", "nido-vielotus-vni") for s in (mru_list or src_list)):
             active_id = mru_list[0][1] if (mru_list and mru_list[0][0] == "ibus") else "nido-vielotus"
-            print(f"• Nguồn gõ GNOME đang bật  : ✓ Đã đăng ký Sen Việt NidoOS Không gạch chân ({active_id})")
+            print(f"• Nguồn gõ GNOME đang bật  : ✓ Đã đăng ký SenBoard NidoOS Không gạch chân ({active_id})")
         elif any(s[0] == "ibus" and s[1] in ("vielotus", "vielotus-vni") for s in (mru_list or src_list)):
             active_id = mru_list[0][1] if (mru_list and mru_list[0][0] == "ibus") else "vielotus"
             if nido_ibus_bin:
                 warnings += 1
                 print(f"• Nguồn gõ GNOME đang bật  : ⚠ Đang dùng engine cũ ({active_id}) — bấm 'Tự sửa & Kích hoạt' để chuyển sang nido-vielotus không gạch chân")
             else:
-                print(f"• Nguồn gõ GNOME đang bật  : ✓ Đã đăng ký Sen Việt ({active_id})")
+                print(f"• Nguồn gõ GNOME đang bật  : ✓ Đã đăng ký SenBoard ({active_id})")
             if ("xkb", "vn") in src_list:
                 print("  ℹ Lưu ý: Danh sách bàn phím còn mục tĩnh 'Vietnamese (vi)' — trên thanh trên cùng hãy chọn '🇻🇳 tex', không chọn 'vi'.")
     except Exception:
@@ -1351,7 +1379,7 @@ if is_kde and session_type == "wayland":
 
 print("----------------------------------------------------------------------")
 if errors == 0 and warnings == 0:
-    print("✓ Kết luận: Hệ thống Sen Việt hoạt động hoàn hảo (0 lỗi, 0 cảnh báo).")
+    print("✓ Kết luận: Hệ thống SenBoard hoạt động hoàn hảo (0 lỗi, 0 cảnh báo).")
     if is_gnome:
         print("  ℹ Lưu ý GNOME Wayland: Nếu vừa mới cài mà thanh trên cùng chưa hiện '🇻🇳 tex' hoặc Settings hiện chữ 'vielotus', hãy Log Out & Log In 1 lần.")
     elif is_kde:
@@ -1359,9 +1387,9 @@ if errors == 0 and warnings == 0:
 elif errors == 0:
     print(f"• Kết luận: Hoạt động ổn định ({warnings} lưu ý nhỏ). Gợi ý: bấm 'Tự sửa & Kích hoạt' hoặc Log Out & Log In 1 lần.")
     if is_kde and not fcitx_so:
-        print("  ℹ Gợi ý KDE Plasma: Cài đặt gói 'fcitx5-im' ('sudo pacman -S fcitx5-im fcitx5-configtool') và cài plugin Fcitx5 của Sen Việt.")
+        print("  ℹ Gợi ý KDE Plasma: Cài đặt gói 'fcitx5-im' ('sudo pacman -S fcitx5-im fcitx5-configtool') và cài plugin Fcitx5 của SenBoard.")
     elif is_gnome and not ibus_bin:
-        print("  ℹ Gợi ý GNOME: Cài đặt gói 'ibus' và cài engine IBus của Sen Việt.")
+        print("  ℹ Gợi ý GNOME: Cài đặt gói 'ibus' và cài engine IBus của SenBoard.")
 else:
     print(f"✗ Kết luận: Phát hiện {errors} lỗi cần xử lý. Gợi ý: cài đặt lại gói hoặc chạy 'vielotus-settings --activate'.")
     if is_kde:
@@ -1370,7 +1398,7 @@ else:
         print("  ℹ Hướng dẫn GNOME Wayland: Cài 'ibus', sau đó chạy 'vielotus-settings --activate' và Log Out / Log In 1 lần.")
 DOC_PYEOF
     else
-        echo "✦ === Chẩn đoán Môi trường Sen Việt (VieLotusIM) ==="
+        echo "✦ === Chẩn đoán Môi trường SenBoard (VieLotusIM) ==="
         echo "• Phiên hiển thị : ${XDG_SESSION_TYPE:-unknown} (DISPLAY=${DISPLAY:-} WAYLAND=${WAYLAND_DISPLAY:-})"
         echo "• Cấu hình       : ${CONFIG_FILE}"
     fi
@@ -1379,7 +1407,7 @@ DOC_PYEOF
 run_gtk_settings() {
     SMOKE_MODE="${1:-0}"
     python3 - "${CONFIG_FILE}" "${SMOKE_MODE}" "$0" <<'GTK_PYEOF'
-import ast, json, os, platform, shutil, subprocess, sys, tempfile, urllib.parse, webbrowser
+import ast, json, os, platform, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.parse, webbrowser
 
 try:
     import gi
@@ -1483,7 +1511,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.8"
+NIDO_BRIDGE_VERSION = "0.2.10"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -1497,9 +1525,204 @@ CANONICAL_KEYS = (
     "PREEDIT_UNDERLINE",
     "AUTOSTART",
     "UI_LANGUAGE",
+    "TYPING_LANGUAGE",
+    "ENABLED_LANGUAGES",
+    "LATIN_AUTO_ACCENT",
     "NIDO_BS_BACKEND",
     "NIDO_BS_DELAY_US",
 )
+
+ALL_LANG_CODES = ("vi", "en", "es", "pt", "fr", "de", "id", "it")
+LANG_META = {
+    "vi": ("VI", "Tiếng Việt", "Telex & VNI • Smart Bilingual"),
+    "en": ("EN", "English", "Smart EN Auto-Fix"),
+    "es": ("ES", "Español", "espanol → español"),
+    "pt": ("PT", "Português", "voce → você • nao → não"),
+    "fr": ("FR", "Français", "etat → état • l'etat → l'état"),
+    "de": ("DE", "Deutsch", "uber → über • gross → groß"),
+    "id": ("ID", "Bahasa Indonesia", "Clean Mode (Direct Latin)"),
+    "it": ("IT", "Italiano", "perche → perché"),
+}
+
+def normalize_typing_language(raw_val):
+    v = str(raw_val or "").strip().lower()
+    return v if v in ALL_LANG_CODES else "vi"
+
+def normalize_enabled_languages(raw_csv, active_lang=None):
+    picked = set()
+    for part in str(raw_csv or "").replace(";", ",").split(","):
+        c = part.strip().lower()
+        if c in ALL_LANG_CODES:
+            picked.add(c)
+    if not picked:
+        picked = {"vi", "en"}
+    act = normalize_typing_language(active_lang) if active_lang else None
+    if act:
+        picked.add(act)
+    ordered = [c for c in ALL_LANG_CODES if c in picked]
+    return ",".join(ordered) if ordered else "vi,en"
+
+def enabled_languages_list(raw_csv=None, active_lang=None):
+    csv_val = cfg.get("ENABLED_LANGUAGES", "vi,en") if raw_csv is None else raw_csv
+    act_val = cfg.get("TYPING_LANGUAGE", "vi") if active_lang is None else active_lang
+    norm = normalize_enabled_languages(csv_val, act_val)
+    return [c for c in norm.split(",") if c in ALL_LANG_CODES]
+
+def supported_clipboard_modes(typing_lang=None):
+    lang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi") if typing_lang is None else typing_lang)
+    if lang == "vi":
+        return ("nfd", "tcvn3", "vni")
+    if lang in ("es", "pt", "fr", "de", "it"):
+        return ("nfd",)
+    return ()
+
+def normalize_nfc_text(text):
+    if not text:
+        return text
+    fixed = text.replace("d\u0335", "\u0111").replace("D\u0335", "\u0110")
+    return unicodedata.normalize("NFC", fixed)
+
+_TCVN3_DEDICATED_UPPER = {
+    0xA1: "\u0102", 0xA2: "\u00C2", 0xA3: "\u00CA", 0xA4: "\u00D4",
+    0xA5: "\u01A0", 0xA6: "\u01AF", 0xA7: "\u0110",
+}
+_TCVN3_DEDICATED_LOWER = {
+    0xA8: "\u0103", 0xA9: "\u00E2", 0xAA: "\u00EA", 0xAB: "\u00F4",
+    0xAC: "\u01A1", 0xAD: "\u01B0", 0xAE: "\u0111",
+}
+_TCVN3_ACCENTED_LOWER = {
+    0xB5: "\u00E0", 0xB6: "\u1EA3", 0xB7: "\u00E3", 0xB8: "\u00E1", 0xB9: "\u1EA1",
+    0xBB: "\u1EB1", 0xBC: "\u1EB3", 0xBD: "\u1EB5", 0xBE: "\u1EAF", 0xC6: "\u1EB7",
+    0xC7: "\u1EA7", 0xC8: "\u1EA9", 0xC9: "\u1EAB", 0xCA: "\u1EA5", 0xCB: "\u1EAD",
+    0xCC: "\u00E8", 0xCE: "\u1EBB", 0xCF: "\u1EBD", 0xD0: "\u00E9", 0xD1: "\u1EB9",
+    0xD2: "\u1EC1", 0xD3: "\u1EC3", 0xD4: "\u1EC5", 0xD5: "\u1EBF", 0xD6: "\u1EC7",
+    0xD7: "\u00EC", 0xD8: "\u1EC9", 0xDC: "\u0129", 0xDD: "\u00ED", 0xDE: "\u1ECB",
+    0xDF: "\u00F2", 0xE1: "\u1ECF", 0xE2: "\u00F5", 0xE3: "\u00F3", 0xE4: "\u1ECD",
+    0xE5: "\u1ED3", 0xE6: "\u1ED5", 0xE7: "\u1ED7", 0xE8: "\u1ED1", 0xE9: "\u1ED9",
+    0xEA: "\u1EDD", 0xEB: "\u1EDF", 0xEC: "\u1EE1", 0xED: "\u1EDB", 0xEE: "\u1EE3",
+    0xEF: "\u00F9", 0xF1: "\u1EE7", 0xF2: "\u0169", 0xF3: "\u00FA", 0xF4: "\u1EE5",
+    0xF5: "\u1EEB", 0xF6: "\u1EED", 0xF7: "\u1EEF", 0xF8: "\u1EE9", 0xF9: "\u1EF1",
+    0xFA: "\u1EF3", 0xFB: "\u1EF7", 0xFC: "\u1EF9", 0xFD: "\u00FD", 0xFE: "\u1EF5",
+}
+
+def tcvn3_to_unicode(text):
+    if not text:
+        return text
+    tokens = []
+    for ch in text:
+        cp = ord(ch)
+        if cp in _TCVN3_DEDICATED_UPPER:
+            tokens.append([_TCVN3_DEDICATED_UPPER[cp], False, True, False, True])
+        elif cp in _TCVN3_DEDICATED_LOWER:
+            tokens.append([_TCVN3_DEDICATED_LOWER[cp], False, False, True, True])
+        elif cp in _TCVN3_ACCENTED_LOWER:
+            tokens.append([_TCVN3_ACCENTED_LOWER[cp], True, False, False, True])
+        else:
+            is_up = ch.isupper() and ch.isalpha()
+            is_lo = ch.islower() and ch.isalpha()
+            tokens.append([ch, False, is_up, is_lo, is_up or is_lo])
+
+    spans = []
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        if not tokens[idx][4]:
+            idx += 1
+            continue
+        start = idx
+        uc = lc = 0
+        seen_amb = up_after = False
+        while idx < n and tokens[idx][4]:
+            _c, is_amb, is_up, is_lo, _wl = tokens[idx]
+            if is_up:
+                uc += 1
+                if seen_amb:
+                    up_after = True
+            elif is_lo:
+                lc += 1
+            elif is_amb:
+                seen_amb = True
+            idx += 1
+        unambig_all = (lc == 0 and (uc >= 2 or up_after))
+        spans.append((start, idx, uc, lc, unambig_all))
+
+    promote_span = [False] * len(spans)
+    for i, (_s, _e, uc, lc, unambig_all) in enumerate(spans):
+        if unambig_all:
+            promote_span[i] = True
+        elif lc == 0 and uc == 1:
+            next_all = (i + 1 < len(spans)) and spans[i + 1][4]
+            next_low = (i + 1 < len(spans)) and spans[i + 1][3] > 0
+            prev_all = (i > 0) and spans[i - 1][4]
+            if next_all or (prev_all and not next_low):
+                promote_span[i] = True
+
+    promote_pos = [False] * n
+    for i, (s, e, _uc, _lc, _ua) in enumerate(spans):
+        if promote_span[i]:
+            for p in range(s, e):
+                promote_pos[p] = True
+
+    out = []
+    for p, (ch, is_amb, _is_up, _is_lo, _wl) in enumerate(tokens):
+        out.append(ch.upper() if (is_amb and promote_pos[p]) else ch)
+    return normalize_nfc_text("".join(out))
+
+_VNI_2BYTE_TABLE = {
+    ("a", 0xF8): "\u00E0", ("a", 0xFB): "\u1EA3", ("a", 0xF5): "\u00E3", ("a", 0xF9): "\u00E1", ("a", 0xEF): "\u1EA1",
+    ("a", 0xEA): "\u0103", ("a", 0xE8): "\u1EB1", ("a", 0xFA): "\u1EB3", ("a", 0xFC): "\u1EB5", ("a", 0xE9): "\u1EAF", ("a", 0xEB): "\u1EB7",
+    ("a", 0xE2): "\u00E2", ("a", 0xE0): "\u1EA7", ("a", 0xE5): "\u1EA9", ("a", 0xE3): "\u1EAB", ("a", 0xE1): "\u1EA5", ("a", 0xE4): "\u1EAD",
+    ("e", 0xF8): "\u00E8", ("e", 0xFB): "\u1EBB", ("e", 0xF5): "\u1EBD", ("e", 0xF9): "\u00E9", ("e", 0xEF): "\u1EB9",
+    ("e", 0xE2): "\u00EA", ("e", 0xE0): "\u1EC1", ("e", 0xE5): "\u1EC3", ("e", 0xE3): "\u1EC5", ("e", 0xE1): "\u1EBF", ("e", 0xE4): "\u1EC7",
+    ("o", 0xF8): "\u00F2", ("o", 0xFB): "\u1ECF", ("o", 0xF5): "\u00F5", ("o", 0xF9): "\u00F3", ("o", 0xEF): "\u1ECD",
+    ("o", 0xE2): "\u00F4", ("o", 0xE0): "\u1ED3", ("o", 0xE5): "\u1ED5", ("o", 0xE3): "\u1ED7", ("o", 0xE1): "\u1ED1", ("o", 0xE4): "\u1ED9",
+    ("\u00F4", 0xF8): "\u1EDD", ("\u00F4", 0xFB): "\u1EDF", ("\u00F4", 0xF5): "\u1EE1", ("\u00F4", 0xF9): "\u1EDB", ("\u00F4", 0xEF): "\u1EE3",
+    ("u", 0xF8): "\u00F9", ("u", 0xFB): "\u1EE7", ("u", 0xF5): "\u0169", ("u", 0xF9): "\u00FA", ("u", 0xEF): "\u1EE5",
+    ("\u00F6", 0xF8): "\u1EEB", ("\u00F6", 0xFB): "\u1EED", ("\u00F6", 0xF5): "\u1EEF", ("\u00F6", 0xF9): "\u1EE9", ("\u00F6", 0xEF): "\u1EF1",
+    ("y", 0xF8): "\u1EF3", ("y", 0xFB): "\u1EF7", ("y", 0xF5): "\u1EF9", ("y", 0xF9): "\u00FD", ("y", 0xEF): "\u1EF5",
+}
+_VNI_1BYTE_TABLE = {
+    0xF1: "\u0111", 0xD1: "\u0110",
+    0xEC: "\u00EC", 0xE6: "\u1EC9", 0xF3: "\u0129", 0xED: "\u00ED", 0xF2: "\u1ECB",
+    0xCC: "\u00CC", 0xC6: "\u1EC8", 0xD3: "\u0128", 0xCD: "\u00CD", 0xD2: "\u1ECA",
+    0xF4: "\u01A1", 0xD4: "\u01A0",
+    0xF6: "\u01B0", 0xD6: "\u01AF",
+    0xEE: "\u1EF5", 0xCE: "\u1EF4",
+}
+
+def vni_windows_to_unicode(text):
+    if not text:
+        return text
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if i + 1 < n:
+            is_up = ch in ("A", "E", "O", "\u00D4", "U", "\u00D6", "Y")
+            canon = ch.lower() if ch in ("a", "A", "e", "E", "o", "O", "\u00F4", "\u00D4", "u", "U", "\u00F6", "\u00D6", "y", "Y") else None
+            if canon is not None:
+                m_cp = ord(text[i + 1])
+                norm_m = m_cp if 0xE0 <= m_cp <= 0xFC else (m_cp + 0x20 if (is_up and 0xC0 <= m_cp <= 0xDC) else 0)
+                if norm_m and (canon, norm_m) in _VNI_2BYTE_TABLE:
+                    rep = _VNI_2BYTE_TABLE[(canon, norm_m)]
+                    out.append(rep.upper() if is_up else rep)
+                    i += 2
+                    continue
+        out.append(_VNI_1BYTE_TABLE.get(ord(ch), ch))
+        i += 1
+    return normalize_nfc_text("".join(out))
+
+def convert_clipboard_text(text, mode, typing_lang=None):
+    if mode not in supported_clipboard_modes(typing_lang):
+        return None
+    if mode == "nfd":
+        return normalize_nfc_text(text)
+    if mode == "tcvn3":
+        return tcvn3_to_unicode(text)
+    if mode == "vni":
+        return vni_windows_to_unicode(text)
+    return None
 
 def reload_cfg_from_disk():
     defaults = {
@@ -1514,6 +1737,9 @@ def reload_cfg_from_disk():
         "PREEDIT_UNDERLINE": "false",
         "AUTOSTART": "true",
         "UI_LANGUAGE": "auto",
+        "TYPING_LANGUAGE": "vi",
+        "ENABLED_LANGUAGES": "vi,en",
+        "LATIN_AUTO_ACCENT": "true",
         "NIDO_BS_BACKEND": "auto",
         "NIDO_BS_DELAY_US": "22000",
     }
@@ -1529,14 +1755,16 @@ def reload_cfg_from_disk():
     cfg["INPUT_METHOD"] = "vni" if cfg.get("INPUT_METHOD", "").lower() == "vni" else "telex"
     cfg["GRAMMAR_PROFILE"] = "sen_flex" if cfg.get("GRAMMAR_PROFILE", "").lower() in ("sen_flex", "senflex") else "classic"
     raw_ui_lang = cfg.get("UI_LANGUAGE", "auto").strip().lower()
-    cfg["UI_LANGUAGE"] = raw_ui_lang if raw_ui_lang in ("vi", "en") else "auto"
+    cfg["UI_LANGUAGE"] = raw_ui_lang if raw_ui_lang in ALL_LANG_CODES else "auto"
+    cfg["TYPING_LANGUAGE"] = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    cfg["ENABLED_LANGUAGES"] = normalize_enabled_languages(cfg.get("ENABLED_LANGUAGES", "vi,en"), cfg["TYPING_LANGUAGE"])
     raw_bs = cfg.get("NIDO_BS_BACKEND", "auto").strip().lower()
     cfg["NIDO_BS_BACKEND"] = raw_bs if raw_bs in ("auto", "forward", "uinput") else "auto"
     raw_delay = cfg.get("NIDO_BS_DELAY_US", "22000").strip()
-    try:
-        d_int = max(0, min(100000, int(raw_delay)))
+    if raw_delay.isdigit():
+        d_int = min(max(int(raw_delay), 0), 100000)
         cfg["NIDO_BS_DELAY_US"] = str(d_int)
-    except Exception:
+    else:
         cfg["NIDO_BS_DELAY_US"] = "22000"
     for bool_key, default_val in (
         ("SMART_BILINGUAL", "true"),
@@ -1547,6 +1775,7 @@ def reload_cfg_from_disk():
         ("DEVELOPER_MODE", "false"),
         ("PREEDIT_UNDERLINE", "false"),
         ("AUTOSTART", "true"),
+        ("LATIN_AUTO_ACCENT", "true"),
     ):
         raw_b = cfg.get(bool_key, default_val).strip().lower()
         if default_val == "true":
@@ -1558,34 +1787,247 @@ cfg = {}
 reload_cfg_from_disk()
 _syncing_from_disk = False
 
-def resolve_ui_is_english(ui_lang=None):
+def resolve_ui_lang(ui_lang=None):
     pref = (ui_lang if ui_lang is not None else cfg.get("UI_LANGUAGE", "auto")).strip().lower()
-    if pref == "vi":
-        return False
-    if pref == "en":
-        return True
+    if pref in ALL_LANG_CODES:
+        return pref
     lc_all = os.environ.get("LC_ALL", "").strip()
     if lc_all:
         if lc_all in ("C", "POSIX"):
-            return True
+            return "en"
         cand = lc_all
     else:
         lang_env = os.environ.get("LANGUAGE", "").split(":", 1)[0].strip()
         cand = lang_env or os.environ.get("LC_MESSAGES", "").strip() or os.environ.get("LANG", "").strip()
     if not cand:
-        return True
+        return "en"
     primary = cand.split(".", 1)[0].split("@", 1)[0].replace("-", "_").split("_", 1)[0].lower()
-    return primary != "vi"
+    return primary if primary in ALL_LANG_CODES else "en"
+
+def resolve_ui_is_english(ui_lang=None):
+    return resolve_ui_lang(ui_lang) != "vi"
+
+def should_show_zalo_community(ui_lang=None):
+    return resolve_ui_lang(ui_lang) == "vi"
+
+UI_TR = {
+    "es": {
+        "SenBoard — Settings": "SenBoard — Ajustes",
+        "Global Multilingual Keyboard • IBus &amp; Fcitx5": "Teclado multilingüe global • IBus &amp; Fcitx5",
+        "Settings": "Ajustes",
+        "About": "Acerca de",
+        "LANGUAGE &amp; TYPING": "IDIOMA Y ESCRITURA",
+        "Manage Languages": "Gestionar idiomas",
+        "Clipboard ▾": "Portapapeles ▾",
+        "Fix NFD → NFC Unicode": "Corregir NFD → NFC Unicode",
+        "Text Shortcuts": "Atajos de texto",
+        "Code Mode": "Modo Código",
+        "Quick Consonants": "Consonantes rápidas",
+        "App Compatibility": "Compatibilidad de apps",
+        "Configure": "Configurar",
+        "Launch at Login": "Iniciar con el sistema",
+        "Auto-enable at login (Auto)": "Activación automática al iniciar sesión",
+        "Off • Click to enable": "Desactivado • Pulsa para activar",
+        "Linux Setup ⚙": "Ajustes Linux ⚙",
+        "✦ Test:": "✦ Prueba:",
+        "Clear": "Limpiar",
+        "Feedback &amp; Bugs": "Comentarios y errores",
+        "Feedback &amp; Bug Report": "Comentarios y errores",
+        "Submit via Web (senboard.app) ↗": "Enviar en Web (senboard.app) ↗",
+        "Auto (System)": "Auto (Sistema)",
+        "Auto-Accent": "Auto-Acentuación",
+        "Clean Mode": "Modo Limpio",
+        "Active Language Settings — ": "Ajustes de idioma activo — ",
+        "Close": "Cerrar",
+        "GitHub Source ↗": "Código GitHub ↗",
+        "Privacy &amp; Security": "Privacidad y seguridad",
+        "Open Source": "Código abierto",
+        "✦ SENBOARD MISSION": "✦ MISIÓN SENBOARD",
+        "ON": "ON",
+        "OFF": "OFF",
+    },
+    "pt": {
+        "SenBoard — Settings": "SenBoard — Configurações",
+        "Global Multilingual Keyboard • IBus &amp; Fcitx5": "Teclado multilíngue global • IBus &amp; Fcitx5",
+        "Settings": "Configurações",
+        "About": "Sobre",
+        "LANGUAGE &amp; TYPING": "IDIOMA E DIGITAÇÃO",
+        "Manage Languages": "Gerenciar idiomas",
+        "Clipboard ▾": "Área de transf. ▾",
+        "Fix NFD → NFC Unicode": "Corrigir NFD → NFC Unicode",
+        "Text Shortcuts": "Atalhos de texto",
+        "Code Mode": "Modo Código",
+        "Quick Consonants": "Consoantes rápidas",
+        "App Compatibility": "Compatibilidade de apps",
+        "Configure": "Configurar",
+        "Launch at Login": "Iniciar no login",
+        "Auto-enable at login (Auto)": "Ativação automática ao entrar",
+        "Off • Click to enable": "Desligado • Clique para ativar",
+        "Linux Setup ⚙": "Ajustes Linux ⚙",
+        "✦ Test:": "✦ Teste:",
+        "Clear": "Limpar",
+        "Feedback &amp; Bugs": "Feedback e Erros",
+        "Feedback &amp; Bug Report": "Feedback e Relato de Erro",
+        "Submit via Web (senboard.app) ↗": "Enviar na Web (senboard.app) ↗",
+        "Auto (System)": "Auto (Sistema)",
+        "Auto-Accent": "Auto-Acento",
+        "Clean Mode": "Modo Limpo",
+        "Active Language Settings — ": "Idiomas ativos — ",
+        "Close": "Fechar",
+        "GitHub Source ↗": "Código GitHub ↗",
+        "Privacy &amp; Security": "Privacidade e segurança",
+        "Open Source": "Código aberto",
+        "✦ SENBOARD MISSION": "✦ MISSÃO SENBOARD",
+        "ON": "ON",
+        "OFF": "OFF",
+    },
+    "fr": {
+        "SenBoard — Settings": "SenBoard — Paramètres",
+        "Global Multilingual Keyboard • IBus &amp; Fcitx5": "Clavier multilingue global • IBus &amp; Fcitx5",
+        "Settings": "Paramètres",
+        "About": "À propos",
+        "LANGUAGE &amp; TYPING": "LANGUE ET SAISIE",
+        "Manage Languages": "Gérer les langues",
+        "Clipboard ▾": "Presse-papiers ▾",
+        "Fix NFD → NFC Unicode": "Corriger NFD → NFC Unicode",
+        "Text Shortcuts": "Raccourcis texte",
+        "Code Mode": "Mode Code",
+        "Quick Consonants": "Consonnes rapides",
+        "App Compatibility": "Compatibilité apps",
+        "Configure": "Configurer",
+        "Launch at Login": "Lancer à la connexion",
+        "Auto-enable at login (Auto)": "Activation auto à la connexion",
+        "Off • Click to enable": "Désactivé • Cliquer pour activer",
+        "Linux Setup ⚙": "Réglages Linux ⚙",
+        "✦ Test:": "✦ Test :",
+        "Clear": "Effacer",
+        "Feedback &amp; Bugs": "Avis et bogues",
+        "Feedback &amp; Bug Report": "Avis et rapport de bogue",
+        "Submit via Web (senboard.app) ↗": "Envoyer sur le Web (senboard.app) ↗",
+        "Auto (System)": "Auto (Système)",
+        "Auto-Accent": "Auto-Accent",
+        "Clean Mode": "Mode Épuré",
+        "Close": "Fermer",
+        "GitHub Source ↗": "Code GitHub ↗",
+        "Privacy &amp; Security": "Confidentialité et sécurité",
+        "Open Source": "Open Source",
+        "✦ SENBOARD MISSION": "✦ MISSION SENBOARD",
+        "ON": "ON",
+        "OFF": "OFF",
+    },
+    "de": {
+        "SenBoard — Settings": "SenBoard — Einstellungen",
+        "Global Multilingual Keyboard • IBus &amp; Fcitx5": "Globale mehrsprachige Tastatur • IBus &amp; Fcitx5",
+        "Settings": "Einstellungen",
+        "About": "Über",
+        "LANGUAGE &amp; TYPING": "SPRACHE &amp; EINGABE",
+        "Manage Languages": "Sprachen verwalten",
+        "Clipboard ▾": "Zwischenablage ▾",
+        "Fix NFD → NFC Unicode": "NFD → NFC Unicode korrigieren",
+        "Text Shortcuts": "Textkürzel",
+        "Code Mode": "Code-Modus",
+        "Quick Consonants": "Schnellkonsonanten",
+        "App Compatibility": "App-Kompatibilität",
+        "Configure": "Anpassen",
+        "Launch at Login": "Bei Anmeldung starten",
+        "Auto-enable at login (Auto)": "Automatisch bei Anmeldung aktiv",
+        "Off • Click to enable": "Aus • Zum Aktivieren klicken",
+        "Linux Setup ⚙": "Linux-Setup ⚙",
+        "✦ Test:": "✦ Test:",
+        "Clear": "Leeren",
+        "Feedback &amp; Bugs": "Feedback &amp; Fehler",
+        "Feedback &amp; Bug Report": "Feedback &amp; Fehlerbericht",
+        "Submit via Web (senboard.app) ↗": "Über Web senden (senboard.app) ↗",
+        "Auto (System)": "Auto (System)",
+        "Auto-Accent": "Auto-Akzent",
+        "Clean Mode": "Pur-Modus",
+        "Close": "Schließen",
+        "GitHub Source ↗": "GitHub-Quellcode ↗",
+        "Privacy &amp; Security": "Datenschutz &amp; Sicherheit",
+        "Open Source": "Open Source",
+        "✦ SENBOARD MISSION": "✦ SENBOARD-MISSION",
+        "ON": "AN",
+        "OFF": "AUS",
+    },
+    "id": {
+        "SenBoard — Settings": "SenBoard — Pengaturan",
+        "Global Multilingual Keyboard • IBus &amp; Fcitx5": "Keyboard multibahasa global • IBus &amp; Fcitx5",
+        "Settings": "Pengaturan",
+        "About": "Tentang",
+        "LANGUAGE &amp; TYPING": "BAHASA &amp; PENGETIKAN",
+        "Manage Languages": "Kelola Bahasa",
+        "Text Shortcuts": "Pintasan Teks",
+        "Code Mode": "Mode Kode",
+        "Quick Consonants": "Konsonan Cepat",
+        "App Compatibility": "Kompatibilitas App",
+        "Configure": "Atur",
+        "Launch at Login": "Mulai saat Login",
+        "Auto-enable at login (Auto)": "Aktif otomatis saat login",
+        "Off • Click to enable": "Mati • Klik untuk aktifkan",
+        "Linux Setup ⚙": "Setelan Linux ⚙",
+        "✦ Test:": "✦ Uji coba:",
+        "Clear": "Bersihkan",
+        "Feedback &amp; Bugs": "Masukan &amp; Bug",
+        "Feedback &amp; Bug Report": "Masukan &amp; Laporan Bug",
+        "Submit via Web (senboard.app) ↗": "Kirim via Web (senboard.app) ↗",
+        "Auto (System)": "Otomatis (Sistem)",
+        "Clean Mode": "Mode Bersih",
+        "Close": "Tutup",
+        "GitHub Source ↗": "Kode GitHub ↗",
+        "Privacy &amp; Security": "Privasi &amp; Keamanan",
+        "Open Source": "Sumber Terbuka",
+        "✦ SENBOARD MISSION": "✦ MISI SENBOARD",
+        "ON": "ON",
+        "OFF": "OFF",
+    },
+    "it": {
+        "SenBoard — Settings": "SenBoard — Impostazioni",
+        "Global Multilingual Keyboard • IBus &amp; Fcitx5": "Tastiera multilingue globale • IBus &amp; Fcitx5",
+        "Settings": "Impostazioni",
+        "About": "Informazioni",
+        "LANGUAGE &amp; TYPING": "LINGUA E DIGITAZIONE",
+        "Manage Languages": "Gestisci lingue",
+        "Clipboard ▾": "Appunti ▾",
+        "Fix NFD → NFC Unicode": "Correggi NFD → NFC Unicode",
+        "Text Shortcuts": "Scorciatoie testo",
+        "Code Mode": "Modalità Codice",
+        "Quick Consonants": "Consonanti rapide",
+        "App Compatibility": "Compatibilità app",
+        "Configure": "Configura",
+        "Launch at Login": "Avvia all'accesso",
+        "Auto-enable at login (Auto)": "Attivo all'accesso (Auto)",
+        "Off • Click to enable": "Spento • Clicca per attivare",
+        "Linux Setup ⚙": "Setup Linux ⚙",
+        "✦ Test:": "✦ Prova:",
+        "Clear": "Pulisci",
+        "Feedback &amp; Bugs": "Feedback e Bug",
+        "Feedback &amp; Bug Report": "Feedback e Segnalazione Bug",
+        "Submit via Web (senboard.app) ↗": "Invia sul Web (senboard.app) ↗",
+        "Auto (System)": "Auto (Sistema)",
+        "Auto-Accent": "Auto-Accento",
+        "Clean Mode": "Modalità Pulita",
+        "Close": "Chiudi",
+        "GitHub Source ↗": "Codice GitHub ↗",
+        "Privacy &amp; Security": "Privacy e sicurezza",
+        "Open Source": "Open Source",
+        "✦ SENBOARD MISSION": "✦ MISSIONE SENBOARD",
+        "ON": "ON",
+        "OFF": "OFF",
+    },
+}
 
 def tr(vi_text, en_text):
-    return en_text if resolve_ui_is_english() else vi_text
+    lang = resolve_ui_lang()
+    if lang == "vi":
+        return vi_text
+    if lang in UI_TR:
+        return UI_TR[lang].get(en_text, en_text)
+    return en_text
 
 def ui_lang_short_badge(ui_lang=None):
     pref = (ui_lang if ui_lang is not None else cfg.get("UI_LANGUAGE", "auto")).strip().lower()
-    if pref == "vi":
-        return "VI"
-    if pref == "en":
-        return "EN"
+    if pref in ALL_LANG_CODES:
+        return pref.upper()
     return "Auto"
 
 def atomic_write_text(path, content):
@@ -1625,8 +2067,8 @@ def sync_user_autostart(enabled):
     content = (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=Sen Việt (VieLotusIM)\n"
-        "Comment=Khởi động bộ gõ tiếng Việt Sen Việt cùng phiên đăng nhập\n"
+        "Name=SenBoard (VieLotusIM)\n"
+        "Comment=Khởi động bàn phím đa ngôn ngữ SenBoard cùng phiên đăng nhập\n"
         f"Exec={settings_bin} --login-start\n"
         "Icon=vielotus\n"
         "Terminal=false\n"
@@ -1730,83 +2172,85 @@ except Exception:
 
 if DARK:
     P = {
-        "win_bg": "#131618",
-        "bar_bg": "#191d20",
-        "bar_border": "#2a3136",
-        "card_bg": "#1f2428",
-        "card_hover": "#262c31",
-        "card_border": "#323a40",
-        "card_active_bg": "#132b2b",
+        "win_bg": "#141419",
+        "bar_bg": "#1c1c24",
+        "bar_border": "#2e2e3a",
+        "card_bg": "#23232e",
+        "card_hover": "#2a2a38",
+        "card_border": "#383848",
+        "card_active_bg": "#122e28",
         "card_active_border": "#2DD4BF",
-        "seg_track": "#252b30",
-        "seg_active_bg": "#323b42",
-        "seg_active_border": "#47535c",
-        "fg_primary": "#f1f5f9",
-        "fg_secondary": "#94a3b8",
+        "seg_track": "#292936",
+        "seg_active_bg": "#3a3a4c",
+        "seg_active_border": "#525268",
+        "fg_primary": "#f5f5f7",
+        "fg_secondary": "#a1a1aa",
         "accent": "#2DD4BF",
-        "accent_solid": "#0F766E",
-        "accent_soft": "#132b2b",
-        "indigo": "#5eead4",
-        "indigo_soft": "#143030",
-        "indigo_border": "#0f766e",
+        "accent_btn_bg": "#0b4d43",
+        "accent_btn_border": "#157364",
+        "accent_soft": "#14342d",
+        "indigo": "#76dfb8",
+        "indigo_soft": "#14342d",
+        "indigo_border": "#2a7562",
         "teal": "#2DD4BF",
-        "teal_soft": "#143332",
-        "teal_border": "#0D9488",
+        "teal_soft": "#14342d",
+        "teal_border": "#2a7562",
         "orange": "#fb923c",
-        "orange_soft": "#382616",
+        "orange_soft": "#3b2818",
         "orange_border": "#c26a27",
-        "green": "#34d399",
-        "green_soft": "#132e24",
-        "green_border": "#10b981",
-        "btn_bg": "#262d33",
-        "btn_hover": "#313a42",
-        "btn_border": "#3e4952",
-        "chip_active_bg": "#382616",
+        "green": "#4ade80",
+        "green_soft": "#193826",
+        "green_border": "#2b7a4b",
+        "btn_bg": "#2e2e3c",
+        "btn_hover": "#3a3a4c",
+        "btn_border": "#48485c",
+        "chip_active_bg": "#3b2818",
         "chip_active_border": "#fb923c",
         "chip_active_fg": "#fdba74",
-        "entry_bg": "#15191c",
-        "entry_border": "#3a4750",
-        "pill_bg": "#262d33",
+        "entry_bg": "#181820",
+        "entry_border": "#484866",
+        "pill_bg": "#2c2c3a",
     }
 else:
     P = {
-        "win_bg": "#f4f7f7",
+        "win_bg": "#f5f5f7",
         "bar_bg": "#ffffff",
-        "bar_border": "#dce5e5",
+        "bar_border": "#e5e5ea",
         "card_bg": "#ffffff",
-        "card_hover": "#f5fafa",
-        "card_border": "#d8e3e3",
-        "card_active_bg": "#e6f7f5",
-        "card_active_border": "#0D9488",
-        "seg_track": "#e8efef",
+        "card_hover": "#f8f8fc",
+        "card_border": "#e2e2e8",
+        "card_active_bg": "#ecf7f4",
+        "card_active_border": "#0b4d43",
+        "seg_track": "#ebebf0",
         "seg_active_bg": "#ffffff",
-        "seg_active_border": "#cad7d7",
-        "fg_primary": "#162024",
-        "fg_secondary": "#56686e",
-        "accent": "#0D9488",
-        "accent_solid": "#0F766E",
-        "accent_soft": "#e6f7f5",
-        "indigo": "#0F766E",
-        "indigo_soft": "#e6f7f5",
-        "indigo_border": "#99ded6",
-        "teal": "#0D9488",
-        "teal_soft": "#e6f7f5",
-        "teal_border": "#99ded6",
+        "seg_active_border": "#d4d4dc",
+        "fg_primary": "#1c1c1e",
+        "fg_secondary": "#6e6e73",
+        "accent": "#0b4d43",
+        "accent_btn_bg": "#0b4d43",
+        "accent_btn_border": "#083b33",
+        "accent_soft": "#e4f4ef",
+        "indigo": "#0b4d43",
+        "indigo_soft": "#e4f4ef",
+        "indigo_border": "#8cc8b8",
+        "teal": "#0b4d43",
+        "teal_soft": "#e4f4ef",
+        "teal_border": "#8cc8b8",
         "orange": "#ea580c",
         "orange_soft": "#fff1e6",
         "orange_border": "#f7b286",
-        "green": "#059669",
-        "green_soft": "#e7f7f0",
-        "green_border": "#86dfb9",
-        "btn_bg": "#eef3f3",
-        "btn_hover": "#e1ebeb",
-        "btn_border": "#cbd8d8",
+        "green": "#16a34a",
+        "green_soft": "#e8f8ee",
+        "green_border": "#9be0b4",
+        "btn_bg": "#f2f2f7",
+        "btn_hover": "#e6e6ef",
+        "btn_border": "#d6d6e0",
         "chip_active_bg": "#fff1e6",
         "chip_active_border": "#f97316",
         "chip_active_fg": "#c2410c",
-        "entry_bg": "#f4f8f8",
-        "entry_border": "#bdd4d2",
-        "pill_bg": "#ebf2f2",
+        "entry_bg": "#f5f5f9",
+        "entry_border": "#b5d6cc",
+        "pill_bg": "#eff0f5",
     }
 
 css = f"""
@@ -1974,7 +2418,7 @@ button.bento-upd-pill-avail {{
     font-weight: 700;
     font-size: 9.5px;
 }}
-.bento-icon-accent {{ background-color: {P["accent_solid"]}; border-radius: 6px; min-width: 22px; min-height: 22px; }}
+.bento-icon-accent {{ background-color: {P["accent_btn_bg"]}; border-radius: 6px; min-width: 22px; min-height: 22px; }}
 .bento-icon-muted {{ background-color: {P["pill_bg"]}; border-radius: 6px; min-width: 22px; min-height: 22px; }}
 .bento-icon-indigo {{ background-color: {P["indigo_soft"]}; border-radius: 6px; min-width: 22px; min-height: 22px; }}
 .bento-icon-teal {{ background-color: {P["teal_soft"]}; border-radius: 6px; min-width: 22px; min-height: 22px; }}
@@ -2004,9 +2448,9 @@ button.bento-btn:hover {{
     background-image: none;
 }}
 button.bento-btn-primary {{
-    background-color: {P["accent_solid"]};
+    background-color: {P["accent_btn_bg"]};
     background-image: none;
-    border: 1px solid {P["accent_solid"]};
+    border: 1px solid {P["accent_btn_border"]};
     border-radius: 6px;
     padding: 3px 11px;
     min-height: 22px;
@@ -2017,9 +2461,9 @@ button.bento-btn-primary {{
     font-size: 11px;
 }}
 button.bento-btn-indigo {{
-    background-color: #0F766E;
+    background-color: {P["accent_btn_bg"]};
     background-image: none;
-    border: 1px solid #0D9488;
+    border: 1px solid {P["accent_btn_border"]};
     border-radius: 99px;
     padding: 3px 10px;
     min-height: 22px;
@@ -2030,9 +2474,9 @@ button.bento-btn-indigo {{
     font-size: 10.5px;
 }}
 button.bento-btn-teal {{
-    background-color: #0d9488;
+    background-color: {P["accent_btn_bg"]};
     background-image: none;
-    border: 1px solid #0f766e;
+    border: 1px solid {P["accent_btn_border"]};
     border-radius: 99px;
     padding: 3px 10px;
     min-height: 22px;
@@ -2106,9 +2550,9 @@ entry.bento-entry {{
     padding: 3px 9px;
 }}
 button.bento-btn-indigo-rect {{
-    background-color: #0F766E;
+    background-color: {P["accent_btn_bg"]};
     background-image: none;
-    border: 1px solid #0D9488;
+    border: 1px solid {P["accent_btn_border"]};
     border-radius: 7px;
     padding: 4px 12px;
     min-height: 24px;
@@ -2169,14 +2613,14 @@ try:
 except Exception:
     pass
 
-win = Gtk.Window(title=tr("Sen Việt — Cài đặt", "Sen Việt — Settings"))
+win = Gtk.Window(title=tr("SenBoard — Cài đặt", "SenBoard — Settings"))
 try:
     GLib.set_prgname("vielotus")
-    GLib.set_application_name("Sen Việt")
+    GLib.set_application_name("SenBoard")
 except Exception:
     pass
-win.set_default_size(640, 468)
-win.set_size_request(640, 468)
+win.set_default_size(656, 488)
+win.set_size_request(656, 488)
 win.set_resizable(False)
 win.set_position(Gtk.WindowPosition.CENTER)
 win.get_style_context().add_class("bento-win")
@@ -2221,7 +2665,7 @@ def make_app_logo_widget(px_size=36):
                 return img
             except Exception:
                 pass
-    return make_icon_badge("SV", "#ffffff", "bento-icon-accent")
+    return make_icon_badge("SB", "#ffffff", "bento-icon-accent")
 
 root_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 win.add(root_vbox)
@@ -2239,7 +2683,7 @@ brand_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
 brand_vbox.set_valign(Gtk.Align.CENTER)
 brand_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 title_lbl = Gtk.Label()
-title_lbl.set_markup(f"<span size='11500' weight='bold' foreground='{P['fg_primary']}'>Sen Việt</span>")
+title_lbl.set_markup(f"<span size='11500' weight='bold' foreground='{P['fg_primary']}'>SenBoard</span>")
 title_lbl.set_xalign(0)
 ver_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
 ver_box.get_style_context().add_class("bento-ver-pill")
@@ -2251,14 +2695,20 @@ ver_box.pack_start(ver_lbl, False, False, 0)
 brand_top.pack_start(title_lbl, False, False, 0)
 brand_top.pack_start(ver_box, False, False, 0)
 
-def get_header_subtitle():
+def header_subtitle_text():
     if NIDO_BRIDGE_ACTIVE:
-        return tr("NidoOS Không gạch chân • Native IBus &amp; C++20", "NidoOS Zero-Underline • Native IBus &amp; C++20")
-    return tr("IBus &amp; Fcitx5 • Engine C++20", "Native IBus &amp; Fcitx5 • C++20 Engine")
+        return tr(
+            "Bàn phím đa ngôn ngữ toàn cầu • NidoOS Không gạch chân",
+            "Global Multilingual Keyboard • NidoOS Zero-Underline"
+        )
+    return tr(
+        "Bàn phím đa ngôn ngữ toàn cầu • IBus &amp; Fcitx5",
+        "Global Multilingual Keyboard • IBus &amp; Fcitx5"
+    )
 
 sub_lbl = Gtk.Label()
 sub_lbl.set_markup(
-    f"<span size='8600' foreground='{P['fg_secondary']}'>{get_header_subtitle()}</span>"
+    f"<span size='8600' foreground='{P['fg_secondary']}'>{header_subtitle_text()}</span>"
 )
 sub_lbl.set_xalign(0)
 brand_vbox.pack_start(brand_top, False, False, 0)
@@ -2365,7 +2815,7 @@ app_rules = load_app_rules()
 
 def save_app_rules():
     lines = [
-        "# Sen Việt (VieLotusIM) — Quy tắc chế độ gõ theo từng ứng dụng (typing-modes.yml)\n",
+        "# SenBoard (VieLotusIM) — Quy tắc chế độ gõ theo từng ứng dụng (typing-modes.yml)\n",
         "# Cú pháp: app-pattern: passthrough | directReplacement | markedText | automatic\n",
         "# Hỗ trợ ký tự đại diện '*': *remmina*, code, *kitty*, org.mozilla.*\n\n",
     ]
@@ -2458,7 +2908,7 @@ def detect_linux_ime_status():
     if fcitx_up:
         return (
             "ok",
-            tr("Sen Việt đang bật (Fcitx5)", "Sen Việt Active (Fcitx5)"),
+            tr("SenBoard đang bật (Fcitx5)", "SenBoard Active (Fcitx5)"),
             tr("Super+Space hoặc Ctrl+Space chuyển gõ", "Press Super+Space or Ctrl+Space to switch"),
         )
     if ibus_up:
@@ -2476,7 +2926,7 @@ def detect_linux_ime_status():
                     return (
                         "warn",
                         tr("Mới cài đặt: Cần Đăng xuất (Log Out) 1 lần", "Newly installed: Log out & back in once"),
-                        tr("Bấm Riêng Linux → Tự sửa, hoặc Log Out & Log In để hiện đủ Sen Việt", "Click Linux Setup → Auto-fix, or Log Out & Log In"),
+                        tr("Bấm Riêng Linux → Tự sửa, hoặc Log Out & Log In để hiện đủ SenBoard", "Click Linux Setup → Auto-fix, or Log Out & Log In"),
                     )
             except Exception:
                 pass
@@ -2510,12 +2960,12 @@ def detect_linux_ime_status():
         if NIDO_BRIDGE_ACTIVE:
             return (
                 "ok",
-                tr(f"Sen Việt NidoOS đang bật (Không gạch • {im_badge})", f"Sen Việt NidoOS Active (Zero-Underline • {im_badge})"),
+                tr(f"SenBoard NidoOS đang bật (Không gạch • {im_badge})", f"SenBoard NidoOS Active (Zero-Underline • {im_badge})"),
                 tr("Super+Space chuyển gõ • 0% gạch chân Wayland & X11", "Super+Space to switch • 0% Wayland & X11 underline"),
             )
         return (
             "ok",
-            tr(f"Sen Việt đang bật (IBus • {im_badge})", f"Sen Việt Active (IBus • {im_badge})"),
+            tr(f"SenBoard đang bật (IBus • {im_badge})", f"SenBoard Active (IBus • {im_badge})"),
             tr("Super+Space chuyển gõ • Mới cài thiếu tên hãy Log Out 1 lần", "Super+Space to switch • Re-login once if missing"),
         )
     return (
@@ -2527,22 +2977,35 @@ def detect_linux_ime_status():
 # Forward references for refresh hooks
 f_status = Gtk.Label()
 def refresh_footer_status():
-    sb_on = cfg["SMART_BILINGUAL"] == "true"
-    mo_on = cfg["MODERN_ORTHOGRAPHY"] == "true"
-    parts = []
-    parts.append(tr("Song ngữ Anh–Việt" if sb_on else "Song ngữ: Tắt", "Smart Bilingual EN–VI" if sb_on else "Smart Bilingual: Off"))
-    parts.append(tr("Chính tả chuẩn mới tự động" if mo_on else "Chính tả cổ điển (òa, úy)", "Modern Orthography (oà, uý)" if mo_on else "Classic Orthography (òa, úy)"))
-    dot_col = P["green"] if sb_on else P["orange"]
+    tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    en_list = enabled_languages_list()
+    code_s, native_s, _desc = LANG_META.get(tlang, ("VI", "Tiếng Việt", ""))
+    parts = [f"{native_s} ({code_s})", tr(f"{len(en_list)} ngôn ngữ", f"{len(en_list)} languages")]
+    if tlang == "vi":
+        sb_on = cfg["SMART_BILINGUAL"] == "true"
+        parts.append(tr("Song ngữ Anh–Việt" if sb_on else "Song ngữ: Tắt", "Smart Bilingual EN–VI" if sb_on else "Smart Bilingual: Off"))
+        dot_col = P["green"] if sb_on else P["orange"]
+    elif tlang == "id":
+        parts.append(tr("Chế độ Gõ Sạch", "Clean Mode"))
+        dot_col = P["green"]
+    else:
+        lat_on = cfg.get("LATIN_AUTO_ACCENT", "true") != "false"
+        lbl_a = tr("Tự sửa tiếng Anh" if tlang == "en" else "Tự thêm dấu", "EN Auto-Fix" if tlang == "en" else "Auto-Accent")
+        lbl_s = tr("Bật" if lat_on else "Tắt", "On" if lat_on else "Off")
+        parts.append(f"{lbl_a}: {lbl_s}")
+        dot_col = P["green"] if lat_on else P["orange"]
     f_status.set_markup(
         f"<span foreground='{dot_col}'>●</span> "
         f"<span size='8600' weight='500' foreground='{P['fg_secondary']}'>{' • '.join(parts)}</span>"
     )
 
 # ==============================================================================
-# TAB 1: CÀI ĐẶT — Exact 3-Row Landscape Bento Layout (macOS & Windows Parity)
-#   Row 1: 3 Cards (Telex Tự Do | VNI (Số 1–9) | Dấu trước âm)
+# TAB 1: CÀI ĐẶT — Global Multilingual Bento Layout (macOS & Windows Parity)
+#   Row 1: Header toolbar ([Active Language ▾] | [Clipboard ▾] [Manage Languages])
+#          + Adaptive Typing Area (VI: Telex/VNI/Tone-First | Non-VI: Global Auto-Fix/Auto-Accent)
 #   Row 2: 2x2 Bento Grid (Bảng gõ tắt | Chế độ Code | Tốc gõ phụ âm | Tương thích App)
-#   Row 3: System Status + Quick Test Entry + [Riêng Linux] button
+#   Row 3: System Status + Launch at Login
+#   Row 4: Language-adaptive Quick Test Entry
 # ==============================================================================
 tab_settings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
 tab_settings.set_margin_start(18)
@@ -2553,17 +3016,34 @@ tab_settings.set_margin_bottom(8)
 sec1_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 sec1_left = Gtk.Label()
 sec1_left.set_xalign(0)
-sec1_right = Gtk.Label()
-sec1_right.set_xalign(1)
-sec1_hdr.pack_start(sec1_left, True, True, 0)
-sec1_hdr.pack_end(sec1_right, False, False, 0)
+btn_typing_lang = Gtk.Button()
+btn_typing_lang.get_style_context().add_class("bento-btn")
+btn_clip_conv = Gtk.Button()
+btn_clip_conv.get_style_context().add_class("bento-btn")
+btn_manage_langs = Gtk.Button()
+btn_manage_langs.get_style_context().add_class("bento-btn")
+sec1_hdr.pack_start(sec1_left, False, False, 0)
+sec1_hdr.pack_start(btn_typing_lang, False, False, 0)
+sec1_hdr.pack_end(btn_manage_langs, False, False, 0)
+sec1_hdr.pack_end(btn_clip_conv, False, False, 0)
 tab_settings.pack_start(sec1_hdr, False, False, 0)
 
 def refresh_section_headers():
-    sec1_left.set_markup(f"<span size='7800' weight='bold' foreground='{P['fg_secondary']}'>{tr('KIỂU GÕ TIẾNG VIỆT', 'VIETNAMESE INPUT METHOD')}</span>")
-    sec1_right.set_markup(f"<span size='8300' weight='600' foreground='{P['accent']}'>{tr('Bỏ dấu tự do • Z xoá dấu', 'Free-tone typing • Z removes tone')}</span>")
+    tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    code_s, native_s, _desc = LANG_META.get(tlang, ("VI", "Tiếng Việt", ""))
+    sec1_left.set_markup(f"<span size='7800' weight='bold' foreground='{P['fg_secondary']}'>{tr('NGÔN NGỮ &amp; KIỂU GÕ', 'LANGUAGE &amp; TYPING')}</span>")
+    btn_typing_lang.set_label(f"{code_s} • {native_s} ▾")
+    btn_manage_langs.set_label(tr("Quản lý ngôn ngữ", "Manage Languages"))
+    modes = supported_clipboard_modes(tlang)
+    if modes:
+        btn_clip_conv.set_label(tr("Chuyển mã Clipboard ▾", "Clipboard ▾"))
+        btn_clip_conv.set_no_show_all(False)
+        btn_clip_conv.show()
+    else:
+        btn_clip_conv.set_no_show_all(True)
+        btn_clip_conv.hide()
 
-refresh_section_headers()
+hero_stack_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
 hero_grid = Gtk.Grid()
 hero_grid.set_column_homogeneous(True)
@@ -2572,6 +3052,7 @@ hero_grid.set_column_spacing(10)
 btn_telex = Gtk.Button()
 btn_vni = Gtk.Button()
 btn_flex = Gtk.Button()
+global_hero_btn = Gtk.Button()
 
 def build_hero_card(glyph, title, code_pill, desc, active, is_toggle=False):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
@@ -2620,22 +3101,61 @@ def build_hero_card(glyph, title, code_pill, desc, active, is_toggle=False):
     return box
 
 def refresh_hero_cards():
-    is_vni = cfg["INPUT_METHOD"] == "vni"
-    is_flex = cfg["GRAMMAR_PROFILE"] != "classic"
-    for btn, active, glyph, title, pill, desc, is_tog in (
-        (btn_telex, not is_vni, "TX", tr("Telex Tự Do", "Telex"), "s f r x j w", "vieetj → việt", False),
-        (btn_vni, is_vni, "19", tr("VNI (Số 1–9)", "VNI (1–9)"), "1–5 • 6–9", "viet65 → việt", False),
-        (btn_flex, is_flex, "✦", tr("Dấu trước âm", "Tone-First"), "rrung → rủng", tr("Đang bật" if is_flex else "Đang tắt", "On" if is_flex else "Off"), True),
-    ):
-        ctx = btn.get_style_context()
+    tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    refresh_section_headers()
+    if tlang == "vi":
+        global_hero_btn.set_no_show_all(True)
+        global_hero_btn.hide()
+        hero_grid.set_no_show_all(False)
+        is_vni = cfg["INPUT_METHOD"] == "vni"
+        is_flex = cfg["GRAMMAR_PROFILE"] != "classic"
+        for btn, active, glyph, title, pill, desc, is_tog in (
+            (btn_telex, not is_vni, "TX", tr("Telex Tự Do", "Telex"), "s f r x j w", "vieetj → việt", False),
+            (btn_vni, is_vni, "19", tr("VNI (Số 1–9)", "VNI (1–9)"), "1–5 • 6–9", "viet65 → việt", False),
+            (btn_flex, is_flex, "✦", tr("Dấu trước âm", "Tone-First"), "rrung → rủng", tr("Đang bật" if is_flex else "Đang tắt", "On" if is_flex else "Off"), True),
+        ):
+            ctx = btn.get_style_context()
+            ctx.remove_class("bento-card")
+            ctx.remove_class("bento-card-active")
+            ctx.add_class("bento-card-active" if active else "bento-card")
+            child = btn.get_child()
+            if child is not None:
+                btn.remove(child)
+            btn.add(build_hero_card(glyph, title, pill, desc, active, is_tog))
+            btn.show_all()
+        hero_grid.show_all()
+    else:
+        hero_grid.set_no_show_all(True)
+        hero_grid.hide()
+        global_hero_btn.set_no_show_all(False)
+        code_s, native_s, sample_s = LANG_META.get(tlang, ("EN", "English", "dont → don't"))
+        if tlang == "id":
+            active = True
+            title = f"{native_s} — {tr('Chế độ Gõ Sạch', 'Clean Mode')}"
+            pill = "ID CLEAN"
+            desc = tr("Gõ trực tiếp chuẩn tiếng Indonesia, không can thiệp dấu tự động", "Direct Indonesian Latin typing with zero unwanted accent interference")
+            is_tog = False
+        elif tlang == "en":
+            active = cfg.get("LATIN_AUTO_ACCENT", "true") != "false"
+            title = f"{native_s} — {tr('Tự sửa lỗi & dấu nháy (Auto-Fix)', 'English Auto-Fix')}"
+            pill = "dont → don't"
+            desc = tr("Tự sửa từ gõ nhầm phổ biến ở ranh giới từ • Nhấn Backspace 1 lần để hoàn tác", "Restores common apostrophes & typos on Space • Press Backspace once to undo")
+            is_tog = True
+        else:
+            active = cfg.get("LATIN_AUTO_ACCENT", "true") != "false"
+            title = f"{native_s} — {tr('Tự thêm dấu (Auto-Accent)', 'Auto-Accent')}"
+            pill = sample_s
+            desc = tr("Bổ sung dấu thanh/mũ đúng chuẩn khi gõ • Nhấn Backspace 1 lần để hoàn tác", "Restores native diacritics on word boundary • Press Backspace once to undo")
+            is_tog = True
+        ctx = global_hero_btn.get_style_context()
         ctx.remove_class("bento-card")
         ctx.remove_class("bento-card-active")
         ctx.add_class("bento-card-active" if active else "bento-card")
-        child = btn.get_child()
+        child = global_hero_btn.get_child()
         if child is not None:
-            btn.remove(child)
-        btn.add(build_hero_card(glyph, title, pill, desc, active, is_tog))
-        btn.show_all()
+            global_hero_btn.remove(child)
+        global_hero_btn.add(build_hero_card(code_s, title, pill, desc, active, is_tog))
+        global_hero_btn.show_all()
 
 def on_select_im(mode):
     if cfg["INPUT_METHOD"] != mode:
@@ -2649,15 +3169,170 @@ def on_toggle_flex(*_):
     refresh_hero_cards()
     save_current_config()
 
+def on_toggle_latin_auto(*_):
+    tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    if tlang == "id":
+        return
+    cfg["LATIN_AUTO_ACCENT"] = "false" if cfg.get("LATIN_AUTO_ACCENT", "true") != "false" else "true"
+    refresh_hero_cards()
+    refresh_footer_status()
+    save_current_config()
+
+def on_select_typing_lang(lang_code):
+    c = normalize_typing_language(lang_code)
+    cfg["TYPING_LANGUAGE"] = c
+    cfg["ENABLED_LANGUAGES"] = normalize_enabled_languages(cfg.get("ENABLED_LANGUAGES", "vi,en"), c)
+    refresh_hero_cards()
+    refresh_tile2()
+    refresh_test_entry_placeholder()
+    refresh_footer_status()
+    save_current_config()
+
+def on_typing_lang_clicked(widget):
+    menu = Gtk.Menu()
+    cur = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    for c in enabled_languages_list():
+        code_s, native_s, _d = LANG_META[c]
+        mi = Gtk.MenuItem(label=f"{'✓ ' if cur == c else '   '}{code_s} — {native_s}")
+        mi.connect("activate", lambda _m, lc=c: on_select_typing_lang(lc))
+        menu.append(mi)
+    menu.show_all()
+    if hasattr(menu, "popup_at_widget"):
+        menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+    else:
+        menu.popup(None, None, None, None, 0, Gtk.get_current_event_time())
+
+def on_clip_mode_selected(mode):
+    tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    txt = cb.wait_for_text()
+    if not txt:
+        btn_clip_conv.set_label(tr("Clipboard trống", "Empty Clipboard"))
+        GLib.timeout_add(1400, lambda: (refresh_section_headers(), False)[1])
+        return
+    conv = convert_clipboard_text(txt, mode, tlang)
+    if conv is not None:
+        cb.set_text(conv, -1)
+        cb.store()
+        btn_clip_conv.set_label(tr("✓ Đã chuyển mã", "✓ Converted"))
+        GLib.timeout_add(1600, lambda: (refresh_section_headers(), False)[1])
+
+def on_clip_conv_clicked(widget):
+    tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    modes = supported_clipboard_modes(tlang)
+    if not modes:
+        return
+    mode_labels = {
+        "nfd": tr("Chuẩn hoá NFD → NFC Unicode", "Fix NFD → NFC Unicode"),
+        "tcvn3": tr("Chuyển TCVN3 (ABC) → Unicode", "Convert TCVN3 (ABC) → Unicode"),
+        "vni": tr("Chuyển VNI Windows → Unicode", "Convert VNI Windows → Unicode"),
+    }
+    menu = Gtk.Menu()
+    for m in modes:
+        mi = Gtk.MenuItem(label=mode_labels[m])
+        mi.connect("activate", lambda _m, mv=m: on_clip_mode_selected(mv))
+        menu.append(mi)
+    menu.show_all()
+    if hasattr(menu, "popup_at_widget"):
+        menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_EAST, Gdk.Gravity.NORTH_EAST, None)
+    else:
+        menu.popup(None, None, None, None, 0, Gtk.get_current_event_time())
+
+def open_manage_langs_sheet(*_, auto_close=False):
+    dlg = Gtk.Window(title=tr("Quản lý ngôn ngữ gõ — SenBoard", "Manage Languages — SenBoard"))
+    dlg.set_transient_for(win)
+    dlg.set_modal(True)
+    dlg.set_default_size(460, 405)
+    dlg.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+    dlg.get_style_context().add_class("bento-win")
+    dlg.connect("key-press-event", lambda w, ev: w.destroy() if ev.keyval == Gdk.KEY_Escape else False)
+
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    dlg.add(vbox)
+
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    hdr.get_style_context().add_class("bento-header")
+    hdr.pack_start(make_icon_badge("🌐", "#ffffff", "bento-icon-accent"), False, False, 0)
+    hv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+    ht = Gtk.Label()
+    ht.set_markup(f"<span size='10200' weight='bold' foreground='{P['fg_primary']}'>{tr('Chọn các ngôn ngữ hiển thị trong bộ chọn nhanh', 'Select languages shown in your quick switcher')}</span>")
+    ht.set_xalign(0)
+    hs = Gtk.Label()
+    hs.set_markup(f"<span size='8000' foreground='{P['fg_secondary']}'>{tr('Giữ ít nhất 1 ngôn ngữ được bật. Bộ gõ chỉ xoay vòng các ngôn ngữ đã chọn.', 'Keep at least 1 language enabled. Quick cycling only cycles enabled languages.')}</span>")
+    hs.set_xalign(0)
+    hs.set_line_wrap(True)
+    hv.pack_start(ht, False, False, 0)
+    hv.pack_start(hs, False, False, 0)
+    hdr.pack_start(hv, True, True, 0)
+    vbox.pack_start(hdr, False, False, 0)
+
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    body.set_border_width(14)
+    cur_set = set(enabled_languages_list())
+    chk_widgets = {}
+
+    def sync_lang_checks():
+        enabled = [c for c in ALL_LANG_CODES if chk_widgets[c].get_active()]
+        if not enabled:
+            return
+        cfg["ENABLED_LANGUAGES"] = ",".join(enabled)
+        if normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi")) not in enabled:
+            cfg["TYPING_LANGUAGE"] = enabled[0]
+        refresh_hero_cards()
+        refresh_tile2()
+        refresh_test_entry_placeholder()
+        refresh_footer_status()
+        save_current_config()
+
+    def on_lang_chk_toggled(btn, lc):
+        enabled = [c for c in ALL_LANG_CODES if chk_widgets[c].get_active()]
+        if not enabled:
+            btn.set_active(True)
+            return
+        sync_lang_checks()
+
+    for lc in ALL_LANG_CODES:
+        code_s, native_s, hint_s = LANG_META[lc]
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.get_style_context().add_class("bento-card")
+        cb = Gtk.CheckButton(label=f"{code_s} — {native_s}  ({hint_s})")
+        cb.set_active(lc in cur_set)
+        chk_widgets[lc] = cb
+        cb.connect("toggled", on_lang_chk_toggled, lc)
+        row.pack_start(cb, True, True, 0)
+        body.pack_start(row, False, False, 0)
+
+    vbox.pack_start(body, True, True, 0)
+    ftr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    ftr.get_style_context().add_class("bento-footer")
+    b_cls = Gtk.Button(label=tr("Đóng", "Close"))
+    b_cls.get_style_context().add_class("bento-btn-primary")
+    b_cls.connect("clicked", lambda *_: dlg.destroy())
+    ftr.pack_end(b_cls, False, False, 0)
+    vbox.pack_end(ftr, False, False, 0)
+
+    dlg.show_all()
+    if auto_close:
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+        dlg.destroy()
+    return dlg
+
+btn_typing_lang.connect("clicked", on_typing_lang_clicked)
+btn_clip_conv.connect("clicked", on_clip_conv_clicked)
+btn_manage_langs.connect("clicked", open_manage_langs_sheet)
 btn_telex.connect("clicked", lambda *_: on_select_im("telex"))
 btn_vni.connect("clicked", lambda *_: on_select_im("vni"))
 btn_flex.connect("clicked", on_toggle_flex)
-refresh_hero_cards()
+global_hero_btn.connect("clicked", on_toggle_latin_auto)
 
 hero_grid.attach(btn_telex, 0, 0, 1, 1)
 hero_grid.attach(btn_vni, 1, 0, 1, 1)
 hero_grid.attach(btn_flex, 2, 0, 1, 1)
-tab_settings.pack_start(hero_grid, False, False, 0)
+hero_stack_box.pack_start(hero_grid, False, False, 0)
+hero_stack_box.pack_start(global_hero_btn, False, False, 0)
+tab_settings.pack_start(hero_stack_box, False, False, 0)
+refresh_hero_cards()
 
 # Row 2: TIỆN ÍCH & TƯƠNG THÍCH (2x2 Bento Grid)
 sec2_lbl = Gtk.Label()
@@ -2768,7 +3443,7 @@ def refresh_tile2():
     sub = Gtk.Label()
     sub.set_markup(
         f"<span size='8300' foreground='{P['fg_secondary']}'>"
-        f"{tr('Tự ngắt dấu trong `code`' if on else 'Gõ tiếng Việt bình thường', 'Auto-pause tones in `code`' if on else 'Standard Vietnamese typing')}</span>"
+        f"{tr('Tự ngắt dấu trong `code`' if on else 'Gõ đa ngôn ngữ bình thường', 'Auto-pause tones in `code`' if on else 'Standard multilingual typing')}</span>"
     )
     sub.set_xalign(0)
     vb.pack_start(top, False, False, 0)
@@ -2859,7 +3534,7 @@ def refresh_tile4():
     if n_rules > 0:
         sub_txt = tr(f"Đã ghim {n_rules} quy tắc ứng dụng riêng", f"Pinned {n_rules} custom app rules")
     elif NIDO_BRIDGE_ACTIVE:
-        sub_txt = tr("NidoOS Không gạch chân (0% gạch chân hệ thống)", "NidoOS Zero-Underline (0% system-wide underline)")
+        sub_txt = tr("0% gạch chân toàn hệ thống (NidoOS Bridge)", "0% system-wide underline (NidoOS Bridge)")
     elif cfg["PREEDIT_UNDERLINE"] == "true":
         sub_txt = tr("Marked Text (Hiện gạch chân dưới từ)", "Marked Text (Underline active word)")
     else:
@@ -2998,7 +3673,19 @@ test_entry.get_style_context().add_class("bento-entry")
 
 def refresh_test_entry_placeholder():
     test_lbl.set_markup(f"<span size='8500' weight='bold' foreground='{P['indigo']}'>{tr('✦ Thử gõ:', '✦ Test:')}</span>")
-    if cfg["INPUT_METHOD"] == "vni":
+    tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+    cues = {
+        "en": tr("Gõ thử (EN): dont → don't • becuase → because • Backspace để hoàn tác", "Test (EN): dont → don't • becuase → because • Backspace to undo"),
+        "es": tr("Gõ thử (ES): espanol → español • tambien → también", "Test (ES): espanol → español • tambien → también"),
+        "pt": tr("Gõ thử (PT): voce → você • nao → não", "Test (PT): voce → você • nao → não"),
+        "fr": tr("Gõ thử (FR): etat → état • l'etat → l'état", "Test (FR): etat → état • l'etat → l'état"),
+        "de": tr("Gõ thử (DE): uber → über • gross → groß", "Test (DE): uber → über • gross → groß"),
+        "id": tr("Gõ thử (ID): Gõ tiếng Indonesia thuần trực tiếp...", "Test (ID): Clean direct Indonesian typing..."),
+        "it": tr("Gõ thử (IT): perche → perché • piu → più", "Test (IT): perche → perché • piu → più"),
+    }
+    if tlang in cues:
+        test_entry.set_placeholder_text(cues[tlang])
+    elif cfg["INPUT_METHOD"] == "vni":
         test_entry.set_placeholder_text(tr(
             "Gõ thử: tru7o7ng3 → trưởng • 12ha2 → 12hà • window user...",
             "Test (VNI): tru7o7ng3 → trưởng • 12ha2 → 12hà • window user..."
@@ -3024,7 +3711,7 @@ stack.add_named(tab_settings, "settings")
 # MODAL SHEET 1: BẢNG GÕ TẮT CÁ NHÂN (macOS MacroEditorView.swift Parity)
 # ==============================================================================
 def open_macro_sheet(*_, auto_close=False):
-    dlg = Gtk.Window(title=tr("Bảng gõ tắt cá nhân — Sen Việt", "Text Shortcuts — Sen Việt"))
+    dlg = Gtk.Window(title=tr("Bảng gõ tắt cá nhân — SenBoard", "Text Shortcuts — SenBoard"))
     dlg.set_transient_for(win)
     dlg.set_modal(True)
     dlg.set_default_size(520, 450)
@@ -3177,11 +3864,141 @@ def open_macro_sheet(*_, auto_close=False):
     b_opn = Gtk.Button(label=tr("Mở macros.json", "Open macros.json"))
     b_opn.get_style_context().add_class("bento-btn")
     b_opn.connect("clicked", on_open_json)
+
+    def _show_sync_msg(msg, is_error=False):
+        md = Gtk.MessageDialog(
+            transient_for=dlg,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.ERROR if is_error else Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.OK,
+            text=msg,
+        )
+        md.run()
+        md.destroy()
+
+    def on_import_senviet(*_):
+        fc = Gtk.FileChooserDialog(
+            title=tr("Nhập tệp .senviet.json (Mobile ↔ Linux)", "Import .senviet.json (Mobile ↔ Linux)"),
+            parent=dlg,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        flt = Gtk.FileFilter()
+        flt.set_name("SenViet Sync (*.senviet.json, *.json)")
+        flt.add_pattern("*.senviet.json")
+        flt.add_pattern("*.json")
+        fc.add_filter(flt)
+        resp = fc.run()
+        chosen = fc.get_filename()
+        fc.destroy()
+        if resp != Gtk.ResponseType.OK or not chosen:
+            return
+        try:
+            with open(chosen, "r", encoding="utf-8-sig") as sf:
+                raw_obj = json.load(sf)
+            if not isinstance(raw_obj, dict):
+                raise ValueError(tr("Tệp JSON không hợp lệ.", "Invalid JSON object."))
+            if "macros" in raw_obj:
+                ver = raw_obj.get("schemaVersion")
+                if ver is not None and ver != 1:
+                    raise ValueError(tr(f"Phiên bản schema ({ver}) chưa được hỗ trợ.", f"Unsupported schemaVersion ({ver})."))
+                raw_vi = (raw_obj.get("macros") or {}).get("vi") or {}
+                src_plat = str(raw_obj.get("sourcePlatform") or "mobile")
+            else:
+                raw_vi = raw_obj
+                src_plat = "json"
+            if not isinstance(raw_vi, dict):
+                raise ValueError(tr("Trường macros.vi không hợp lệ.", "Invalid macros.vi object."))
+            added = 0
+            for rk, rv in raw_vi.items():
+                ck = str(rk).strip().lower()
+                cv = str(rv).strip()
+                if ck and cv:
+                    macros_data[ck] = cv
+                    added += 1
+            persist_m()
+            _show_sync_msg(
+                tr(
+                    f"Đã gộp {added} mục gõ tắt (nguồn: {src_plat}). Tổng hiện có {len(macros_data)} mục.",
+                    f"Merged {added} shortcuts (source: {src_plat}). Total: {len(macros_data)} items.",
+                )
+            )
+        except Exception as ex:
+            _show_sync_msg(str(ex), is_error=True)
+
+    def on_export_senviet(*_):
+        fc = Gtk.FileChooserDialog(
+            title=tr("Xuất tệp .senviet.json cho Mobile / Desktop", "Export .senviet.json for Mobile / Desktop"),
+            parent=dlg,
+            action=Gtk.FileChooserAction.SAVE,
+        )
+        fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_SAVE, Gtk.ResponseType.OK)
+        fc.set_do_overwrite_confirmation(True)
+        fc.set_current_name("SenBoard-Sync.senviet.json")
+        resp = fc.run()
+        chosen = fc.get_filename()
+        fc.destroy()
+        if resp != Gtk.ResponseType.OK or not chosen:
+            return
+        try:
+            payload = {
+                "schemaVersion": 1,
+                "exportedAtEpochSeconds": int(time.time()),
+                "sourcePlatform": "linux",
+                "preferences": {
+                    "defaultTypingLanguage": "vi",
+                    "inputMethod": "vni" if cfg.get("INPUT_METHOD") == "vni" else "telex",
+                    "showNumberRow": False,
+                    "showCommaKey": False,
+                    "smartBilingual": cfg.get("SMART_BILINGUAL", "true") == "true",
+                    "wordSuggestions": True,
+                    "autoCorrect": True,
+                    "autoCap": True,
+                    "periodShortcut": True,
+                    "macroEnabled": cfg.get("MACRO_ENABLED", "false") == "true",
+                    "genZMode": False,
+                    "glideTyping": False,
+                    "hapticEnabled": False,
+                    "autoDarkTheme": True,
+                    "themeKey": "system_auto",
+                    "uiLanguage": cfg.get("UI_LANGUAGE", "auto"),
+                },
+                "macros": {
+                    "de": {}, "en": {}, "es": {}, "fr": {}, "id": {}, "it": {}, "pt": {},
+                    "vi": dict(sorted(macros_data.items())),
+                },
+                "quickPhrases": {
+                    "de": [], "en": [], "es": [], "fr": [], "id": [], "it": [], "pt": [], "vi": [],
+                },
+                "memoryReminder": {
+                    "enabled": False, "text": "", "icon": "📌", "counterMode": "none",
+                    "anchorEpochSeconds": 0, "showPhotoAvatar": True, "motionMode": "static_bar",
+                    "companionStyle": "photo_avatar", "idleDelaySeconds": 5,
+                },
+            }
+            atomic_write_text(chosen, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+            _show_sync_msg(
+                tr(
+                    f"Đã xuất {len(macros_data)} mục gõ tắt tới {os.path.basename(chosen)}.",
+                    f"Exported {len(macros_data)} shortcuts to {os.path.basename(chosen)}.",
+                )
+            )
+        except Exception as ex:
+            _show_sync_msg(str(ex), is_error=True)
+
+    b_imp = Gtk.Button(label=tr("Nhập .senviet.json", "Import .senviet.json"))
+    b_imp.get_style_context().add_class("bento-btn")
+    b_imp.connect("clicked", on_import_senviet)
+    b_exp = Gtk.Button(label=tr("Xuất .senviet.json", "Export .senviet.json"))
+    b_exp.get_style_context().add_class("bento-btn")
+    b_exp.connect("clicked", on_export_senviet)
     b_cls = Gtk.Button(label=tr("Đóng", "Close"))
     b_cls.get_style_context().add_class("bento-btn-primary")
     b_cls.connect("clicked", lambda *_: dlg.destroy())
     ftr.pack_start(b_rst, False, False, 0)
     ftr.pack_start(b_opn, False, False, 0)
+    ftr.pack_start(b_imp, False, False, 0)
+    ftr.pack_start(b_exp, False, False, 0)
     ftr.pack_end(b_cls, False, False, 0)
     vbox.pack_end(ftr, False, False, 0)
 
@@ -3199,7 +4016,7 @@ btn_macro_mgr.connect("clicked", open_macro_sheet)
 # MODAL SHEET 2: TƯƠNG THÍCH ỨNG DỤNG (macOS AdaptiveCompatibilitySheet Parity)
 # ==============================================================================
 def open_app_rules_sheet(*_, auto_close=False):
-    dlg = Gtk.Window(title=tr("Tương thích Ứng dụng — Sen Việt", "App Compatibility — Sen Việt"))
+    dlg = Gtk.Window(title=tr("Tương thích Ứng dụng — SenBoard", "App Compatibility — SenBoard"))
     dlg.set_transient_for(win)
     dlg.set_modal(True)
     dlg.set_default_size(560, 420)
@@ -3380,7 +4197,7 @@ def get_gnome_per_window():
         return False
 
 def open_linux_sheet(*_, auto_close=False):
-    dlg = Gtk.Window(title=tr("Cài đặt Riêng cho Linux — Sen Việt", "Linux Setup & Diagnostics — Sen Việt"))
+    dlg = Gtk.Window(title=tr("Cài đặt Riêng cho Linux — SenBoard", "Linux Setup & Diagnostics — SenBoard"))
     dlg.set_transient_for(win)
     dlg.set_modal(True)
     dlg.set_default_size(620, 575)
@@ -3424,11 +4241,11 @@ def open_linux_sheet(*_, auto_close=False):
         )
     elif NIDO_BRIDGE_ACTIVE:
         note_markup = tr(
-            f"<b>Chế độ NidoOS Không gạch chân đang bật:</b> Hệ thống dùng cầu nối <tt>nido-vielotus</tt> trên IBus chuẩn GNOME "
-            f"(0% gạch chân trên GTK4, Firefox, Chromium/Electron và Terminal). Bấm <b>「Tự sửa &amp; Kích hoạt」</b> sẽ tự đồng bộ "
+            f"<b>Chế độ SenBoard NidoOS Không gạch chân đang bật:</b> Hệ thống dùng cầu nối <tt>nido-vielotus</tt> trên IBus chuẩn GNOME "
+            f"(0% gạch chân trên Firefox, NidoOffice, GTK4 &amp; Terminal cho cả 8 ngôn ngữ). Nút <b>「Tự sửa &amp; Kích hoạt」</b> luôn giữ nguyên "
             f"nguồn gõ <tt>nido-vielotus</tt> mà không bao giờ hạ về chế độ có gạch chân.",
-            f"<b>NidoOS Zero-Underline Active:</b> Your desktop uses <tt>nido-vielotus</tt> over native GNOME IBus "
-            f"(0% preedit underline across GTK4, Firefox, Chromium/Electron, and Terminals). Clicking <b>Auto-Fix &amp; Enable</b> "
+            f"<b>NidoOS Zero-Underline SenBoard Active:</b> Your desktop uses <tt>nido-vielotus</tt> over native GNOME IBus "
+            f"(0% underline across Firefox, NidoOffice, GTK4 &amp; Terminal for all 8 languages). <b>Auto-Fix &amp; Enable</b> "
             f"safely preserves <tt>nido-vielotus</tt> without downgrading."
         )
     elif is_gnome:
@@ -3620,13 +4437,13 @@ def open_linux_sheet(*_, auto_close=False):
             flags=Gtk.DialogFlags.MODAL,
             message_type=Gtk.MessageType.QUESTION,
             buttons=Gtk.ButtonsType.YES_NO,
-            text=tr("Xác nhận đăng ký & kích hoạt Sen Việt trong hệ thống?", "Register and enable Sen Việt in desktop input sources?"),
+            text=tr("Xác nhận đăng ký & kích hoạt SenBoard trong hệ thống?", "Register and enable SenBoard in desktop input sources?"),
         )
         ask.format_secondary_text(tr(
             "Thao tác này sẽ cập nhật danh sách bộ gõ của môi trường desktop hiện tại "
-            "(IBus / GNOME Input Sources hoặc Fcitx5 / KWin) để thêm và kích hoạt Sen Việt.",
+            "(IBus / GNOME Input Sources hoặc Fcitx5 / KWin) để thêm và kích hoạt SenBoard.",
             "This updates the input source list for your desktop environment "
-            "(IBus / GNOME Input Sources or Fcitx5 / KWin) to add and enable Sen Việt."
+            "(IBus / GNOME Input Sources or Fcitx5 / KWin) to add and enable SenBoard."
         ))
         resp = ask.run()
         ask.destroy()
@@ -3670,7 +4487,7 @@ def get_feedback_kinds():
         ("feature_request", tr("✦ Đề xuất tính năng", "✦ Feature Request"), "[Feature Request]", tr("Đề xuất tính năng", "Feature Request")),
         ("general_feedback", tr("❖ Góp ý chung", "❖ General Feedback"), "[Feedback]", tr("Góp ý chung", "General Feedback")),
     )
-GITHUB_ISSUES_NEW_URL = "https://github.com/stevedat/VieLotus-IM/issues/new"
+FEEDBACK_WEB_URL = "https://senboard.app/feedback"
 COMMUNITY_ZALO_URL = "https://zalo.me/g/6wwyvywyvhsb0n6rwkze"
 SUPPORT_EMAIL = "eduflows.app@gmail.com"
 
@@ -3686,7 +4503,7 @@ def detect_os_pretty_name():
     return f"Linux {platform.release()}"
 
 def open_feedback_sheet(*_, auto_close=False):
-    dlg = Gtk.Window(title=tr("Góp ý & Báo lỗi nhanh — Sen Việt", "Quick Feedback & Bug Report — Sen Việt"))
+    dlg = Gtk.Window(title=tr("Góp ý & Báo lỗi nhanh — SenBoard", "Quick Feedback & Bug Report — SenBoard"))
     dlg.set_transient_for(win)
     dlg.set_modal(True)
     dlg.set_default_size(660, 505)
@@ -3724,7 +4541,7 @@ def open_feedback_sheet(*_, auto_close=False):
     sess_type = (os.environ.get("XDG_SESSION_TYPE") or ("wayland" if os.environ.get("WAYLAND_DISPLAY") else "x11")).upper()
     os_name = detect_os_pretty_name()
     arch_name = platform.machine() or "linux"
-    sys_badge_str = f"Sen Việt v2.0.11 • {os_name} ({arch_name}) • {sess_type} • {im_title}"
+    sys_badge_str = f"SenBoard v2.0.11 • {os_name} ({arch_name}) • {sess_type} • {im_title}"
 
     meta_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     meta_pill.get_style_context().add_class("bento-pill")
@@ -3763,7 +4580,7 @@ def open_feedback_sheet(*_, auto_close=False):
         return col, en
 
     c_typed, e_typed = make_labeled_entry(tr("Phím đã gõ (Tuỳ chọn)", "Typed Keys (Optional)"), tr("VD: just, cos...", "e.g. just, cos..."), True)
-    c_actual, e_actual = make_labeled_entry(tr("Sen Việt hiện ra", "Actual Output"), tr("VD: jút...", "e.g. jút..."), True)
+    c_actual, e_actual = make_labeled_entry(tr("SenBoard hiện ra", "Actual Output"), tr("VD: jút...", "e.g. jút..."), True)
     c_expect, e_expect = make_labeled_entry(tr("Mong muốn đúng", "Expected Output"), tr("VD: just...", "e.g. just..."), True)
     word_row.pack_start(c_typed, True, True, 0)
     word_row.pack_start(c_actual, True, True, 0)
@@ -3876,6 +4693,7 @@ def open_feedback_sheet(*_, auto_close=False):
         on_s = tr("Bật", "On")
         off_s = tr("Tắt", "Off")
         lines = [
+            f"- **Ngôn ngữ gõ (Typing Language):** `{cfg.get('TYPING_LANGUAGE', 'vi')}` (Enabled: `{cfg.get('ENABLED_LANGUAGES', 'vi,en')}`, Latin Auto: `{cfg.get('LATIN_AUTO_ACCENT', 'true')}`)",
             f"- **Kiểu gõ (Input Method):** `{im_title}` (`{cfg['GRAMMAR_PROFILE']}`)",
             f"- **Song ngữ thông minh (Smart Bilingual):** `{on_s if cfg['SMART_BILINGUAL'] == 'true' else off_s}`",
             f"- **Chính tả chuẩn mới (oà, uý):** `{on_s if cfg['MODERN_ORTHOGRAPHY'] == 'true' else off_s}`",
@@ -3923,7 +4741,7 @@ def open_feedback_sheet(*_, auto_close=False):
         lines = [f"### {k_prefix} {hdr_topic}", ""]
         if t_keys or t_act or t_exp:
             lines.append(f"- **Chuỗi phím đã gõ (Typed Keys):** `{t_keys or '—'}`")
-            lines.append(f"- **Sen Việt hiện ra (Actual Output):** `{t_act or '—'}`")
+            lines.append(f"- **SenBoard hiện ra (Actual Output):** `{t_act or '—'}`")
             lines.append(f"- **Kết quả mong muốn (Expected Output):** `{t_exp or '—'}`")
         if t_top:
             lines.append(f"- **Ứng dụng / Chủ đề (App / Topic):** `{t_top}`")
@@ -3994,31 +4812,42 @@ def open_feedback_sheet(*_, auto_close=False):
         webbrowser.open(f"mailto:{SUPPORT_EMAIL}?{q}")
         show_banner(tr("Đã mở trình gửi Email (điền sẵn nội dung) và sao chép dự phòng vào Clipboard!", "Opened Email composer and copied backup to Clipboard!"))
 
-    def on_fb_github(*_):
+    def on_fb_web(*_):
         rep_md, iss_title = copy_report()
-        q = urllib.parse.urlencode({"title": iss_title, "body": rep_md}, quote_via=urllib.parse.quote)
-        webbrowser.open(f"{GITHUB_ISSUES_NEW_URL}?{q}")
-        show_banner(tr("Đã mở GitHub Issues (điền sẵn thông số) và sao chép dự phòng vào Clipboard!", "Opened GitHub Issues and copied backup to Clipboard!"))
+        params = {
+            "platform": "linux",
+            "version": "2.0.11",
+            "kind": fb_state["kind"],
+            "lang": normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi")),
+            "subject": iss_title,
+            "message": rep_md[:1800],
+        }
+        t_eml = e_email.get_text().strip()
+        if t_eml:
+            params["email"] = t_eml
+        q = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+        webbrowser.open(f"{FEEDBACK_WEB_URL}?{q}")
+        show_banner(tr("Đã mở senboard.app/feedback (điền sẵn thông số) và sao chép dự phòng vào Clipboard!", "Opened senboard.app/feedback and copied backup to Clipboard!"))
 
     ftr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     ftr.get_style_context().add_class("bento-footer")
     b_cp = Gtk.Button(label=tr("Sao chép", "Copy"))
     b_cp.get_style_context().add_class("bento-btn")
     b_cp.connect("clicked", on_fb_copy)
-    b_zl = Gtk.Button(label=tr("Chép & Mở Zalo ↗", "Copy & Open Zalo ↗"))
-    b_zl.get_style_context().add_class("bento-btn")
-    b_zl.connect("clicked", on_fb_zalo)
+    ftr.pack_start(b_cp, False, False, 0)
+    if should_show_zalo_community():
+        b_zl = Gtk.Button(label=tr("Chép & Mở Zalo ↗", "Copy & Open Zalo ↗"))
+        b_zl.get_style_context().add_class("bento-btn")
+        b_zl.connect("clicked", on_fb_zalo)
+        ftr.pack_start(b_zl, False, False, 0)
     b_em = Gtk.Button(label=tr("✉ Gửi Email", "✉ Send Email"))
     b_em.get_style_context().add_class("bento-btn")
     b_em.connect("clicked", on_fb_email)
-    b_gh = Gtk.Button(label=tr("➤ Gửi lên GitHub Issues", "➤ Submit GitHub Issue"))
-    b_gh.get_style_context().add_class("bento-btn-indigo-rect")
-    b_gh.connect("clicked", on_fb_github)
-
-    ftr.pack_start(b_cp, False, False, 0)
-    ftr.pack_start(b_zl, False, False, 0)
     ftr.pack_start(b_em, False, False, 0)
-    ftr.pack_end(b_gh, False, False, 0)
+    b_web = Gtk.Button(label=tr("➤ Gửi qua Web (senboard.app) ↗", "Submit via Web (senboard.app) ↗"))
+    b_web.get_style_context().add_class("bento-btn-indigo-rect")
+    b_web.connect("clicked", on_fb_web)
+    ftr.pack_end(b_web, False, False, 0)
     vbox.pack_end(ftr, False, False, 0)
 
     dlg.show_all()
@@ -4031,7 +4860,7 @@ def open_feedback_sheet(*_, auto_close=False):
 
 # ==============================================================================
 # TAB 2: THÔNG TIN — Exact 3-Row Landscape Layout (macOS & Windows Parity)
-#   Row 1: Sứ mệnh Sen Việt + 3 Feature Pills
+#   Row 1: Sứ mệnh SenBoard + 3 Feature Pills
 #   Row 2: 2 Info Cards (Quyền riêng tư & An toàn | Mã nguồn mở)
 #   Row 3: Hỗ trợ, Cộng đồng & Mã nguồn
 # ==============================================================================
@@ -4084,11 +4913,11 @@ def refresh_about_tab():
     c_mission.get_style_context().add_class("bento-card")
     m_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     m_hdr = Gtk.Label()
-    m_hdr.set_markup(f"<span size='8000' weight='bold' foreground='{P['indigo']}'>{tr('✦ SỨ MỆNH SEN VIỆT', '✦ SEN VIỆT MISSION')}</span>")
+    m_hdr.set_markup(f"<span size='8000' weight='bold' foreground='{P['indigo']}'>{tr('✦ SỨ MỆNH SENBOARD', '✦ SENBOARD MISSION')}</span>")
     m_hdr.set_xalign(0)
     m_badge = Gtk.Label()
     m_badge.set_markup(
-        f"<span size='7800' weight='600' foreground='{P['fg_secondary']}'>{get_header_subtitle()}</span>"
+        f"<span size='7800' weight='600' foreground='{P['fg_secondary']}'>{tr('Bàn phím đa ngôn ngữ toàn cầu • IBus &amp; Fcitx5', 'Global Multilingual Keyboard • IBus &amp; Fcitx5')}</span>"
     )
     m_badge.set_xalign(1)
     m_hdr_row.pack_start(m_hdr, False, False, 0)
@@ -4097,7 +4926,7 @@ def refresh_about_tab():
     m_body = Gtk.Label()
     m_body.set_markup(
         f"<span size='9500' weight='500' foreground='{P['fg_primary']}'>"
-        f"{tr('\"Hãy để việc gõ là gõ — dù bạn gõ tiếng Việt hay tiếng Anh; nhanh hay chậm; gõ là Sen Việt.\"', '\"Just type naturally — Vietnamese or English, fast or slow; Sen Việt handles the rest seamlessly.\"')}</span>"
+        f"{tr('\"Hãy để việc gõ là gõ — dù bạn gõ tiếng Việt, Anh hay 8 ngôn ngữ Latin; nhanh hay chậm; gõ là SenBoard.\"', '\"Just type naturally — across 8 global Latin languages, fast or slow; SenBoard handles the rest cleanly.\"')}</span>"
     )
     m_body.set_line_wrap(True)
     m_body.set_xalign(0)
@@ -4105,7 +4934,7 @@ def refresh_about_tab():
     m_pills = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     for pill_icon, pill_col, pill_txt in (
         ("⚡", P["orange"], tr("Phản hồi tức thì (&lt; 1ms)", "Instant response (&lt; 1ms)")),
-        ("⇄", P["indigo"], tr("Song ngữ Anh–Việt tự động", "Auto EN–VI Bilingual")),
+        ("⇄", P["indigo"], tr("Đa ngôn ngữ toàn cầu (8 ngôn ngữ)", "8 Global Latin Languages")),
         ("✓", P["green"], tr("Xử lý văn bản cục bộ", "100% Local Processing")),
     ):
         p_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -4159,10 +4988,11 @@ def refresh_about_tab():
     c_links.pack_start(btn_fb_about, False, False, 0)
 
     links_right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    for idx_l, (lbl_txt, link_url) in enumerate((
-        (tr("Cộng đồng Zalo ↗", "Zalo Community ↗"), "https://zalo.me/g/6wwyvywyvhsb0n6rwkze"),
-        (tr("Mã nguồn GitHub ↗", "GitHub Source ↗"), "https://github.com/stevedat/VieLotus-IM"),
-    )):
+    link_items = []
+    if should_show_zalo_community():
+        link_items.append((tr("Cộng đồng Zalo ↗", "Zalo Community ↗"), "https://zalo.me/g/6wwyvywyvhsb0n6rwkze"))
+    link_items.append((tr("Mã nguồn GitHub ↗", "GitHub Source ↗"), "https://github.com/stevedat/VieLotus-IM"))
+    for idx_l, (lbl_txt, link_url) in enumerate(link_items):
         if idx_l > 0:
             dot = Gtk.Label()
             dot.set_markup(f"<span size='8000' foreground='{P['fg_secondary']}'>•</span>")
@@ -4201,9 +5031,9 @@ footer_bar.pack_end(btn_f_fb, False, False, 0)
 footer_bar.pack_end(btn_lang, False, False, 0)
 
 def refresh_all_ui_strings():
-    win.set_title(tr("Sen Việt — Cài đặt", "Sen Việt — Settings"))
+    win.set_title(tr("SenBoard — Cài đặt", "SenBoard — Settings"))
     sub_lbl.set_markup(
-        f"<span size='8600' foreground='{P['fg_secondary']}'>{get_header_subtitle()}</span>"
+        f"<span size='8600' foreground='{P['fg_secondary']}'>{header_subtitle_text()}</span>"
     )
     btn_seg_settings.set_label(tr("Cài đặt", "Settings"))
     btn_seg_about.set_label(tr("Thông tin", "About"))
@@ -4236,6 +5066,12 @@ def on_lang_btn_clicked(widget):
         ("auto", tr("Tự động (Theo hệ thống)", "Auto (System)")),
         ("vi", "Tiếng Việt"),
         ("en", "English"),
+        ("es", "Español"),
+        ("pt", "Português"),
+        ("fr", "Français"),
+        ("de", "Deutsch"),
+        ("id", "Bahasa Indonesia"),
+        ("it", "Italiano"),
     ):
         mi = Gtk.MenuItem(label=f"{'✓ ' if cur == code else '   '}{lbl}")
         mi.connect("activate", lambda _m, c=code: on_select_ui_lang(c))
@@ -4293,6 +5129,7 @@ if single_instance_app is not None:
 
 win.connect("destroy", Gtk.main_quit)
 win.show_all()
+refresh_hero_cards()
 _present_window_safely(win)
 
 def _capture_gtk_window_png(gtk_win, out_path):
@@ -4315,6 +5152,7 @@ if smoke_mode:
         def _fast_smoke():
             select_main_tab("about")
             select_main_tab("settings")
+            open_manage_langs_sheet(auto_close=True)
             open_macro_sheet(auto_close=True)
             open_app_rules_sheet(auto_close=True)
             open_linux_sheet(auto_close=True)
@@ -4386,10 +5224,10 @@ case "${1:-}" in
         [ "${2:-}" = "--set-default" ] && SET_DEF="1"
         save_and_apply "${INPUT_METHOD}" "1" "1" "${SET_DEF}" "1"
         if vl_cli_is_en; then
-            echo "✅ Enabled Sen Việt IME (${INPUT_METHOD})."
+            echo "✅ Enabled SenBoard IME (${INPUT_METHOD})."
             echo "ℹ Ubuntu/GNOME (Wayland) note: if '🇻🇳 tex' is missing in the top bar or Settings shows 'vielotus', Log Out & Log Back In once."
         else
-            echo "✅ Đã kích hoạt bộ gõ Sen Việt (${INPUT_METHOD}) theo yêu cầu."
+            echo "✅ Đã kích hoạt bộ gõ SenBoard (${INPUT_METHOD}) theo yêu cầu."
             echo "ℹ Lưu ý Ubuntu/GNOME (Wayland): Nếu thanh trên cùng chưa hiện '🇻🇳 tex' hoặc Settings chỉ hiện chữ 'vielotus', hãy Đăng xuất (Log Out) & Đăng nhập lại 1 lần."
         fi
         exit 0
@@ -4398,9 +5236,9 @@ case "${1:-}" in
         load_config
         save_and_apply "telex" "0"
         if vl_cli_is_en; then
-            echo "✅ Saved Telex input method for Sen Việt."
+            echo "✅ Saved Telex input method for SenBoard."
         else
-            echo "✅ Đã lưu cấu hình kiểu gõ Telex cho Sen Việt."
+            echo "✅ Đã lưu cấu hình kiểu gõ Telex cho SenBoard."
         fi
         exit 0
         ;;
@@ -4408,9 +5246,9 @@ case "${1:-}" in
         load_config
         save_and_apply "vni" "0"
         if vl_cli_is_en; then
-            echo "✅ Saved VNI input method for Sen Việt."
+            echo "✅ Saved VNI input method for SenBoard."
         else
-            echo "✅ Đã lưu cấu hình kiểu gõ VNI cho Sen Việt."
+            echo "✅ Đã lưu cấu hình kiểu gõ VNI cho SenBoard."
         fi
         exit 0
         ;;
@@ -4473,9 +5311,379 @@ case "${1:-}" in
         echo "PREEDIT_UNDERLINE=${PREEDIT_UNDERLINE}"
         echo "AUTOSTART=${AUTOSTART}"
         echo "UI_LANGUAGE=${UI_LANGUAGE}"
+        echo "TYPING_LANGUAGE=${TYPING_LANGUAGE}"
+        echo "ENABLED_LANGUAGES=${ENABLED_LANGUAGES}"
+        echo "LATIN_AUTO_ACCENT=${LATIN_AUTO_ACCENT}"
         echo "NIDO_BS_BACKEND=${NIDO_BS_BACKEND}"
         echo "NIDO_BS_DELAY_US=${NIDO_BS_DELAY_US}"
         exit 0
+        ;;
+    --convert-clipboard)
+        load_config
+        CLIP_MODE="${2:-nfd}"
+        case "${CLIP_MODE}" in
+            nfd|tcvn3|vni) ;;
+            *)
+                echo "Usage: vielotus-settings --convert-clipboard <nfd|tcvn3|vni>" >&2
+                exit 1
+                ;;
+        esac
+        case "${TYPING_LANGUAGE}" in
+            vi) ;;
+            es|pt|fr|de|it)
+                if [ "${CLIP_MODE}" != "nfd" ]; then
+                    echo "Error: Clipboard mode '${CLIP_MODE}' is only available for Vietnamese; active language '${TYPING_LANGUAGE}' supports 'nfd' only." >&2
+                    exit 2
+                fi
+                ;;
+            *)
+                echo "Error: Clipboard conversion is disabled for active language '${TYPING_LANGUAGE}'." >&2
+                exit 2
+                ;;
+        esac
+        if ! command -v python3 >/dev/null 2>&1; then
+            echo "Error: python3 is required for clipboard conversion." >&2
+            exit 1
+        fi
+        CLIP_TOOL_READ=""
+        CLIP_TOOL_WRITE=""
+        if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null 2>&1 && command -v wl-copy >/dev/null 2>&1; then
+            CLIP_TOOL_READ="wl-paste"
+            CLIP_TOOL_WRITE="wl-copy"
+        elif command -v xclip >/dev/null 2>&1; then
+            CLIP_TOOL_READ="xclip"
+            CLIP_TOOL_WRITE="xclip"
+        elif command -v xsel >/dev/null 2>&1; then
+            CLIP_TOOL_READ="xsel"
+            CLIP_TOOL_WRITE="xsel"
+        else
+            echo "Error: No clipboard tool found (install wl-clipboard, xclip, or xsel)." >&2
+            exit 1
+        fi
+        CLIP_TMP_IN="$(mktemp "${TMPDIR:-/tmp}/vielotus-clip-in.XXXXXXXX")" || exit 1
+        CLIP_TMP_OUT="$(mktemp "${TMPDIR:-/tmp}/vielotus-clip-out.XXXXXXXX")" || { rm -f "${CLIP_TMP_IN}"; exit 1; }
+        chmod 0600 "${CLIP_TMP_IN}" "${CLIP_TMP_OUT}" 2>/dev/null || true
+        if [ "${CLIP_TOOL_READ}" = "wl-paste" ]; then
+            wl-paste --no-newline > "${CLIP_TMP_IN}" 2>/dev/null || true
+        elif [ "${CLIP_TOOL_READ}" = "xclip" ]; then
+            xclip -o -selection clipboard > "${CLIP_TMP_IN}" 2>/dev/null || true
+        else
+            xsel --clipboard --output > "${CLIP_TMP_IN}" 2>/dev/null || true
+        fi
+        if [ ! -s "${CLIP_TMP_IN}" ]; then
+            rm -f "${CLIP_TMP_IN}" "${CLIP_TMP_OUT}"
+            exit 0
+        fi
+        python3 - "${CLIP_MODE}" "${CLIP_TMP_IN}" "${CLIP_TMP_OUT}" <<'CLIP_PYEOF'
+import sys, unicodedata
+
+mode = sys.argv[1] if len(sys.argv) > 1 else "nfd"
+in_path = sys.argv[2]
+out_path = sys.argv[3]
+with open(in_path, "r", encoding="utf-8", errors="surrogateescape") as _cf:
+    text = _cf.read()
+
+def norm_nfc(s):
+    return unicodedata.normalize("NFC", s.replace("d\u0335", "\u0111").replace("D\u0335", "\u0110"))
+
+_TCVN3_UPPER = {0xA1: "\u0102", 0xA2: "\u00C2", 0xA3: "\u00CA", 0xA4: "\u00D4", 0xA5: "\u01A0", 0xA6: "\u01AF", 0xA7: "\u0110"}
+_TCVN3_LOWER = {0xA8: "\u0103", 0xA9: "\u00E2", 0xAA: "\u00EA", 0xAB: "\u00F4", 0xAC: "\u01A1", 0xAD: "\u01B0", 0xAE: "\u0111"}
+_TCVN3_ACC = {
+    0xB5: "\u00E0", 0xB6: "\u1EA3", 0xB7: "\u00E3", 0xB8: "\u00E1", 0xB9: "\u1EA1",
+    0xBB: "\u1EB1", 0xBC: "\u1EB3", 0xBD: "\u1EB5", 0xBE: "\u1EAF", 0xC6: "\u1EB7",
+    0xC7: "\u1EA7", 0xC8: "\u1EA9", 0xC9: "\u1EAB", 0xCA: "\u1EA5", 0xCB: "\u1EAD",
+    0xCC: "\u00E8", 0xCE: "\u1EBB", 0xCF: "\u1EBD", 0xD0: "\u00E9", 0xD1: "\u1EB9",
+    0xD2: "\u1EC1", 0xD3: "\u1EC3", 0xD4: "\u1EC5", 0xD5: "\u1EBF", 0xD6: "\u1EC7",
+    0xD7: "\u00EC", 0xD8: "\u1EC9", 0xDC: "\u0129", 0xDD: "\u00ED", 0xDE: "\u1ECB",
+    0xDF: "\u00F2", 0xE1: "\u1ECF", 0xE2: "\u00F5", 0xE3: "\u00F3", 0xE4: "\u1ECD",
+    0xE5: "\u1ED3", 0xE6: "\u1ED5", 0xE7: "\u1ED7", 0xE8: "\u1ED1", 0xE9: "\u1ED9",
+    0xEA: "\u1EDD", 0xEB: "\u1EDF", 0xEC: "\u1EE1", 0xED: "\u1EDB", 0xEE: "\u1EE3",
+    0xEF: "\u00F9", 0xF1: "\u1EE7", 0xF2: "\u0169", 0xF3: "\u00FA", 0xF4: "\u1EE5",
+    0xF5: "\u1EEB", 0xF6: "\u1EED", 0xF7: "\u1EEF", 0xF8: "\u1EE9", 0xF9: "\u1EF1",
+    0xFA: "\u1EF3", 0xFB: "\u1EF7", 0xFC: "\u1EF9", 0xFD: "\u00FD", 0xFE: "\u1EF5",
+}
+
+def tcvn3_conv(s):
+    tokens = []
+    for ch in s:
+        cp = ord(ch)
+        if cp in _TCVN3_UPPER:
+            tokens.append([_TCVN3_UPPER[cp], False, True, False, True])
+        elif cp in _TCVN3_LOWER:
+            tokens.append([_TCVN3_LOWER[cp], False, False, True, True])
+        elif cp in _TCVN3_ACC:
+            tokens.append([_TCVN3_ACC[cp], True, False, False, True])
+        else:
+            up = ch.isupper() and ch.isalpha()
+            lo = ch.islower() and ch.isalpha()
+            tokens.append([ch, False, up, lo, up or lo])
+    spans = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        if not tokens[i][4]:
+            i += 1
+            continue
+        st = i
+        uc = lc = 0
+        amb = up_after = False
+        while i < n and tokens[i][4]:
+            _c, is_a, is_u, is_l, _wl = tokens[i]
+            if is_u:
+                uc += 1
+                if amb:
+                    up_after = True
+            elif is_l:
+                lc += 1
+            elif is_a:
+                amb = True
+            i += 1
+        spans.append((st, i, uc, lc, lc == 0 and (uc >= 2 or up_after)))
+    prom = [False] * len(spans)
+    for idx, (_s, _e, uc, lc, ua) in enumerate(spans):
+        if ua:
+            prom[idx] = True
+        elif lc == 0 and uc == 1:
+            if (idx + 1 < len(spans) and spans[idx + 1][4]) or (idx > 0 and spans[idx - 1][4] and not (idx + 1 < len(spans) and spans[idx + 1][3] > 0)):
+                prom[idx] = True
+    pos_prom = [False] * n
+    for idx, (st, en, _uc, _lc, _ua) in enumerate(spans):
+        if prom[idx]:
+            for p in range(st, en):
+                pos_prom[p] = True
+    return norm_nfc("".join(ch.upper() if (is_a and pos_prom[p]) else ch for p, (ch, is_a, _u, _l, _w) in enumerate(tokens)))
+
+_VNI2 = {
+    ("a", 0xF8): "\u00E0", ("a", 0xFB): "\u1EA3", ("a", 0xF5): "\u00E3", ("a", 0xF9): "\u00E1", ("a", 0xEF): "\u1EA1",
+    ("a", 0xEA): "\u0103", ("a", 0xE8): "\u1EB1", ("a", 0xFA): "\u1EB3", ("a", 0xFC): "\u1EB5", ("a", 0xE9): "\u1EAF", ("a", 0xEB): "\u1EB7",
+    ("a", 0xE2): "\u00E2", ("a", 0xE0): "\u1EA7", ("a", 0xE5): "\u1EA9", ("a", 0xE3): "\u1EAB", ("a", 0xE1): "\u1EA5", ("a", 0xE4): "\u1EAD",
+    ("e", 0xF8): "\u00E8", ("e", 0xFB): "\u1EBB", ("e", 0xF5): "\u1EBD", ("e", 0xF9): "\u00E9", ("e", 0xEF): "\u1EB9",
+    ("e", 0xE2): "\u00EA", ("e", 0xE0): "\u1EC1", ("e", 0xE5): "\u1EC3", ("e", 0xE3): "\u1EC5", ("e", 0xE1): "\u1EBF", ("e", 0xE4): "\u1EC7",
+    ("o", 0xF8): "\u00F2", ("o", 0xFB): "\u1ECF", ("o", 0xF5): "\u00F5", ("o", 0xF9): "\u00F3", ("o", 0xEF): "\u1ECD",
+    ("o", 0xE2): "\u00F4", ("o", 0xE0): "\u1ED3", ("o", 0xE5): "\u1ED5", ("o", 0xE3): "\u1ED7", ("o", 0xE1): "\u1ED1", ("o", 0xE4): "\u1ED9",
+    ("\u00F4", 0xF8): "\u1EDD", ("\u00F4", 0xFB): "\u1EDF", ("\u00F4", 0xF5): "\u1EE1", ("\u00F4", 0xF9): "\u1EDB", ("\u00F4", 0xEF): "\u1EE3",
+    ("u", 0xF8): "\u00F9", ("u", 0xFB): "\u1EE7", ("u", 0xF5): "\u0169", ("u", 0xF9): "\u00FA", ("u", 0xEF): "\u1EE5",
+    ("\u00F6", 0xF8): "\u1EEB", ("\u00F6", 0xFB): "\u1EED", ("\u00F6", 0xF5): "\u1EEF", ("\u00F6", 0xF9): "\u1EE9", ("\u00F6", 0xEF): "\u1EF1",
+    ("y", 0xF8): "\u1EF3", ("y", 0xFB): "\u1EF7", ("y", 0xF5): "\u1EF9", ("y", 0xF9): "\u00FD", ("y", 0xEF): "\u1EF5",
+}
+_VNI1 = {
+    0xF1: "\u0111", 0xD1: "\u0110",
+    0xEC: "\u00EC", 0xE6: "\u1EC9", 0xF3: "\u0129", 0xED: "\u00ED", 0xF2: "\u1ECB",
+    0xCC: "\u00CC", 0xC6: "\u1EC8", 0xD3: "\u0128", 0xCD: "\u00CD", 0xD2: "\u1ECA",
+    0xF4: "\u01A1", 0xD4: "\u01A0", 0xF6: "\u01B0", 0xD6: "\u01AF", 0xEE: "\u1EF5", 0xCE: "\u1EF4",
+}
+
+def vni_conv(s):
+    out = []
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if i + 1 < n:
+            up = ch in ("A", "E", "O", "\u00D4", "U", "\u00D6", "Y")
+            canon = ch.lower() if ch in ("a", "A", "e", "E", "o", "O", "\u00F4", "\u00D4", "u", "U", "\u00F6", "\u00D6", "y", "Y") else None
+            if canon is not None:
+                mcp = ord(s[i + 1])
+                nm = mcp if 0xE0 <= mcp <= 0xFC else (mcp + 0x20 if (up and 0xC0 <= mcp <= 0xDC) else 0)
+                if nm and (canon, nm) in _VNI2:
+                    rep = _VNI2[(canon, nm)]
+                    out.append(rep.upper() if up else rep)
+                    i += 2
+                    continue
+        out.append(_VNI1.get(ord(ch), ch))
+        i += 1
+    return norm_nfc("".join(out))
+
+if mode == "tcvn3":
+    _converted = tcvn3_conv(text)
+elif mode == "vni":
+    _converted = vni_conv(text)
+else:
+    _converted = norm_nfc(text)
+with open(out_path, "w", encoding="utf-8", errors="surrogateescape") as _of:
+    _of.write(_converted)
+CLIP_PYEOF
+        if [ "${CLIP_TOOL_WRITE}" = "wl-copy" ]; then
+            wl-copy < "${CLIP_TMP_OUT}" >/dev/null 2>&1
+        elif [ "${CLIP_TOOL_WRITE}" = "xclip" ]; then
+            xclip -i -selection clipboard < "${CLIP_TMP_OUT}" >/dev/null 2>&1
+        else
+            xsel --clipboard --input < "${CLIP_TMP_OUT}" >/dev/null 2>&1
+        fi
+        rm -f "${CLIP_TMP_IN}" "${CLIP_TMP_OUT}"
+        exit 0
+        ;;
+    --import-senviet)
+        load_config
+        SYNC_PATH="${2:-}"
+        REPLACE_MODE="0"
+        [ "${3:-}" = "--replace" ] && REPLACE_MODE="1"
+        if [ -z "${SYNC_PATH}" ] || [ ! -f "${SYNC_PATH}" ]; then
+            echo "Usage: vielotus-settings --import-senviet <file.senviet.json> [--replace]" >&2
+            exit 1
+        fi
+        if ! command -v python3 >/dev/null 2>&1; then
+            echo "Error: python3 is required for .senviet.json sync." >&2
+            exit 1
+        fi
+        python3 - "${SYNC_PATH}" "${MACROS_FILE}" "${REPLACE_MODE}" <<'SYNC_IMP_PYEOF'
+import json, os, sys, tempfile
+
+src_path, dst_path, replace_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+with open(src_path, "r", encoding="utf-8-sig") as f:
+    raw = json.load(f)
+if not isinstance(raw, dict):
+    raise SystemExit("Invalid JSON object")
+
+if "macros" in raw:
+    ver = raw.get("schemaVersion")
+    if ver is not None and ver not in (1, 2):
+        raise SystemExit(f"Unsupported schemaVersion: {ver}")
+    src_macros = (raw.get("macros") or {}).get("vi") or {}
+    src_plat = str(raw.get("sourcePlatform") or "mobile")
+else:
+    src_macros = raw
+    src_plat = "json"
+
+if not isinstance(src_macros, dict):
+    raise SystemExit("Invalid macros.vi map")
+
+merged = {}
+if not replace_flag and os.path.exists(dst_path):
+    try:
+        with open(dst_path, "r", encoding="utf-8-sig") as ef:
+            ex = json.load(ef)
+        if isinstance(ex, dict):
+            for k, v in ex.items():
+                ck, cv = str(k).strip().lower(), str(v).strip()
+                if ck and cv:
+                    merged[ck] = cv
+    except Exception:
+        pass
+
+applied = 0
+for k, v in src_macros.items():
+    ck, cv = str(k).strip().lower(), str(v).strip()
+    if ck and cv:
+        merged[ck] = cv
+        applied += 1
+
+parent = os.path.dirname(os.path.abspath(dst_path))
+os.makedirs(parent, mode=0o700, exist_ok=True)
+fd, tmp_p = tempfile.mkstemp(prefix=".macros.", dir=parent)
+try:
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as tf:
+        tf.write(json.dumps(dict(sorted(merged.items())), ensure_ascii=False, indent=2) + "\n")
+        tf.flush()
+        os.fsync(tf.fileno())
+    os.replace(tmp_p, dst_path)
+except Exception:
+    try:
+        os.unlink(tmp_p)
+    except OSError:
+        pass
+    raise
+
+print(f"Synced {applied} shortcuts (source: {src_plat}, total: {len(merged)}) -> {dst_path}")
+SYNC_IMP_PYEOF
+        exit $?
+        ;;
+    --export-senviet)
+        load_config
+        OUT_PATH="${2:-SenBoard-Sync.senviet.json}"
+        if ! command -v python3 >/dev/null 2>&1; then
+            echo "Error: python3 is required for .senviet.json sync." >&2
+            exit 1
+        fi
+        python3 - "${OUT_PATH}" "${MACROS_FILE}" "${INPUT_METHOD}" "${SMART_BILINGUAL}" "${MACRO_ENABLED}" "${UI_LANGUAGE}" "${TYPING_LANGUAGE}" "${ENABLED_LANGUAGES}" "${LATIN_AUTO_ACCENT}" <<'SYNC_EXP_PYEOF'
+import json, os, sys, tempfile, time
+
+out_path, macros_path, im_method, smart_bi, macro_on, ui_lang, typing_lang, enabled_csv, latin_auto = sys.argv[1:10]
+valid_langs = ("vi", "en", "es", "pt", "fr", "de", "id", "it")
+enabled_list = [c for c in enabled_csv.lower().split(",") if c in valid_langs] or ["vi", "en"]
+if typing_lang not in valid_langs:
+    typing_lang = "vi"
+if typing_lang not in enabled_list:
+    enabled_list.append(typing_lang)
+vi_macros = {
+    "sg": "Sài Gòn", "hn": "Hà Nội", "dn": "Đà Nẵng",
+    "hcm": "Hồ Chí Minh", "tphcm": "TP. Hồ Chí Minh",
+    "dc": "được", "ko": "không", "vs": "với",
+}
+if os.path.exists(macros_path):
+    try:
+        with open(macros_path, "r", encoding="utf-8-sig") as mf:
+            raw = json.load(mf)
+        if isinstance(raw, dict):
+            cleaned = {}
+            for k, v in raw.items():
+                ck, cv = str(k).strip().lower(), str(v).strip()
+                if ck and cv:
+                    cleaned[ck] = cv
+            vi_macros = cleaned
+    except Exception:
+        pass
+
+pkg = {
+    "schemaVersion": 2,
+    "exportedAtEpochSeconds": int(time.time()),
+    "sourcePlatform": "linux",
+    "preferences": {
+        "defaultTypingLanguage": typing_lang,
+        "enabledLanguages": enabled_list,
+        "latinAutoAccent": latin_auto == "true",
+        "inputMethod": "vni" if im_method == "vni" else "telex",
+        "showNumberRow": False,
+        "showCommaKey": False,
+        "smartBilingual": smart_bi == "true",
+        "wordSuggestions": True,
+        "autoCorrect": True,
+        "autoCap": True,
+        "periodShortcut": True,
+        "macroEnabled": macro_on == "true",
+        "genZMode": False,
+        "glideTyping": False,
+        "hapticEnabled": False,
+        "autoDarkTheme": True,
+        "themeKey": "system_auto",
+        "uiLanguage": ui_lang,
+    },
+    "macros": {
+        "de": {}, "en": {}, "es": {}, "fr": {}, "id": {}, "it": {}, "pt": {},
+        "vi": dict(sorted(vi_macros.items())),
+    },
+    "quickPhrases": {
+        "de": [], "en": [], "es": [], "fr": [], "id": [], "it": [], "pt": [], "vi": [],
+    },
+    "memoryReminder": {
+        "enabled": False, "text": "", "icon": "📌", "counterMode": "none",
+        "anchorEpochSeconds": 0, "showPhotoAvatar": True, "motionMode": "static_bar",
+        "companionStyle": "photo_avatar", "idleDelaySeconds": 5,
+    },
+}
+
+parent = os.path.dirname(os.path.abspath(out_path))
+if parent:
+    os.makedirs(parent, exist_ok=True)
+fd, tmp_p = tempfile.mkstemp(prefix=".senviet.", dir=parent or ".")
+try:
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as tf:
+        tf.write(json.dumps(pkg, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+        tf.flush()
+        os.fsync(tf.fileno())
+    os.replace(tmp_p, out_path)
+except Exception:
+    try:
+        os.unlink(tmp_p)
+    except OSError:
+        pass
+    raise
+
+print(f"Exported {len(vi_macros)} shortcuts (sourcePlatform=linux) -> {out_path}")
+SYNC_EXP_PYEOF
+        exit $?
         ;;
     --smoke-test-gui)
         load_config
@@ -4486,9 +5694,9 @@ case "${1:-}" in
     --check-update|--update)
         load_config
         if vl_cli_is_en; then
-            echo "ℹ Sen Việt (VieLotusIM v2.0.11): Updates are managed by your system package manager."
+            echo "ℹ SenBoard (VieLotusIM v2.0.11): Updates are managed by your system package manager."
         else
-            echo "ℹ Sen Việt (VieLotusIM v2.0.11): Bản cập nhật được quản lý qua trình quản lý gói hệ thống."
+            echo "ℹ SenBoard (VieLotusIM v2.0.11): Bản cập nhật được quản lý qua trình quản lý gói hệ thống."
         fi
         if command -v apt-get >/dev/null 2>&1; then
             echo "  • Debian / Ubuntu : sudo apt update && sudo apt upgrade"
@@ -4517,6 +5725,9 @@ import tkinter as tk
 from tkinter import ttk
 
 config_path = sys.argv[1]
+NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
+NIDO_BRIDGE_VERSION = "0.2.10"
+
 CANONICAL_KEYS = (
     "INPUT_METHOD",
     "GRAMMAR_PROFILE",
@@ -4529,6 +5740,9 @@ CANONICAL_KEYS = (
     "PREEDIT_UNDERLINE",
     "AUTOSTART",
     "UI_LANGUAGE",
+    "TYPING_LANGUAGE",
+    "ENABLED_LANGUAGES",
+    "LATIN_AUTO_ACCENT",
     "NIDO_BS_BACKEND",
     "NIDO_BS_DELAY_US",
 )
@@ -4544,6 +5758,9 @@ cfg = {
     "PREEDIT_UNDERLINE": "false",
     "AUTOSTART": "true",
     "UI_LANGUAGE": "auto",
+    "TYPING_LANGUAGE": "vi",
+    "ENABLED_LANGUAGES": "vi,en",
+    "LATIN_AUTO_ACCENT": "true",
     "NIDO_BS_BACKEND": "auto",
     "NIDO_BS_DELAY_US": "22000",
 }
@@ -4555,12 +5772,12 @@ if os.path.exists(config_path):
                 cfg[k.strip()] = v.strip().strip('"').strip("'")
 
 _ui_pref = cfg.get("UI_LANGUAGE", "auto").strip().lower()
-cfg["UI_LANGUAGE"] = _ui_pref if _ui_pref in ("vi", "en") else "auto"
+cfg["UI_LANGUAGE"] = _ui_pref if _ui_pref in ("vi", "en", "es", "pt", "fr", "de", "id", "it") else "auto"
 
 def _tk_is_english():
     if cfg["UI_LANGUAGE"] == "vi":
         return False
-    if cfg["UI_LANGUAGE"] == "en":
+    if cfg["UI_LANGUAGE"] in ("en", "es", "pt", "fr", "de", "id", "it"):
         return True
     lc_all = os.environ.get("LC_ALL", "").strip()
     if lc_all:
@@ -4578,7 +5795,7 @@ def tr(vi_text, en_text):
     return en_text if _tk_is_english() else vi_text
 
 root = tk.Tk()
-root.title(tr("Sen Việt (VieLotusIM v2.0.11) — Cài đặt", "Sen Việt (VieLotusIM v2.0.11) — Settings"))
+root.title(tr("SenBoard (VieLotusIM v2.0.11) — Cài đặt", "SenBoard (VieLotusIM v2.0.11) — Settings"))
 root.geometry("460x350")
 root.resizable(False, False)
 
@@ -4603,7 +5820,7 @@ def sync_tk_autostart(enabled, settings_bin):
         os.makedirs(os.path.dirname(dpath), mode=0o700, exist_ok=True)
         with open(dpath, "w", encoding="utf-8") as df:
             df.write(
-                "[Desktop Entry]\nType=Application\nName=Sen Việt (VieLotusIM)\n"
+                "[Desktop Entry]\nType=Application\nName=SenBoard (VieLotusIM)\n"
                 f"Exec={settings_bin} --login-start\nIcon=vielotus\nTerminal=false\n"
                 "NoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
             )
@@ -4653,7 +5870,7 @@ def apply_changes(*_):
 
 frm = ttk.Frame(root, padding=16)
 frm.pack(fill="both", expand=True)
-ttk.Label(frm, text="Sen Việt (VieLotusIM v2.0.11)", font=("Sans", 13, "bold")).pack(anchor="w")
+ttk.Label(frm, text="SenBoard (VieLotusIM v2.0.11)", font=("Sans", 13, "bold")).pack(anchor="w")
 ttk.Label(frm, text=tr("Kiểu gõ Tiếng Việt (tự động lưu & áp dụng):", "Vietnamese Input Method (auto-saved):")).pack(anchor="w", pady=(10, 4))
 ttk.Radiobutton(frm, text=tr("Telex Tự Do (s f r x j w — vieetj → việt)", "Telex (s f r x j w — vieetj → việt)"), variable=im_var, value="telex", command=apply_changes).pack(anchor="w")
 ttk.Radiobutton(frm, text=tr("VNI Chuẩn (phím số 1–9 — vie65t → việt)", "VNI (keys 1–9 — vie65t → việt)"), variable=im_var, value="vni", command=apply_changes).pack(anchor="w")
@@ -4677,19 +5894,19 @@ if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" 
         VNI_TRUE="TRUE"
     fi
     if vl_cli_is_en; then
-        Z_TITLE="Sen Việt (VieLotusIM) — Keyboard Settings"
-        Z_TEXT="Sen Việt Vietnamese IME is enabled for Fcitx5 & IBus.\nChoose default input method:"
+        Z_TITLE="SenBoard (VieLotusIM) — Keyboard Settings"
+        Z_TEXT="SenBoard Vietnamese IME is enabled for Fcitx5 & IBus.\nChoose default input method:"
         Z_COL1="Select"; Z_COL2="ID"; Z_COL3="Input Method"
         Z_T_DESC="Telex (Free-tone & Smart Bilingual EN–VI)"
         Z_V_DESC="VNI (Number keys 1–9)"
-        Z_NOTIF="Sen Việt: Saved input method"
+        Z_NOTIF="SenBoard: Saved input method"
     else
-        Z_TITLE="Sen Việt (VieLotusIM) — Cài đặt bộ gõ"
-        Z_TEXT="Bộ gõ tiếng Việt Sen Việt đã được kích hoạt cho Fcitx5 & IBus.\nChọn kiểu gõ mặc định:"
+        Z_TITLE="SenBoard (VieLotusIM) — Cài đặt bộ gõ"
+        Z_TEXT="Bộ gõ tiếng Việt SenBoard đã được kích hoạt cho Fcitx5 & IBus.\nChọn kiểu gõ mặc định:"
         Z_COL1="Chọn"; Z_COL2="Mã"; Z_COL3="Kiểu gõ tiếng Việt"
         Z_T_DESC="Telex (Gõ dấu tự do SEN Flex & Song ngữ thông minh)"
         Z_V_DESC="VNI (Gõ dấu bằng phím số 1–9)"
-        Z_NOTIF="Sen Việt: Đã lưu kiểu gõ"
+        Z_NOTIF="SenBoard: Đã lưu kiểu gõ"
     fi
     CHOICE=$(zenity --list --radiolist \
         --title="${Z_TITLE}" \
@@ -4707,19 +5924,25 @@ if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" 
 fi
 
 if vl_cli_is_en; then
-    echo "🌸 === Sen Việt (VieLotusIM) for Linux (Fcitx5 & IBus) ==="
+    echo "🌸 === SenBoard (VieLotusIM) for Linux (Fcitx5 & IBus) ==="
     echo "Status: Enabled (${INPUT_METHOD})"
     echo "  • Switch to Telex     : vielotus-settings --telex"
     echo "  • Switch to VNI       : vielotus-settings --vni"
     echo "  • Show current config : vielotus-settings --status"
+    echo "  • Convert clipboard   : vielotus-settings --convert-clipboard <nfd|tcvn3|vni>"
+    echo "  • Import sync file    : vielotus-settings --import-senviet <file.senviet.json>"
+    echo "  • Export sync file    : vielotus-settings --export-senviet <file.senviet.json>"
     echo "  • System diagnostics  : vielotus-settings --doctor"
     echo "  • Restart Fcitx5      : fcitx5 -r -d"
 else
-    echo "🌸 === Sen Việt (VieLotusIM) cho Linux (Fcitx5 & IBus) ==="
+    echo "🌸 === SenBoard (VieLotusIM) cho Linux (Fcitx5 & IBus) ==="
     echo "Trạng thái: Đã kích hoạt (${INPUT_METHOD})"
     echo "  • Chuyển sang Telex   : vielotus-settings --telex"
     echo "  • Chuyển sang VNI     : vielotus-settings --vni"
     echo "  • Kiểm tra cấu hình   : vielotus-settings --status"
+    echo "  • Chuyển mã Clipboard : vielotus-settings --convert-clipboard <nfd|tcvn3|vni>"
+    echo "  • Nhập .senviet.json  : vielotus-settings --import-senviet <file.senviet.json>"
+    echo "  • Xuất .senviet.json  : vielotus-settings --export-senviet <file.senviet.json>"
     echo "  • Chẩn đoán hệ thống  : vielotus-settings --doctor"
     echo "  • Khởi động lại Fcitx5: fcitx5 -r -d"
 fi

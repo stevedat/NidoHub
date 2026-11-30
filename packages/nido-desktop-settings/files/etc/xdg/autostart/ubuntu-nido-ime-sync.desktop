@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=NidoOS Sen Việt IME Setup
-Name[vi]=Kích hoạt bộ gõ Sen Việt (Telex & VNI)
-Comment=Pre-activates Sen Viet Telex and VNI Vietnamese input sources in GNOME
-Comment[vi]=Tự động kích hoạt sẵn bộ gõ Sen Việt (Telex và VNI) khi đăng nhập
+Name=NidoOS SenBoard IME Setup
+Name[vi]=Kích hoạt bàn phím SenBoard (Telex & VNI)
+Comment=Pre-activates SenBoard Telex and VNI input sources in GNOME
+Comment[vi]=Tự động kích hoạt sẵn bàn phím SenBoard (Telex và VNI) khi đăng nhập
 Exec=/usr/libexec/ubuntu-nido/ensure-vietnamese-ime
 Icon=vielotus
 Terminal=false

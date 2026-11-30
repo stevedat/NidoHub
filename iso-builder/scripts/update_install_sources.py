@@ -172,7 +172,7 @@ def update_install_sources(
     display_name: str = "NidoOS Desktop",
     display_description: str = "NidoOS AI-Native Minimal Desktop.",
     display_name_vi: str | None = None,
-    display_description_vi: str = "Hệ điều hành NidoOS tinh gọn, tích hợp AI và bộ gõ tiếng Việt Sen Việt.",
+    display_description_vi: str = "Hệ điều hành NidoOS tinh gọn, tích hợp AI và bàn phím đa ngôn ngữ SenBoard.",
 ) -> str:
     """Update install-sources.yaml for a flattened remastered squashfs image."""
     vi_name = display_name_vi or display_name

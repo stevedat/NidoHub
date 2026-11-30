@@ -497,7 +497,7 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     dpkg -s flatpak >/dev/null 2>&1
     dpkg -s firefox >/dev/null 2>&1
     dpkg -s vielotus >/dev/null 2>&1
-    dpkg --compare-versions "$(dpkg-query -W -f="\${Version}" vielotus)" ge "2.0.11"
+    dpkg --compare-versions "$(dpkg-query -W -f="\${Version}" vielotus)" ge "2.0.11+senboard1"
     dpkg -s nido-ime-bridge >/dev/null 2>&1
     test -x /usr/lib/ibus/nido-ibus-vielotus
     test -x /usr/bin/nido-vielotus-settings

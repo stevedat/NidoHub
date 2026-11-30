@@ -1,17 +1,19 @@
 /*
- * NidoOS Zero-Underline IBus Bridge for Sen Viet (VieLotusIM v2.0.11+)
+ * NidoOS Zero-Underline IBus Bridge for SenBoard (VieLotusIM v2.0.11+ Global 8-Language)
  *
- * Dynamically loads libVieLotusCAPI.so.0 from the unmodified upstream `vielotus`
- * package and commits Vietnamese text directly without ever invoking IBus
- * preedit APIs, achieving 0% preedit underline across GTK4, Firefox, Chromium,
- * Electron (NidoOffice), and terminals on both Wayland and X11.
+ * Dynamically loads libVieLotusCAPI.so.0 from the upstream `vielotus`
+ * package and commits Vietnamese & 7 global Latin languages directly without
+ * ever invoking IBus preedit APIs, achieving 0% preedit underline across GTK4,
+ * Firefox, Chromium, Electron (NidoOffice), and terminals on both Wayland and X11.
  *
- * Includes full VieLotusIM v2.0.11 feature parity (VI/EN localized IBus menu,
- * two-way Telex/VNI sync, mid-word zero-underline surrounding adoption, VNI
- * Numpad literal digits, XKB combining-mark NFD->NFC normalization, per-app
- * typing-modes.yml passthrough rules, inline + fenced Developer Mode FSM)
- * alongside NidoOS customizations (post-commit BackSpace rehydration, mouse-click
- * surrounding cursor-jump guard, and verified 0ms Tier-1 surrounding replacement).
+ * Includes full SenBoard (VieLotusIM v2.0.11 Global Keyboard) feature parity
+ * (8-language typing: VI/EN/ES/PT/FR/DE/ID/IT, 1-key BackSpace undo, language-
+ * filtered Clipboard conversion, localized IBus menu, two-way Telex/VNI sync,
+ * mid-word zero-underline surrounding adoption, VNI Numpad literal digits, XKB
+ * combining-mark NFD->NFC normalization, per-app typing-modes.yml passthrough,
+ * inline + fenced Developer Mode FSM) alongside NidoOS customizations
+ * (post-commit BackSpace rehydration, mouse-click surrounding cursor-jump guard,
+ * and verified 0ms Tier-1 surrounding replacement + /dev/uinput Tier-2 fallback).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -36,7 +38,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.8"
+#define NIDO_IME_VERSION "0.2.10"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -81,6 +83,23 @@ typedef enum {
 } vielotus_grammar_profile_t;
 
 typedef enum {
+    VIELOTUS_LANG_VIETNAMESE = 0,
+    VIELOTUS_LANG_ENGLISH = 1,
+    VIELOTUS_LANG_SPANISH = 2,
+    VIELOTUS_LANG_PORTUGUESE = 3,
+    VIELOTUS_LANG_FRENCH = 4,
+    VIELOTUS_LANG_GERMAN = 5,
+    VIELOTUS_LANG_INDONESIAN = 6,
+    VIELOTUS_LANG_ITALIAN = 7
+} vielotus_typing_language_t;
+
+typedef enum {
+    VIELOTUS_CLIPBOARD_NFD_TO_NFC = 0,
+    VIELOTUS_CLIPBOARD_TCVN3_TO_UNICODE = 1,
+    VIELOTUS_CLIPBOARD_VNI_TO_UNICODE = 2
+} vielotus_clipboard_mode_t;
+
+typedef enum {
     VIELOTUS_ACTION_PASSTHROUGH = 0,
     VIELOTUS_ACTION_CONSUMED = 1,
     VIELOTUS_ACTION_REPLACE = 2,
@@ -103,6 +122,20 @@ typedef struct {
     void (*set_modern_orthography)(vielotus_session_t, bool);
     void (*set_quick_telex)(vielotus_session_t, bool);
     void (*set_relaxed_coda)(vielotus_session_t, bool);
+    void (*set_typing_language)(vielotus_session_t, vielotus_typing_language_t);
+    vielotus_typing_language_t (*get_typing_language)(vielotus_session_t);
+    void (*set_latin_auto_accent)(vielotus_session_t, bool);
+    bool (*get_latin_auto_accent)(vielotus_session_t);
+    bool (*has_latin_pending_undo)(vielotus_session_t);
+    uint32_t (*supported_clipboard_modes)(vielotus_typing_language_t);
+    bool (*convert_text_charset)(
+        const char *,
+        vielotus_clipboard_mode_t,
+        vielotus_typing_language_t,
+        char *,
+        int32_t,
+        int32_t *
+    );
     int32_t (*feed_char)(vielotus_session_t, uint32_t);
     int32_t (*feed_char_ex)(vielotus_session_t, uint32_t, int32_t *, const char **);
     int32_t (*feed_backspace)(vielotus_session_t);
@@ -189,6 +222,13 @@ static bool vielotus_api_load(const char *override_path) {
     load_sym_opt(h, "vielotus_set_modern_orthography", (void **)&g_vl.set_modern_orthography);
     load_sym_opt(h, "vielotus_set_quick_telex", (void **)&g_vl.set_quick_telex);
     load_sym_opt(h, "vielotus_set_relaxed_coda", (void **)&g_vl.set_relaxed_coda);
+    load_sym_opt(h, "vielotus_set_typing_language", (void **)&g_vl.set_typing_language);
+    load_sym_opt(h, "vielotus_get_typing_language", (void **)&g_vl.get_typing_language);
+    load_sym_opt(h, "vielotus_set_latin_auto_accent", (void **)&g_vl.set_latin_auto_accent);
+    load_sym_opt(h, "vielotus_get_latin_auto_accent", (void **)&g_vl.get_latin_auto_accent);
+    load_sym_opt(h, "vielotus_has_latin_pending_undo", (void **)&g_vl.has_latin_pending_undo);
+    load_sym_opt(h, "vielotus_supported_clipboard_modes", (void **)&g_vl.supported_clipboard_modes);
+    load_sym_opt(h, "vielotus_convert_text_charset", (void **)&g_vl.convert_text_charset);
     load_sym_opt(h, "vielotus_get_last_is_override", (void **)&g_vl.get_last_is_override);
     load_sym_opt(h, "vielotus_get_raw_text", (void **)&g_vl.get_raw_text);
     load_sym_opt(h, "vielotus_append_context", (void **)&g_vl.append_context);
@@ -502,30 +542,38 @@ static void vl_normalize_ui_language(const char *val, char out[8]) {
         strcpy(out, "auto");
         return;
     }
-    if (g_ascii_strcasecmp(val, "vi") == 0) {
-        strcpy(out, "vi");
-    } else if (g_ascii_strcasecmp(val, "en") == 0) {
-        strcpy(out, "en");
-    } else {
-        strcpy(out, "auto");
+    char lo[16];
+    size_t j = 0;
+    for (; val[j] != '\0' && j + 1 < sizeof(lo); j++) {
+        lo[j] = vl_ascii_tolower(val[j]);
     }
+    lo[j] = '\0';
+    static const char *const kUiCodes[8] = { "vi", "en", "es", "pt", "fr", "de", "id", "it" };
+    for (int i = 0; i < 8; i++) {
+        if (strcmp(lo, kUiCodes[i]) == 0 ||
+            (strncmp(lo, kUiCodes[i], 2) == 0 && (lo[2] == '_' || lo[2] == '-'))) {
+            strcpy(out, kUiCodes[i]);
+            return;
+        }
+    }
+    strcpy(out, "auto");
 }
 
-static bool vl_ui_is_english(const char *ui_language) {
+static int vl_resolve_ui_lang_id(const char *ui_language) {
     char norm[8];
     vl_normalize_ui_language(ui_language, norm);
-    if (strcmp(norm, "vi") == 0) {
-        return false;
-    }
-    if (strcmp(norm, "en") == 0) {
-        return true;
+    static const char *const kUiCodes[8] = { "vi", "en", "es", "pt", "fr", "de", "id", "it" };
+    for (int i = 0; i < 8; i++) {
+        if (strcmp(norm, kUiCodes[i]) == 0) {
+            return i;
+        }
     }
 
     char cand[128] = {0};
     const char *lc_all = getenv("LC_ALL");
     if (lc_all && lc_all[0] != '\0') {
         if (strcmp(lc_all, "C") == 0 || strcmp(lc_all, "POSIX") == 0) {
-            return true;
+            return 1;
         }
         g_strlcpy(cand, lc_all, sizeof(cand));
     } else {
@@ -554,16 +602,132 @@ static bool vl_ui_is_english(const char *ui_language) {
     }
 
     if (cand[0] == '\0') {
-        return true;
+        return 1;
     }
     char c0 = vl_ascii_tolower(cand[0]);
     char c1 = vl_ascii_tolower(cand[1]);
     char c2 = cand[2];
-    if (c0 == 'v' && c1 == 'i' &&
+    if (c0 != '\0' && c1 != '\0' &&
         (c2 == '\0' || c2 == '_' || c2 == '-' || c2 == '.' || c2 == '@')) {
-        return false;
+        for (int i = 0; i < 8; i++) {
+            if (c0 == kUiCodes[i][0] && c1 == kUiCodes[i][1]) {
+                return i;
+            }
+        }
     }
-    return true;
+    return 1;
+}
+
+static bool vl_ui_is_english(const char *ui_language) {
+    return vl_resolve_ui_lang_id(ui_language) != 0;
+}
+
+static int vl_typing_lang_to_id(const char *code) {
+    if (!code || code[0] == '\0') {
+        return 0;
+    }
+    char lo[16];
+    size_t j = 0;
+    for (; code[j] != '\0' && j + 1 < sizeof(lo); j++) {
+        lo[j] = vl_ascii_tolower(code[j]);
+    }
+    lo[j] = '\0';
+    static const char *const kCodes[8] = { "vi", "en", "es", "pt", "fr", "de", "id", "it" };
+    for (int i = 0; i < 8; i++) {
+        if (strcmp(lo, kCodes[i]) == 0) {
+            return i;
+        }
+    }
+    if (strcmp(lo, "vietnamese") == 0) return 0;
+    if (strcmp(lo, "english") == 0) return 1;
+    if (strcmp(lo, "spanish") == 0) return 2;
+    if (strcmp(lo, "portuguese") == 0) return 3;
+    if (strcmp(lo, "french") == 0) return 4;
+    if (strcmp(lo, "german") == 0) return 5;
+    if (strcmp(lo, "indonesian") == 0) return 6;
+    if (strcmp(lo, "italian") == 0) return 7;
+    return 0;
+}
+
+static const char *vl_typing_lang_code(int lang_id) {
+    static const char *const kCodes[8] = { "vi", "en", "es", "pt", "fr", "de", "id", "it" };
+    return (lang_id >= 0 && lang_id < 8) ? kCodes[lang_id] : "vi";
+}
+
+static const char *vl_typing_lang_native_name(int lang_id) {
+    static const char *const kNames[8] = {
+        "Ti\xE1\xBA\xBFng Vi\xE1\xBB\x87t",
+        "English",
+        "Espa\xC3\xB1ol",
+        "Portugu\xC3\xAAs",
+        "Fran\303\247ais",
+        "Deutsch",
+        "Bahasa Indonesia",
+        "Italiano"
+    };
+    return (lang_id >= 0 && lang_id < 8) ? kNames[lang_id] : kNames[0];
+}
+
+static uint32_t vl_parse_enabled_languages_mask(const char *csv) {
+    if (!csv || csv[0] == '\0') {
+        return 0x03u;
+    }
+    uint32_t mask = 0u;
+    const char *p = csv;
+    while (*p != '\0') {
+        while (*p == ',' || *p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+        char tok[16];
+        size_t t = 0;
+        while (*p != '\0' && *p != ',' && *p != ' ' && *p != '\t' && t + 1 < sizeof(tok)) {
+            tok[t++] = vl_ascii_tolower(*p++);
+        }
+        tok[t] = '\0';
+        static const char *const kCodes[8] = { "vi", "en", "es", "pt", "fr", "de", "id", "it" };
+        for (int i = 0; i < 8; i++) {
+            if (strcmp(tok, kCodes[i]) == 0) {
+                mask |= (1u << (uint32_t)i);
+                break;
+            }
+        }
+        while (*p != '\0' && *p != ',') p++;
+    }
+    mask &= 0xFFu;
+    return (mask != 0u) ? mask : 0x03u;
+}
+
+static void vl_format_enabled_languages_csv(uint32_t mask, char *out, size_t cap) {
+    if (!out || cap == 0) {
+        return;
+    }
+    uint32_t safe_mask = mask & 0xFFu;
+    if (safe_mask == 0u) {
+        safe_mask = 0x03u;
+    }
+    out[0] = '\0';
+    size_t pos = 0;
+    for (int i = 0; i < 8; i++) {
+        if ((safe_mask & (1u << (uint32_t)i)) == 0u) continue;
+        const char *code = vl_typing_lang_code(i);
+        size_t clen = strlen(code);
+        size_t need = clen + (pos > 0 ? 1u : 0u);
+        if (pos + need + 1u > cap) break;
+        if (pos > 0) out[pos++] = ',';
+        memcpy(out + pos, code, clen);
+        pos += clen;
+        out[pos] = '\0';
+    }
+}
+
+static uint32_t vl_supported_clipboard_modes(int lang_id) {
+    if (g_vl.supported_clipboard_modes) {
+        return g_vl.supported_clipboard_modes((vielotus_typing_language_t)lang_id);
+    }
+    switch (lang_id) {
+        case 0: return 0x7u;
+        case 2: case 3: case 4: case 5: case 7: return 0x1u;
+        default: return 0x0u;
+    }
 }
 
 /* Per-app presentation rules (`typing-modes.yml`): honors `passthrough` cleanly */
@@ -912,6 +1076,9 @@ typedef struct {
     bool macro_enabled;
     bool developer_mode;
     char ui_language[8];
+    int typing_lang;
+    uint32_t enabled_languages_mask;
+    bool latin_auto_accent;
     NidoBsBackend bs_backend;
     guint bs_delay_us;
     bool trace_enabled;
@@ -928,6 +1095,9 @@ static void nido_config_defaults(NidoConfig *cfg) {
     cfg->macro_enabled = false;
     cfg->developer_mode = false;
     strcpy(cfg->ui_language, "auto");
+    cfg->typing_lang = VIELOTUS_LANG_VIETNAMESE;
+    cfg->enabled_languages_mask = 0x03u;
+    cfg->latin_auto_accent = true;
     cfg->bs_backend = NIDO_BS_AUTO;
     cfg->bs_delay_us = NIDO_DEFAULT_BS_DELAY_US;
     cfg->trace_enabled = false;
@@ -1390,6 +1560,12 @@ static void parse_config_env_text(const char *text, NidoConfig *cfg) {
             cfg->developer_mode = parse_bool_val(val, cfg->developer_mode);
         } else if (strcmp(key, "UI_LANGUAGE") == 0) {
             vl_normalize_ui_language(val, cfg->ui_language);
+        } else if (strcmp(key, "TYPING_LANGUAGE") == 0) {
+            cfg->typing_lang = vl_typing_lang_to_id(val);
+        } else if (strcmp(key, "ENABLED_LANGUAGES") == 0) {
+            cfg->enabled_languages_mask = vl_parse_enabled_languages_mask(val);
+        } else if (strcmp(key, "LATIN_AUTO_ACCENT") == 0) {
+            cfg->latin_auto_accent = parse_bool_val(val, cfg->latin_auto_accent);
         } else if (strcmp(key, "NIDO_BS_BACKEND") == 0) {
             if (g_ascii_strcasecmp(val, "uinput") == 0) {
                 cfg->bs_backend = NIDO_BS_UINPUT;
@@ -1625,7 +1801,7 @@ static bool uinput_ensure_open(NidoUinput *ui, const NidoConfig *cfg) {
     usetup.id.vendor = 0x1D6B;
     usetup.id.product = 0x564C; /* "VL" */
     usetup.id.version = 2;
-    snprintf(usetup.name, UINPUT_MAX_NAME_SIZE, "NidoOS Sen Viet Virtual Keyboard");
+    snprintf(usetup.name, UINPUT_MAX_NAME_SIZE, "NidoOS SenBoard Virtual Keyboard");
 
     ok &= (ioctl(fd, UI_DEV_SETUP, &usetup) == 0);
     ok &= (ioctl(fd, UI_DEV_CREATE) == 0);
@@ -1752,6 +1928,8 @@ typedef struct {
     VlDevCodeState dev_code;
     char shadow[NIDO_SHADOW_MAX];
     char last_committed[NIDO_SHADOW_MAX];
+    char latin_raw_word[128];
+    char latin_last_committed[128];
     int post_commit_state; /* 0 = idle, 1 = space committed, 2 = space deleted (BS2 may rehydrate) */
 } NidoCoreState;
 
@@ -1804,6 +1982,12 @@ static void core_apply_config(NidoCoreState *st) {
     if (g_vl.set_macro_enabled) {
         g_vl.set_macro_enabled(st->session, st->cfg.macro_enabled);
     }
+    if (g_vl.set_typing_language) {
+        g_vl.set_typing_language(st->session, (vielotus_typing_language_t)st->cfg.typing_lang);
+    }
+    if (g_vl.set_latin_auto_accent) {
+        g_vl.set_latin_auto_accent(st->session, st->cfg.latin_auto_accent);
+    }
     if (!st->cfg.developer_mode) {
         vl_dev_code_reset(&st->dev_code);
     }
@@ -1815,6 +1999,8 @@ static void core_reset(NidoCoreState *st) {
     }
     core_clear_shadow(st);
     core_clear_post_commit(st);
+    st->latin_raw_word[0] = '\0';
+    st->latin_last_committed[0] = '\0';
     vl_dev_code_reset(&st->dev_code);
 }
 
@@ -2403,6 +2589,9 @@ static bool core_try_adopt_surrounding_modifier(
     if (!st || !st->session || !sur_str || sur_str[0] == '\0' || cursor_pos != anchor_pos) {
         return false;
     }
+    if (st->cfg.typing_lang != VIELOTUS_LANG_VIETNAMESE) {
+        return false;
+    }
     if (g_vl.is_composing(st->session) || st->shadow[0] != '\0') {
         return false;
     }
@@ -2619,9 +2808,84 @@ static bool core_process_key_press(
             vl_dev_code_on_newline(&st->dev_code);
         }
         core_commit_active_diff(st, sink, sink_ctx);
+        st->latin_raw_word[0] = '\0';
+        st->latin_last_committed[0] = '\0';
         if (g_vl.append_context) {
             g_vl.append_context(st->session, "");
         }
+        return false;
+    }
+
+    /* Non-Vietnamese Global Keyboard path (EN Auto-Fix, ES/PT/FR/DE/IT Auto-Accent,
+     * ID Clean Mode) + 1-key BackSpace Undo routed through NidoOS zero-underline pipeline. */
+    if (st->cfg.typing_lang != VIELOTUS_LANG_VIETNAMESE) {
+        core_clear_shadow(st);
+        core_clear_post_commit(st);
+        if (keyval == IBUS_KEY_BackSpace) {
+            if (g_vl.has_latin_pending_undo && g_vl.has_latin_pending_undo(st->session)) {
+                int32_t act = g_vl.feed_backspace(st->session);
+                int32_t bs = g_vl.get_last_backspaces(st->session);
+                const char *replacement = g_vl.get_last_text(st->session);
+                char prev_latin[128];
+                g_strlcpy(prev_latin, st->latin_last_committed, sizeof(prev_latin));
+                st->latin_last_committed[0] = '\0';
+                st->latin_raw_word[0] = '\0';
+                if (act == VIELOTUS_ACTION_REPLACE && bs > 0 && replacement && replacement[0] != '\0') {
+                    const char *match_shadow = (utf8_codepoint_len(prev_latin) >= (size_t)bs) ? prev_latin : "";
+                    sink->delete_and_commit(sink_ctx, (int)bs, replacement, match_shadow);
+                    return true;
+                }
+                return false;
+            }
+            g_vl.feed_backspace(st->session);
+            st->latin_last_committed[0] = '\0';
+            size_t rlen = strlen(st->latin_raw_word);
+            if (rlen > 0) {
+                st->latin_raw_word[rlen - 1] = '\0';
+            }
+            return false;
+        }
+
+        guint norm_kv = (guint)vl_normalize_numpad_keysym((uint32_t)keyval);
+        st->latin_last_committed[0] = '\0';
+        if (norm_kv >= 32 && norm_kv < 127) {
+            char prev_raw[128];
+            g_strlcpy(prev_raw, st->latin_raw_word, sizeof(prev_raw));
+            if (prev_raw[0] == '\0' && g_vl.get_raw_text) {
+                const char *rt = g_vl.get_raw_text(st->session);
+                if (rt && rt[0] != '\0') {
+                    g_strlcpy(prev_raw, rt, sizeof(prev_raw));
+                }
+            }
+            int32_t capi_bs = 0;
+            const char *capi_txt = NULL;
+            int32_t act = vl_feed_char(st->session, (uint32_t)norm_kv, &capi_bs, &capi_txt);
+            if (act == VIELOTUS_ACTION_COMMIT && capi_bs > 0 && capi_txt && capi_txt[0] != '\0') {
+                char out_buf[256];
+                snprintf(out_buf, sizeof(out_buf), "%s%c", capi_txt, (char)norm_kv);
+                g_strlcpy(st->latin_last_committed, out_buf, sizeof(st->latin_last_committed));
+                st->latin_raw_word[0] = '\0';
+                const char *match_shadow = (utf8_codepoint_len(prev_raw) >= (size_t)capi_bs) ? prev_raw : "";
+                sink->delete_and_commit(sink_ctx, (int)capi_bs, out_buf, match_shadow);
+                return true;
+            }
+            if (norm_kv > 32 && (isalnum((unsigned char)norm_kv) || norm_kv == '\'' || norm_kv == '-')) {
+                size_t rlen = strlen(st->latin_raw_word);
+                if (rlen + 1 < sizeof(st->latin_raw_word)) {
+                    st->latin_raw_word[rlen] = (char)norm_kv;
+                    st->latin_raw_word[rlen + 1] = '\0';
+                }
+            } else {
+                st->latin_raw_word[0] = '\0';
+            }
+            if (force_commit_passthrough) {
+                char single[2] = { (char)norm_kv, '\0' };
+                sink->commit_text(sink_ctx, single);
+                return true;
+            }
+            return false;
+        }
+        st->latin_raw_word[0] = '\0';
         return false;
     }
 
@@ -3154,6 +3418,7 @@ struct _NidoVielotusEngine {
     IBusPropList *prop_list;
     IBusProperty *prop_telex;
     IBusProperty *prop_vni;
+    IBusProperty *prop_latin_auto;
     IBusProperty *prop_grammar;
     IBusProperty *prop_bilingual;
     IBusProperty *prop_modern;
@@ -3162,6 +3427,9 @@ struct _NidoVielotusEngine {
     IBusProperty *prop_macro;
     IBusProperty *prop_dev;
     bool prop_is_en;
+    int prop_typing_lang;
+    uint32_t prop_enabled_mask;
+    bool prop_latin_auto_val;
 
     /* Ordered async commit queue (prevents BS/commit race & Wayland text-input-v3 overwrite) */
     gchar *pending_commit;
@@ -3630,7 +3898,12 @@ static void update_prop_toggle(NidoVielotusEngine *self, IBusProperty *prop, boo
 
 static void sync_properties_ui(NidoVielotusEngine *self) {
     bool want_en = vl_ui_is_english(self->core.cfg.ui_language);
-    if (!self->prop_list || want_en != self->prop_is_en) {
+    uint32_t want_mask = self->core.cfg.enabled_languages_mask | (1u << (uint32_t)self->core.cfg.typing_lang);
+    if (!self->prop_list ||
+        want_en != self->prop_is_en ||
+        self->core.cfg.typing_lang != self->prop_typing_lang ||
+        want_mask != self->prop_enabled_mask ||
+        self->core.cfg.latin_auto_accent != self->prop_latin_auto_val) {
         build_properties(self);
         if (self->engine_enabled && self->prop_list) {
             ibus_engine_register_properties(IBUS_ENGINE(self), self->prop_list);
@@ -3639,6 +3912,7 @@ static void sync_properties_ui(NidoVielotusEngine *self) {
     }
     update_prop_toggle(self, self->prop_telex, self->core.method == VIELOTUS_INPUT_TELEX);
     update_prop_toggle(self, self->prop_vni, self->core.method == VIELOTUS_INPUT_VNI);
+    update_prop_toggle(self, self->prop_latin_auto, self->core.cfg.latin_auto_accent);
     update_prop_toggle(self, self->prop_grammar, self->core.cfg.grammar_profile == VIELOTUS_GRAMMAR_SEN_FLEX);
     update_prop_toggle(self, self->prop_bilingual, self->core.cfg.smart_bilingual);
     update_prop_toggle(self, self->prop_modern, self->core.cfg.modern_orthography);
@@ -3725,68 +3999,184 @@ static void build_properties(NidoVielotusEngine *self) {
         g_object_unref(self->prop_list);
         self->prop_list = NULL;
     }
+    self->prop_telex = NULL;
+    self->prop_vni = NULL;
+    self->prop_latin_auto = NULL;
+    self->prop_grammar = NULL;
+    self->prop_bilingual = NULL;
+    self->prop_modern = NULL;
+    self->prop_quick = NULL;
+    self->prop_relaxed = NULL;
+    self->prop_macro = NULL;
+    self->prop_dev = NULL;
+
     self->prop_list = ibus_prop_list_new();
     g_object_ref_sink(self->prop_list);
 
     const bool is_en = vl_ui_is_english(self->core.cfg.ui_language);
+    const int tlang = self->core.cfg.typing_lang;
+    const uint32_t enabled_mask = self->core.cfg.enabled_languages_mask | (1u << (uint32_t)tlang);
     self->prop_is_en = is_en;
+    self->prop_typing_lang = tlang;
+    self->prop_enabled_mask = enabled_mask;
+    self->prop_latin_auto_val = self->core.cfg.latin_auto_accent;
 
-    self->prop_telex = make_toggle_prop(
-        "im-telex",
-        is_en ? "Input Method: Telex (vieetj → việt)" : "Kiểu gõ: Telex Tự Do (vieetj → việt)",
-        self->core.method == VIELOTUS_INPUT_TELEX
-    );
-    self->prop_vni = make_toggle_prop(
-        "im-vni",
-        is_en ? "Input Method: VNI (viet65 → việt)" : "Kiểu gõ: VNI Chuẩn (viet65 → việt)",
-        self->core.method == VIELOTUS_INPUT_VNI
-    );
-    self->prop_bilingual = make_toggle_prop(
-        "smart-bilingual",
-        is_en ? "Smart Bilingual (EN–VI)" : "Song ngữ thông minh Anh-Việt",
-        self->core.cfg.smart_bilingual
-    );
-    self->prop_grammar = make_toggle_prop(
-        "grammar-flex",
-        is_en ? "Tone-First Typing (SEN Flex)" : "Gõ dấu tự do (SEN Flex)",
-        self->core.cfg.grammar_profile == VIELOTUS_GRAMMAR_SEN_FLEX
-    );
-    self->prop_modern = make_toggle_prop(
-        "modern-orthography",
-        is_en ? "Modern Orthography (oà, uý)" : "Chính tả hiện đại (oà, uý)",
-        self->core.cfg.modern_orthography
-    );
-    self->prop_macro = make_toggle_prop(
-        "macro-enabled",
-        is_en ? "Text Shortcuts (Smart Macro)" : "Gõ tắt thông minh (Smart Macro)",
-        self->core.cfg.macro_enabled
-    );
-    self->prop_quick = make_toggle_prop(
-        "quick-telex",
-        is_en ? "Quick Consonants (cc=ch, gg=gi...)" : "Gõ tắt phụ âm (Quick Telex)",
-        self->core.cfg.quick_telex
-    );
-    self->prop_relaxed = make_toggle_prop(
-        "relaxed-coda",
-        is_en ? "Relaxed Coda (-g→-ng, -h, -k)" : "Gõ nhanh vần cuối (-g→-ng, -h, -k)",
-        self->core.cfg.relaxed_coda
-    );
-    self->prop_dev = make_toggle_prop(
-        "developer-mode",
-        is_en ? "Code / IDE Mode (skip inside `code`)" : "Chế độ lập trình (bỏ qua trong `code`)",
-        self->core.cfg.developer_mode
-    );
+    for (int lid = 0; lid < 8; lid++) {
+        if ((enabled_mask & (1u << (uint32_t)lid)) == 0u) {
+            continue;
+        }
+        char prop_key[24];
+        snprintf(prop_key, sizeof(prop_key), "lang-%s", vl_typing_lang_code(lid));
+        IBusProperty *lang_prop = ibus_property_new(
+            prop_key,
+            PROP_TYPE_RADIO,
+            ibus_text_new_from_string(vl_typing_lang_native_name(lid)),
+            NULL,
+            NULL,
+            TRUE,
+            TRUE,
+            (tlang == lid) ? PROP_STATE_CHECKED : PROP_STATE_UNCHECKED,
+            NULL
+        );
+        ibus_prop_list_append(self->prop_list, lang_prop);
+    }
 
-    IBusProperty *sep_im = ibus_property_new(
-        "sep-im", PROP_TYPE_SEPARATOR, NULL, NULL, NULL, TRUE, TRUE, PROP_STATE_UNCHECKED, NULL
+    IBusProperty *sep_lang = ibus_property_new(
+        "sep-lang", PROP_TYPE_SEPARATOR, NULL, NULL, NULL, TRUE, TRUE, PROP_STATE_UNCHECKED, NULL
     );
+    ibus_prop_list_append(self->prop_list, sep_lang);
+
+    if (tlang == VIELOTUS_LANG_VIETNAMESE) {
+        self->prop_telex = make_toggle_prop(
+            "im-telex",
+            is_en ? "Input Method: Telex (vieetj → việt)" : "Kiểu gõ: Telex Tự Do (vieetj → việt)",
+            self->core.method == VIELOTUS_INPUT_TELEX
+        );
+        self->prop_vni = make_toggle_prop(
+            "im-vni",
+            is_en ? "Input Method: VNI (viet65 → việt)" : "Kiểu gõ: VNI Chuẩn (viet65 → việt)",
+            self->core.method == VIELOTUS_INPUT_VNI
+        );
+        self->prop_bilingual = make_toggle_prop(
+            "smart-bilingual",
+            is_en ? "Smart Bilingual (EN–VI)" : "Song ngữ thông minh Anh-Việt",
+            self->core.cfg.smart_bilingual
+        );
+        self->prop_grammar = make_toggle_prop(
+            "grammar-flex",
+            is_en ? "Tone-First Typing (SEN Flex)" : "Gõ dấu tự do (SEN Flex)",
+            self->core.cfg.grammar_profile == VIELOTUS_GRAMMAR_SEN_FLEX
+        );
+        self->prop_modern = make_toggle_prop(
+            "modern-orthography",
+            is_en ? "Modern Orthography (oà, uý)" : "Chính tả hiện đại (oà, uý)",
+            self->core.cfg.modern_orthography
+        );
+        self->prop_macro = make_toggle_prop(
+            "macro-enabled",
+            is_en ? "Text Shortcuts (Smart Macro)" : "Gõ tắt thông minh (Smart Macro)",
+            self->core.cfg.macro_enabled
+        );
+        self->prop_quick = make_toggle_prop(
+            "quick-telex",
+            is_en ? "Quick Consonants (cc=ch, gg=gi...)" : "Gõ tắt phụ âm (Quick Telex)",
+            self->core.cfg.quick_telex
+        );
+        self->prop_relaxed = make_toggle_prop(
+            "relaxed-coda",
+            is_en ? "Relaxed Coda (-g→-ng, -h, -k)" : "Gõ nhanh vần cuối (-g→-ng, -h, -k)",
+            self->core.cfg.relaxed_coda
+        );
+        self->prop_dev = make_toggle_prop(
+            "developer-mode",
+            is_en ? "Code / IDE Mode (skip inside `code`)" : "Chế độ lập trình (bỏ qua trong `code`)",
+            self->core.cfg.developer_mode
+        );
+
+        IBusProperty *sep_im = ibus_property_new(
+            "sep-im", PROP_TYPE_SEPARATOR, NULL, NULL, NULL, TRUE, TRUE, PROP_STATE_UNCHECKED, NULL
+        );
+        ibus_prop_list_append(self->prop_list, self->prop_telex);
+        ibus_prop_list_append(self->prop_list, self->prop_vni);
+        ibus_prop_list_append(self->prop_list, sep_im);
+        ibus_prop_list_append(self->prop_list, self->prop_bilingual);
+        ibus_prop_list_append(self->prop_list, self->prop_grammar);
+        ibus_prop_list_append(self->prop_list, self->prop_modern);
+        ibus_prop_list_append(self->prop_list, self->prop_macro);
+        ibus_prop_list_append(self->prop_list, self->prop_quick);
+        ibus_prop_list_append(self->prop_list, self->prop_relaxed);
+        ibus_prop_list_append(self->prop_list, self->prop_dev);
+    } else if (tlang != VIELOTUS_LANG_INDONESIAN) {
+        const char *toggle_lbl = (tlang == VIELOTUS_LANG_ENGLISH)
+            ? (is_en ? "English Auto-Fix" : "Tự sửa tiếng Anh (Auto-Fix)")
+            : (is_en ? "Auto-Accent" : "Tự thêm dấu (Auto-Accent)");
+        self->prop_latin_auto = make_toggle_prop(
+            "latin-auto-accent",
+            toggle_lbl,
+            self->core.cfg.latin_auto_accent
+        );
+        ibus_prop_list_append(self->prop_list, self->prop_latin_auto);
+    }
+
+    const uint32_t clip_mask = vl_supported_clipboard_modes(tlang);
+    if (clip_mask != 0u) {
+        IBusProperty *sep_clip = ibus_property_new(
+            "sep-clip", PROP_TYPE_SEPARATOR, NULL, NULL, NULL, TRUE, TRUE, PROP_STATE_UNCHECKED, NULL
+        );
+        ibus_prop_list_append(self->prop_list, sep_clip);
+        if ((clip_mask & 1u) != 0u) {
+            IBusProperty *p_nfd = ibus_property_new(
+                "clipboard-nfd",
+                PROP_TYPE_NORMAL,
+                ibus_text_new_from_string(
+                    is_en ? "Normalize Clipboard (NFD → NFC)" : "Chuẩn hóa Clipboard (NFD → NFC)"
+                ),
+                "edit-paste",
+                NULL,
+                TRUE,
+                TRUE,
+                PROP_STATE_UNCHECKED,
+                NULL
+            );
+            ibus_prop_list_append(self->prop_list, p_nfd);
+        }
+        if ((clip_mask & 2u) != 0u) {
+            IBusProperty *p_tcvn3 = ibus_property_new(
+                "clipboard-tcvn3",
+                PROP_TYPE_NORMAL,
+                ibus_text_new_from_string("Clipboard: TCVN3 → Unicode"),
+                "edit-paste",
+                NULL,
+                TRUE,
+                TRUE,
+                PROP_STATE_UNCHECKED,
+                NULL
+            );
+            ibus_prop_list_append(self->prop_list, p_tcvn3);
+        }
+        if ((clip_mask & 4u) != 0u) {
+            IBusProperty *p_vni = ibus_property_new(
+                "clipboard-vni",
+                PROP_TYPE_NORMAL,
+                ibus_text_new_from_string("Clipboard: VNI Windows → Unicode"),
+                "edit-paste",
+                NULL,
+                TRUE,
+                TRUE,
+                PROP_STATE_UNCHECKED,
+                NULL
+            );
+            ibus_prop_list_append(self->prop_list, p_vni);
+        }
+    }
+
     IBusProperty *sep_cfg = ibus_property_new(
         "sep-1", PROP_TYPE_SEPARATOR, NULL, NULL, NULL, TRUE, TRUE, PROP_STATE_UNCHECKED, NULL
     );
     IBusProperty *setup = ibus_property_new(
         "setup",
         PROP_TYPE_NORMAL,
-        ibus_text_new_from_string(is_en ? "Sen Việt Settings..." : "Cài đặt Sen Việt..."),
+        ibus_text_new_from_string(is_en ? "SenBoard Settings..." : "Cài đặt SenBoard..."),
         "preferences-system",
         NULL,
         TRUE,
@@ -3795,16 +4185,6 @@ static void build_properties(NidoVielotusEngine *self) {
         NULL
     );
 
-    ibus_prop_list_append(self->prop_list, self->prop_telex);
-    ibus_prop_list_append(self->prop_list, self->prop_vni);
-    ibus_prop_list_append(self->prop_list, sep_im);
-    ibus_prop_list_append(self->prop_list, self->prop_bilingual);
-    ibus_prop_list_append(self->prop_list, self->prop_grammar);
-    ibus_prop_list_append(self->prop_list, self->prop_modern);
-    ibus_prop_list_append(self->prop_list, self->prop_macro);
-    ibus_prop_list_append(self->prop_list, self->prop_quick);
-    ibus_prop_list_append(self->prop_list, self->prop_relaxed);
-    ibus_prop_list_append(self->prop_list, self->prop_dev);
     ibus_prop_list_append(self->prop_list, sep_cfg);
     ibus_prop_list_append(self->prop_list, setup);
 }
@@ -4511,11 +4891,54 @@ static void engine_property_activate(IBusEngine *engine, const gchar *prop_name,
         return;
     }
 
+    if (strncmp(prop_name, "clipboard-", 10) == 0) {
+        const char *mode_arg = prop_name + 10;
+        if (strcmp(mode_arg, "nfd") == 0 ||
+            strcmp(mode_arg, "tcvn3") == 0 ||
+            strcmp(mode_arg, "vni") == 0) {
+            const char *bin = g_file_test("/usr/bin/vielotus-settings", G_FILE_TEST_IS_EXECUTABLE)
+                ? "/usr/bin/vielotus-settings"
+                : "vielotus-settings";
+            gchar *argv_clip[4] = { (gchar *)bin, (gchar *)"--convert-clipboard", (gchar *)mode_arg, NULL };
+            GError *err = NULL;
+            if (!g_spawn_async(NULL, argv_clip, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &err)) {
+                if (err) {
+                    g_warning("nido-ibus-vielotus: clipboard convert failed: %s", err->message);
+                    g_error_free(err);
+                }
+            }
+        }
+        return;
+    }
+
     bool checked = (prop_state == PROP_STATE_CHECKED);
     const char *env_key = NULL;
     const char *env_val = checked ? "true" : "false";
+    char enabled_csv_buf[48] = {0};
+    bool save_enabled_csv = false;
 
-    if (strcmp(prop_name, "im-telex") == 0 && checked) {
+    if (strncmp(prop_name, "lang-", 5) == 0 && checked) {
+        int new_lid = vl_typing_lang_to_id(prop_name + 5);
+        uint32_t prev_mask = self->core.cfg.enabled_languages_mask;
+        self->core.cfg.typing_lang = new_lid;
+        self->core.cfg.enabled_languages_mask |= (1u << (uint32_t)new_lid);
+        if (self->core.cfg.enabled_languages_mask != prev_mask) {
+            vl_format_enabled_languages_csv(
+                self->core.cfg.enabled_languages_mask,
+                enabled_csv_buf,
+                sizeof(enabled_csv_buf)
+            );
+            save_enabled_csv = true;
+        }
+        flush_pending_now(self, true);
+        nido_queue_clear(&self->queue);
+        core_reset(&self->core);
+        env_key = "TYPING_LANGUAGE";
+        env_val = vl_typing_lang_code(new_lid);
+    } else if (strcmp(prop_name, "latin-auto-accent") == 0) {
+        self->core.cfg.latin_auto_accent = checked;
+        env_key = "LATIN_AUTO_ACCENT";
+    } else if (strcmp(prop_name, "im-telex") == 0 && checked) {
         self->core.method = VIELOTUS_INPUT_TELEX;
         env_key = "INPUT_METHOD";
         env_val = "telex";
@@ -4550,7 +4973,11 @@ static void engine_property_activate(IBusEngine *engine, const gchar *prop_name,
     if (env_key) {
         core_apply_config(&self->core);
         sync_properties_ui(self);
-        if (save_config_key_atomic(self->config_dir, env_key, env_val)) {
+        bool saved = save_config_key_atomic(self->config_dir, env_key, env_val);
+        if (save_enabled_csv && enabled_csv_buf[0] != '\0') {
+            saved |= save_config_key_atomic(self->config_dir, "ENABLED_LANGUAGES", enabled_csv_buf);
+        }
+        if (saved) {
             gchar *cfg_path = g_build_filename(self->config_dir, "config.env", NULL);
             struct stat st;
             if (stat(cfg_path, &st) == 0) {
@@ -5479,12 +5906,119 @@ static int run_self_test(const char *capi_path) {
         }
     }
 
+    /* 7. SenBoard Global 8-Language Keyboard (EN Auto-Fix + 1-BS Undo, ES/PT/FR/DE/IT Auto-Accent,
+     *    ID Clean Mode, language-filtered Clipboard C API & 8-lang config helpers) */
+    if (g_vl.set_typing_language && g_vl.set_latin_auto_accent) {
+        st.cfg.developer_mode = false;
+        st.cfg.latin_auto_accent = true;
+
+        /* 7a. English Auto-Fix (`dont ` -> `don't `) + 1-key BackSpace Undo (`don't ` + BS -> `dont `) */
+        st.cfg.typing_lang = VIELOTUS_LANG_ENGLISH;
+        core_apply_config(&st);
+        ok &= test_type_sequence(&st, "dont ", "don't ", "EN Auto-Fix dont", NULL);
+        {
+            TestScreen sc = { .buf = g_string_new(NULL) };
+            const NidoSink sink = { .commit_text = test_sink_commit, .delete_and_commit = test_sink_delete_and_commit };
+            core_reset(&st);
+            const char *seq = "dont ";
+            for (const char *p = seq; *p; p++) {
+                bool c = core_process_key_press(&st, (guint)(unsigned char)*p, 0, &sink, &sc, false);
+                if (!c) g_string_append_c(sc.buf, *p);
+            }
+            bool undo_c = core_process_key_press(&st, IBUS_KEY_BackSpace, 0, &sink, &sc, false);
+            if (!undo_c || strcmp(sc.buf->str, "dont") != 0) {
+                fprintf(stderr, "[FAIL] EN 1-BS Undo: expected \"dont\" (cons=1), got \"%s\" (cons=%d)\n",
+                        sc.buf->str, undo_c ? 1 : 0);
+                ok = false;
+            }
+            bool sp_after = core_process_key_press(&st, ' ', 0, &sink, &sc, false);
+            if (!sp_after) {
+                g_string_append_c(sc.buf, ' ');
+            }
+            if (strcmp(sc.buf->str, "dont ") != 0) {
+                fprintf(stderr, "[FAIL] EN post-undo space: expected \"dont \", got \"%s\"\n", sc.buf->str);
+                ok = false;
+            }
+            g_string_free(sc.buf, TRUE);
+        }
+
+        /* 7b. ES / PT / FR / DE / IT Auto-Accent + ID Clean Mode */
+        st.cfg.typing_lang = VIELOTUS_LANG_SPANISH;
+        core_apply_config(&st);
+        ok &= test_type_sequence(&st, "espanol ", "español ", "ES Auto-Accent", NULL);
+
+        st.cfg.typing_lang = VIELOTUS_LANG_PORTUGUESE;
+        core_apply_config(&st);
+        ok &= test_type_sequence(&st, "voce ", "você ", "PT Auto-Accent", NULL);
+
+        st.cfg.typing_lang = VIELOTUS_LANG_FRENCH;
+        core_apply_config(&st);
+        ok &= test_type_sequence(&st, "l'etat ", "l'état ", "FR Auto-Accent", NULL);
+
+        st.cfg.typing_lang = VIELOTUS_LANG_GERMAN;
+        core_apply_config(&st);
+        ok &= test_type_sequence(&st, "uber ", "über ", "DE Auto-Accent", NULL);
+
+        st.cfg.typing_lang = VIELOTUS_LANG_ITALIAN;
+        core_apply_config(&st);
+        ok &= test_type_sequence(&st, "perche ", "perché ", "IT Auto-Accent", NULL);
+
+        st.cfg.typing_lang = VIELOTUS_LANG_INDONESIAN;
+        core_apply_config(&st);
+        ok &= test_type_sequence(&st, "tidak apa ", "tidak apa ", "ID Clean Mode", NULL);
+
+        /* 7c. Clipboard mode bitmask & NFD->NFC C API */
+        if (vl_supported_clipboard_modes(VIELOTUS_LANG_VIETNAMESE) != 0x7u ||
+            vl_supported_clipboard_modes(VIELOTUS_LANG_ENGLISH) != 0x0u ||
+            vl_supported_clipboard_modes(VIELOTUS_LANG_SPANISH) != 0x1u ||
+            vl_supported_clipboard_modes(VIELOTUS_LANG_INDONESIAN) != 0x0u) {
+            fprintf(stderr, "[FAIL] Clipboard mode mask mismatch across 8 languages\n");
+            ok = false;
+        }
+        if (g_vl.convert_text_charset) {
+            char nfc_out[64] = {0};
+            int32_t out_len = 0;
+            /* "a" + U+0301 (combining acute) -> U+00E1 ("á") */
+            const char *nfd_in = "a\xCC\x81";
+            if (!g_vl.convert_text_charset(
+                    nfd_in, VIELOTUS_CLIPBOARD_NFD_TO_NFC, VIELOTUS_LANG_SPANISH,
+                    nfc_out, (int32_t)sizeof(nfc_out), &out_len) ||
+                strcmp(nfc_out, "\xC3\xA1") != 0) {
+                fprintf(stderr, "[FAIL] C API NFD->NFC conversion failed: got \"%s\"\n", nfc_out);
+                ok = false;
+            }
+        }
+
+        /* 7d. 8-language config parsing & normalization helpers */
+        {
+            NidoConfig lcfg;
+            parse_config_env_text(
+                "TYPING_LANGUAGE=\"fr\"\nENABLED_LANGUAGES=\"vi,en,fr,de\"\nLATIN_AUTO_ACCENT=\"false\"\nUI_LANGUAGE=\"es\"\n",
+                &lcfg
+            );
+            char csv[48];
+            vl_format_enabled_languages_csv(lcfg.enabled_languages_mask, csv, sizeof(csv));
+            if (lcfg.typing_lang != VIELOTUS_LANG_FRENCH ||
+                strcmp(csv, "vi,en,fr,de") != 0 ||
+                lcfg.latin_auto_accent != false ||
+                strcmp(lcfg.ui_language, "es") != 0 ||
+                !vl_ui_is_english(lcfg.ui_language)) {
+                fprintf(stderr, "[FAIL] 8-language config.env parse check failed (lang=%d csv=%s ui=%s)\n",
+                        lcfg.typing_lang, csv, lcfg.ui_language);
+                ok = false;
+            }
+        }
+
+        st.cfg.typing_lang = VIELOTUS_LANG_VIETNAMESE;
+        core_apply_config(&st);
+    }
+
     g_vl.destroy_session(st.session);
     if (!ok) {
         return 1;
     }
 
-    printf("nido-ibus-vielotus v%s self-test passed (libVieLotusCAPI=%s, zero-preedit verified).\n",
+    printf("nido-ibus-vielotus v%s self-test passed (libVieLotusCAPI=%s, 8-lang + zero-preedit verified).\n",
            NIDO_IME_VERSION, ver);
     return 0;
 }
@@ -5513,7 +6047,7 @@ int main(int argc, char **argv) {
         {NULL, 0, 0, G_OPTION_ARG_NONE, NULL, NULL, NULL}
     };
 
-    GOptionContext *ctx = g_option_context_new("- NidoOS Sen Viet Zero-Underline IBus Bridge");
+    GOptionContext *ctx = g_option_context_new("- NidoOS SenBoard Zero-Underline IBus Bridge");
     g_option_context_add_main_entries(ctx, entries, NULL);
     GError *err = NULL;
     if (!g_option_context_parse(ctx, &argc, &argv, &err)) {

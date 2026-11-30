@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    NidoOS Sen Việt Zero-Underline IBus Component
+    NidoOS SenBoard Zero-Underline IBus Component
     Dynamically binds libVieLotusCAPI.so.0 from upstream vielotus without modifying it.
 -->
 <component>
     <name>org.nidoos.IBus.VieLotus</name>
-    <description>NidoOS Sen Việt Zero-Underline Input Method</description>
-    <version>0.2.8</version>
+    <description>NidoOS SenBoard Zero-Underline Global Keyboard</description>
+    <version>0.2.10</version>
     <author>Nido Holdings</author>
     <homepage>https://nido-holdings.com</homepage>
     <license>MIT</license>
@@ -19,8 +19,8 @@
     <engines>
         <engine>
             <name>nido-vielotus</name>
-            <longname>Sen Việt - Telex (NidoOS)</longname>
-            <description>Bộ gõ tiếng Việt Sen Việt không gạch chân toàn hệ thống (Telex)</description>
+            <longname>SenBoard - Telex (NidoOS)</longname>
+            <description>Bàn phím đa ngôn ngữ SenBoard không gạch chân toàn hệ thống (8 ngôn ngữ, Telex)</description>
             <language>vi</language>
             <license>MIT</license>
             <author>Nido Holdings</author>
@@ -32,8 +32,8 @@
         </engine>
         <engine>
             <name>nido-vielotus-vni</name>
-            <longname>Sen Việt - VNI (NidoOS)</longname>
-            <description>Bộ gõ tiếng Việt Sen Việt không gạch chân toàn hệ thống (VNI)</description>
+            <longname>SenBoard - VNI (NidoOS)</longname>
+            <description>Bàn phím đa ngôn ngữ SenBoard không gạch chân toàn hệ thống (8 ngôn ngữ, VNI)</description>
             <language>vi</language>
             <license>MIT</license>
             <author>Nido Holdings</author>

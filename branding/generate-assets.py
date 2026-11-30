@@ -146,11 +146,11 @@ INSTALLER_SLIDES = [
         "Thoughtfully arranged GNOME layout with floating dock, emerald accents, and zero preinstalled bloat.",
     ),
     (
-        "Tiếng Việt chuẩn ngay từ lần mở máy",
-        "Bộ gõ Sen Việt (Telex & VNI) và font Be Vietnam Pro được cấu hình sẵn.",
-        "Chuyển nhanh Telex / VNI / Tiếng Anh bằng phím Super+Space trên cả Wayland và X11 mà không cần cài đặt thêm.",
-        "Vietnamese ready out of the box",
-        "Sen Viet (Telex & VNI) input method and Be Vietnam Pro typography pre-configured.",
+        "Tiếng Việt & 8 ngôn ngữ sẵn sàng ngay từ lần mở máy",
+        "Bàn phím SenBoard (Telex, VNI & 7 ngôn ngữ Latin) cùng font Be Vietnam Pro được cấu hình sẵn.",
+        "Chuyển nhanh Telex / VNI / 8 ngôn ngữ bằng phím Super+Space trên cả Wayland và X11 mà không cần cài đặt thêm.",
+        "Vietnamese & 8 languages ready out of the box",
+        "SenBoard (Telex, VNI & 7 global Latin languages) and Be Vietnam Pro typography pre-configured.",
         "Switch seamlessly with Super+Space across native desktop apps, browsers, and terminals.",
     ),
     (

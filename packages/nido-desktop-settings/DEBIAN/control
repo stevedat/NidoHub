@@ -1,14 +1,14 @@
 Package: nido-desktop-settings
-Version: 0.2.11
+Version: 0.2.12
 Section: misc
 Priority: optional
 Protected: yes
 Architecture: all
-Depends: nidoagent-cli (>= 0.2.3), nido-hub (>= 0.2.9)
+Depends: nidoagent-cli (>= 0.2.3), nido-hub (>= 0.2.10)
 Recommends: zenity, libnotify-bin
 Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com
 Description: NidoOS desktop integration, Teal GNOME layout, and setup assistant
  NidoOS branding, Teal GNOME Minimal layout (floating bottom dock & 1-page
- app grid), Vietnamese typography & Sen Viet IME sync, white-label installer
+ app grid), Vietnamese typography & SenBoard IME sync, white-label installer
  assets, Nautilus scripts, and post-install AI onboarding assistant.
