@@ -30,11 +30,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.6"
+#define NIDO_IME_VERSION "0.2.7"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -967,6 +969,338 @@ static void G_GNUC_PRINTF(2, 3) nido_trace(const NidoConfig *cfg, const char *fm
         size_t wr_len = (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1;
         ssize_t wr = write(fd, line, wr_len);
         (void)wr;
+    }
+    close(fd);
+}
+
+/* ============================================================================
+ * Zero-Overhead VieLotus Diagnostic Lab Trace Spool
+ * ============================================================================
+ * Compatible with `vielotus-lab` (Schema v1.2):
+ * - Off by default (~2ns monotonic RAM check every 200ms, 0 disk I/O).
+ * - Activated only when `/tmp/org.vielotus.inputmethod.lab-traces-<uid>/active.flag`
+ *   exists (owned by current UID, regular file, 30-minute max TTL).
+ * - Hard-blocks PASSWORD/PIN fields and protected password-manager/auth clients.
+ * - Matches `target=<app>` while preserving generic Wayland/Mutter proxy tags
+ *   (`gnome-shell`, `wayland`, `cap=0x...`) so Electron/Wayland apps like
+ *   NidoOffice remain traceable even when the compositor omits the app ID.
+ * ============================================================================ */
+
+#define NIDO_LAB_SESSION_TTL_SEC 1800
+#define NIDO_LAB_POLL_INTERVAL_US 200000ULL
+
+typedef struct {
+    uint64_t last_check_us;
+    bool cached_active;
+    char cached_target[96];
+    const char *spool_dir_override;
+} NidoLabSpoolState;
+
+static NidoLabSpoolState g_lab_spool = {0};
+
+static uint64_t nido_lab_now_us(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000ULL);
+}
+
+static void nido_lab_get_spool_dir(const NidoLabSpoolState *st, char *buf, size_t buf_size) {
+    if (st && st->spool_dir_override && st->spool_dir_override[0] != '\0') {
+        g_strlcpy(buf, st->spool_dir_override, buf_size);
+        return;
+    }
+    snprintf(buf, buf_size, "/tmp/org.vielotus.inputmethod.lab-traces-%u", (unsigned int)getuid());
+}
+
+static bool nido_lab_ascii_contains_ci(const char *haystack, const char *needle) {
+    if (!haystack || !needle || needle[0] == '\0') {
+        return false;
+    }
+    size_t nlen = strlen(needle);
+    for (size_t i = 0; haystack[i] != '\0'; ++i) {
+        size_t j = 0;
+        while (j < nlen && haystack[i + j] != '\0') {
+            char hc = vl_ascii_tolower(haystack[i + j]);
+            char nc = vl_ascii_tolower(needle[j]);
+            if (hc != nc) {
+                break;
+            }
+            ++j;
+        }
+        if (j == nlen) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool nido_lab_is_protected_client(const char *client_tag) {
+    if (!client_tag || client_tag[0] == '\0') {
+        return false;
+    }
+    static const char *const kProtectedClients[] = {
+        "1password",
+        "bitwarden",
+        "keepass",
+        "keepassxc",
+        "lastpass",
+        "dashlane",
+        "enpass",
+        "gnome-keyring",
+        "seahorse",
+        "gcr-prompter",
+        "pinentry",
+        "polkit",
+        "kwallet",
+        "password",
+        "auth-dialog"
+    };
+    size_t count = sizeof(kProtectedClients) / sizeof(kProtectedClients[0]);
+    for (size_t i = 0; i < count; ++i) {
+        if (nido_lab_ascii_contains_ci(client_tag, kProtectedClients[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool nido_lab_is_generic_client_tag(const char *client_tag) {
+    if (!client_tag || client_tag[0] == '\0') {
+        return true;
+    }
+    if (strncmp(client_tag, "cap=", 4) == 0) {
+        return true;
+    }
+    char prefix[64];
+    size_t pi = 0;
+    while (client_tag[pi] != '\0' && client_tag[pi] != '/' && pi + 1 < sizeof(prefix)) {
+        prefix[pi] = vl_ascii_tolower(client_tag[pi]);
+        pi++;
+    }
+    prefix[pi] = '\0';
+    static const char *const kGenericProxies[] = {
+        "gnome-shell",
+        "wayland",
+        "wayland-im",
+        "gtk-im",
+        "gtk3-im",
+        "gtk4-im",
+        "qt-im",
+        "xim",
+        "ibus-x11",
+        "fcitx5-ic",
+        "fake"
+    };
+    size_t count = sizeof(kGenericProxies) / sizeof(kGenericProxies[0]);
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(prefix, kGenericProxies[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool nido_purpose_is_sensitive(guint purpose) {
+    return purpose == IBUS_INPUT_PURPOSE_PASSWORD || purpose == IBUS_INPUT_PURPOSE_PIN;
+}
+
+static void nido_lab_escape_str(const char *src, char *dst, size_t dst_size) {
+    if (!dst || dst_size == 0) {
+        return;
+    }
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t j = 0;
+    for (size_t i = 0; src[i] != '\0' && j + 2 < dst_size; ++i) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '\n') {
+            if (j + 3 >= dst_size) break;
+            dst[j++] = '\\';
+            dst[j++] = 'n';
+        } else if (c == '\r') {
+            if (j + 3 >= dst_size) break;
+            dst[j++] = '\\';
+            dst[j++] = 'r';
+        } else if (c == '\t') {
+            if (j + 3 >= dst_size) break;
+            dst[j++] = '\\';
+            dst[j++] = 't';
+        } else if (c == '"') {
+            if (j + 3 >= dst_size) break;
+            dst[j++] = '\\';
+            dst[j++] = '"';
+        } else if (c < 0x20) {
+            continue;
+        } else {
+            dst[j++] = (char)c;
+        }
+    }
+    dst[j] = '\0';
+}
+
+static bool nido_lab_check_active_and_target(
+    NidoLabSpoolState *st,
+    bool is_password_field,
+    const char *client_tag
+) {
+    if (!st || is_password_field || nido_lab_is_protected_client(client_tag)) {
+        return false;
+    }
+
+    uint64_t now_us = nido_lab_now_us();
+    if (st->last_check_us == 0 || (now_us - st->last_check_us) >= NIDO_LAB_POLL_INTERVAL_US) {
+        st->last_check_us = now_us;
+        st->cached_target[0] = '\0';
+
+        char dir_path[256];
+        char flag_path[320];
+        nido_lab_get_spool_dir(st, dir_path, sizeof(dir_path));
+        snprintf(flag_path, sizeof(flag_path), "%s/active.flag", dir_path);
+
+        struct stat st_flag;
+        if (lstat(flag_path, &st_flag) != 0 ||
+            !S_ISREG(st_flag.st_mode) ||
+            st_flag.st_uid != getuid()) {
+            st->cached_active = false;
+            return false;
+        }
+
+        time_t now_sec = time(NULL);
+        if (now_sec > st_flag.st_mtime && (now_sec - st_flag.st_mtime) > NIDO_LAB_SESSION_TTL_SEC) {
+            unlink(flag_path);
+            st->cached_active = false;
+            return false;
+        }
+
+        int fd = open(flag_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd >= 0) {
+            char fbuf[512];
+            ssize_t nr = read(fd, fbuf, sizeof(fbuf) - 1);
+            close(fd);
+            if (nr > 0) {
+                fbuf[nr] = '\0';
+                const char *p = strstr(fbuf, "target=");
+                if (p) {
+                    p += 7;
+                    size_t ti = 0;
+                    while (*p && *p != '\n' && *p != '\r' && ti + 1 < sizeof(st->cached_target)) {
+                        st->cached_target[ti++] = *p++;
+                    }
+                    st->cached_target[ti] = '\0';
+                    if (strcmp(st->cached_target, "*") == 0 ||
+                        g_ascii_strcasecmp(st->cached_target, "all") == 0) {
+                        st->cached_target[0] = '\0';
+                    }
+                }
+            }
+        }
+
+        st->cached_active = true;
+    }
+
+    if (!st->cached_active) {
+        return false;
+    }
+    if (st->cached_target[0] != '\0' && client_tag && client_tag[0] != '\0') {
+        if (!nido_lab_is_generic_client_tag(client_tag) &&
+            !nido_lab_ascii_contains_ci(client_tag, st->cached_target)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool nido_lab_maybe_active(NidoLabSpoolState *st) {
+    if (!st) {
+        return false;
+    }
+    uint64_t now_us = nido_lab_now_us();
+    if (st->last_check_us != 0 && (now_us - st->last_check_us) < NIDO_LAB_POLL_INTERVAL_US) {
+        return st->cached_active;
+    }
+    return nido_lab_check_active_and_target(st, false, NULL);
+}
+
+static void nido_lab_write_event_ex(
+    NidoLabSpoolState *st,
+    bool is_password_field,
+    const char *client_tag,
+    const char *event_type,
+    uint64_t elapsed_us,
+    const char *fmt,
+    ...
+) G_GNUC_PRINTF(6, 7);
+
+static void nido_lab_write_event_ex(
+    NidoLabSpoolState *st,
+    bool is_password_field,
+    const char *client_tag,
+    const char *event_type,
+    uint64_t elapsed_us,
+    const char *fmt,
+    ...
+) {
+    if (!nido_lab_check_active_and_target(st, is_password_field, client_tag)) {
+        return;
+    }
+
+    char dir_path[256];
+    char log_path[320];
+    nido_lab_get_spool_dir(st, dir_path, sizeof(dir_path));
+
+    mkdir(dir_path, 0700);
+    struct stat dir_st;
+    if (lstat(dir_path, &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) || dir_st.st_uid != getuid()) {
+        return;
+    }
+
+    snprintf(log_path, sizeof(log_path), "%s/events.log", dir_path);
+    int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return;
+    }
+
+    struct timespec wall_ts;
+    clock_gettime(CLOCK_REALTIME, &wall_ts);
+    struct tm tm_info;
+    localtime_r(&wall_ts.tv_sec, &tm_info);
+    int msec = (int)(wall_ts.tv_nsec / 1000000L);
+
+    char payload[1536];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(payload, sizeof(payload), fmt, args);
+    va_end(args);
+
+    char safe_client[48];
+    nido_lab_escape_str(client_tag ? client_tag : "default", safe_client, sizeof(safe_client));
+
+    char line[2200];
+    int len = snprintf(
+        line,
+        sizeof(line),
+        "[%02d:%02d:%02d.%03d] %-14s [ctx:%-24.24s] %-10s (%4llu us) | %s\n",
+        tm_info.tm_hour,
+        tm_info.tm_min,
+        tm_info.tm_sec,
+        msec,
+        "nido-ibus",
+        safe_client,
+        event_type ? event_type : "EVENT",
+        (unsigned long long)elapsed_us,
+        payload
+    );
+
+    if (len > 0) {
+        size_t to_write = (size_t)len < sizeof(line) ? (size_t)len : (sizeof(line) - 1);
+        (void)flock(fd, LOCK_EX);
+        ssize_t written = write(fd, line, to_write);
+        (void)written;
+        (void)flock(fd, LOCK_UN);
     }
     close(fd);
 }
@@ -2780,6 +3114,7 @@ struct _NidoVielotusEngine {
     NidoSurCache sur_cache;
     NidoSurGuard sur_guard;
     NidoTier1Probe tier1_probe;
+    char lab_client_id[64];
 };
 
 struct _NidoVielotusEngineClass {
@@ -2795,6 +3130,36 @@ static gboolean on_pending_commit_timeout(gpointer user_data);
 static gboolean on_pending_bs_timeout(gpointer user_data);
 static void build_properties(NidoVielotusEngine *self);
 
+static void nido_engine_lab_ctx(NidoVielotusEngine *self, char *buf, size_t cap) {
+    IBusEngine *engine = IBUS_ENGINE(self);
+    guint caps = engine ? engine->client_capabilities : 0;
+    const char *mode = "z-fwd";
+    if ((caps & IBUS_CAP_SURROUNDING_TEXT) &&
+        self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL &&
+        !self->tier1_probe.failed &&
+        self->core.cfg.bs_backend == NIDO_BS_AUTO) {
+        mode = "z-t1";
+    } else if (self->core.cfg.bs_backend != NIDO_BS_FORWARD && g_uinput.initialized) {
+        mode = "z-uinput";
+    }
+    if (self->lab_client_id[0] != '\0') {
+        snprintf(buf, cap, "%.48s/%s", self->lab_client_id, mode);
+    } else {
+        snprintf(buf, cap, "cap=0x%02x/%s", caps, mode);
+    }
+}
+
+static bool nido_engine_lab_enabled(NidoVielotusEngine *self, char *ctx_buf, size_t ctx_cap) {
+    if (!self || nido_purpose_is_sensitive(self->core.purpose)) {
+        return false;
+    }
+    if (!nido_lab_maybe_active(&g_lab_spool)) {
+        return false;
+    }
+    nido_engine_lab_ctx(self, ctx_buf, ctx_cap);
+    return nido_lab_check_active_and_target(&g_lab_spool, false, ctx_buf);
+}
+
 static void nido_emit_commit_text(NidoVielotusEngine *self, const char *utf8) {
     if (!utf8 || !*utf8) {
         return;
@@ -2805,6 +3170,19 @@ static void nido_emit_commit_text(NidoVielotusEngine *self, const char *utf8) {
     self->sur_guard.expect_updates = true;
     self->sur_guard.last_key_time_us = now_us;
     nido_trace(&self->core.cfg, "COMMIT text=\"%s\" shadow=\"%s\"", utf8, self->core.shadow);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            char esc_txt[256];
+            char esc_sha[256];
+            nido_lab_escape_str(utf8, esc_txt, sizeof(esc_txt));
+            nido_lab_escape_str(self->core.shadow, esc_sha, sizeof(esc_sha));
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "COMMIT", 0,
+                "text=\"%s\" shadow=\"%s\"", esc_txt, esc_sha
+            );
+        }
+    }
 }
 
 static void flush_pending_now(NidoVielotusEngine *self, bool commit_text_if_any) {
@@ -2873,11 +3251,33 @@ static void emit_forwarded_key(NidoVielotusEngine *self, QueuedKey qk) {
         self->expected_uinput_fwd_until_us = now_us + NIDO_UINPUT_FWD_GUARD_US;
         nido_trace(&self->core.cfg, "FWD_UINPUT kv=0x%x ev=%u sh=%d",
                    qk.keyval, (unsigned)evdev_code, with_shift ? 1 : 0);
+        {
+            char lab_ctx[64];
+            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                const char *kname = ibus_keyval_name(qk.keyval);
+                nido_lab_write_event_ex(
+                    &g_lab_spool, false, lab_ctx, "FWD_UINPUT", 0,
+                    "name=%s kv=0x%04x ev=%u sh=%d",
+                    kname ? kname : "?", qk.keyval, (unsigned)evdev_code, with_shift ? 1 : 0
+                );
+            }
+        }
         uinput_send_key_code(&g_uinput, evdev_code, 1, with_shift);
         return;
     }
 
     nido_trace(&self->core.cfg, "FWD_IBUS kv=0x%x kc=%u st=0x%x", qk.keyval, qk.keycode, qk.state);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            const char *kname = ibus_keyval_name(qk.keyval);
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "FWD_IBUS", 0,
+                "name=%s kv=0x%04x kc=%u st=0x%x",
+                kname ? kname : "?", qk.keyval, qk.keycode, qk.state
+            );
+        }
+    }
     ibus_engine_forward_key_event(engine, qk.keyval, qk.keycode, qk.state);
     ibus_engine_forward_key_event(engine, qk.keyval, qk.keycode, qk.state | IBUS_RELEASE_MASK);
 }
@@ -2916,6 +3316,17 @@ static void emit_backspaces_and_schedule_commit(NidoVielotusEngine *self, int to
                     now_us + (gint64)(safety_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
                 nido_trace(&self->core.cfg, "TIER2_UINPUT bs=%d safety=%ums pending=\"%s\"",
                            total_bs, safety_ms, self->pending_commit ? self->pending_commit : "");
+                {
+                    char lab_ctx[64];
+                    if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                        char esc_pend[256];
+                        nido_lab_escape_str(self->pending_commit ? self->pending_commit : "", esc_pend, sizeof(esc_pend));
+                        nido_lab_write_event_ex(
+                            &g_lab_spool, false, lab_ctx, "TIER2_UI", 0,
+                            "bs=%d safety=%ums text=\"%s\"", total_bs, safety_ms, esc_pend
+                        );
+                    }
+                }
                 if (self->pending_timer_id != 0) {
                     g_source_remove(self->pending_timer_id);
                 }
@@ -2929,6 +3340,17 @@ static void emit_backspaces_and_schedule_commit(NidoVielotusEngine *self, int to
     self->synthetic_bs_guard_until_us = now_us + (gint64)(scaled_delay_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
     nido_trace(&self->core.cfg, "TIER2_FORWARD bs=%d wait=%ums pending=\"%s\"",
                total_bs, scaled_delay_ms, self->pending_commit ? self->pending_commit : "");
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            char esc_pend[256];
+            nido_lab_escape_str(self->pending_commit ? self->pending_commit : "", esc_pend, sizeof(esc_pend));
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "TIER2_FWD", 0,
+                "bs=%d wait=%ums text=\"%s\"", total_bs, scaled_delay_ms, esc_pend
+            );
+        }
+    }
     for (int i = 0; i < total_bs; i++) {
         ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, NIDO_BS_KEYCODE_EVDEV, 0);
         ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, NIDO_BS_KEYCODE_EVDEV, IBUS_RELEASE_MASK);
@@ -2989,6 +3411,17 @@ static void schedule_tier2_bs_and_commit(
          * URL-bar autocomplete selection before deleting (bs + 1) characters. */
         total_bs += 1;
         nido_trace(&self->core.cfg, "SPACE_CLEAR total_bs=%d text=\"%s\"", total_bs, text ? text : "");
+        {
+            char lab_ctx[64];
+            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                char esc_txt[256];
+                nido_lab_escape_str(text ? text : "", esc_txt, sizeof(esc_txt));
+                nido_lab_write_event_ex(
+                    &g_lab_spool, false, lab_ctx, "SPACE_CLR", 0,
+                    "bs=%d text=\"%s\"", total_bs, esc_txt
+                );
+            }
+        }
         nido_emit_commit_text(self, " ");
     }
 
@@ -3058,6 +3491,18 @@ static void engine_sink_delete_and_commit(void *ctx, int bs, const char *utf8, c
             );
             nido_trace(&self->core.cfg, "TIER1 bs=%d text=\"%s\" sur=\"%s\" cur=%u anc=%u seq=%" G_GUINT64_FORMAT,
                        bs, text, sur_str, cursor_pos, anchor_pos, self->sur_cache.seq);
+            {
+                char lab_ctx[64];
+                if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                    char esc_txt[256];
+                    nido_lab_escape_str(text, esc_txt, sizeof(esc_txt));
+                    nido_lab_write_event_ex(
+                        &g_lab_spool, false, lab_ctx, "TIER1", 0,
+                        "bs=%d text=\"%s\" cur=%u anc=%u seq=%" G_GUINT64_FORMAT,
+                        bs, esc_txt, cursor_pos, anchor_pos, self->sur_cache.seq
+                    );
+                }
+            }
             ibus_engine_delete_surrounding_text(engine, -bs, (guint)bs);
             if (*text) {
                 nido_emit_commit_text(self, text);
@@ -3314,6 +3759,20 @@ static void engine_maybe_heal_failed_tier1(
                "TIER1_FAIL sur=\"%s\" cur=%u anc=%u seq=%" G_GUINT64_FORMAT " exp=\"%s\" brk=\"%s\" heal=%d",
                sur_str ? sur_str : "", cursor_pos, anchor_pos, sur_seq,
                self->tier1_probe.expected, self->tier1_probe.broken_concat, needs_heal ? 1 : 0);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            char esc_exp[160];
+            char esc_brk[160];
+            nido_lab_escape_str(self->tier1_probe.expected, esc_exp, sizeof(esc_exp));
+            nido_lab_escape_str(self->tier1_probe.broken_concat, esc_brk, sizeof(esc_brk));
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "TIER1_FAIL", 0,
+                "cur=%u anc=%u seq=%" G_GUINT64_FORMAT " exp=\"%s\" brk=\"%s\" heal=%d",
+                cursor_pos, anchor_pos, sur_seq, esc_exp, esc_brk, needs_heal ? 1 : 0
+            );
+        }
+    }
     if (needs_heal &&
         self->pending_commit == NULL &&
         self->queue.len == 0 &&
@@ -3326,6 +3785,17 @@ static void engine_maybe_heal_failed_tier1(
                       suffix_looks_like_autocomplete(extract_suffix_after_cursor(sur_str, cursor_pos));
         nido_trace(&self->core.cfg, "TIER1_HEAL bs=%d text=\"%s\" sc=%d",
                    heal_bs, self->tier1_probe.inserted, use_sc ? 1 : 0);
+        {
+            char lab_ctx[64];
+            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                char esc_ins[256];
+                nido_lab_escape_str(self->tier1_probe.inserted, esc_ins, sizeof(esc_ins));
+                nido_lab_write_event_ex(
+                    &g_lab_spool, false, lab_ctx, "TIER1_HEAL", 0,
+                    "bs=%d text=\"%s\" sc=%d", heal_bs, esc_ins, use_sc ? 1 : 0
+                );
+            }
+        }
         schedule_tier2_bs_and_commit(self, heal_bs, self->tier1_probe.inserted, use_sc);
     }
 }
@@ -3353,6 +3823,21 @@ static void engine_set_surrounding_text(
     nido_trace(&self->core.cfg, "SUR text=\"%s\" cur=%u anc=%u seq=%" G_GUINT64_FORMAT " shadow=\"%s\" pend=%d",
                sur_str, cursor_pos, anchor_pos, self->sur_cache.seq, self->core.shadow,
                self->pending_commit != NULL ? 1 : 0);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            char esc_sur[256];
+            char esc_sha[160];
+            nido_lab_escape_str(sur_str, esc_sur, sizeof(esc_sur));
+            nido_lab_escape_str(self->core.shadow, esc_sha, sizeof(esc_sha));
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "SUR", 0,
+                "cur=%u anc=%u seq=%" G_GUINT64_FORMAT " text=\"%s\" shadow=\"%s\" pend=%d",
+                cursor_pos, anchor_pos, self->sur_cache.seq, esc_sur, esc_sha,
+                self->pending_commit != NULL ? 1 : 0
+            );
+        }
+    }
     engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos, self->sur_cache.seq);
     bool in_flight = (self->pending_commit != NULL) ||
                      (self->synthetic_bs_guard_until_us > 0 && now_us < self->synthetic_bs_guard_until_us);
@@ -3378,9 +3863,10 @@ static gboolean engine_process_key_event(
     if (keyval == IBUS_KEY_BackSpace) {
         if ((state & IBUS_RELEASE_MASK) == 0 && self->expected_uinput_bs_press > 0) {
             self->expected_uinput_bs_press--;
+            guint press_fallback_ms = 0;
             if (self->expected_uinput_bs_press == 0 && self->pending_commit != NULL) {
                 guint post_ms = nido_compute_uinput_post_barrier_ms(self->pending_uinput_total_bs);
-                guint press_fallback_ms = post_ms + NIDO_UINPUT_PRESS_ONLY_EXTRA_MS;
+                press_fallback_ms = post_ms + NIDO_UINPUT_PRESS_ONLY_EXTRA_MS;
                 gint64 now_us = g_get_monotonic_time();
                 self->synthetic_bs_guard_until_us =
                     now_us + (gint64)(press_fallback_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
@@ -3389,12 +3875,23 @@ static gboolean engine_process_key_event(
                 }
                 self->pending_timer_id = g_timeout_add(press_fallback_ms, on_pending_commit_timeout, self);
             }
+            {
+                char lab_ctx[64];
+                if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                    nido_lab_write_event_ex(
+                        &g_lab_spool, false, lab_ctx, "UI_ECHO", 0,
+                        "name=BackSpace phase=press rem=%d wait=%ums",
+                        self->expected_uinput_bs_press, press_fallback_ms
+                    );
+                }
+            }
             return FALSE;
         }
         if ((state & IBUS_RELEASE_MASK) != 0 && self->expected_uinput_bs_release > 0) {
             self->expected_uinput_bs_release--;
+            guint post_ms = 0;
             if (self->expected_uinput_bs_release == 0 && self->pending_commit != NULL) {
-                guint post_ms = nido_compute_uinput_post_barrier_ms(self->pending_uinput_total_bs);
+                post_ms = nido_compute_uinput_post_barrier_ms(self->pending_uinput_total_bs);
                 gint64 now_us = g_get_monotonic_time();
                 self->synthetic_bs_guard_until_us =
                     now_us + (gint64)(post_ms + NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS) * 1000;
@@ -3402,6 +3899,16 @@ static gboolean engine_process_key_event(
                     g_source_remove(self->pending_timer_id);
                 }
                 self->pending_timer_id = g_timeout_add(post_ms, on_pending_commit_timeout, self);
+            }
+            {
+                char lab_ctx[64];
+                if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                    nido_lab_write_event_ex(
+                        &g_lab_spool, false, lab_ctx, "UI_ECHO", 0,
+                        "name=BackSpace phase=rel rem=%d post=%ums",
+                        self->expected_uinput_bs_release, post_ms
+                    );
+                }
             }
             return FALSE;
         }
@@ -3425,9 +3932,20 @@ static gboolean engine_process_key_event(
         return FALSE;
     }
 
+    uint64_t lab_t0_us = nido_lab_maybe_active(&g_lab_spool) ? nido_lab_now_us() : 0;
+
     /* Keep strict FIFO ordering while a delayed BS->commit flush is in flight */
     if (self->pending_commit != NULL) {
         if (nido_queue_push(&self->queue, keyval, keycode, state)) {
+            char lab_ctx[64];
+            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                const char *kname = ibus_keyval_name(keyval);
+                nido_lab_write_event_ex(
+                    &g_lab_spool, false, lab_ctx, "KEY_QUEUE", 0,
+                    "name=%s kv=0x%04x qlen=%zu",
+                    kname ? kname : "?", keyval, self->queue.len
+                );
+            }
             return TRUE;
         }
         flush_pending_now(self, true);
@@ -3511,6 +4029,20 @@ static gboolean engine_process_key_event(
                         self->sur_guard.last_key_time_us = now_us;
                         nido_trace(&self->core.cfg, "ADOPT_TIER1 off=%d len=%u text=\"%s\" seq=%" G_GUINT64_FORMAT,
                                    del_offset, del_len, commit_txt ? commit_txt : "", self->sur_cache.seq);
+                        {
+                            char lab_ctx[64];
+                            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                                const char *kname = ibus_keyval_name(keyval);
+                                char esc_txt[256];
+                                nido_lab_escape_str(commit_txt ? commit_txt : "", esc_txt, sizeof(esc_txt));
+                                uint64_t dt_us = lab_t0_us ? (nido_lab_now_us() - lab_t0_us) : 0;
+                                nido_lab_write_event_ex(
+                                    &g_lab_spool, false, lab_ctx, "ADOPT_T1", dt_us,
+                                    "name=%s off=%d len=%u text=\"%s\" seq=%" G_GUINT64_FORMAT,
+                                    kname ? kname : "?", del_offset, del_len, esc_txt, self->sur_cache.seq
+                                );
+                            }
+                        }
                         ibus_engine_delete_surrounding_text(engine, del_offset, del_len);
                         if (commit_txt && *commit_txt) {
                             nido_emit_commit_text(self, commit_txt);
@@ -3523,6 +4055,20 @@ static gboolean engine_process_key_event(
                         self->sur_guard.last_key_time_us = now_us;
                         nido_trace(&self->core.cfg, "ADOPT_TIER2 len=%u text=\"%s\" sc=%d",
                                    del_len, commit_txt ? commit_txt : "", suspect_ac ? 1 : 0);
+                        {
+                            char lab_ctx[64];
+                            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                                const char *kname = ibus_keyval_name(keyval);
+                                char esc_txt[256];
+                                nido_lab_escape_str(commit_txt ? commit_txt : "", esc_txt, sizeof(esc_txt));
+                                uint64_t dt_us = lab_t0_us ? (nido_lab_now_us() - lab_t0_us) : 0;
+                                nido_lab_write_event_ex(
+                                    &g_lab_spool, false, lab_ctx, "ADOPT_T2", dt_us,
+                                    "name=%s len=%u text=\"%s\" sc=%d",
+                                    kname ? kname : "?", del_len, esc_txt, suspect_ac ? 1 : 0
+                                );
+                            }
+                        }
                         schedule_tier2_bs_and_commit(self, (int)del_len, commit_txt, suspect_ac);
                         g_free(commit_txt);
                         return TRUE;
@@ -3552,6 +4098,29 @@ static gboolean engine_process_key_event(
                self->pending_commit != NULL ? 1 : 0,
                self->sur_guard.autocomplete_suspected ? 1 : 0,
                self->tier1_probe.failed ? 1 : 0);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            const char *kname = ibus_keyval_name(keyval);
+            const char *raw_txt = (g_vl.get_raw_text && self->core.session)
+                ? g_vl.get_raw_text(self->core.session)
+                : "";
+            char esc_raw[160];
+            char esc_sha[256];
+            nido_lab_escape_str(raw_txt ? raw_txt : "", esc_raw, sizeof(esc_raw));
+            nido_lab_escape_str(self->core.shadow, esc_sha, sizeof(esc_sha));
+            uint64_t dt_us = lab_t0_us ? (nido_lab_now_us() - lab_t0_us) : 0;
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "KEY", dt_us,
+                "name=%s kv=0x%04x kc=%u st=0x%x cons=%d raw=\"%s\" text=\"%s\" pend=%d ac=%d t1f=%d",
+                kname ? kname : "?", keyval, keycode, state, consumed ? 1 : 0,
+                esc_raw, esc_sha,
+                self->pending_commit != NULL ? 1 : 0,
+                self->sur_guard.autocomplete_suspected ? 1 : 0,
+                self->tier1_probe.failed ? 1 : 0
+            );
+        }
+    }
     if (!consumed && self->pending_commit != NULL) {
         if (nido_queue_push(&self->queue, keyval, keycode, state)) {
             return TRUE;
@@ -3579,6 +4148,14 @@ static void engine_focus_in_common(NidoVielotusEngine *self, const gchar *client
 
     const char *app_candidate = (client_id && client_id[0] != '\0') ? client_id : g_getenv("VIELOTUS_APP_ID");
     self->core.active_presentation_mode = vl_presentation_rules_resolve(&self->presentation_rules, app_candidate);
+
+    if (client_id && client_id[0] != '\0') {
+        const char *base = strrchr(client_id, '/');
+        const char *tag_src = (base && base[1] != '\0') ? (base + 1) : client_id;
+        nido_lab_escape_str(tag_src, self->lab_client_id, sizeof(self->lab_client_id));
+    } else {
+        self->lab_client_id[0] = '\0';
+    }
 
     if (self->prop_list) {
         ibus_engine_register_properties(engine, self->prop_list);
@@ -3615,6 +4192,24 @@ static void engine_focus_in_common(NidoVielotusEngine *self, const gchar *client
     nido_trace(&self->core.cfg, "FOCUS_IN client=\"%s\" purpose=%u caps=0x%x uinput=%d",
                client_id ? client_id : "", self->core.purpose, engine->client_capabilities,
                g_uinput.initialized ? 1 : 0);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            char esc_cli[128];
+            nido_lab_escape_str(client_id ? client_id : "", esc_cli, sizeof(esc_cli));
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "FOCUS_IN", 0,
+                "method=%s caps=0x%x purpose=%u pmode=%d uinput=%d backend=%d client=\"%s\"",
+                self->core.method == VIELOTUS_INPUT_VNI ? "VNI" : "Telex",
+                engine->client_capabilities,
+                self->core.purpose,
+                (int)self->core.active_presentation_mode,
+                g_uinput.initialized ? 1 : 0,
+                (int)self->core.cfg.bs_backend,
+                esc_cli
+            );
+        }
+    }
 }
 
 static void engine_focus_in(IBusEngine *engine) {
@@ -3633,6 +4228,19 @@ static void engine_focus_in_id(IBusEngine *engine, const gchar *object_path, con
 static void engine_focus_out_common(NidoVielotusEngine *self) {
     nido_trace(&self->core.cfg, "FOCUS_OUT pend=%d qlen=%zu shadow=\"%s\"",
                self->pending_commit != NULL ? 1 : 0, self->queue.len, self->core.shadow);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            char esc_sha[256];
+            nido_lab_escape_str(self->core.shadow, esc_sha, sizeof(esc_sha));
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "FOCUS_OUT", 0,
+                "pend=%d qlen=%zu text=\"%s\"",
+                self->pending_commit != NULL ? 1 : 0, self->queue.len, esc_sha
+            );
+        }
+    }
+    self->lab_client_id[0] = '\0';
     self->synthetic_bs_guard_until_us = 0;
     flush_pending_now(self, true);
     nido_queue_clear(&self->queue);
@@ -3668,11 +4276,33 @@ static void engine_reset(IBusEngine *engine) {
          * pending_commit, key queue, and active syllable intact! */
         nido_trace(&self->core.cfg, "RESET_IGNORED pend=%d shadow=\"%s\"",
                    self->pending_commit != NULL ? 1 : 0, self->core.shadow);
+        {
+            char lab_ctx[64];
+            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                char esc_sha[256];
+                nido_lab_escape_str(self->core.shadow, esc_sha, sizeof(esc_sha));
+                nido_lab_write_event_ex(
+                    &g_lab_spool, false, lab_ctx, "RESET_IGN", 0,
+                    "pend=%d text=\"%s\"", self->pending_commit != NULL ? 1 : 0, esc_sha
+                );
+            }
+        }
         IBUS_ENGINE_CLASS(nido_vielotus_engine_parent_class)->reset(engine);
         return;
     }
     nido_trace(&self->core.cfg, "RESET shadow=\"%s\" tier1_failed=%d",
                self->core.shadow, self->tier1_probe.failed ? 1 : 0);
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            char esc_sha[256];
+            nido_lab_escape_str(self->core.shadow, esc_sha, sizeof(esc_sha));
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "RESET", 0,
+                "text=\"%s\" t1f=%d", esc_sha, self->tier1_probe.failed ? 1 : 0
+            );
+        }
+    }
     flush_pending_now(self, true);
     nido_queue_clear(&self->queue);
     core_reset(&self->core);
@@ -3733,6 +4363,15 @@ static void engine_set_content_type(IBusEngine *engine, guint purpose, guint hin
     NidoVielotusEngine *self = NIDO_VIELOTUS_ENGINE(engine);
     nido_trace(&self->core.cfg, "CONTENT_TYPE purpose=%u hints=0x%x", purpose, hints);
     self->core.purpose = purpose;
+    {
+        char lab_ctx[64];
+        if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+            nido_lab_write_event_ex(
+                &g_lab_spool, false, lab_ctx, "CONTENT", 0,
+                "purpose=%u hints=0x%x", purpose, hints
+            );
+        }
+    }
     if (purpose_requires_passthrough(purpose)) {
         self->synthetic_bs_guard_until_us = 0;
         flush_pending_now(self, false);
@@ -3870,6 +4509,7 @@ static void nido_vielotus_engine_init(NidoVielotusEngine *self) {
     memset(&self->sur_guard, 0, sizeof(self->sur_guard));
     memset(&self->tier1_probe, 0, sizeof(self->tier1_probe));
     memset(&self->queue, 0, sizeof(self->queue));
+    self->lab_client_id[0] = '\0';
     vl_presentation_rules_init(&self->presentation_rules);
     nido_config_defaults(&self->core.cfg);
     self->core.method = VIELOTUS_INPUT_TELEX;
@@ -4591,6 +5231,69 @@ static int run_self_test(const char *capi_path) {
     core_apply_config(&st);
     ok &= test_type_sequence(&st, "`ddooij` ddooij ", "`ddooij` đội ", "Developer inline backtick guard", NULL);
     ok &= test_type_sequence(&st, "```\nddooij\n```\nddooij ", "```\nddooij\n```\nđội ", "Developer fenced backtick guard", NULL);
+
+    /* Zero-overhead Diagnostic Lab trace spool: off by default, target filter, Wayland proxy passthrough & password block */
+    {
+        char tmp_tpl[] = "/tmp/nido-lab-selftest-XXXXXX";
+        char *tmp_dir = mkdtemp(tmp_tpl);
+        if (!tmp_dir) {
+            fprintf(stderr, "[FAIL] Lab trace self-test: mkdtemp failed\n");
+            ok = false;
+        } else {
+            NidoLabSpoolState tst = { .spool_dir_override = tmp_dir };
+            gchar *flag_p = g_build_filename(tmp_dir, "active.flag", NULL);
+            gchar *log_p = g_build_filename(tmp_dir, "events.log", NULL);
+
+            /* 1. Without active.flag -> zero writes */
+            nido_lab_write_event_ex(&tst, false, "nidooffice/z-uinput", "KEY", 42, "name=a text=\"a\"");
+            if (g_file_test(log_p, G_FILE_TEST_EXISTS)) {
+                fprintf(stderr, "[FAIL] Lab trace wrote events.log without active.flag!\n");
+                ok = false;
+            }
+
+            /* 2. Activate target=nidooffice -> allow nidooffice + generic Wayland proxy; block firefox & password/protected */
+            if (!g_file_set_contents(flag_p, "started=9999999999\ntarget=nidooffice\n", -1, NULL)) {
+                fprintf(stderr, "[FAIL] Lab trace self-test: failed writing active.flag\n");
+                ok = false;
+            } else {
+                tst.last_check_us = 0;
+                nido_lab_write_event_ex(&tst, false, "nidooffice/z-uinput", "KEY", 55, "name=v raw=\"v\" text=\"v\"");
+                nido_lab_write_event_ex(&tst, false, "gnome-shell/z-uinput", "COMMIT", 0, "text=\"việt\"");
+                nido_lab_write_event_ex(&tst, false, "cap=0x29/z-uinput", "TIER2_UI", 0, "bs=2 text=\"việt\"");
+                nido_lab_write_event_ex(&tst, false, "firefox/z-t1", "KEY", 10, "name=x text=\"BLOCKED_OTHER_APP\"");
+                nido_lab_write_event_ex(&tst, true, "nidooffice/z-uinput", "KEY", 10, "name=p text=\"BLOCKED_PASSWORD\"");
+                nido_lab_write_event_ex(&tst, false, "keepassxc/z-t1", "KEY", 10, "name=k text=\"BLOCKED_PROTECTED\"");
+
+                gchar *log_txt = NULL;
+                if (!g_file_get_contents(log_p, &log_txt, NULL, NULL) || !log_txt) {
+                    fprintf(stderr, "[FAIL] Lab trace did not create events.log when active.flag present\n");
+                    ok = false;
+                } else {
+                    if (!strstr(log_txt, "nido-ibus") ||
+                        !strstr(log_txt, "[ctx:nidooffice/z-uinput") ||
+                        !strstr(log_txt, "[ctx:gnome-shell/z-uinput") ||
+                        !strstr(log_txt, "[ctx:cap=0x29/z-uinput") ||
+                        !strstr(log_txt, "text=\"việt\"")) {
+                        fprintf(stderr, "[FAIL] Lab trace missing expected nidooffice/Wayland events:\n%s\n", log_txt);
+                        ok = false;
+                    }
+                    if (strstr(log_txt, "BLOCKED_OTHER_APP") ||
+                        strstr(log_txt, "BLOCKED_PASSWORD") ||
+                        strstr(log_txt, "BLOCKED_PROTECTED")) {
+                        fprintf(stderr, "[FAIL] Lab trace leaked filtered/password/protected event:\n%s\n", log_txt);
+                        ok = false;
+                    }
+                    g_free(log_txt);
+                }
+            }
+
+            unlink(log_p);
+            unlink(flag_p);
+            rmdir(tmp_dir);
+            g_free(flag_p);
+            g_free(log_p);
+        }
+    }
 
     g_vl.destroy_session(st.session);
     if (!ok) {

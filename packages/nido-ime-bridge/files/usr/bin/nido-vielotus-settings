@@ -1483,7 +1483,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.6"
+NIDO_BRIDGE_VERSION = "0.2.7"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",

@@ -17,7 +17,7 @@ DRY_RUN=0
 NATIVE_HOST=0
 BASE_IMAGE="${NIDO_IME_BUILD_IMAGE:-ubuntu:24.04}"
 PKG_VERSION="$(awk -F': ' '/^Version:/{print $2; exit}' "${PKG_SRC}/DEBIAN/control")"
-PKG_VERSION="${PKG_VERSION:-0.2.6}"
+PKG_VERSION="${PKG_VERSION:-0.2.7}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
