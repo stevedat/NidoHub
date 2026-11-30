@@ -1,0 +1,12 @@
+[Unit]
+Description=NidoOS Anonymous Active Device Heartbeat
+ConditionPathExists=!/run/casper-md5check.json
+ConditionPathExists=!/snap/ubuntu-desktop-bootstrap
+ConditionPathExists=%h/.config/nidoos/telemetry.json
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nido-telemetry send-heartbeat
+NoNewPrivileges=yes
+PrivateTmp=yes

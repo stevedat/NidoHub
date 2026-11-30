@@ -17,8 +17,11 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 from typing import Any
+
+NIDO_HUB_VERSION = "0.2.5"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -1203,6 +1206,153 @@ class NidoHubBackend:
             op,
             on_progress=on_progress,
         )
+
+    def _telemetry_bin(self) -> str | None:
+        env_bin = (os.environ.get("NIDO_TELEMETRY_BIN") or "").strip()
+        if env_bin and Path(env_bin).is_file():
+            return env_bin
+        sys_bin = Path("/usr/bin/nido-telemetry")
+        if sys_bin.is_file() and os.access(sys_bin, os.X_OK):
+            return str(sys_bin)
+        return None
+
+    def _telemetry_env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        env["HOME"] = str(self.home_dir)
+        if str(self.home_dir) != str(Path.home()):
+            env["XDG_CONFIG_HOME"] = str(self.home_dir / ".config")
+            env["XDG_CACHE_HOME"] = str(self.home_dir / ".cache")
+        else:
+            env.setdefault("XDG_CONFIG_HOME", str(self.home_dir / ".config"))
+            env.setdefault("XDG_CACHE_HOME", str(self.home_dir / ".cache"))
+        return env
+
+    def _run_telemetry(
+        self, args: list[str], *, stdin_text: str | None = None, timeout: float = 12.0
+    ) -> tuple[bool, str, str]:
+        tbin = self._telemetry_bin()
+        if not tbin:
+            return False, "", "Không tìm thấy công cụ nido-telemetry trên hệ thống."
+        cmd = [sys.executable, tbin, *args] if not os.access(tbin, os.X_OK) else [tbin, *args]
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=self._telemetry_env(),
+                check=False,
+            )
+            return proc.returncode == 0, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+        except Exception as exc:
+            return False, "", str(exc)
+
+    def get_telemetry_status(self) -> dict[str, Any]:
+        default_status: dict[str, Any] = {
+            "consentAsked": False,
+            "activeStatsEnabled": False,
+            "crashReportsEnabled": False,
+            "liveSession": False,
+            "envOptedOut": False,
+            "lastHeartbeatDay": "",
+        }
+        ok, out, _ = self._run_telemetry(["status", "--json"], timeout=5.0)
+        if not ok or not out:
+            return default_status
+        try:
+            parsed = json.loads(out)
+            if isinstance(parsed, dict):
+                default_status.update(parsed)
+        except Exception:
+            pass
+        return default_status
+
+    def set_telemetry_preferences(
+        self,
+        *,
+        active_stats: bool | None = None,
+        crash_reports: bool | None = None,
+        consent_asked: bool = True,
+    ) -> tuple[bool, dict[str, Any]]:
+        args = ["set", "--json", "--consent-asked", "true" if consent_asked else "false"]
+        if active_stats is not None:
+            args.extend(["--active-stats", "on" if active_stats else "off"])
+        if crash_reports is not None:
+            args.extend(["--crash-reports", "on" if crash_reports else "off"])
+        ok, out, _ = self._run_telemetry(args, timeout=5.0)
+        if ok and out:
+            try:
+                parsed = json.loads(out)
+                if isinstance(parsed, dict):
+                    return True, parsed
+            except Exception:
+                pass
+        return ok, self.get_telemetry_status()
+
+    def preview_telemetry_heartbeat(self) -> tuple[bool, str]:
+        ok, out, err = self._run_telemetry(["preview-heartbeat"], timeout=5.0)
+        return ok, (out if ok else (err or "Không tạo được bản xem trước."))
+
+    def preview_redacted_diagnostics(self) -> tuple[bool, str]:
+        ok, out, err = self._run_telemetry(["preview-diagnostics"], timeout=15.0)
+        return ok, (out if ok else (err or "Không đọc được nhật ký chẩn đoán."))
+
+    def submit_os_feedback(
+        self,
+        *,
+        category: str,
+        subject: str,
+        message: str,
+        email: str = "",
+        include_diagnostics: bool = True,
+    ) -> tuple[bool, str, str]:
+        args = [
+            "send-feedback",
+            "--category",
+            (category or "bug").strip() or "bug",
+            "--subject",
+            subject.strip(),
+            "--email",
+            email.strip(),
+            "--message-stdin",
+            "--json",
+        ]
+        if include_diagnostics:
+            args.append("--include-diagnostics")
+        ok, out, err = self._run_telemetry(args, stdin_text=message.strip(), timeout=18.0)
+        if out:
+            try:
+                parsed = json.loads(out)
+                if isinstance(parsed, dict):
+                    fb_id = str(parsed.get("feedbackId") or "")
+                    if parsed.get("ok"):
+                        return (
+                            True,
+                            f"Đã gửi báo cáo thành công (mã #{fb_id}). Cảm ơn bạn đã góp ý cho NidoOS!",
+                            fb_id,
+                        )
+                    return False, str(parsed.get("error") or "Không gửi được báo cáo."), fb_id
+            except Exception:
+                pass
+        return False, (err or "Không thể kết nối tới máy chủ phản hồi NidoOS."), ""
+
+    def trigger_heartbeat_async(self) -> None:
+        tbin = self._telemetry_bin()
+        if not tbin:
+            return
+        cmd = [sys.executable, tbin, "send-heartbeat"] if not os.access(tbin, os.X_OK) else [tbin, "send-heartbeat"]
+        env = self._telemetry_env()
+        threading.Thread(
+            target=lambda: subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=10,
+                env=env,
+                check=False,
+            ),
+            daemon=True,
+        ).start()
 
     def is_agent_execution_ready(self) -> tuple[bool, str]:
         if not self.is_ai_enabled():
@@ -2636,8 +2786,251 @@ def run_gtk_app(
 
                 _apply_ai_sections_visibility(ai_enabled_init)
 
+                def _show_monospace_preview_dialog(dialog_title: str, body_text: str) -> None:
+                    dlg = Gtk.Window(
+                        transient_for=win,
+                        modal=True,
+                        title=dialog_title,
+                    )
+                    dlg.set_default_size(640, 440)
+                    dlg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+                    dlg_box.set_margin_top(16)
+                    dlg_box.set_margin_bottom(16)
+                    dlg_box.set_margin_start(16)
+                    dlg_box.set_margin_end(16)
+                    dlg_scroll = Gtk.ScrolledWindow(vexpand=True)
+                    dlg_scroll.add_css_class("frame")
+                    tv = Gtk.TextView()
+                    tv.set_editable(False)
+                    tv.set_cursor_visible(False)
+                    tv.set_monospace(True)
+                    tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+                    tv.set_top_margin(10)
+                    tv.set_bottom_margin(10)
+                    tv.set_left_margin(10)
+                    tv.set_right_margin(10)
+                    tv.get_buffer().set_text(body_text or "(Trống)")
+                    dlg_scroll.set_child(tv)
+                    dlg_box.append(dlg_scroll)
+                    close_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+                    close_row.set_halign(Gtk.Align.END)
+                    close_btn = Gtk.Button(label="Đóng")
+                    close_btn.connect("clicked", lambda _b: dlg.close())
+                    close_row.append(close_btn)
+                    dlg_box.append(close_row)
+                    dlg.set_child(dlg_box)
+                    dlg.present()
+
+                # Group 3B: Privacy, Anonymous Stats & Direct Bug Reporting
+                privacy_group = _make_group(
+                    title="Quyền riêng tư & Báo lỗi",
+                    description="Kiểm soát thống kê ẩn danh và gửi phản hồi trực tiếp cho đội ngũ NidoOS.",
+                )
+                tel_init = backend.get_telemetry_status()
+                privacy_guard = [False]
+
+                privacy_stats_switch = _make_plain_row(
+                    Adw.SwitchRow(),
+                    "Thống kê thiết bị ẩn danh",
+                    "Gửi tín hiệu đếm máy hoạt động hằng ngày bằng mã ngẫu nhiên đổi mỗi tháng, không thu thập dữ liệu cá nhân.",
+                )
+                privacy_stats_switch.set_active(bool(tel_init.get("activeStatsEnabled")))
+
+                privacy_crash_switch = _make_plain_row(
+                    Adw.SwitchRow(),
+                    "Tự động báo lỗi ứng dụng NidoOS",
+                    "Chỉ gửi báo cáo lỗi đã ẩn thông tin cá nhân khi các ứng dụng NidoOS gặp sự cố bất thường.",
+                )
+                privacy_crash_switch.set_active(bool(tel_init.get("crashReportsEnabled")))
+
+                def _on_privacy_switch_changed(_sw: Any, _pspec: Any) -> None:
+                    if privacy_guard[0]:
+                        return
+                    want_stats = bool(privacy_stats_switch.get_active())
+                    want_crash = bool(privacy_crash_switch.get_active())
+
+                    def worker() -> None:
+                        ok_s, _st = backend.set_telemetry_preferences(
+                            active_stats=want_stats,
+                            crash_reports=want_crash,
+                            consent_asked=True,
+                        )
+                        if ok_s and want_stats:
+                            backend.trigger_heartbeat_async()
+
+                        def done() -> bool:
+                            if ok_s:
+                                _add_toast(toast_overlay, "Đã cập nhật tùy chọn quyền riêng tư NidoOS.")
+                            else:
+                                _add_toast(toast_overlay, "Không lưu được tùy chọn quyền riêng tư.")
+                            return False
+
+                        _ui_idle(done)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                privacy_stats_switch.connect("notify::active", _on_privacy_switch_changed)
+                privacy_crash_switch.connect("notify::active", _on_privacy_switch_changed)
+
+                preview_hb_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Dữ liệu thống kê hằng ngày",
+                    "Xem chính xác thông tin ẩn danh trước khi gửi đi.",
+                )
+                preview_hb_btn = Gtk.Button(label="Xem dữ liệu", valign=Gtk.Align.CENTER)
+
+                def _on_preview_hb_clicked(_b: Gtk.Button) -> None:
+                    _ok_p, preview_txt = backend.preview_telemetry_heartbeat()
+                    _show_monospace_preview_dialog("Dữ liệu thống kê thiết bị ẩn danh", preview_txt)
+
+                preview_hb_btn.connect("clicked", _on_preview_hb_clicked)
+                preview_hb_row.add_suffix(preview_hb_btn)
+                preview_hb_row.set_activatable_widget(preview_hb_btn)
+
+                feedback_expander = _make_plain_row(
+                    Adw.ExpanderRow(),
+                    "Báo lỗi & Góp ý cho NidoOS",
+                    "Gửi mô tả sự cố kèm nhật ký chẩn đoán đã ẩn thông tin cá nhân.",
+                )
+                feedback_expander.set_expanded(False)
+
+                fb_categories: list[tuple[str, str]] = [
+                    ("bug", "Báo lỗi hệ thống"),
+                    ("hardware", "Tương thích phần cứng / Driver"),
+                    ("install", "Cài đặt & Kho ứng dụng"),
+                    ("feature", "Đề xuất tính năng mới"),
+                    ("other", "Góp ý khác"),
+                ]
+                fb_cat_row = _make_plain_row(
+                    Adw.ComboRow(model=Gtk.StringList.new([lbl for _, lbl in fb_categories])),
+                    "Phân loại",
+                )
+                fb_cat_row.set_selected(0)
+
+                fb_subject_row = _make_plain_row(Adw.EntryRow(), "Tiêu đề ngắn")
+                fb_email_row = _make_plain_row(Adw.EntryRow(), "Email liên hệ (không bắt buộc)")
+
+                fb_msg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                fb_msg_box.set_margin_top(8)
+                fb_msg_box.set_margin_bottom(8)
+                fb_msg_box.set_margin_start(12)
+                fb_msg_box.set_margin_end(12)
+                fb_msg_lbl = Gtk.Label(label="Mô tả chi tiết lỗi hoặc góp ý", xalign=0.0)
+                fb_msg_lbl.add_css_class("dim-label")
+                fb_msg_scroll = Gtk.ScrolledWindow()
+                fb_msg_scroll.set_min_content_height(110)
+                fb_msg_scroll.add_css_class("frame")
+                fb_msg_view = Gtk.TextView()
+                fb_msg_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+                fb_msg_view.set_top_margin(8)
+                fb_msg_view.set_bottom_margin(8)
+                fb_msg_view.set_left_margin(10)
+                fb_msg_view.set_right_margin(10)
+                fb_msg_scroll.set_child(fb_msg_view)
+                fb_msg_box.append(fb_msg_lbl)
+                fb_msg_box.append(fb_msg_scroll)
+                fb_msg_wrap = Adw.PreferencesRow()
+                fb_msg_wrap.set_activatable(False)
+                fb_msg_wrap.set_child(fb_msg_box)
+
+                fb_diag_switch = _make_plain_row(
+                    Adw.SwitchRow(),
+                    "Đính kèm nhật ký chẩn đoán đã ẩn thông tin cá nhân",
+                    "Tự động che email, thư mục cá nhân, khóa bảo mật và địa chỉ mạng nội bộ.",
+                )
+                fb_diag_switch.set_active(True)
+
+                fb_actions_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Xem trước & Gửi báo cáo",
+                    "Bạn có thể kiểm tra nhật ký đã lọc trước khi gửi.",
+                )
+                fb_preview_diag_btn = Gtk.Button(label="Xem nhật ký", valign=Gtk.Align.CENTER)
+                fb_send_btn = Gtk.Button(label="Gửi báo cáo", valign=Gtk.Align.CENTER)
+                fb_send_btn.add_css_class("suggested-action")
+                fb_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, valign=Gtk.Align.CENTER)
+                fb_btn_box.append(fb_preview_diag_btn)
+                fb_btn_box.append(fb_send_btn)
+                fb_actions_row.add_suffix(fb_btn_box)
+
+                def _on_fb_preview_diag(_b: Gtk.Button) -> None:
+                    _b.set_sensitive(False)
+                    _b.set_label("Đang lọc nhật ký...")
+
+                    def worker() -> None:
+                        _ok_d, diag_txt = backend.preview_redacted_diagnostics()
+
+                        def done() -> bool:
+                            _b.set_sensitive(True)
+                            _b.set_label("Xem nhật ký")
+                            _show_monospace_preview_dialog(
+                                "Nhật ký chẩn đoán (đã ẩn thông tin cá nhân)",
+                                diag_txt,
+                            )
+                            return False
+
+                        _ui_idle(done)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                def _on_fb_send_clicked(_b: Gtk.Button) -> None:
+                    sel_idx = int(fb_cat_row.get_selected())
+                    cat_val = fb_categories[sel_idx][0] if 0 <= sel_idx < len(fb_categories) else "bug"
+                    subj_txt = fb_subject_row.get_text().strip()
+                    email_txt = fb_email_row.get_text().strip()
+                    buf = fb_msg_view.get_buffer()
+                    msg_txt = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False).strip()
+                    include_diag = bool(fb_diag_switch.get_active())
+                    if len(subj_txt) < 2:
+                        _add_toast(toast_overlay, "Vui lòng nhập tiêu đề ngắn gọn (tối thiểu 2 ký tự).")
+                        return
+                    if len(msg_txt) < 10:
+                        _add_toast(toast_overlay, "Vui lòng mô tả chi tiết hơn (tối thiểu 10 ký tự).")
+                        return
+                    _b.set_sensitive(False)
+                    _b.set_label("Đang gửi...")
+
+                    def worker() -> None:
+                        ok_send, msg_res, _fb_id = backend.submit_os_feedback(
+                            category=cat_val,
+                            subject=subj_txt,
+                            message=msg_txt,
+                            email=email_txt,
+                            include_diagnostics=include_diag,
+                        )
+
+                        def done() -> bool:
+                            _b.set_sensitive(True)
+                            _b.set_label("Gửi báo cáo")
+                            _add_toast(toast_overlay, msg_res[:160])
+                            if ok_send:
+                                fb_subject_row.set_text("")
+                                buf.set_text("")
+                                feedback_expander.set_expanded(False)
+                            return False
+
+                        _ui_idle(done)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                fb_preview_diag_btn.connect("clicked", _on_fb_preview_diag)
+                fb_send_btn.connect("clicked", _on_fb_send_clicked)
+
+                feedback_expander.add_row(fb_cat_row)
+                feedback_expander.add_row(fb_subject_row)
+                feedback_expander.add_row(fb_email_row)
+                feedback_expander.add_row(fb_msg_wrap)
+                feedback_expander.add_row(fb_diag_switch)
+                feedback_expander.add_row(fb_actions_row)
+
+                privacy_group.add(privacy_stats_switch)
+                privacy_group.add(privacy_crash_switch)
+                privacy_group.add(preview_hb_row)
+                privacy_group.add(feedback_expander)
+
                 ai_page.append(ai_control_group)
                 ai_page.append(accounts_group)
+                ai_page.append(privacy_group)
                 ai_page.append(advanced_system_group)
                 ai_box.append(ai_scroll)
                 page_hosts["settings"].set_child(ai_box)
@@ -2774,12 +3167,23 @@ def run_gtk_app(
                     o_key: str,
                     a_key: str,
                     prov_sel: int,
+                    stats_on: bool | None = None,
+                    crash_on: bool | None = None,
                 ) -> None:
                     ai_master_guard[0] = True
                     try:
                         ai_master_switch.set_active(ai_on)
                     finally:
                         ai_master_guard[0] = False
+                    if stats_on is not None or crash_on is not None:
+                        privacy_guard[0] = True
+                        try:
+                            if stats_on is not None:
+                                privacy_stats_switch.set_active(bool(stats_on))
+                            if crash_on is not None:
+                                privacy_crash_switch.set_active(bool(crash_on))
+                        finally:
+                            privacy_guard[0] = False
                     _apply_ai_sections_visibility(ai_on)
                     if g_key:
                         gemini_row.set_text(g_key)
@@ -3779,6 +4183,39 @@ def run_gtk_app(
                 )
                 ob_off_group.add(ob_off_info_row)
 
+                # Onboarding Group 4: Privacy & Telemetry Consent (applies only after clicking Finish)
+                ob_tel_init = backend.get_telemetry_status()
+                ob_tel_default = (
+                    True
+                    if not ob_tel_init.get("consentAsked")
+                    else bool(ob_tel_init.get("activeStatsEnabled"))
+                )
+                ob_crash_default = (
+                    True
+                    if not ob_tel_init.get("consentAsked")
+                    else bool(ob_tel_init.get("crashReportsEnabled"))
+                )
+                ob_privacy_group = _make_group(
+                    title="Quyền riêng tư & Cải thiện NidoOS",
+                    description=(
+                        "Chỉ áp dụng sau khi bạn bấm Hoàn tất. Bạn có thể thay đổi bất cứ lúc nào trong Cài đặt."
+                    ),
+                )
+                ob_stats_switch = _make_plain_row(
+                    Adw.SwitchRow(),
+                    "Thống kê thiết bị ẩn danh",
+                    "Đếm máy hoạt động hằng ngày bằng mã ngẫu nhiên đổi mỗi tháng, không thu thập dữ liệu cá nhân.",
+                )
+                ob_stats_switch.set_active(ob_tel_default)
+                ob_crash_switch = _make_plain_row(
+                    Adw.SwitchRow(),
+                    "Tự động gửi báo lỗi ứng dụng NidoOS",
+                    "Chỉ gửi chi tiết kỹ thuật đã ẩn thông tin cá nhân khi ứng dụng NidoOS gặp sự cố.",
+                )
+                ob_crash_switch.set_active(ob_crash_default)
+                ob_privacy_group.add(ob_stats_switch)
+                ob_privacy_group.add(ob_crash_switch)
+
                 # Pinned Bottom Action Bar for Onboarding
                 ob_footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
                 ob_footer.set_margin_top(10)
@@ -3989,6 +4426,8 @@ def run_gtk_app(
 
                 def on_ob_finish_clicked(_b: Gtk.Button) -> None:
                     ai_on = bool(ob_ai_switch.get_active())
+                    stats_on = bool(ob_stats_switch.get_active())
+                    crash_on = bool(ob_crash_switch.get_active())
                     sel = ob_prov_row.get_selected()
                     kind = PROVIDERS[sel][0] if 0 <= sel < len(PROVIDERS) else "gemini"
                     g_key = ob_gemini_row.get_text()
@@ -4009,6 +4448,14 @@ def run_gtk_app(
                             verify_live=True,
                             agent_states=fresh,
                         )
+                        if ok_f:
+                            backend.set_telemetry_preferences(
+                                active_stats=stats_on,
+                                crash_reports=crash_on,
+                                consent_asked=True,
+                            )
+                            if stats_on:
+                                backend.trigger_heartbeat_async()
 
                         def done() -> bool:
                             if fresh:
@@ -4031,6 +4478,8 @@ def run_gtk_app(
                                     ob_openai_row.get_text().strip(),
                                     ob_anthropic_row.get_text().strip(),
                                     ob_prov_row.get_selected(),
+                                    stats_on=stats_on,
+                                    crash_on=crash_on,
                                 )
                             post_ob_page = "assistant" if ai_on else "settings"
                             _ensure_page_built(post_ob_page)
@@ -4050,6 +4499,7 @@ def run_gtk_app(
                 ob_page.append(ob_accounts_group)
                 ob_page.append(ob_apikey_group)
                 ob_page.append(ob_off_group)
+                ob_page.append(ob_privacy_group)
                 ob_outer.append(ob_scroll)
                 ob_toast_overlay.set_child(ob_outer)
                 ob_toolbar.set_content(ob_toast_overlay)
@@ -4242,6 +4692,72 @@ def enable_process_anti_dump() -> None:
         pass
 
 
+_CRASH_REPORTING_IN_PROGRESS = False
+
+
+def install_nido_crash_hook(
+    app_name: str = "nido-hub",
+    app_version: str = NIDO_HUB_VERSION,
+) -> None:
+    """Install opt-in unhandled exception reporter delegating to /usr/bin/nido-telemetry."""
+    orig_sys_hook = sys.excepthook
+    orig_thread_hook = getattr(threading, "excepthook", None)
+
+    def _emit_crash(exc_type: type[BaseException], exc_value: BaseException, exc_tb: Any) -> None:
+        global _CRASH_REPORTING_IN_PROGRESS
+        if exc_type is KeyboardInterrupt or issubclass(exc_type, (KeyboardInterrupt, SystemExit)):
+            return
+        if _CRASH_REPORTING_IN_PROGRESS:
+            return
+        tbin = (os.environ.get("NIDO_TELEMETRY_BIN") or "/usr/bin/nido-telemetry").strip()
+        if not tbin or not Path(tbin).is_file():
+            return
+        _CRASH_REPORTING_IN_PROGRESS = True
+        try:
+            tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+            cmd = [sys.executable, tbin] if not os.access(tbin, os.X_OK) else [tbin]
+            subprocess.run(
+                [
+                    *cmd,
+                    "report-crash",
+                    "--app",
+                    app_name,
+                    "--app-version",
+                    app_version,
+                    "--error-type",
+                    getattr(exc_type, "__name__", "Error"),
+                    "--message",
+                    str(exc_value) or getattr(exc_type, "__name__", "Error"),
+                    "--stack-stdin",
+                ],
+                input=tb_text[:16_000],
+                capture_output=True,
+                text=True,
+                timeout=2.5,
+                check=False,
+            )
+        except Exception:
+            pass
+        finally:
+            _CRASH_REPORTING_IN_PROGRESS = False
+
+    def _sys_hook(exc_type: type[BaseException], exc_value: BaseException, exc_tb: Any) -> None:
+        _emit_crash(exc_type, exc_value, exc_tb)
+        orig_sys_hook(exc_type, exc_value, exc_tb)
+
+    def _thread_hook(args: Any) -> None:
+        try:
+            _emit_crash(args.exc_type, args.exc_value, args.exc_traceback)
+        except Exception:
+            pass
+        if orig_thread_hook is not None:
+            orig_thread_hook(args)
+
+    sys.excepthook = _sys_hook
+    if hasattr(threading, "excepthook"):
+        threading.excepthook = _thread_hook
+
+
 def main() -> int:
     enable_process_anti_dump()
     args = parse_hub_argv(sys.argv[1:])
@@ -4249,6 +4765,7 @@ def main() -> int:
     if args.self_test:
         return run_self_test()
 
+    install_nido_crash_hook()
     backend = NidoHubBackend()
     if args.first_login and not backend.is_onboarding_required():
         return 0

@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import sys
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -1108,7 +1110,75 @@ def run_self_test(app_mod: Any) -> int:
             runner=lambda *_a: CommandResult(0, "Inst nido-hub [0.2.3]\n", ""),
         )
         assert not override_res["blocked"] and override_res["isCoreOverride"], override_res
-    print("nido-hub self-test passed.")
+
+        # Verify NidoHubBackend privacy/telemetry & feedback integration against local loopback HTTP
+        env_tel = (os.environ.get("NIDO_TELEMETRY_BIN") or "").strip()
+        tel_script = (
+            Path(env_tel)
+            if env_tel
+            else (Path(__file__).resolve().parents[4] / "nido-desktop-settings/files/usr/bin/nido-telemetry")
+        )
+        if tel_script.is_file():
+            import http.server
+
+            fb_hits: list[dict[str, Any]] = []
+
+            class _HubTelHandler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, format: str, *args: Any) -> None:
+                    return
+
+                def do_POST(self) -> None:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    raw = self.rfile.read(length).decode("utf-8", errors="replace")
+                    fb_hits.append(json.loads(raw) if raw.strip() else {})
+                    resp = json.dumps({"ok": True, "feedbackId": "osfb_hubtest"}).encode("utf-8")
+                    self.send_response(201)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+
+            tel_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HubTelHandler)
+            tel_port = tel_srv.server_address[1]
+            threading.Thread(target=tel_srv.serve_forever, daemon=True).start()
+            old_tel_env = {
+                k: os.environ.get(k)
+                for k in ("NIDO_TELEMETRY_BIN", "NIDO_TELEMETRY_ENDPOINT", "NIDO_TELEMETRY_FORCE_LIVE")
+            }
+            try:
+                os.environ["NIDO_TELEMETRY_BIN"] = str(tel_script)
+                os.environ["NIDO_TELEMETRY_ENDPOINT"] = f"http://127.0.0.1:{tel_port}"
+                os.environ["NIDO_TELEMETRY_FORCE_LIVE"] = "0"
+                tel_home = root / "tel_home"
+                tel_home.mkdir()
+                tel_backend = NidoHubBackend(home_dir=tel_home, catalog_path=cat_file)
+                st0 = tel_backend.get_telemetry_status()
+                assert st0["consentAsked"] is False and st0["activeStatsEnabled"] is False, st0
+                ok_set, st1 = tel_backend.set_telemetry_preferences(
+                    active_stats=True, crash_reports=True, consent_asked=True
+                )
+                assert ok_set and st1["consentAsked"] is True and st1["activeStatsEnabled"] is True, st1
+                ok_hb, hb_json = tel_backend.preview_telemetry_heartbeat()
+                assert ok_hb and '"rollingId"' in hb_json, hb_json
+                ok_dg, dg_txt = tel_backend.preview_redacted_diagnostics()
+                assert ok_dg and len(dg_txt) > 10, dg_txt
+                ok_fb, fb_msg, fb_id = tel_backend.submit_os_feedback(
+                    category="bug",
+                    subject="Hub telemetry test",
+                    message="Testing redacted feedback submission cleanly",
+                    include_diagnostics=False,
+                )
+                assert ok_fb and fb_id == "osfb_hubtest" and fb_id in fb_msg, (ok_fb, fb_msg, fb_id)
+                assert len(fb_hits) == 1 and fb_hits[0]["subject"] == "Hub telemetry test"
+            finally:
+                tel_srv.shutdown()
+                tel_srv.server_close()
+                for k, v in old_tel_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
     print("nido-hub self-test passed.")
     return 0
 

@@ -139,6 +139,12 @@ if [ -f /usr/lib/systemd/system/nido-installer-fonts.service ]; then
     /etc/systemd/system/graphical.target.wants/nido-installer-fonts.service
 fi
 
+if [ -f /usr/lib/systemd/user/nido-telemetry.timer ]; then
+  mkdir -p /etc/systemd/user/timers.target.wants
+  ln -snf /usr/lib/systemd/user/nido-telemetry.timer \
+    /etc/systemd/user/timers.target.wants/nido-telemetry.timer
+fi
+
 # Mask gnome-initial-setup, update-notifier & idle RAM-heavy services on upgraded installs too
 mkdir -p /etc/systemd/user /etc/systemd/system
 ln -snf /dev/null /etc/systemd/system/packagekit.service

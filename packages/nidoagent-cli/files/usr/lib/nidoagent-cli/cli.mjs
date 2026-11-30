@@ -3,14 +3,64 @@
  * NidoAgent CLI (NidoOS)
  * Zero-dependency ESM client talking to the local NidoAI Gateway.
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
+let agentCrashReported = false;
+
+function reportAgentCrash(err) {
+  if (agentCrashReported) return;
+  const code = err && typeof err === 'object' ? String(err.code ?? '') : '';
+  if (code === 'EPIPE') return;
+  const tbin = (process.env.NIDO_TELEMETRY_BIN ?? '').trim() || '/usr/bin/nido-telemetry';
+  if (!fs.existsSync(tbin)) return;
+  agentCrashReported = true;
+  try {
+    const errName = err instanceof Error ? err.name || 'Error' : 'Error';
+    const errMsg = err instanceof Error ? err.message || errName : String(err || errName);
+    const stack = err instanceof Error && err.stack ? err.stack : `${errName}: ${errMsg}`;
+    spawnSync(
+      tbin,
+      [
+        'report-crash',
+        '--app',
+        'nidoagent-cli',
+        '--app-version',
+        VERSION,
+        '--error-type',
+        errName.slice(0, 120),
+        '--message',
+        errMsg.slice(0, 1000),
+        '--stack-stdin',
+      ],
+      {
+        input: stack.slice(0, 16_000),
+        stdio: ['pipe', 'ignore', 'ignore'],
+        timeout: 2500,
+        windowsHide: true,
+      },
+    );
+  } catch {
+    // never let crash telemetry interfere with exit
+  }
+}
+
+process.on('uncaughtException', (err) => {
+  reportAgentCrash(err);
+  console.error(err instanceof Error ? (err.stack || err.message) : String(err));
+  process.exit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  reportAgentCrash(reason);
+  console.error(reason instanceof Error ? (reason.stack || reason.message) : String(reason));
+  process.exit(1);
+});
 const MAX_ATTACH_BYTES = 65_536;
 const HISTORY_SCHEMA_VERSION = 1;
 const HISTORY_MAX_CONTENT_CHARS = 32_768;
@@ -2891,6 +2941,7 @@ async function main() {
 }
 
 main().catch((err) => {
+  reportAgentCrash(err);
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

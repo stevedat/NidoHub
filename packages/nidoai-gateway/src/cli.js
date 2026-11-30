@@ -3,11 +3,60 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { ensureClientTokenBootstrapped, loadConfig, maskSecret } from './config.js';
 import { runDoctor } from './doctor/doctor.js';
 import { startGatewayServer } from './gateway/server.js';
 import { getRuntimeDiscoveryPath, readRuntimeDiscovery, resolveNidoAiStateDir, } from './runtime-discovery.js';
+
+const GATEWAY_VERSION = '0.2.2';
+let gatewayCrashReported = false;
+function reportGatewayCrash(err) {
+    if (gatewayCrashReported)
+        return;
+    const code = err && typeof err === 'object' ? String(err.code ?? '') : '';
+    if (code === 'EPIPE')
+        return;
+    const tbin = (process.env.NIDO_TELEMETRY_BIN ?? '').trim() || '/usr/bin/nido-telemetry';
+    if (!fs.existsSync(tbin))
+        return;
+    gatewayCrashReported = true;
+    try {
+        const errName = err instanceof Error ? err.name || 'Error' : 'Error';
+        const errMsg = err instanceof Error ? err.message || errName : String(err || errName);
+        const stack = err instanceof Error && err.stack ? err.stack : `${errName}: ${errMsg}`;
+        spawnSync(tbin, [
+            'report-crash',
+            '--app',
+            'nidoai-gateway',
+            '--app-version',
+            GATEWAY_VERSION,
+            '--error-type',
+            errName.slice(0, 120),
+            '--message',
+            errMsg.slice(0, 1000),
+            '--stack-stdin',
+        ], {
+            input: stack.slice(0, 16_000),
+            stdio: ['pipe', 'ignore', 'ignore'],
+            timeout: 2500,
+            windowsHide: true,
+        });
+    }
+    catch {
+        // never let crash telemetry mask or fail exit handling
+    }
+}
+process.on('uncaughtException', (err) => {
+    reportGatewayCrash(err);
+    console.error(err instanceof Error ? (err.stack || err.message) : String(err));
+    process.exit(1);
+});
+process.on('unhandledRejection', (reason) => {
+    reportGatewayCrash(reason);
+    console.error(reason instanceof Error ? (reason.stack || reason.message) : String(reason));
+    process.exit(1);
+});
 function resolveConfigCwd() {
     return process.env.NIDOAI_HOME?.trim() ? resolveNidoAiStateDir() : process.cwd();
 }
@@ -262,6 +311,7 @@ async function main() {
     process.exit(1);
 }
 main().catch((err) => {
+    reportGatewayCrash(err);
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
 });

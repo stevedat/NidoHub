@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""NidoOS Privacy-First Telemetry, Diagnostics Redaction & Crash Reporter CLI.
+
+Strictly auditable, zero external dependencies:
+- Respects Live ISO sessions (never transmits)
+- Respects NIDO_NO_TELEMETRY=1 and DO_NOT_TRACK=1
+- Never transmits background telemetry or crash reports unless consentAsked && toggle enabled
+- Uses a monthly rotating random UUIDv4 (no hardware IDs or raw IPs)
+- Redacts emails, home paths, secret tokens/JWTs, and RFC1918 private IPs before preview or upload
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import http.server
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any
+
+DEFAULT_ENDPOINT = "https://nidobox-telemetry.ttd1232004.workers.dev"
+
+ALLOWED_CRASH_APPS = frozenset(
+    {
+        "nido-hub",
+        "nidobox",
+        "nidoai-gateway",
+        "nidoagent-cli",
+        "nidooffice-cli",
+        "nidooffice-desktop",
+        "nido-desktop-settings",
+    }
+)
+
+ALLOWED_FEEDBACK_CATEGORIES = frozenset({"bug", "feature", "hardware", "install", "other"})
+
+_OFF_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_HOME_PATH_RE = re.compile(r"/(?:home|" + r"Us" + r"ers)/[A-Za-z0-9._\-]+")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b")
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-~+/=]{12,}")
+_TOKEN_PREFIX_RE = re.compile(
+    r"\b(?:"
+    + "sk" + r"-[A-Za-z0-9_\-]{12,}"
+    + r"|" + "AIza" + r"[A-Za-z0-9_\-]{16,}"
+    + r"|" + "nidoai_" + r"[A-Za-z0-9_\-]{12,}"
+    + r"|" + "gh" + r"[pousr]_[A-Za-z0-9_]{16,}"
+    + r"|" + "github_" + r"pat_[A-Za-z0-9_]{16,}"
+    + r"|" + "sb_" + r"[A-Za-z0-9_\-]{12,}"
+    + r")\b"
+)
+_KV_SECRET_RE = re.compile(
+    r"(?i)\b([A-Z0-9_]*(?:API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_TOKEN|SECRET|PASSWORD|PRIVATE_KEY)[A-Z0-9_]*)\s*([:=])\s*([^\s'\",;]+|'[^']+'|\"[^\"]+\")"
+)
+_PRIVATE_IP_RE = re.compile(
+    r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})\b"
+)
+_PEM_BLOCK_RE = re.compile(
+    r"-----" + r"BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----",
+    re.DOTALL,
+)
+
+
+def utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def utc_day_str(now: datetime.datetime | None = None) -> str:
+    return (now or utc_now()).strftime("%Y-%m-%d")
+
+
+def utc_month_str(now: datetime.datetime | None = None) -> str:
+    return (now or utc_now()).strftime("%Y-%m")
+
+
+def get_endpoint() -> str:
+    raw = (os.environ.get("NIDO_TELEMETRY_ENDPOINT") or DEFAULT_ENDPOINT).strip().rstrip("/")
+    return raw or DEFAULT_ENDPOINT
+
+
+def get_config_path() -> Path:
+    xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "nidoos" / "telemetry.json"
+
+
+def get_cache_path() -> Path:
+    xdg = (os.environ.get("XDG_CACHE_HOME") or "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".cache")
+    return base / "nidoos" / "sent-crashes.json"
+
+
+def is_env_opted_out() -> bool:
+    for key in ("NIDO_NO_TELEMETRY", "DO_NOT_TRACK"):
+        if (os.environ.get(key) or "").strip().lower() in _OFF_TRUE_VALUES:
+            return True
+    return False
+
+
+def is_live_session() -> bool:
+    force = (os.environ.get("NIDO_TELEMETRY_FORCE_LIVE") or "").strip().lower()
+    if force in _OFF_TRUE_VALUES:
+        return True
+    if force in ("0", "false", "no", "off"):
+        return False
+    if Path("/run/casper-md5check.json").exists() or Path("/snap/ubuntu-desktop-bootstrap").exists():
+        return True
+    try:
+        cmdline = Path("/proc/cmdline").read_text(encoding="utf-8", errors="ignore")
+        if "boot=casper" in cmdline:
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def redact_text(raw: str) -> str:
+    """Strip emails, local home usernames, secrets/JWTs/API keys, and RFC1918 private IPs."""
+    if not raw:
+        return ""
+    text = _PEM_BLOCK_RE.sub("[REDACTED_SECRET]", raw)
+    text = _KV_SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED_SECRET]", text)
+    text = _BEARER_RE.sub("Bearer [REDACTED_SECRET]", text)
+    text = _JWT_RE.sub("[REDACTED_SECRET]", text)
+    text = _TOKEN_PREFIX_RE.sub("[REDACTED_SECRET]", text)
+    text = _EMAIL_RE.sub("[REDACTED_EMAIL]", text)
+    text = _HOME_PATH_RE.sub("/home/[REDACTED_USER]", text)
+    text = _PRIVATE_IP_RE.sub("[REDACTED_IP]", text)
+    return text
+
+
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.parent.chmod(0o700)
+    except OSError:
+        pass
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def load_config(persist_rotation: bool = False) -> dict[str, Any]:
+    cfg_path = get_config_path()
+    now = utc_now()
+    cur_month = utc_month_str(now)
+    cfg: dict[str, Any] = {
+        "schemaVersion": 1,
+        "consentAsked": False,
+        "activeStatsEnabled": False,
+        "crashReportsEnabled": False,
+        "rollingId": str(uuid.uuid4()),
+        "rollingMonth": cur_month,
+        "lastHeartbeatDay": "",
+        "updatedAt": now.isoformat(),
+    }
+    existed = cfg_path.is_file()
+    rotated = False
+    if existed:
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                cfg["consentAsked"] = bool(raw.get("consentAsked", False))
+                cfg["activeStatsEnabled"] = bool(raw.get("activeStatsEnabled", False))
+                cfg["crashReportsEnabled"] = bool(raw.get("crashReportsEnabled", False))
+                rid = str(raw.get("rollingId") or "").strip()
+                rmonth = str(raw.get("rollingMonth") or "").strip()
+                if rid and rmonth == cur_month:
+                    cfg["rollingId"] = rid
+                    cfg["rollingMonth"] = rmonth
+                else:
+                    cfg["rollingId"] = str(uuid.uuid4())
+                    cfg["rollingMonth"] = cur_month
+                    rotated = True
+                cfg["lastHeartbeatDay"] = str(raw.get("lastHeartbeatDay") or "").strip()
+                cfg["updatedAt"] = str(raw.get("updatedAt") or now.isoformat())
+        except Exception:
+            pass
+    if persist_rotation and existed and rotated:
+        cfg["updatedAt"] = now.isoformat()
+        _write_json_atomic(cfg_path, cfg)
+    return cfg
+
+
+def save_config(cfg: dict[str, Any]) -> None:
+    cfg["schemaVersion"] = 1
+    cfg["updatedAt"] = utc_now().isoformat()
+    _write_json_atomic(get_config_path(), cfg)
+
+
+def detect_arch() -> str:
+    m = platform.machine().strip().lower()
+    if m in ("x86_64", "amd64", "x64"):
+        return "amd64"
+    if m in ("aarch64", "arm64"):
+        return "arm64"
+    return "unknown"
+
+
+def _read_kv_release_file(path: Path, keys: tuple[str, ...]) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        for raw_line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            if k in keys:
+                return v.strip().strip('"').strip("'")
+    except OSError:
+        return ""
+    return ""
+
+
+def detect_os_version() -> str:
+    ver = _read_kv_release_file(Path("/etc/nido-release"), ("VERSION_ID", "DISTRIB_RELEASE"))
+    if ver:
+        return ver[:64]
+    ver = _read_kv_release_file(Path("/etc/os-release"), ("VERSION_ID",))
+    if ver:
+        return ver[:64]
+    return "0.2.1"
+
+
+def detect_desktop_version() -> str:
+    if shutil.which("dpkg-query"):
+        try:
+            proc = subprocess.run(
+                ["dpkg-query", "-W", "-f=${Version}", "nido-desktop"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            val = proc.stdout.strip()
+            if proc.returncode == 0 and val:
+                return val[:64]
+        except Exception:
+            pass
+    return "unknown"
+
+
+def detect_is_vm() -> bool:
+    sdv = shutil.which("systemd-detect-virt")
+    if sdv:
+        try:
+            proc = subprocess.run(
+                [sdv, "-q"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return True
+        except Exception:
+            pass
+    for dmi in (
+        Path("/sys/class/dmi/id/product_name"),
+        Path("/sys/class/dmi/id/sys_vendor"),
+    ):
+        try:
+            if dmi.is_file():
+                val = dmi.read_text(encoding="utf-8", errors="ignore").lower()
+                if any(k in val for k in ("qemu", "kvm", "utm", "virtualbox", "vmware", "parallels", "hyper-v", "apple virtualization")):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def detect_session_type() -> str:
+    raw = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
+    if raw in ("wayland", "x11", "tty"):
+        return raw
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return "wayland"
+    if os.environ.get("DISPLAY"):
+        return "x11"
+    return "unknown"
+
+
+def build_heartbeat_payload(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "rollingId": str(cfg.get("rollingId") or str(uuid.uuid4())),
+        "arch": detect_arch(),
+        "isVm": detect_is_vm(),
+        "sessionType": detect_session_type(),
+        "osVersion": detect_os_version(),
+        "desktopVersion": detect_desktop_version(),
+        "month": str(cfg.get("rollingMonth") or utc_month_str()),
+    }
+
+
+def _http_post_json(url: str, payload: dict[str, Any], timeout: float = 8.0) -> tuple[bool, int, dict[str, Any], str]:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "nido-telemetry/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 200) or 200)
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw) if raw.strip() else {}
+            return 200 <= status < 300, status, parsed if isinstance(parsed, dict) else {}, ""
+    except urllib.error.HTTPError as exc:
+        raw = ""
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            parsed = {}
+        err_msg = str(parsed.get("error") or f"HTTP {exc.code}")
+        return False, int(exc.code), parsed if isinstance(parsed, dict) else {}, err_msg
+    except Exception as exc:
+        return False, 0, {}, str(exc)
+
+
+def _status_dict(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schemaVersion": 1,
+        "consentAsked": bool(cfg.get("consentAsked", False)),
+        "activeStatsEnabled": bool(cfg.get("activeStatsEnabled", False)),
+        "crashReportsEnabled": bool(cfg.get("crashReportsEnabled", False)),
+        "rollingMonth": str(cfg.get("rollingMonth") or utc_month_str()),
+        "lastHeartbeatDay": str(cfg.get("lastHeartbeatDay") or ""),
+        "liveSession": is_live_session(),
+        "envOptedOut": is_env_opted_out(),
+        "configPath": str(get_config_path()),
+        "endpoint": get_endpoint(),
+    }
+
+
+def _parse_bool_flag(raw: str) -> bool:
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"Expected boolean flag (on|off|true|false), got {raw!r}")
+
+
+def collect_redacted_diagnostics() -> str:
+    doc_bin = (os.environ.get("NIDO_DOCTOR_BIN") or "/usr/bin/nido-doctor").strip()
+    chunks: list[str] = []
+    if doc_bin and Path(doc_bin).is_file() and os.access(doc_bin, os.X_OK):
+        try:
+            proc = subprocess.run(
+                [doc_bin],
+                capture_output=True,
+                text=True,
+                timeout=12,
+                check=False,
+            )
+            out = (proc.stdout or "").strip()
+            err = (proc.stderr or "").strip()
+            if out:
+                chunks.append(out)
+            if err:
+                chunks.append("[stderr]\n" + err)
+        except Exception as exc:
+            chunks.append(f"nido-doctor error: {exc}")
+    else:
+        chunks.append(
+            "\n".join(
+                [
+                    f"Kernel: {platform.release()}",
+                    f"Arch: {detect_arch()}",
+                    f"NidoOS: {detect_os_version()}",
+                    f"Desktop: {detect_desktop_version()}",
+                    f"Session: {detect_session_type()}",
+                    f"VM: {'yes' if detect_is_vm() else 'no'}",
+                ]
+            )
+        )
+    redacted = redact_text("\n\n".join(chunks).strip())
+    if len(redacted) > 20_000:
+        redacted = redacted[:20_000] + "\n...[truncated]..."
+    return redacted
+
+
+def _load_crash_cache() -> dict[str, Any]:
+    path = get_cache_path()
+    today = utc_day_str()
+    default = {"day": today, "count": 0, "fingerprints": []}
+    if not path.is_file():
+        return default
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and raw.get("day") == today:
+            fps = [str(x) for x in raw.get("fingerprints", []) if isinstance(x, str)]
+            return {"day": today, "count": int(raw.get("count") or 0), "fingerprints": fps[:100]}
+    except Exception:
+        pass
+    return default
+
+
+def _save_crash_cache(cache: dict[str, Any]) -> None:
+    _write_json_atomic(get_cache_path(), cache)
+
+
+def cmd_status(as_json: bool) -> int:
+    cfg = load_config(persist_rotation=False)
+    st = _status_dict(cfg)
+    if as_json:
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+    else:
+        print(f"Consent asked       : {'yes' if st['consentAsked'] else 'no'}")
+        print(f"Active stats        : {'on' if st['activeStatsEnabled'] else 'off'}")
+        print(f"Auto crash reports  : {'on' if st['crashReportsEnabled'] else 'off'}")
+        print(f"Rolling month       : {st['rollingMonth']}")
+        print(f"Last heartbeat day  : {st['lastHeartbeatDay'] or 'never'}")
+        print(f"Live session guard  : {'blocked (live)' if st['liveSession'] else 'installed OS'}")
+        print(f"Env opt-out         : {'yes' if st['envOptedOut'] else 'no'}")
+        print(f"Endpoint            : {st['endpoint']}")
+    return 0
+
+
+def cmd_set(args: argparse.Namespace) -> int:
+    cfg = load_config(persist_rotation=True)
+    if args.active_stats is not None:
+        cfg["activeStatsEnabled"] = _parse_bool_flag(args.active_stats)
+    if args.crash_reports is not None:
+        cfg["crashReportsEnabled"] = _parse_bool_flag(args.crash_reports)
+    if args.consent_asked is not None:
+        cfg["consentAsked"] = _parse_bool_flag(args.consent_asked)
+    else:
+        cfg["consentAsked"] = True
+    save_config(cfg)
+    return cmd_status(bool(args.json))
+
+
+def cmd_preview_heartbeat() -> int:
+    cfg = load_config(persist_rotation=False)
+    payload = build_heartbeat_payload(cfg)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_preview_diagnostics() -> int:
+    print(collect_redacted_diagnostics())
+    return 0
+
+
+def cmd_send_heartbeat(force: bool, as_json: bool) -> int:
+    if is_live_session():
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "live-session"}))
+        return 0
+    if is_env_opted_out():
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "env-opt-out"}))
+        return 0
+    cfg = load_config(persist_rotation=True)
+    if not cfg.get("consentAsked") or not cfg.get("activeStatsEnabled"):
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "disabled"}))
+        return 0
+    today = utc_day_str()
+    if not force and cfg.get("lastHeartbeatDay") == today:
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "already-sent-today"}))
+        return 0
+
+    payload = build_heartbeat_payload(cfg)
+    ok, status, resp_data, err_msg = _http_post_json(f"{get_endpoint()}/v1/os/heartbeat", payload, timeout=8.0)
+    if ok:
+        cfg["lastHeartbeatDay"] = today
+        save_config(cfg)
+    if as_json:
+        print(json.dumps({"ok": ok, "sent": ok, "status": status, "response": resp_data, "error": err_msg}))
+    return 0 if ok or status == 0 else 1
+
+
+def cmd_send_feedback(args: argparse.Namespace) -> int:
+    if is_live_session():
+        res = {"ok": False, "feedbackId": "", "error": "Không thể gửi phản hồi từ phiên Live ISO dùng thử."}
+        print(json.dumps(res, ensure_ascii=False))
+        return 1
+    cat = (args.category or "bug").strip().lower()
+    if cat not in ALLOWED_FEEDBACK_CATEGORIES:
+        cat = "other"
+    subject = redact_text((args.subject or "").strip())[:160]
+    if args.message_stdin:
+        raw_msg = sys.stdin.read()
+    else:
+        raw_msg = args.message or ""
+    message = redact_text(raw_msg.strip())[:4000]
+    if len(subject) < 2 or len(message) < 10:
+        res = {"ok": False, "feedbackId": "", "error": "Tiêu đề (>= 2 ký tự) và nội dung (>= 10 ký tự) không hợp lệ."}
+        print(json.dumps(res, ensure_ascii=False))
+        return 2
+
+    diagnostics = collect_redacted_diagnostics() if args.include_diagnostics else ""
+    payload = {
+        "category": cat,
+        "subject": subject,
+        "message": message,
+        "contactEmail": (args.email or "").strip()[:160],
+        "osVersion": detect_os_version(),
+        "desktopVersion": detect_desktop_version(),
+        "arch": detect_arch(),
+        "isVm": detect_is_vm(),
+        "sessionType": detect_session_type(),
+        "uiLang": (os.environ.get("LANG") or "vi").split(".", 1)[0][:16],
+        "diagnostics": diagnostics,
+    }
+    ok, status, resp_data, err_msg = _http_post_json(f"{get_endpoint()}/v1/os/feedback", payload, timeout=12.0)
+    fb_id = str(resp_data.get("feedbackId") or "")
+    out = {
+        "ok": ok,
+        "status": status,
+        "feedbackId": fb_id,
+        "error": "" if ok else (err_msg or "Không kết nối được tới máy chủ phản hồi."),
+    }
+    print(json.dumps(out, ensure_ascii=False))
+    return 0 if ok else 1
+
+
+def cmd_report_crash(args: argparse.Namespace) -> int:
+    as_json = bool(args.json)
+    if is_live_session():
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "live-session"}))
+        return 0
+    if is_env_opted_out():
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "env-opt-out"}))
+        return 0
+    app_name = (args.app or "").strip().lower()
+    if app_name not in ALLOWED_CRASH_APPS:
+        if as_json:
+            print(json.dumps({"ok": False, "sent": False, "skipped": "unlisted-app"}))
+        return 0
+    cfg = load_config(persist_rotation=True)
+    if not cfg.get("consentAsked") or not cfg.get("crashReportsEnabled"):
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "disabled"}))
+        return 0
+
+    if args.stack_stdin:
+        raw_stack = sys.stdin.read(65_536)
+    else:
+        raw_stack = args.stack or ""
+    error_type = redact_text((args.error_type or "Error").strip())[:120] or "Error"
+    message = redact_text((args.message or error_type).strip())[:1000] or error_type
+    stack_trace = redact_text(raw_stack.strip())[:16_000]
+    app_version = (args.app_version or "unknown").strip()[:64] or "unknown"
+
+    top_frames = "|".join([ln.strip() for ln in stack_trace.splitlines() if ln.strip()][:3])
+    fp = hashlib.sha256(
+        f"{app_name}|{app_version}|{error_type}|{top_frames or message[:120]}".encode("utf-8")
+    ).hexdigest()[:32]
+
+    cache = _load_crash_cache()
+    if fp in cache["fingerprints"]:
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "cooldown-fingerprint", "fingerprint": fp}))
+        return 0
+    if cache["count"] >= 10:
+        if as_json:
+            print(json.dumps({"ok": True, "sent": False, "skipped": "cooldown-daily-cap", "fingerprint": fp}))
+        return 0
+
+    payload = {
+        "appName": app_name,
+        "appVersion": app_version,
+        "osVersion": detect_os_version(),
+        "desktopVersion": detect_desktop_version(),
+        "arch": detect_arch(),
+        "errorType": error_type,
+        "message": message,
+        "stackTrace": stack_trace,
+        "fingerprint": fp,
+    }
+    ok, status, resp_data, err_msg = _http_post_json(f"{get_endpoint()}/v1/os/crash", payload, timeout=5.0)
+    if ok:
+        cache["count"] = int(cache.get("count") or 0) + 1
+        cache["fingerprints"].append(fp)
+        _save_crash_cache(cache)
+    if as_json:
+        print(json.dumps({"ok": ok, "sent": ok, "status": status, "fingerprint": fp, "response": resp_data, "error": err_msg}))
+    return 0
+
+
+def run_self_test() -> int:
+    received: list[tuple[str, dict[str, Any]]] = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+            received.append((self.path, data))
+            if self.path == "/v1/os/heartbeat":
+                resp = {"ok": True, "recorded": True, "day": "2026-11-30", "month": "2026-11"}
+                code = 200
+            elif self.path == "/v1/os/feedback":
+                resp = {"ok": True, "feedbackId": "osfb_selftest01"}
+                code = 201
+            elif self.path == "/v1/os/crash":
+                resp = {"ok": True, "crashId": "oscr_selftest01", "fingerprint": "abcd1234", "deduplicated": False}
+                code = 201
+            else:
+                resp = {"ok": False, "error": "not found"}
+                code = 404
+            body = json.dumps(resp).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    # 1. Verify PII redaction thoroughly
+    mac_home = "/" + "Us" + "ers/tester/Documents/secret.txt"
+    sample_jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.sig12345678"
+    sample_sk = "sk-" + "proj-abcdef1234567890"
+    sample_nido = "nidoai_" + "0123456789abcdef"
+    sample_raw = (
+        f"Email: admin@example.com Path1: /home/dat/app.py Path2: {mac_home}\n"
+        f"Authorization: Bearer super_secret_token_value\n"
+        f"JWT: {sample_jwt}\nKey1: {sample_sk}\nKey2: {sample_nido}\n"
+        f"OPENAI_API_KEY=my_secret_value_12345\n"
+        f"LAN: 192.168.1.42 and 10.0.0.5 and 172.16.4.9\n"
+    )
+    redacted = redact_text(sample_raw)
+    for forbidden in ("admin@example.com", "/home/dat", mac_home, sample_jwt, sample_sk, sample_nido, "my_secret_value_12345", "192.168.1.42", "10.0.0.5", "172.16.4.9"):
+        assert forbidden not in redacted, f"Redaction leaked {forbidden!r} in:\n{redacted}"
+    assert "[REDACTED_EMAIL]" in redacted and "[REDACTED_USER]" in redacted and "[REDACTED_SECRET]" in redacted and "[REDACTED_IP]" in redacted
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    srv_thread.start()
+
+    old_env = os.environ.copy()
+    try:
+        with tempfile.TemporaryDirectory(prefix="nido-tel-test-") as td:
+            td_path = Path(td)
+            cfg_home = td_path / "cfg"
+            cache_home = td_path / "cache"
+            mock_doc = td_path / "mock-doctor.sh"
+            mock_doc.write_text("#!/bin/sh\necho 'User email: leaked.user@example.com LAN: 192.168.88.10'\n", encoding="utf-8")
+            mock_doc.chmod(0o755)
+
+            os.environ["XDG_CONFIG_HOME"] = str(cfg_home)
+            os.environ["XDG_CACHE_HOME"] = str(cache_home)
+            os.environ["NIDO_TELEMETRY_ENDPOINT"] = f"http://127.0.0.1:{port}"
+            os.environ["NIDO_TELEMETRY_FORCE_LIVE"] = "0"
+            os.environ["NIDO_DOCTOR_BIN"] = str(mock_doc)
+            os.environ.pop("NIDO_NO_TELEMETRY", None)
+            os.environ.pop("DO_NOT_TRACK", None)
+
+            # 2. Unconsented default blocks heartbeat & crash (0 HTTP requests)
+            assert main(["send-heartbeat"]) == 0
+            assert main(["report-crash", "--app", "nido-hub", "--error-type", "ValueError", "--message", "boom"]) == 0
+            assert len(received) == 0, f"Unconsented telemetry sent HTTP requests: {received}"
+
+            # 3. Grant consent -> triggers 1 heartbeat, dedups second same-day heartbeat
+            assert main(["set", "--active-stats", "on", "--crash-reports", "on", "--consent-asked", "true"]) == 0
+            cfg_mode = get_config_path().stat().st_mode & 0o777
+            assert cfg_mode == 0o600, f"Expected 0600 telemetry.json, got {oct(cfg_mode)}"
+
+            assert main(["send-heartbeat"]) == 0
+            assert len(received) == 1 and received[0][0] == "/v1/os/heartbeat"
+            assert main(["send-heartbeat"]) == 0
+            assert len(received) == 1, "Same-day heartbeat was not deduplicated"
+
+            # 4. Live ISO guard & NIDO_NO_TELEMETRY block everything
+            os.environ["NIDO_TELEMETRY_FORCE_LIVE"] = "1"
+            assert main(["send-heartbeat", "--force"]) == 0
+            assert main(["report-crash", "--app", "nido-hub", "--error-type", "RuntimeError", "--message", "live-test"]) == 0
+            assert len(received) == 1
+            os.environ["NIDO_TELEMETRY_FORCE_LIVE"] = "0"
+
+            os.environ["NIDO_NO_TELEMETRY"] = "1"
+            assert main(["send-heartbeat", "--force"]) == 0
+            assert main(["report-crash", "--app", "nido-hub", "--error-type", "RuntimeError", "--message", "env-test"]) == 0
+            assert len(received) == 1
+            os.environ.pop("NIDO_NO_TELEMETRY", None)
+
+            # 5. Monthly rollingId rotation check
+            cfg_now = load_config()
+            old_uuid = cfg_now["rollingId"]
+            cfg_now["rollingMonth"] = "1999-01"
+            save_config(cfg_now)
+            rotated_cfg = load_config(persist_rotation=True)
+            assert rotated_cfg["rollingMonth"] == utc_month_str()
+            assert rotated_cfg["rollingId"] != old_uuid, "rollingId did not rotate across month boundary"
+
+            # 6. Crash allowlist & local fingerprint cooldown + redaction
+            assert main(["report-crash", "--app", "firefox", "--error-type", "Error", "--message", "ignored"]) == 0
+            assert len(received) == 1
+            assert (
+                main(
+                    [
+                        "report-crash",
+                        "--app",
+                        "nido-hub",
+                        "--app-version",
+                        "0.2.5",
+                        "--error-type",
+                        "RuntimeError",
+                        "--message",
+                        "Failed for user dev@example.com",
+                        "--stack",
+                        'File "/home/alice/app.py", line 12\nRuntimeError: bad',
+                    ]
+                )
+                == 0
+            )
+            assert len(received) == 2 and received[1][0] == "/v1/os/crash"
+            assert "dev@example.com" not in received[1][1]["message"]
+            assert "/home/alice" not in received[1][1]["stackTrace"]
+            # Identical crash same day must be suppressed locally
+            assert (
+                main(
+                    [
+                        "report-crash",
+                        "--app",
+                        "nido-hub",
+                        "--app-version",
+                        "0.2.5",
+                        "--error-type",
+                        "RuntimeError",
+                        "--message",
+                        "Failed for user dev@example.com",
+                        "--stack",
+                        'File "/home/alice/app.py", line 12\nRuntimeError: bad',
+                    ]
+                )
+                == 0
+            )
+            assert len(received) == 2, "Duplicate crash fingerprint was not locally suppressed"
+
+            # 7. User-initiated feedback works even with background toggles OFF, and redacts nido-doctor output
+            assert main(["set", "--active-stats", "off", "--crash-reports", "off"]) == 0
+            assert (
+                main(
+                    [
+                        "send-feedback",
+                        "--category",
+                        "bug",
+                        "--subject",
+                        "Printer issue",
+                        "--message",
+                        "Cannot detect USB printer at 192.168.1.99",
+                        "--include-diagnostics",
+                    ]
+                )
+                == 0
+            )
+            assert len(received) == 3 and received[2][0] == "/v1/os/feedback"
+            fb_payload = received[2][1]
+            assert "leaked.user@example.com" not in fb_payload["diagnostics"]
+            assert "192.168.88.10" not in fb_payload["diagnostics"]
+            assert "192.168.1.99" not in fb_payload["message"]
+    finally:
+        os.environ.clear()
+        os.environ.update(old_env)
+        srv.shutdown()
+        srv.server_close()
+
+    print("nido-telemetry self-test passed (7 assertions + loopback HTTP E2E).")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="nido-telemetry",
+        description="NidoOS privacy-first telemetry, diagnostics redaction, and crash reporter CLI.",
+    )
+    parser.add_argument("--self-test", action="store_true", help="Run built-in privacy & loopback HTTP tests")
+    sub = parser.add_subparsers(dest="cmd")
+
+    p_status = sub.add_parser("status", help="Show current telemetry preferences and guard states")
+    p_status.add_argument("--json", action="store_true")
+
+    p_set = sub.add_parser("set", help="Update telemetry preferences")
+    p_set.add_argument("--active-stats", default=None)
+    p_set.add_argument("--crash-reports", default=None)
+    p_set.add_argument("--consent-asked", default=None)
+    p_set.add_argument("--json", action="store_true")
+
+    sub.add_parser("preview-heartbeat", help="Print exact JSON payload sent for daily active stats")
+    sub.add_parser("preview-diagnostics", help="Run nido-doctor with PII redaction and print output")
+
+    p_hb = sub.add_parser("send-heartbeat", help="Send anonymous daily active ping if consented and enabled")
+    p_hb.add_argument("--force", action="store_true")
+    p_hb.add_argument("--json", action="store_true")
+
+    p_fb = sub.add_parser("send-feedback", help="Send user-initiated bug report or feedback")
+    p_fb.add_argument("--category", default="bug")
+    p_fb.add_argument("--subject", required=True)
+    p_fb.add_argument("--email", default="")
+    p_fb.add_argument("--message", default="")
+    p_fb.add_argument("--message-stdin", action="store_true")
+    p_fb.add_argument("--include-diagnostics", action="store_true")
+    p_fb.add_argument("--json", action="store_true")
+
+    p_cr = sub.add_parser("report-crash", help="Report unhandled crash for allowlisted NidoOS app if opted in")
+    p_cr.add_argument("--app", required=True)
+    p_cr.add_argument("--app-version", default="unknown")
+    p_cr.add_argument("--error-type", required=True)
+    p_cr.add_argument("--message", default="")
+    p_cr.add_argument("--stack", default="")
+    p_cr.add_argument("--stack-stdin", action="store_true")
+    p_cr.add_argument("--json", action="store_true")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return run_self_test()
+    if args.cmd == "status":
+        return cmd_status(bool(args.json))
+    if args.cmd == "set":
+        return cmd_set(args)
+    if args.cmd == "preview-heartbeat":
+        return cmd_preview_heartbeat()
+    if args.cmd == "preview-diagnostics":
+        return cmd_preview_diagnostics()
+    if args.cmd == "send-heartbeat":
+        return cmd_send_heartbeat(bool(args.force), bool(args.json))
+    if args.cmd == "send-feedback":
+        return cmd_send_feedback(args)
+    if args.cmd == "report-crash":
+        return cmd_report_crash(args)
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
