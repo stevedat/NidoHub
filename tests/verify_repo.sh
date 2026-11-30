@@ -119,10 +119,10 @@ expected = [
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
     "nido-desktop-settings_0.2.4_all.deb",
-    "nido-hub_0.2.2_all.deb",
+    "nido-hub_0.2.3_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
     "nidooffice-desktop_0.13.1-2_all.deb",
-    "nido-desktop_0.2.8_all.deb",
+    "nido-desktop_0.2.9_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -233,7 +233,7 @@ for fname in expected:
             ufw_app = tf.extractfile("./etc/ufw/applications.d/nidoos").read().decode("utf-8")
             assert "[NidoKVM]" in ufw_app and "54322/tcp" in ufw_app, f"{fname}: ufw profile missing NidoKVM 54322/tcp"
             assert "[NidoCast]" in ufw_app and "54323/udp" in ufw_app, f"{fname}: ufw profile missing NidoCast 54323/udp"
-        elif fname == "nido-hub_0.2.2_all.deb":
+        elif fname == "nido-hub_0.2.3_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
@@ -259,7 +259,7 @@ for fname in expected:
             assert "Unified Nido Account (SSO), AI quota inspection" not in acct_py, (
                 f"{fname}: Stage 1 Python hardening did not strip docstring in nido_account.py"
             )
-        elif fname == "nido-desktop_0.2.8_all.deb":
+        elif fname == "nido-desktop_0.2.9_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -272,7 +272,7 @@ for fname in expected:
                 ctrl_tar = ctrl_raw
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
-                for dep in ("nido-desktop-settings (>= 0.2.4)", "nido-hub (>= 0.2.2)", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.8)", "nidobox (>= 1.5.4)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem"):
+                for dep in ("nido-desktop-settings (>= 0.2.4)", "nido-hub (>= 0.2.3)", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.8)", "nidobox (>= 1.5.4)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -347,7 +347,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.2+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.3+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -356,9 +356,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.2\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.2"
+assert "Version: 0.2.3\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.3"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.2+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.3+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -389,7 +389,7 @@ for deb_name in (
     "nidoai-gateway_0.2.1_all.deb",
     "nidoagent-cli_0.2.1_all.deb",
     "nido-desktop-settings_0.2.4_all.deb",
-    "nido-hub_0.2.2_all.deb",
+    "nido-hub_0.2.3_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
     "nidooffice-desktop_0.13.1-2_all.deb",
 ):
@@ -1917,6 +1917,24 @@ dr_res = subprocess.run(
     text=True,
 )
 assert "Dry-run OK: install-hardware-drivers" in dr_res.stdout, f"Unexpected driver helper dry-run output: {dr_res.stdout}"
+import importlib.machinery, importlib.util
+_helper_path = str(root / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper")
+_loader = importlib.machinery.SourceFileLoader("nido_pkg_helper_test", _helper_path)
+_spec = importlib.util.spec_from_loader("nido_pkg_helper_test", _loader)
+_helper_mod = importlib.util.module_from_spec(_spec)
+_loader.exec_module(_helper_mod)
+assert _helper_mod.validate_local_deb_policy("demo-app", "arm64", "arm64", "Inst demo-app (1.0)\n") == []
+for _bad_args, _exp in (
+    (("demo-app", "amd64", "arm64", ""), "kiến trúc"),
+    (("systemd", "arm64", "arm64", ""), "cốt lõi"),
+    (("bad-app", "arm64", "arm64", "Remv gnome-shell [50.0]\nRemv nido-desktop [0.2.9]\n"), "gnome-shell"),
+):
+    try:
+        _helper_mod.validate_local_deb_policy(*_bad_args)
+    except ValueError as _exc:
+        assert _exp in str(_exc), f"Expected {_exp!r} in {_exc}"
+    else:
+        raise AssertionError(f"Expected ValueError for {_bad_args}")
 
 # Verify installer icon branding & installation speed fixes across hooks, cleanup, and build.sh
 ply_hook = (root / "iso-builder/config/hooks/live/0900-nido-plymouth.hook.chroot").read_text(encoding="utf-8")

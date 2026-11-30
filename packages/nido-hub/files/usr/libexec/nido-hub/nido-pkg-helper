@@ -110,6 +110,56 @@ def validate_pkg_names(pkgs: list[str]) -> list[str]:
     return validated
 
 
+def normalize_deb_arch(raw_arch: str) -> str:
+    val = str(raw_arch or "").strip().lower()
+    if val == "x86_64":
+        return "amd64"
+    if val == "aarch64":
+        return "arm64"
+    return val
+
+
+def parse_apt_sim_removals(sim_output: str) -> list[str]:
+    removed: set[str] = set()
+    for line in (sim_output or "").splitlines():
+        s = line.strip()
+        if s.startswith(("Remv ", "Purg ")):
+            parts = s.split()
+            if len(parts) >= 2:
+                pkg = parts[1].split(":", 1)[0].strip()
+                if pkg:
+                    removed.add(pkg)
+    return sorted(removed)
+
+
+def validate_local_deb_policy(
+    pkg_label: str,
+    deb_arch: str,
+    host_arch: str,
+    sim_output: str = "",
+) -> list[str]:
+    clean_pkg = pkg_label.strip()
+    if not clean_pkg or not PKG_NAME_RE.match(clean_pkg):
+        raise ValueError(f"Tên gói Debian không hợp lệ: {pkg_label!r}")
+    if clean_pkg in CORE_UNREPLACEABLE_PACKAGES:
+        raise ValueError(
+            f"Từ chối thay thế gói hệ thống cốt lõi bằng .deb cục bộ chưa ký: {clean_pkg}"
+        )
+    norm_deb_arch = normalize_deb_arch(deb_arch)
+    norm_host_arch = normalize_deb_arch(host_arch)
+    if norm_deb_arch and norm_deb_arch not in ("all", norm_host_arch):
+        raise ValueError(
+            f"Gói .deb dành cho kiến trúc {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch})."
+        )
+    removed = parse_apt_sim_removals(sim_output)
+    blocked_rem = [p for p in removed if p in PROTECTED_PACKAGES]
+    if blocked_rem:
+        raise ValueError(
+            f"Từ chối cài đặt: gói cục bộ này xung đột và yêu cầu gỡ bỏ gói hệ thống quan trọng: {', '.join(blocked_rem)}"
+        )
+    return removed
+
+
 def detect_host_arch() -> str:
     env_arch = "" if os.geteuid() == 0 else os.environ.get("NIDO_PKG_ARCH", "").strip()
     if env_arch:
@@ -573,23 +623,45 @@ def main(argv: list[str] | None = None) -> int:
             deb_file = Path(args.deb_path).expanduser().resolve(strict=True)
             if not deb_file.is_file() or deb_file.suffix.lower() != ".deb":
                 raise ValueError(f"Tệp gói .deb không hợp lệ: {deb_file}")
-            # Validate authentic Debian binary archive header before passing to apt-get
+            # Validate authentic Debian binary archive header & Architecture before passing to apt-get
             chk = subprocess.run(
-                ["dpkg-deb", "--field", str(deb_file), "Package"],
+                ["dpkg-deb", "--show", "--showformat=${Package}\n${Architecture}\n", str(deb_file)],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            pkg_label = chk.stdout.strip()
-            if chk.returncode != 0 or not pkg_label or not PKG_NAME_RE.match(pkg_label):
+            chk_lines = [ln.strip() for ln in (chk.stdout or "").splitlines()]
+            pkg_label = chk_lines[0] if len(chk_lines) >= 1 else ""
+            deb_arch = chk_lines[1] if len(chk_lines) >= 2 else ""
+            if chk.returncode != 0 or not pkg_label:
                 raise ValueError(f"Tệp không phải gói Debian (.deb) hợp lệ: {deb_file.name}")
-            if pkg_label in CORE_UNREPLACEABLE_PACKAGES:
-                raise ValueError(
-                    f"Từ chối thay thế gói hệ thống cốt lõi bằng .deb cục bộ chưa ký: {pkg_label}"
-                )
+            host_arch = detect_host_arch()
+            validate_local_deb_policy(pkg_label, deb_arch, host_arch)
             if args.dry_run:
-                emit_progress("done", 100, False, f"Dry-run OK: install-local-deb {pkg_label} ({deb_file.name})")
+                emit_progress(
+                    "done",
+                    100,
+                    False,
+                    f"Dry-run OK: install-local-deb {pkg_label} ({deb_arch or 'unknown'}, {deb_file.name})",
+                )
                 return 0
+            if shutil.which("apt-get"):
+                emit_progress("apt-check", 12, True, f"Đang kiểm tra xung đột hệ thống cho {pkg_label}...")
+                sim_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
+                sim_res = subprocess.run(
+                    ["apt-get", "-s", "-o", "Debug::NoLocking=true", "install", "--", str(deb_file)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=sim_env,
+                    timeout=30,
+                )
+                validate_local_deb_policy(
+                    pkg_label,
+                    deb_arch,
+                    host_arch,
+                    sim_output=sim_res.stdout or "",
+                )
             rc = _run_apt_streaming(
                 ["apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--", str(deb_file)],
                 "apt-install",

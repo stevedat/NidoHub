@@ -1064,6 +1064,51 @@ def run_self_test(app_mod: Any) -> int:
         )
         assert nv_hw["hasNvidia"] is True and nv_hw["needsInstall"] is True, nv_hw
         assert "nvidia-driver-570" in nv_hw["recommended"], nv_hw
+
+        # Verify local .deb safety guardrails (arch, core-unreplaceable, apt-get -s removals, core override)
+        sim_sample = (
+            "Inst demo-app (1.0)\n"
+            "Remv gnome-shell:amd64 [50.0]\n"
+            "Purg nido-desktop [0.2.8]\n"
+            "Conf demo-app (1.0)\n"
+        )
+        assert app_mod.parse_apt_sim_removals(sim_sample) == ["gnome-shell", "nido-desktop"]
+        dummy_deb = root / "sample.deb"
+        dummy_deb.write_bytes(b"")
+
+        safe_res = app_mod.evaluate_local_deb_safety(
+            dummy_deb,
+            "google-chrome-stable",
+            "amd64",
+            "amd64",
+            runner=lambda *_a: CommandResult(0, "Inst google-chrome-stable (131.0)\n", ""),
+        )
+        assert not safe_res["blocked"] and not safe_res["isCoreOverride"], safe_res
+
+        core_res = app_mod.evaluate_local_deb_safety(dummy_deb, "systemd", "amd64", "amd64")
+        assert core_res["blocked"], core_res
+
+        arch_res = app_mod.evaluate_local_deb_safety(dummy_deb, "demo-app", "amd64", "arm64")
+        assert arch_res["blocked"], arch_res
+
+        conflict_res = app_mod.evaluate_local_deb_safety(
+            dummy_deb,
+            "bad-app",
+            "arm64",
+            "arm64",
+            runner=lambda *_a: CommandResult(0, "Remv gnome-shell [50.0]\n", ""),
+        )
+        assert conflict_res["blocked"] and "gnome-shell" in conflict_res["blockedRemovals"], conflict_res
+
+        override_res = app_mod.evaluate_local_deb_safety(
+            dummy_deb,
+            "nido-hub",
+            "all",
+            "arm64",
+            runner=lambda *_a: CommandResult(0, "Inst nido-hub [0.2.3]\n", ""),
+        )
+        assert not override_res["blocked"] and override_res["isCoreOverride"], override_res
+    print("nido-hub self-test passed.")
     print("nido-hub self-test passed.")
     return 0
 

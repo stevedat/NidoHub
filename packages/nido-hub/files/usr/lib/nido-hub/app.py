@@ -184,6 +184,147 @@ def probe_hardware_drivers(
         "summary": summary,
     }
 
+
+CORE_UNREPLACEABLE_LOCAL_PACKAGES = frozenset(
+    {
+        "apt",
+        "base-files",
+        "bash",
+        "ca-certificates",
+        "coreutils",
+        "dbus",
+        "dpkg",
+        "init",
+        "libc6",
+        "polkitd",
+        "sudo",
+        "systemd",
+        "systemd-sysv",
+    }
+)
+
+PROTECTED_LOCAL_PACKAGES = frozenset(
+    {
+        "apt",
+        "base-files",
+        "bash",
+        "ca-certificates",
+        "coreutils",
+        "dbus",
+        "dpkg",
+        "fwupd",
+        "gdm3",
+        "gnome-shell",
+        "ibus",
+        "init",
+        "libc6",
+        "linux-generic",
+        "mutter",
+        "nautilus",
+        "network-manager",
+        "nido-desktop",
+        "nido-desktop-settings",
+        "nido-hub",
+        "nido-ime-bridge",
+        "nidoagent-cli",
+        "nidoai-gateway",
+        "pipewire",
+        "polkitd",
+        "snapd",
+        "sudo",
+        "systemd",
+        "systemd-sysv",
+        "ubuntu-desktop-minimal",
+        "ubuntu-minimal",
+        "ubuntu-standard",
+        "unattended-upgrades",
+        "vielotus",
+    }
+)
+
+
+def parse_apt_sim_removals(sim_output: str) -> list[str]:
+    """Extract package names scheduled for removal from `apt-get -s` output."""
+    removed: set[str] = set()
+    for line in (sim_output or "").splitlines():
+        s = line.strip()
+        if s.startswith(("Remv ", "Purg ")):
+            parts = s.split()
+            if len(parts) >= 2:
+                pkg = parts[1].split(":", 1)[0].strip()
+                if pkg:
+                    removed.add(pkg)
+    return sorted(removed)
+
+
+def evaluate_local_deb_safety(
+    deb_path: Path,
+    pkg_name: str,
+    deb_arch: str,
+    host_arch: str,
+    runner: Any = None,
+) -> dict[str, Any]:
+    """Run rootless arch, protected-package, and apt-get -s conflict checks for a local .deb."""
+    clean_pkg = str(pkg_name or "").strip()
+    norm_deb_arch = _lazy_attr("normalize_arch_name")(str(deb_arch or ""))
+    norm_host_arch = _lazy_attr("normalize_arch_name")(str(host_arch or ""))
+    is_core_override = clean_pkg in PROTECTED_LOCAL_PACKAGES
+
+    if clean_pkg in CORE_UNREPLACEABLE_LOCAL_PACKAGES:
+        return {
+            "blocked": True,
+            "reason": f"Từ chối thay thế gói hệ thống cốt lõi ({clean_pkg}) bằng tệp .deb cục bộ chưa ký.",
+            "blockedRemovals": [],
+            "isCoreOverride": True,
+            "notice": "",
+        }
+    if norm_deb_arch and norm_deb_arch != "all" and norm_deb_arch != norm_host_arch:
+        return {
+            "blocked": True,
+            "reason": f"Tệp cài đặt này dành cho {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch}).",
+            "blockedRemovals": [],
+            "isCoreOverride": is_core_override,
+            "notice": "",
+        }
+
+    sim_out = ""
+    apt_bin = shutil.which("apt-get")
+    if apt_bin or runner is not None:
+        cmd = [apt_bin or "apt-get", "-s", "-o", "Debug::NoLocking=true", "install", "--", str(deb_path)]
+        try:
+            if runner is not None:
+                res = runner(cmd, None, 12.0)
+                sim_out = getattr(res, "stdout", "") or ""
+            else:
+                env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False, env=env, timeout=12.0)
+                sim_out = proc.stdout or ""
+        except Exception:
+            sim_out = ""
+
+    blocked_removals = [p for p in parse_apt_sim_removals(sim_out) if p in PROTECTED_LOCAL_PACKAGES]
+    if blocked_removals:
+        return {
+            "blocked": True,
+            "reason": f"Không thể cài đặt: gói này xung đột và sẽ gỡ bỏ gói hệ thống quan trọng ({', '.join(blocked_removals)}).",
+            "blockedRemovals": blocked_removals,
+            "isCoreOverride": is_core_override,
+            "notice": "",
+        }
+
+    notice = (
+        "Cảnh báo: gói cục bộ trùng tên với thành phần cốt lõi của hệ thống/NidoOS — chỉ cài đặt nếu bạn tin cậy nguồn phát hành."
+        if is_core_override
+        else "Gói tải ngoài kho chính thức — chỉ cài đặt từ nhà phát hành đáng tin cậy."
+    )
+    return {
+        "blocked": False,
+        "reason": "",
+        "blockedRemovals": [],
+        "isCoreOverride": is_core_override,
+        "notice": notice,
+    }
+
 NIDO_HUB_CSS = """
 .nido-status-tile {
     background-color: @card_bg_color;
@@ -2725,16 +2866,32 @@ def run_gtk_app(
                                 "summary": str(exc),
                                 "invalid": True,
                             }
+                        try:
+                            sz_bytes = pkg_file_cur.stat().st_size
+                            size_label = (
+                                f"{sz_bytes / (1024 * 1024):.1f} MB"
+                                if sz_bytes >= 1024 * 1024
+                                else f"{max(1, sz_bytes // 1024)} KB"
+                            )
+                        except OSError:
+                            size_label = ""
+                        group_desc = (
+                            f"Tệp đã mở: {pkg_file_cur.name} ({size_label})"
+                            if size_label
+                            else f"Tệp đã mở: {pkg_file_cur.name}"
+                        )
                         local_pkg_group = _make_group(
                             title="Cài đặt gói phần mềm (.deb)",
-                            description=f"Tệp đã mở: {pkg_file_cur.name}",
+                            description=group_desc,
                         )
+                        local_pkg_name = str(local_pkg_meta.get("package") or "")
                         local_pkg_arch = _lazy_attr("normalize_arch_name")(str(local_pkg_meta.get("arch") or ""))
                         local_pkg_arch_incompatible = bool(
                             local_pkg_arch
                             and local_pkg_arch != "all"
                             and local_pkg_arch != backend.app_store.host_arch
                         )
+                        local_pkg_core_blocked = local_pkg_name in CORE_UNREPLACEABLE_LOCAL_PACKAGES
                         pkg_title = (
                             f"{local_pkg_meta['package']} {local_pkg_meta['version']}".strip()
                             + (f" ({local_pkg_meta['arch']})" if local_pkg_meta.get("arch") else "")
@@ -2742,7 +2899,11 @@ def run_gtk_app(
                         local_summary = (
                             f"Tệp cài đặt này dành cho {local_pkg_meta['arch']}, không tương thích với máy tính hiện tại ({backend.app_store.host_arch})."
                             if local_pkg_arch_incompatible
-                            else str(local_pkg_meta.get("summary") or str(pkg_file_cur))
+                            else (
+                                f"Từ chối thay thế gói hệ thống cốt lõi ({local_pkg_name}) bằng tệp .deb cục bộ chưa ký."
+                                if local_pkg_core_blocked
+                                else str(local_pkg_meta.get("summary") or str(pkg_file_cur))
+                            )
                         )
                         local_row = _make_plain_row(
                             Adw.ActionRow(),
@@ -2750,12 +2911,61 @@ def run_gtk_app(
                             local_summary,
                         )
                         local_pkg_install_btn = Gtk.Button(label="Cài đặt", valign=Gtk.Align.CENTER)
-                        if local_pkg_meta.get("invalid") or local_pkg_arch_incompatible:
-                            local_pkg_install_btn.set_sensitive(False)
-                        else:
-                            local_pkg_install_btn.add_css_class("suggested-action")
                         local_row.add_suffix(local_pkg_install_btn)
                         local_pkg_group.add(local_row)
+
+                        local_guard_row = _make_plain_row(
+                            Adw.ActionRow(),
+                            "Kiểm tra an toàn gói cục bộ",
+                            "Đang kiểm tra xung đột hệ thống...",
+                        )
+                        local_pkg_group.add(local_guard_row)
+
+                        if local_pkg_meta.get("invalid") or local_pkg_arch_incompatible or local_pkg_core_blocked:
+                            local_pkg_install_btn.set_sensitive(False)
+                            local_pkg_install_btn.set_label("Đã chặn")
+                            local_guard_row.set_title("Đã chặn để bảo vệ hệ thống")
+                            local_guard_row.set_subtitle(local_summary)
+                        else:
+                            local_pkg_install_btn.set_sensitive(False)
+                            local_pkg_install_btn.set_label("Đang kiểm tra...")
+
+                            def _check_local_deb_safety_bg(
+                                pf: Path = pkg_file_cur,
+                                pname: str = local_pkg_name,
+                                parch: str = str(local_pkg_meta.get("arch") or ""),
+                                harch: str = backend.app_store.host_arch,
+                                btn: Gtk.Button = local_pkg_install_btn,
+                                grow: Any = local_guard_row,
+                            ) -> None:
+                                safety = evaluate_local_deb_safety(pf, pname, parch, harch)
+
+                                def _apply_safety() -> bool:
+                                    if safety["blocked"]:
+                                        btn.set_sensitive(False)
+                                        btn.set_label("Đã chặn")
+                                        btn.remove_css_class("suggested-action")
+                                        btn.remove_css_class("destructive-action")
+                                        grow.set_title("Đã chặn để bảo vệ hệ thống")
+                                        grow.set_subtitle(safety["reason"])
+                                    else:
+                                        btn.set_sensitive(True)
+                                        btn.set_label("Cài đặt")
+                                        if safety["isCoreOverride"]:
+                                            btn.remove_css_class("suggested-action")
+                                            btn.add_css_class("destructive-action")
+                                            grow.set_title("Cảnh báo gói cốt lõi")
+                                        else:
+                                            btn.remove_css_class("destructive-action")
+                                            btn.add_css_class("suggested-action")
+                                            grow.set_title("Nguồn ngoài kho chính thức")
+                                        grow.set_subtitle(safety["notice"])
+                                    return False
+
+                                _ui_idle(_apply_safety)
+
+                            threading.Thread(target=_check_local_deb_safety_bg, daemon=True).start()
+
                         apps_page.append(local_pkg_group)
                     elif pkg_file_cur.suffix.lower() == ".flatpakref":
                         local_pkg_group = _make_group(
