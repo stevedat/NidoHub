@@ -122,7 +122,7 @@ expected = [
     "nido-hub_0.2.1_all.deb",
     "nidooffice-cli_0.2.1_all.deb",
     "nidooffice-desktop_0.13.1-2_all.deb",
-    "nido-desktop_0.2.5_all.deb",
+    "nido-desktop_0.2.6_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -259,7 +259,7 @@ for fname in expected:
             assert "Unified Nido Account (SSO), AI quota inspection" not in acct_py, (
                 f"{fname}: Stage 1 Python hardening did not strip docstring in nido_account.py"
             )
-        elif fname == "nido-desktop_0.2.5_all.deb":
+        elif fname == "nido-desktop_0.2.6_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -272,7 +272,7 @@ for fname in expected:
                 ctrl_tar = ctrl_raw
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
-                for dep in ("nido-desktop-settings (>= 0.2.3)", "nido-hub", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.7)", "nidobox (>= 1.5.3)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "wl-clipboard", "xclip", "geary", "showtime | totem"):
+                for dep in ("nido-desktop-settings (>= 0.2.3)", "nido-hub", "nidoagent-cli", "nidoai-gateway", "nidooffice-cli", "nidooffice-desktop (>= 0.13.1-2)", "vielotus (>= 2.0.11)", "nido-ime-bridge (>= 0.2.8)", "nidobox (>= 1.5.3)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "wl-clipboard", "xclip", "geary", "showtime | totem"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
             for req_st in (
                 "./usr/libexec/ubuntu-nido/showtime-launch",
@@ -1992,6 +1992,9 @@ for req_ime_guard in (
     "nido_lab_is_generic_client_tag",
     "nido_purpose_is_sensitive",
     "nido_lab_write_event_ex",
+    "NIDO_TRANSIENT_SINK_WIPE_WINDOW_US",
+    "transient_sink",
+    "SUR_SINK",
 ):
     assert req_ime_guard in ime_c_src, f"nido-ibus-vielotus.c missing regression guard: {req_ime_guard}"
 nido_vl_settings = root / "packages/nido-ime-bridge/files/usr/bin/nido-vielotus-settings"

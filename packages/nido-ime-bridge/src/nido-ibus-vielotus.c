@@ -36,7 +36,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.7"
+#define NIDO_IME_VERSION "0.2.8"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -48,6 +48,7 @@
 #define NIDO_PRE_BS_SETTLE_US 30000
 #define NIDO_SPACE_CLEAR_SETTLE_MS 25u
 #define NIDO_SURROUNDING_SYNC_GRACE_US 350000
+#define NIDO_TRANSIENT_SINK_WIPE_WINDOW_US 250000
 #define NIDO_SYNTHETIC_BS_RESET_GUARD_EXTRA_MS 60u
 #define NIDO_TIER1_PROBE_TTL_US 1500000
 #define NIDO_POST_COMMIT_FORWARD_DELAY_MS 6u
@@ -1835,6 +1836,8 @@ typedef struct {
     guint last_anchor;
     bool has_last;
     bool client_echo_verified;
+    bool transient_sink;
+    bool last_echo_matched;
     bool autocomplete_suspected;
     bool expect_updates;
     gint64 last_key_time_us;
@@ -1868,6 +1871,8 @@ static void sur_guard_clear(NidoSurGuard *sg) {
     sg->last_anchor = 0;
     sg->has_last = false;
     sg->client_echo_verified = false;
+    sg->transient_sink = false;
+    sg->last_echo_matched = false;
     sg->autocomplete_suspected = false;
     sg->expect_updates = false;
     sg->last_key_time_us = 0;
@@ -1911,36 +1916,90 @@ static bool sur_guard_on_update(
     const char *new_str,
     guint cursor_pos,
     guint anchor_pos,
-    bool pending_in_flight
+    bool pending_in_flight,
+    gint64 now_us
 ) {
     const char *txt = new_str ? new_str : "";
     bool same_text = sg->has_last && sg->last_text && (strcmp(txt, sg->last_text) == 0);
     bool cursor_moved = same_text && (cursor_pos != sg->last_cursor || anchor_pos != sg->last_anchor);
     guint sel_start = cursor_pos < anchor_pos ? cursor_pos : anchor_pos;
+    const char *new_suffix = extract_suffix_after_cursor(txt, sel_start);
+
+    /* Once a client is identified as a transient hidden-DOM input sink (e.g.
+     * Univer Sheets / NidoOffice Excel wiping contenteditable.innerHTML = ""
+     * after every keystroke), its surrounding text never persists across keys.
+     * Keep tracking raw snapshots but never let sink clears wipe active words. */
+    if (sg->transient_sink) {
+        sg->client_echo_verified = false;
+        sg->autocomplete_suspected = false;
+        sg->last_echo_matched = false;
+        sg->expect_updates = false;
+        if (!same_text || !sg->last_text) {
+            g_free(sg->last_text);
+            sg->last_text = g_strdup(txt);
+        }
+        if (!sg->last_suffix || strcmp(sg->last_suffix, new_suffix) != 0) {
+            g_free(sg->last_suffix);
+            sg->last_suffix = g_strdup(new_suffix);
+        }
+        sg->last_cursor = cursor_pos;
+        sg->last_anchor = anchor_pos;
+        sg->has_last = true;
+        return false;
+    }
+
     bool has_active = (st->shadow[0] != '\0') || (st->post_commit_state != 0) ||
                       (st->session && g_vl.is_composing(st->session));
 
     bool matches_shadow = false;
+    size_t sha_len = 0;
     if (st->shadow[0] != '\0') {
-        size_t sha_len = utf8_codepoint_len(st->shadow);
+        sha_len = utf8_codepoint_len(st->shadow);
         matches_shadow = (sha_len > 0) &&
                          surrounding_matches_tail(txt, sel_start, st->shadow, (int)sha_len);
     }
     bool matches_post = (st->post_commit_state != 0 && cursor_pos == anchor_pos) &&
                         surrounding_matches_post_commit(st, txt, cursor_pos);
 
+    /* Detect transient hidden-DOM input sinks (Univer / NidoOffice Excel, canvas
+     * spreadsheets): client echoes our just-typed text (e.g. "g", cur=1, anc=1),
+     * then JS immediately clears innerHTML = "" within ~5-40ms (SUR "", cur=0,
+     * anc=0) while no BackSpace/Delete/Enter/navigation cleared `st->shadow`. */
+    bool wiped_to_empty = (txt[0] == '\0' && cursor_pos == 0 && anchor_pos == 0);
+    bool recent_key = (sg->last_key_time_us > 0 && now_us >= sg->last_key_time_us &&
+                       (now_us - sg->last_key_time_us) <= NIDO_TRANSIENT_SINK_WIPE_WINDOW_US);
+    if (!pending_in_flight && wiped_to_empty && recent_key &&
+        sg->has_last && sg->last_text && sg->last_text[0] != '\0' &&
+        sg->last_cursor == sg->last_anchor &&
+        sha_len > 0 && sg->last_echo_matched) {
+        size_t prev_cp = utf8_codepoint_len(sg->last_text);
+        if (prev_cp > 0 && (size_t)sg->last_cursor == prev_cp && prev_cp <= sha_len) {
+            sg->transient_sink = true;
+            sg->client_echo_verified = false;
+            sg->autocomplete_suspected = false;
+            sg->last_echo_matched = false;
+            sg->expect_updates = false;
+            g_free(sg->last_text);
+            sg->last_text = g_strdup("");
+            g_free(sg->last_suffix);
+            sg->last_suffix = g_strdup("");
+            sg->last_cursor = 0;
+            sg->last_anchor = 0;
+            sg->has_last = true;
+            return false;
+        }
+    }
+
     if (matches_shadow || matches_post) {
         sg->client_echo_verified = true;
     }
 
-    const char *new_suffix = extract_suffix_after_cursor(txt, sel_start);
     bool suffix_changed = sg->has_last && (!sg->last_suffix || strcmp(new_suffix, sg->last_suffix) != 0);
     if (cursor_pos != anchor_pos) {
         sg->autocomplete_suspected = matches_shadow;
     } else if (new_suffix[0] == '\0') {
         sg->autocomplete_suspected = false;
     } else if (matches_shadow && suffix_looks_like_autocomplete(new_suffix)) {
-        size_t sha_len = utf8_codepoint_len(st->shadow);
         if (suffix_changed || (!sg->has_last && (size_t)cursor_pos == sha_len)) {
             sg->autocomplete_suspected = true;
         }
@@ -1976,6 +2035,14 @@ static bool sur_guard_on_update(
         }
     } else if (matches_shadow || matches_post) {
         sg->expect_updates = false;
+    }
+
+    if (did_reset) {
+        sg->last_echo_matched = false;
+    } else if (matches_shadow) {
+        sg->last_echo_matched = true;
+    } else if (!same_text || !sg->has_last) {
+        sg->last_echo_matched = false;
     }
 
     if (!same_text || !sg->last_text) {
@@ -2039,9 +2106,8 @@ static bool sur_guard_before_key(
     gint64 now_us
 ) {
     /* Only trust surrounding-text mismatch resets on clients that have actually
-     * echoed our typed shadow at least once. Canvas editors (e.g. NidoOffice Excel)
-     * and some Firefox contenteditable fields keep surrounding_text empty or stale. */
-    if (!sg->has_last || !sg->client_echo_verified || !sur_str) {
+     * echoed our typed shadow at least once and do not clear a transient DOM sink. */
+    if (!sg->has_last || !sg->client_echo_verified || sg->transient_sink || !sur_str) {
         return false;
     }
     bool settled = !sg->expect_updates ||
@@ -3137,6 +3203,7 @@ static void nido_engine_lab_ctx(NidoVielotusEngine *self, char *buf, size_t cap)
     if ((caps & IBUS_CAP_SURROUNDING_TEXT) &&
         self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL &&
         !self->tier1_probe.failed &&
+        !self->sur_guard.transient_sink &&
         self->core.cfg.bs_backend == NIDO_BS_AUTO) {
         mode = "z-t1";
     } else if (self->core.cfg.bs_backend != NIDO_BS_FORWARD && g_uinput.initialized) {
@@ -3462,6 +3529,7 @@ static void engine_sink_delete_and_commit(void *ctx, int bs, const char *utf8, c
 
     bool has_sur = (engine->client_capabilities & IBUS_CAP_SURROUNDING_TEXT) &&
                    self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL &&
+                   !self->sur_guard.transient_sink &&
                    self->sur_cache.valid;
     bool needs_space_clear = false;
 
@@ -3841,14 +3909,47 @@ static void engine_set_surrounding_text(
     engine_maybe_heal_failed_tier1(self, sur_str, cursor_pos, anchor_pos, self->sur_cache.seq);
     bool in_flight = (self->pending_commit != NULL) ||
                      (self->synthetic_bs_guard_until_us > 0 && now_us < self->synthetic_bs_guard_until_us);
-    sur_guard_on_update(
+    bool was_transient = self->sur_guard.transient_sink;
+    bool did_reset = sur_guard_on_update(
         &self->sur_guard,
         &self->core,
         sur_str,
         cursor_pos,
         anchor_pos,
-        in_flight
+        in_flight,
+        now_us
     );
+    if (!was_transient && self->sur_guard.transient_sink) {
+        self->tier1_probe.failed = true;
+        self->tier1_probe.probe_pending = false;
+        nido_trace(&self->core.cfg, "TRANSIENT_SINK seq=%" G_GUINT64_FORMAT " shadow=\"%s\"",
+                   self->sur_cache.seq, self->core.shadow);
+        {
+            char lab_ctx[64];
+            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                char esc_sha[160];
+                nido_lab_escape_str(self->core.shadow, esc_sha, sizeof(esc_sha));
+                nido_lab_write_event_ex(
+                    &g_lab_spool, false, lab_ctx, "SUR_SINK", 0,
+                    "seq=%" G_GUINT64_FORMAT " shadow=\"%s\" mode=uinput",
+                    self->sur_cache.seq, esc_sha
+                );
+            }
+        }
+    } else if (did_reset) {
+        nido_trace(&self->core.cfg, "SUR_RESET seq=%" G_GUINT64_FORMAT " cur=%u anc=%u",
+                   self->sur_cache.seq, cursor_pos, anchor_pos);
+        {
+            char lab_ctx[64];
+            if (nido_engine_lab_enabled(self, lab_ctx, sizeof(lab_ctx))) {
+                nido_lab_write_event_ex(
+                    &g_lab_spool, false, lab_ctx, "SUR_RESET", 0,
+                    "seq=%" G_GUINT64_FORMAT " cur=%u anc=%u",
+                    self->sur_cache.seq, cursor_pos, anchor_pos
+                );
+            }
+        }
+    }
 }
 
 static gboolean engine_process_key_event(
@@ -3968,6 +4069,7 @@ static gboolean engine_process_key_event(
                        self->core.purpose != IBUS_INPUT_PURPOSE_TERMINAL &&
                        !purpose_requires_passthrough(self->core.purpose) &&
                        self->core.active_presentation_mode != VL_PRESENTATION_PASSTHROUGH &&
+                       !self->sur_guard.transient_sink &&
                        self->sur_cache.valid;
 
         if (!(state & shortcut_mask) && !keyval_is_navigation_reset_key(keyval) && has_sur) {
@@ -4307,9 +4409,12 @@ static void engine_reset(IBusEngine *engine) {
     nido_queue_clear(&self->queue);
     core_reset(&self->core);
     sur_cache_clear(&self->sur_cache);
+    /* Preserve transient_sink & tier1_probe.failed across reset() within the same
+     * focus session so canvas/spreadsheet editors (Univer/NidoOffice Excel switching
+     * cells) and Firefox don't keep re-failing Tier 1 or losing first-word state. */
+    bool prev_transient_sink = self->sur_guard.transient_sink;
     sur_guard_clear(&self->sur_guard);
-    /* Preserve tier1_probe.failed across reset() within the same focus session so
-     * clients like Firefox that call reset() don't keep re-failing Tier 1. */
+    self->sur_guard.transient_sink = prev_transient_sink;
     self->tier1_probe.probe_pending = false;
     IBUS_ENGINE_CLASS(nido_vielotus_engine_parent_class)->reset(engine);
 }
@@ -4807,11 +4912,11 @@ static int run_self_test(const char *capi_path) {
         core_reset(&st);
         core_set_shadow(&st, "ụ");
         sg.expect_updates = true;
-        if (sur_guard_on_update(&sg, &st, "gõ thử đục", 9, 9, false) || sg.expect_updates) {
+        if (sur_guard_on_update(&sg, &st, "gõ thử đục", 9, 9, false, 10000) || sg.expect_updates) {
             fprintf(stderr, "[FAIL] sur_guard failed on matching commit\n");
             ok = false;
         }
-        if (!sur_guard_on_update(&sg, &st, "gõ thử đục", 10, 10, false) || st.shadow[0] != '\0') {
+        if (!sur_guard_on_update(&sg, &st, "gõ thử đục", 10, 10, false, 20000) || st.shadow[0] != '\0') {
             fprintf(stderr, "[FAIL] sur_guard failed to reset on mouse click cursor move (9 -> 10)\n");
             ok = false;
         }
@@ -4820,15 +4925,15 @@ static int run_self_test(const char *capi_path) {
         core_reset(&st);
         core_set_shadow(&st, "đươc");
         sg.expect_updates = true;
-        if (sur_guard_on_update(&sg, &st, "gõ thử đươc", 8, 8, false) || st.shadow[0] == '\0') {
+        if (sur_guard_on_update(&sg, &st, "gõ thử đươc", 8, 8, false, 10000) || st.shadow[0] == '\0') {
             fprintf(stderr, "[FAIL] sur_guard falsely reset on GTK phase-1 insert-text\n");
             ok = false;
         }
-        if (sur_guard_on_update(&sg, &st, "gõ thử đươc", 11, 11, false) || strcmp(st.shadow, "đươc") != 0 || sg.expect_updates) {
+        if (sur_guard_on_update(&sg, &st, "gõ thử đươc", 11, 11, false, 15000) || strcmp(st.shadow, "đươc") != 0 || sg.expect_updates) {
             fprintf(stderr, "[FAIL] sur_guard falsely reset on GTK phase-2 cursor advance (8 -> 11)\n");
             ok = false;
         }
-        if (!sur_guard_on_update(&sg, &st, "Hello world", 5, 5, false) || st.shadow[0] != '\0') {
+        if (!sur_guard_on_update(&sg, &st, "Hello world", 5, 5, false, 30000) || st.shadow[0] != '\0') {
             fprintf(stderr, "[FAIL] sur_guard failed to reset on cross-paragraph click\n");
             ok = false;
         }
@@ -4837,7 +4942,7 @@ static int run_self_test(const char *capi_path) {
         core_reset(&st);
         core_set_shadow(&st, "goo");
         sg.expect_updates = true;
-        if (sur_guard_on_update(&sg, &st, "google.com", 3, 10, false) || strcmp(st.shadow, "goo") != 0) {
+        if (sur_guard_on_update(&sg, &st, "google.com", 3, 10, false, 10000) || strcmp(st.shadow, "goo") != 0) {
             fprintf(stderr, "[FAIL] sur_guard falsely reset URL-bar autocomplete selection\n");
             ok = false;
         }
@@ -4846,7 +4951,7 @@ static int run_self_test(const char *capi_path) {
         core_reset(&st);
         core_arm_post_commit(&st, "được");
         sg.expect_updates = true;
-        if (sur_guard_on_update(&sg, &st, "gõ thử được ", 12, 12, false) || st.post_commit_state != 1) {
+        if (sur_guard_on_update(&sg, &st, "gõ thử được ", 12, 12, false, 10000) || st.post_commit_state != 1) {
             fprintf(stderr, "[FAIL] sur_guard falsely cleared post_commit_state on matching space\n");
             ok = false;
         }
@@ -4865,7 +4970,7 @@ static int run_self_test(const char *capi_path) {
         core_set_shadow(&st, "tie");
         sg.expect_updates = true;
         sg.last_key_time_us = 1000;
-        if (sur_guard_on_update(&sg, &st, "", 0, 0, false) || strcmp(st.shadow, "tie") != 0) {
+        if (sur_guard_on_update(&sg, &st, "", 0, 0, false, 20000) || strcmp(st.shadow, "tie") != 0) {
             fprintf(stderr, "[FAIL] sur_guard_on_update falsely reset unverified Excel/canvas client\n");
             ok = false;
         }
@@ -4994,7 +5099,7 @@ static int run_self_test(const char *capi_path) {
             core_set_shadow(&st, "g");
             sg.expect_updates = true;
             /* Firefox GTK3 lies anchor==cursor==1 while autocompleting "google.com" */
-            sur_guard_on_update(&sg, &st, "google.com", 1, 1, false);
+            sur_guard_on_update(&sg, &st, "google.com", 1, 1, false, 10000);
             if (!sg.autocomplete_suspected ||
                 !sur_guard_needs_space_clear(&sg, "google.com", 2, 2, "go", 1)) {
                 fprintf(stderr, "[FAIL] Hidden GTK3/Firefox URL-bar autocomplete not detected\n");
@@ -5002,7 +5107,7 @@ static int run_self_test(const char *capi_path) {
             }
             /* Once cursor reaches end (no trailing text), autocomplete flag clears */
             core_set_shadow(&st, "gõ");
-            sur_guard_on_update(&sg, &st, "gõ", 2, 2, false);
+            sur_guard_on_update(&sg, &st, "gõ", 2, 2, false, 20000);
             if (sg.autocomplete_suspected ||
                 sur_guard_needs_space_clear(&sg, "gõ", 2, 2, "gõ", 1)) {
                 fprintf(stderr, "[FAIL] Autocomplete flag failed to clear at end-of-line\n");
@@ -5024,7 +5129,7 @@ static int run_self_test(const char *capi_path) {
             sg.has_last = true;
             core_set_shadow(&st, "go");
             sg.expect_updates = true;
-            sur_guard_on_update(&sg, &st, "hello goworld", 8, 8, false);
+            sur_guard_on_update(&sg, &st, "hello goworld", 8, 8, false, 10000);
             if (sg.autocomplete_suspected ||
                 sur_guard_needs_space_clear(&sg, "hello goworld", 8, 8, "go", 1)) {
                 fprintf(stderr, "[FAIL] Normal mid-text editing falsely triggered Space-Clear\n");
@@ -5036,7 +5141,7 @@ static int run_self_test(const char *capi_path) {
             sg.last_suffix = g_strdup("");
             sg.has_last = true;
             core_set_shadow(&st, "go");
-            sur_guard_on_update(&sg, &st, "(go)", 3, 3, false);
+            sur_guard_on_update(&sg, &st, "(go)", 3, 3, false, 10000);
             if (sg.autocomplete_suspected ||
                 sur_guard_needs_space_clear(&sg, "(go)", 3, 3, "go", 1)) {
                 fprintf(stderr, "[FAIL] IDE auto-closed bracket falsely triggered Space-Clear\n");
@@ -5128,7 +5233,7 @@ static int run_self_test(const char *capi_path) {
             sg_fast.last_anchor = 7;
             sg_fast.expect_updates = true;
             sg_fast.last_key_time_us = 50000;
-            if (sur_guard_on_update(&sg_fast, &st, sc_cache.text, sc_cache.cursor_pos, sc_cache.anchor_pos, false) ||
+            if (sur_guard_on_update(&sg_fast, &st, sc_cache.text, sc_cache.cursor_pos, sc_cache.anchor_pos, false, 52000) ||
                 sur_guard_before_key(&sg_fast, &st, 'w', sc_cache.text, sc_cache.cursor_pos, sc_cache.anchor_pos, 52000) ||
                 strcmp(st.shadow, "đuọc") != 0) {
                 fprintf(stderr, "[FAIL] sur_guard falsely reset 'đuọc' during fast j+w typing\n");
@@ -5292,6 +5397,85 @@ static int run_self_test(const char *capi_path) {
             rmdir(tmp_dir);
             g_free(flag_p);
             g_free(log_p);
+        }
+
+        /* 6k. Transient hidden-DOM input sink (Univer / NidoOffice Excel innerHTML="" clear)
+         *     regression: replay empirical trace (`g` -> SUR "g" +9ms -> SUR "" +35ms -> `o` -> `x` => `gõ`)
+         *     and verify persistent editors still reset on post-pause / multi-word clear (v0.2.8). */
+        {
+            NidoSurGuard sg_xl;
+            memset(&sg_xl, 0, sizeof(sg_xl));
+            TestScreen sc_xl = { .buf = g_string_new(NULL) };
+            const NidoSink xl_sink = { .commit_text = test_sink_commit, .delete_and_commit = test_sink_delete_and_commit };
+            core_reset(&st);
+
+            /* Replay exact Univer Sheets sequence for "gox vieetj":
+             * after every passthrough key, Chromium echoes 1-char SUR then innerHTML="" wipes to SUR "" */
+            const char *seq = "gox vieetj";
+            gint64 t = 1000000;
+            for (const char *p = seq; *p; p++) {
+                guint kv = (guint)(unsigned char)*p;
+                if (sg_xl.has_last && !sg_xl.transient_sink) {
+                    sur_guard_before_key(&sg_xl, &st, kv, sg_xl.last_text, sg_xl.last_cursor, sg_xl.last_anchor, t);
+                }
+                sg_xl.expect_updates = true;
+                sg_xl.last_key_time_us = t;
+                bool cons = core_process_key_press(&st, kv, 0, &xl_sink, &sc_xl, false);
+                if (!cons) {
+                    char ch_s[2] = { *p, '\0' };
+                    g_string_append_c(sc_xl.buf, *p);
+                    if (sur_guard_on_update(&sg_xl, &st, ch_s, 1, 1, false, t + 9000)) {
+                        fprintf(stderr, "[FAIL] Excel transient sink falsely reset on 1-char echo '%c'\n", *p);
+                        ok = false;
+                    }
+                    if (sur_guard_on_update(&sg_xl, &st, "", 0, 0, false, t + 35000)) {
+                        fprintf(stderr, "[FAIL] Excel transient sink falsely reset on innerHTML=\"\" clear after '%c'\n", *p);
+                        ok = false;
+                    }
+                } else {
+                    if (sur_guard_on_update(&sg_xl, &st, "", 0, 0, false, t + 35000)) {
+                        fprintf(stderr, "[FAIL] Excel transient sink falsely reset after consumed key '%c'\n", *p);
+                        ok = false;
+                    }
+                }
+                t += 120000;
+            }
+            if (!sg_xl.transient_sink || sg_xl.client_echo_verified || strcmp(sc_xl.buf->str, "gõ việt") != 0) {
+                fprintf(stderr, "[FAIL] Excel transient sink replay failed: sink=%d ver=%d screen=\"%s\"\n",
+                        sg_xl.transient_sink ? 1 : 0, sg_xl.client_echo_verified ? 1 : 0, sc_xl.buf->str);
+                ok = false;
+            }
+            sur_guard_clear(&sg_xl);
+            g_string_free(sc_xl.buf, TRUE);
+
+            /* Negative 1: persistent editor cleared AFTER pause (>250ms) must STILL reset & NOT flag transient_sink */
+            core_reset(&st);
+            core_set_shadow(&st, "g");
+            sg_xl.expect_updates = true;
+            sg_xl.last_key_time_us = 1000000;
+            if (sur_guard_on_update(&sg_xl, &st, "g", 1, 1, false, 1010000) || sg_xl.transient_sink) {
+                fprintf(stderr, "[FAIL] Persistent editor falsely flagged transient_sink on normal echo\n");
+                ok = false;
+            }
+            if (!sur_guard_on_update(&sg_xl, &st, "", 0, 0, false, 1400000) ||
+                sg_xl.transient_sink || st.shadow[0] != '\0') {
+                fprintf(stderr, "[FAIL] Persistent editor clear after 400ms failed to reset\n");
+                ok = false;
+            }
+            sur_guard_clear(&sg_xl);
+
+            /* Negative 2: persistent editor with existing text ("Hello g") cleared to "" must STILL reset */
+            core_reset(&st);
+            core_set_shadow(&st, "g");
+            sg_xl.expect_updates = true;
+            sg_xl.last_key_time_us = 1000000;
+            sur_guard_on_update(&sg_xl, &st, "Hello g", 7, 7, false, 1010000);
+            if (!sur_guard_on_update(&sg_xl, &st, "", 0, 0, false, 1030000) ||
+                sg_xl.transient_sink || st.shadow[0] != '\0') {
+                fprintf(stderr, "[FAIL] Persistent multi-word editor clear falsely triggered transient_sink\n");
+                ok = false;
+            }
+            sur_guard_clear(&sg_xl);
         }
     }
 
