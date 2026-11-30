@@ -5,7 +5,7 @@ description: >-
   offline/Agent OCR with PII detection, batch image conversion/resize,
   Vietnamese/CJK-safe archive inspect/extract/create, NidoDrop LAN QR sharing
   with Live View & Touch-back, NidoKVM cross-device LAN mouse/keyboard/clipboard
-  sharing, Capture Studio, and read-only external/NTFS drive inspection.
+  sharing, Capture & OCR, and read-only external/NTFS drive inspection.
 ---
 
 # Ubuntu-Nido Utilities (`nidobox`)
@@ -101,7 +101,7 @@ nidobox drives --json
 When a graphical Wayland/X11 session (`WAYLAND_DISPLAY` or `DISPLAY`) is active:
 
 ```bash
-# Open Capture Studio and take a screenshot (same as Super+Shift+S)
+# Open Capture & OCR and take a screenshot (same as Super+Shift+S)
 nidobox --capture
 
 # Open NidoDrop LAN QR sharing directly with selected files

@@ -95,6 +95,6 @@ command='/usr/local/bin/nidoagent-quicklaunch'
 binding='<Super><Shift>a'
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom1]
-name='NidoBox Capture Studio'
+name='NidoBox Chụp & OCR'
 command='/usr/bin/nidobox --capture'
 binding='<Super><Shift>s'
