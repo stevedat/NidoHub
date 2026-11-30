@@ -1,9 +1,10 @@
 Package: nido-desktop
-Version: 0.2.9
+Version: 0.2.10
 Section: metapackages
 Priority: optional
+Protected: yes
 Architecture: all
-Depends: nido-desktop-settings (>= 0.2.4), nido-hub (>= 0.2.3), nidoagent-cli (>= 0.2.1), nidoai-gateway (>= 0.2.1), nidooffice-cli (>= 0.2.1), nidooffice-desktop (>= 0.13.1-2), vielotus (>= 2.0.11), nido-ime-bridge (>= 0.2.8), nidobox (>= 1.5.4), gstreamer1.0-pipewire, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-plugins-good, gstreamer1.0-plugins-ugly, wl-clipboard, xclip, geary, showtime | totem
+Depends: nido-desktop-settings (>= 0.2.5), nido-hub (>= 0.2.4), nidoagent-cli (>= 0.2.1), nidoai-gateway (>= 0.2.1), nidooffice-cli (>= 0.2.1), nidooffice-desktop (>= 0.13.1-2), vielotus (>= 2.0.11), nido-ime-bridge (>= 0.2.8), nidobox (>= 1.5.4), gstreamer1.0-pipewire, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-plugins-good, gstreamer1.0-plugins-ugly, wl-clipboard, xclip, geary, showtime | totem
 Recommends: nautilus, ptyxis | gnome-terminal, zenity, libsecret-tools, fwupd, unattended-upgrades, flatpak, xdg-desktop-portal-gnome, apparmor-utils, ufw
 Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com

@@ -1,7 +1,8 @@
 Package: nido-hub
-Version: 0.2.3
+Version: 0.2.4
 Section: admin
 Priority: optional
+Protected: yes
 Architecture: all
 Depends: python3, nidoagent-cli (>= 0.2.1), ca-certificates, gpg
 Recommends: python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, policykit-1 | pkexec, libsecret-tools, flatpak, xdg-desktop-portal-gnome, fwupd, unattended-upgrades

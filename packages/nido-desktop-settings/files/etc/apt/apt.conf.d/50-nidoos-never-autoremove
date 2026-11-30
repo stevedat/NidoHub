@@ -1,0 +1,13 @@
+// Protect core NidoOS desktop & AI stack packages from `apt autoremove`
+APT::NeverAutoRemove {
+  "^nido-desktop$";
+  "^nido-desktop-settings$";
+  "^nido-hub$";
+  "^nido-ime-bridge$";
+  "^nidoai-gateway$";
+  "^nidoagent-cli$";
+  "^nidobox$";
+  "^nidooffice-cli$";
+  "^nidooffice-desktop$";
+  "^vielotus$";
+};
