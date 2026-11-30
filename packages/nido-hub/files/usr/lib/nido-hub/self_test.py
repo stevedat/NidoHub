@@ -1113,11 +1113,17 @@ def run_self_test(app_mod: Any) -> int:
 
         # Verify NidoHubBackend privacy/telemetry & feedback integration against local loopback HTTP
         env_tel = (os.environ.get("NIDO_TELEMETRY_BIN") or "").strip()
-        tel_script = (
-            Path(env_tel)
-            if env_tel
-            else (Path(__file__).resolve().parents[4] / "nido-desktop-settings/files/usr/bin/nido-telemetry")
-        )
+        if env_tel:
+            tel_script = Path(env_tel)
+        elif Path("/usr/bin/nido-telemetry").is_file():
+            tel_script = Path("/usr/bin/nido-telemetry")
+        else:
+            self_parents = Path(__file__).resolve().parents
+            tel_script = (
+                self_parents[4] / "nido-desktop-settings/files/usr/bin/nido-telemetry"
+                if len(self_parents) > 4
+                else Path("/usr/bin/nido-telemetry")
+            )
         if tel_script.is_file():
             import http.server
 
