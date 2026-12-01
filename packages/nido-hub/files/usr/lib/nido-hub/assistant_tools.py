@@ -1,0 +1,2257 @@
+#!/usr/bin/env python3
+"""Local tools, safe action execution, and zero-RAM automation helpers for NidoHub Assistant."""
+
+from __future__ import annotations
+
+import ast
+import datetime
+import decimal
+import html.parser
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Callable
+
+MAX_CHAT_SESSIONS = 30
+MAX_MESSAGES_PER_SESSION = 30
+MAX_AUTOMATION_LOGS = 50
+MAX_ACTION_CARDS = 6
+
+_UNIT_FACTORS_TO_BASE: dict[str, tuple[str, Decimal]] = {
+    # length -> meter
+    "mm": ("length", Decimal("0.001")),
+    "cm": ("length", Decimal("0.01")),
+    "m": ("length", Decimal("1")),
+    "km": ("length", Decimal("1000")),
+    "in": ("length", Decimal("0.0254")),
+    "inch": ("length", Decimal("0.0254")),
+    "inches": ("length", Decimal("0.0254")),
+    "ft": ("length", Decimal("0.3048")),
+    "foot": ("length", Decimal("0.3048")),
+    "feet": ("length", Decimal("0.3048")),
+    "mi": ("length", Decimal("1609.344")),
+    "mile": ("length", Decimal("1609.344")),
+    "miles": ("length", Decimal("1609.344")),
+    # mass -> gram
+    "mg": ("mass", Decimal("0.001")),
+    "g": ("mass", Decimal("1")),
+    "kg": ("mass", Decimal("1000")),
+    "oz": ("mass", Decimal("28.349523125")),
+    "lb": ("mass", Decimal("453.59237")),
+    "lbs": ("mass", Decimal("453.59237")),
+    "pound": ("mass", Decimal("453.59237")),
+    "pounds": ("mass", Decimal("453.59237")),
+    # data -> byte (binary 1024-based matching OS expectations, with decimal alias)
+    "b": ("data", Decimal("1")),
+    "kb": ("data", Decimal("1024")),
+    "kib": ("data", Decimal("1024")),
+    "mb": ("data", Decimal(str(1024**2))),
+    "mib": ("data", Decimal(str(1024**2))),
+    "gb": ("data", Decimal(str(1024**3))),
+    "gib": ("data", Decimal(str(1024**3))),
+    "tb": ("data", Decimal(str(1024**4))),
+    "tib": ("data", Decimal(str(1024**4))),
+}
+
+_TEMP_UNITS: dict[str, str] = {
+    "c": "C",
+    "°c": "C",
+    "celsius": "C",
+    "độ c": "C",
+    "f": "F",
+    "°f": "F",
+    "fahrenheit": "F",
+    "độ f": "F",
+    "k": "K",
+    "kelvin": "K",
+}
+
+_ALLOWED_AST_BINOPS = (
+    ast.Add,
+    ast.Sub,
+    ast.Mult,
+    ast.Div,
+    ast.FloorDiv,
+    ast.Mod,
+    ast.Pow,
+)
+_ALLOWED_AST_UNARYOPS = (ast.UAdd, ast.USub)
+
+_UNIT_CONVERT_RE = re.compile(
+    r"^(?:đổi|chuyển|quy\s*đổi|convert|tính)?\s*"
+    r"([-+]?\d+(?:[.,]\d+)?)\s*"
+    r"(°?[a-zA-Z]+)\s+(?:sang|ra|thành|to|in|->|=)\s+(°?[a-zA-Z]+)\s*\??$",
+    re.IGNORECASE,
+)
+
+BUILTIN_AUTOMATION_TEMPLATES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "morning-brief",
+        "title": "Tóm tắt lịch & thư mỗi sáng",
+        "description": "Đọc lịch GNOME hôm nay cùng tiêu đề thư mới lúc 08:00 và gửi thông báo.",
+        "triggerType": "daily",
+        "triggerTime": "08:00",
+        "triggerWeekday": "Mon",
+        "watchPath": "",
+        "prompt": "Tóm tắt lịch hẹn hôm nay và các email mới đáng chú ý thành danh sách ngắn gọn.",
+        "outputMode": "notify",
+        "actionKind": "morning_brief",
+        "requiresAi": False,
+        "builtin": True,
+        "enabled": False,
+    },
+    {
+        "id": "auto-ocr-folder",
+        "title": "Tự đọc chữ (OCR) ảnh mới vào thư mục",
+        "description": "Khi có ảnh hoặc PDF mới trong ~/Documents/NidoAutoOCR, trích xuất văn bản ra tệp ghi chú.",
+        "triggerType": "folder",
+        "triggerTime": "09:00",
+        "triggerWeekday": "Mon",
+        "watchPath": "~/Documents/NidoAutoOCR",
+        "prompt": "Đọc toàn bộ văn bản (OCR) và thông tin chính trong tệp mới, trình bày rõ ràng bằng Markdown.",
+        "outputMode": "note",
+        "actionKind": "ocr_folder",
+        "requiresAi": True,
+        "builtin": True,
+        "enabled": False,
+    },
+    {
+        "id": "weekly-docs-digest",
+        "title": "Tổng hợp tài liệu cuối tuần",
+        "description": "Chiều Thứ 6 lúc 17:00 tổng hợp danh sách tài liệu mới sửa trong tuần ra tệp Word.",
+        "triggerType": "weekly",
+        "triggerTime": "17:00",
+        "triggerWeekday": "Fri",
+        "watchPath": "~/Documents",
+        "prompt": "Tổng hợp báo cáo ngắn về các tài liệu làm việc trong tuần qua.",
+        "outputMode": "docx",
+        "actionKind": "folder_digest",
+        "requiresAi": True,
+        "builtin": True,
+        "enabled": False,
+    },
+)
+
+
+def _atomic_write_text(path: Path, text: str, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+        os.chmod(path, mode)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def _read_json_file(path: Path, default: Any) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json_file(path: Path, payload: Any, mode: int = 0o600) -> None:
+    _atomic_write_text(
+        path,
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        mode=mode,
+    )
+
+
+def _slugify(text: str, default: str = "tai-lieu") -> str:
+    norm = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", norm.lower()).strip("-")
+    return (cleaned[:48] or default).strip("-") or default
+
+
+def _spawn_detached(argv: list[str]) -> bool:
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+
+    def _reap() -> None:
+        try:
+            proc.wait()
+        except Exception:
+            pass
+
+    threading.Thread(target=_reap, daemon=True).start()
+    return True
+
+
+def _format_decimal(val: Decimal) -> str:
+    if val == 0:
+        return "0"
+    norm = val.normalize()
+    s = format(norm, "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    sign = ""
+    if s.startswith("-"):
+        sign = "-"
+        s = s[1:]
+    if "." in s:
+        int_part, frac_part = s.split(".", 1)
+    else:
+        int_part, frac_part = s, ""
+    if len(int_part) >= 4:
+        grouped = f"{int(int_part):,}".replace(",", ".")
+    else:
+        grouped = int_part
+    if frac_part:
+        return f"{sign}{grouped},{frac_part}"
+    return f"{sign}{grouped}"
+
+
+def _preprocess_math_text(raw: str) -> str:
+    expr = raw.strip()
+    expr = re.sub(
+        r"^(?:tính\s+nhanh|tính\s+giúp|tính|kết\s+quả|bằng\s+bao\s+nhiêu|calc|calculate)\s*[:=]?\s*",
+        "",
+        expr,
+        flags=re.IGNORECASE,
+    )
+    expr = re.sub(r"\s*(?:=|bằng\s+bao\s+nhiêu\??|là\s+bao\s+nhiêu\??|\?+)\s*$", "", expr, flags=re.IGNORECASE)
+    expr = expr.replace("×", "*").replace("⋅", "*").replace("÷", "/").replace("−", "-").replace("^", "**")
+
+    # Convert Vietnamese grouped thousands (e.g. 2.400.000, 15.000) before comma->dot decimal normalization.
+    expr = re.sub(r"(?<![\d.])(\d{1,3}(?:\.\d{3})+)(?![\d.,])", lambda m: m.group(1).replace(".", ""), expr)
+    expr = re.sub(r"(\d),(\d)", r"\1.\2", expr)
+
+    # Multipliers (only when followed by boundary, not units like km)
+    expr = re.sub(r"(\d+(?:\.\d+)?)\s*(?:tỷ|tỉ)\b", r"((\1)*1000000000)", expr, flags=re.IGNORECASE)
+    expr = re.sub(r"(\d+(?:\.\d+)?)\s*(?:triệu|tr)\b", r"((\1)*1000000)", expr, flags=re.IGNORECASE)
+    expr = re.sub(r"(\d+(?:\.\d+)?)\s*(?:nghìn|ngàn)\b", r"((\1)*1000)", expr, flags=re.IGNORECASE)
+
+    # Percentages: "15% của 2400000" or "15% of 2400000"
+    expr = re.sub(
+        r"(\d+(?:\.\d+)?)\s*%\s*(?:của|of)\s*(\([^()]+\)|\d+(?:\.\d+)?)",
+        r"((\1)/100*(\2))",
+        expr,
+        flags=re.IGNORECASE,
+    )
+    # "X + 10%" / "X - 10%"
+    expr = re.sub(
+        r"(.+?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*%(?!\s*\d)",
+        lambda m: f"({m.group(1)})*(1{m.group(2)}(\n{m.group(3)}/100))".replace("\n", ""),
+        expr,
+    )
+    # Remaining standalone percentages e.g. "25%"
+    expr = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"((\1)/100)", expr)
+    return expr.strip()
+
+
+def _eval_ast_decimal(node: ast.AST) -> Decimal:
+    if isinstance(node, ast.Expression):
+        return _eval_ast_decimal(node.body)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError("Chỉ hỗ trợ hằng số thực hoặc nguyên.")
+        return Decimal(str(node.value))
+    if isinstance(node, ast.UnaryOp):
+        if not isinstance(node.op, _ALLOWED_AST_UNARYOPS):
+            raise ValueError("Toán tử một ngôi không được hỗ trợ.")
+        operand = _eval_ast_decimal(node.operand)
+        return -operand if isinstance(node.op, ast.USub) else operand
+    if isinstance(node, ast.BinOp):
+        if not isinstance(node.op, _ALLOWED_AST_BINOPS):
+            raise ValueError("Toán tử không được hỗ trợ.")
+        left = _eval_ast_decimal(node.left)
+        right = _eval_ast_decimal(node.right)
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+        if isinstance(node.op, ast.Mult):
+            return left * right
+        if isinstance(node.op, ast.Div):
+            if right == 0:
+                raise ZeroDivisionError("Không thể chia cho 0.")
+            return left / right
+        if isinstance(node.op, ast.FloorDiv):
+            if right == 0:
+                raise ZeroDivisionError("Không thể chia lấy nguyên cho 0.")
+            return left // right
+        if isinstance(node.op, ast.Mod):
+            if right == 0:
+                raise ZeroDivisionError("Không thể chia lấy dư cho 0.")
+            return left % right
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > Decimal("1000"):
+                raise ValueError("Số mũ quá lớn (giới hạn ±1000 để bảo vệ hệ thống).")
+            if abs(left) > Decimal("1e12") and right > Decimal("10"):
+                raise ValueError("Phép lũy thừa vượt giới hạn an toàn.")
+            if right == int(right):
+                return left ** int(right)
+            if left < 0:
+                raise ValueError("Không hỗ trợ lũy thừa thực cho số âm.")
+            return Decimal(str(float(left) ** float(right)))
+    raise ValueError("Biểu thức chứa thành phần không hợp lệ.")
+
+
+def evaluate_math_expression(raw: str) -> dict[str, Any]:
+    """Evaluate arithmetic, percentages, and unit conversions via safe AST + Decimal."""
+    text = (raw or "").strip()
+    if not text:
+        return {"ok": False, "expression": "", "value": "", "formatted": "", "reply": "", "error": "Biểu thức trống."}
+
+    # Unit conversion fast path
+    conv = _UNIT_CONVERT_RE.match(text)
+    if conv:
+        num_str, u_from_raw, u_to_raw = conv.groups()
+        u_from = u_from_raw.strip().lower()
+        u_to = u_to_raw.strip().lower()
+        num_norm = re.sub(r"(?<![\d.])(\d{1,3}(?:\.\d{3})+)(?![\d.,])", lambda m: m.group(1).replace(".", ""), num_str)
+        num_norm = num_norm.replace(",", ".")
+        try:
+            val = Decimal(num_norm)
+        except InvalidOperation:
+            return {"ok": False, "expression": text, "value": "", "formatted": "", "reply": "", "error": "Số không hợp lệ."}
+
+        with decimal.localcontext() as ctx:
+            ctx.prec = 28
+            if u_from in _TEMP_UNITS and u_to in _TEMP_UNITS:
+                sf = _TEMP_UNITS[u_from]
+                st = _TEMP_UNITS[u_to]
+                if sf == "C":
+                    c_val = val
+                elif sf == "F":
+                    c_val = (val - Decimal("32")) * Decimal("5") / Decimal("9")
+                else:
+                    c_val = val - Decimal("273.15")
+                if st == "C":
+                    out = c_val
+                elif st == "F":
+                    out = c_val * Decimal("9") / Decimal("5") + Decimal("32")
+                else:
+                    out = c_val + Decimal("273.15")
+                formatted = _format_decimal(out.quantize(Decimal("0.01")) if out != int(out) else out)
+                reply = f"**Kết quả quy đổi:** `{num_str} {u_from_raw}` = **{formatted} {u_to_raw.upper()}**"
+                return {"ok": True, "expression": text, "value": str(out), "formatted": formatted, "reply": reply, "error": ""}
+
+            if u_from in _UNIT_FACTORS_TO_BASE and u_to in _UNIT_FACTORS_TO_BASE:
+                cat_f, fac_f = _UNIT_FACTORS_TO_BASE[u_from]
+                cat_t, fac_t = _UNIT_FACTORS_TO_BASE[u_to]
+                if cat_f != cat_t:
+                    return {
+                        "ok": False,
+                        "expression": text,
+                        "value": "",
+                        "formatted": "",
+                        "reply": f"Không thể quy đổi giữa hai đơn vị khác loại ({u_from_raw} và {u_to_raw}).",
+                        "error": "Không cùng loại đơn vị.",
+                    }
+                out = (val * fac_f) / fac_t
+                rounded = out.quantize(Decimal("0.0001")) if out != out.to_integral_value() else out
+                formatted = _format_decimal(rounded)
+                reply = f"**Kết quả quy đổi:** `{num_str} {u_from_raw}` = **{formatted} {u_to_raw}**"
+                return {"ok": True, "expression": text, "value": str(out), "formatted": formatted, "reply": reply, "error": ""}
+
+    expr = _preprocess_math_text(text)
+    if not expr or len(expr) > 256:
+        return {"ok": False, "expression": expr, "value": "", "formatted": "", "reply": "", "error": "Biểu thức không hợp lệ hoặc quá dài."}
+
+    # Must only contain safe arithmetic characters after preprocessing
+    if not re.fullmatch(r"[\d\s+\-*/%().eE]+", expr):
+        return {"ok": False, "expression": expr, "value": "", "formatted": "", "reply": "", "error": "Không phải biểu thức toán học thuần túy."}
+
+    try:
+        tree = ast.parse(expr, mode="eval")
+        with decimal.localcontext() as ctx:
+            ctx.prec = 28
+            res = _eval_ast_decimal(tree)
+        if res == res.to_integral_value():
+            display = res.to_integral_value()
+        else:
+            display = res.quantize(Decimal("0.000001")).normalize()
+        formatted = _format_decimal(display)
+        reply = f"**Kết quả tính nhanh:** `{text}` = **{formatted}**"
+        return {
+            "ok": True,
+            "expression": expr,
+            "value": str(display),
+            "formatted": formatted,
+            "reply": reply,
+            "error": "",
+        }
+    except (SyntaxError, ValueError, ZeroDivisionError, InvalidOperation, OverflowError) as exc:
+        return {
+            "ok": False,
+            "expression": expr,
+            "value": "",
+            "formatted": "",
+            "reply": f"Không tính được biểu thức `{text}`: {exc}",
+            "error": str(exc),
+        }
+
+
+def is_math_prompt(text: str) -> bool:
+    s = (text or "").strip()
+    if not s or len(s) > 160:
+        return False
+    if _UNIT_CONVERT_RE.match(s):
+        return True
+    if re.search(r"[a-zA-ZÀ-ỹ]{12,}", re.sub(r"^(?:tính\s+nhanh|tính\s+giúp|tính|kết\s+quả|bằng\s+bao\s+nhiêu|calc|calculate)\s*[:=]?\s*", "", s, flags=re.IGNORECASE)):
+        return False
+    has_digit = bool(re.search(r"\d", s))
+    has_op = bool(re.search(r"[+\-*/÷×^%=]", s) or re.search(r"\b(?:của|of)\b", s, re.IGNORECASE))
+    if not (has_digit and has_op):
+        return False
+    return bool(evaluate_math_expression(s).get("ok"))
+
+
+def _unfold_ics_lines(raw_text: str) -> list[str]:
+    unfolded = re.sub(r"\r?\n[ \t]", "", raw_text or "")
+    return [line.rstrip("\r") for line in unfolded.splitlines() if line.strip()]
+
+
+def _unescape_ics_text(val: str) -> str:
+    return (
+        val.replace("\\n", "\n")
+        .replace("\\N", "\n")
+        .replace("\\,", ",")
+        .replace("\\;", ";")
+        .replace("\\\\", "\\")
+    )
+
+
+def _escape_ics_text(val: str) -> str:
+    return (
+        val.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
+
+
+def _parse_ics_datetime(prop_key: str, raw_val: str) -> tuple[datetime.datetime | None, bool]:
+    val = (raw_val or "").strip()
+    if not val:
+        return None, False
+    local_tz = datetime.datetime.now().astimezone().tzinfo
+    if "VALUE=DATE" in prop_key.upper() or re.fullmatch(r"\d{8}", val):
+        try:
+            dt = datetime.datetime.strptime(val[:8], "%Y%m%d").replace(tzinfo=local_tz)
+            return dt, True
+        except ValueError:
+            return None, False
+    is_utc = val.endswith("Z")
+    clean = val[:-1] if is_utc else val
+    for fmt in ("%Y%m%dT%H%M%S", "%Y%m%dT%H%M"):
+        try:
+            parsed = datetime.datetime.strptime(clean, fmt)
+            if is_utc:
+                return parsed.replace(tzinfo=datetime.timezone.utc).astimezone(local_tz), False
+            return parsed.replace(tzinfo=local_tz), False
+        except ValueError:
+            continue
+    return None, False
+
+
+def discover_ics_files(home_dir: Path | None = None) -> list[Path]:
+    """Locate local GNOME Evolution/Calendar .ics and cached Online Account calendars."""
+    home = home_dir or Path.home()
+    found: list[Path] = []
+    seen: set[Path] = set()
+    candidates = [
+        home / ".local" / "share" / "evolution" / "calendar" / "system" / "calendar.ics",
+    ]
+    local_cal_dir = home / ".local" / "share" / "evolution" / "calendar"
+    if local_cal_dir.is_dir():
+        candidates.extend(sorted(local_cal_dir.glob("*/calendar.ics")))
+    cache_cal_dir = home / ".cache" / "evolution" / "calendar"
+    if cache_cal_dir.is_dir():
+        candidates.extend(sorted(cache_cal_dir.glob("*/calendar.ics")))
+    for p in candidates:
+        if p.is_file() and p not in seen:
+            seen.add(p)
+            found.append(p)
+    return found
+
+
+def query_calendar_events(
+    home_dir: Path | None = None,
+    scope: str = "today",
+    now: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    """Query local GNOME Calendar (.ics) and active reminders for today/tomorrow/week."""
+    home = home_dir or Path.home()
+    cur_now = now or datetime.datetime.now().astimezone()
+    local_tz = cur_now.tzinfo or datetime.datetime.now().astimezone().tzinfo
+    today_start = cur_now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    if scope == "tomorrow":
+        win_start = today_start + datetime.timedelta(days=1)
+        win_end = win_start + datetime.timedelta(days=1)
+        scope_label = f"ngày mai ({win_start.strftime('%d/%m/%Y')})"
+    elif scope == "week":
+        win_start = today_start
+        win_end = today_start + datetime.timedelta(days=7)
+        scope_label = f"7 ngày tới ({win_start.strftime('%d/%m')} – {(win_end - datetime.timedelta(days=1)).strftime('%d/%m')})"
+    else:
+        win_start = today_start
+        win_end = today_start + datetime.timedelta(days=1)
+        scope_label = f"hôm nay ({win_start.strftime('%d/%m/%Y')})"
+
+    events: list[dict[str, Any]] = []
+    ics_files = discover_ics_files(home)
+
+    for ics_path in ics_files:
+        try:
+            raw_txt = ics_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cur_ev: dict[str, str] | None = None
+        for line in _unfold_ics_lines(raw_txt):
+            upper = line.upper()
+            if upper == "BEGIN:VEVENT":
+                cur_ev = {}
+                continue
+            if upper == "END:VEVENT":
+                if cur_ev is not None:
+                    status = (cur_ev.get("STATUS_VAL") or "").upper()
+                    if status != "CANCELLED":
+                        dt_start, all_day = _parse_ics_datetime(
+                            cur_ev.get("DTSTART_KEY", "DTSTART"),
+                            cur_ev.get("DTSTART_VAL", ""),
+                        )
+                        dt_end, _ = _parse_ics_datetime(
+                            cur_ev.get("DTEND_KEY", "DTEND"),
+                            cur_ev.get("DTEND_VAL", ""),
+                        )
+                        if dt_start is not None:
+                            occ_dates: list[datetime.datetime] = []
+                            rrule = (cur_ev.get("RRULE_VAL") or "").upper()
+                            if "FREQ=DAILY" in rrule and dt_start < win_end:
+                                step = dt_start
+                                while step < win_start:
+                                    step += datetime.timedelta(days=1)
+                                while step < win_end:
+                                    occ_dates.append(step)
+                                    step += datetime.timedelta(days=1)
+                            elif "FREQ=WEEKLY" in rrule and dt_start < win_end:
+                                step = dt_start
+                                while step < win_start:
+                                    step += datetime.timedelta(days=7)
+                                while step < win_end:
+                                    occ_dates.append(step)
+                                    step += datetime.timedelta(days=7)
+                            else:
+                                effective_end = dt_end or (
+                                    dt_start + datetime.timedelta(days=1 if all_day else 0, minutes=1)
+                                )
+                                if dt_start < win_end and effective_end > win_start:
+                                    occ_dates.append(dt_start)
+
+                            summary = _unescape_ics_text(cur_ev.get("SUMMARY_VAL") or "(Không tiêu đề)")
+                            location = _unescape_ics_text(cur_ev.get("LOCATION_VAL") or "")
+                            for occ in occ_dates:
+                                events.append(
+                                    {
+                                        "title": summary,
+                                        "start": occ.isoformat(),
+                                        "timeLabel": "Cả ngày" if all_day else occ.strftime("%H:%M"),
+                                        "dateLabel": occ.strftime("%d/%m"),
+                                        "location": location,
+                                        "source": "Lịch GNOME",
+                                    }
+                                )
+                cur_ev = None
+                continue
+            if cur_ev is not None and ":" in line:
+                prop_key, prop_val = line.split(":", 1)
+                prop_base = prop_key.split(";", 1)[0].strip().upper()
+                cur_ev[f"{prop_base}_KEY"] = prop_key
+                cur_ev[f"{prop_base}_VAL"] = prop_val
+
+    # Include active NidoOS reminders in the same schedule window
+    for rem in list_reminders(home):
+        if rem.get("status") != "pending":
+            continue
+        try:
+            fire_dt = datetime.datetime.fromisoformat(str(rem.get("fireAt") or ""))
+            if fire_dt.tzinfo is None:
+                fire_dt = fire_dt.replace(tzinfo=local_tz)
+            else:
+                fire_dt = fire_dt.astimezone(local_tz)
+        except ValueError:
+            continue
+        if win_start <= fire_dt < win_end:
+            events.append(
+                {
+                    "title": str(rem.get("title") or "Nhắc việc"),
+                    "start": fire_dt.isoformat(),
+                    "timeLabel": fire_dt.strftime("%H:%M"),
+                    "dateLabel": fire_dt.strftime("%d/%m"),
+                    "location": "",
+                    "source": "Nhắc việc NidoHub",
+                }
+            )
+
+    events.sort(key=lambda e: e["start"])
+    if not events:
+        if not ics_files:
+            reply = (
+                f"Không có sự kiện hay nhắc việc nào cho **{scope_label}**.\n"
+                "Mẹo: Bạn có thể kết nối tài khoản Google/Nextcloud trong *Cài đặt GNOME → Tài khoản trực tuyến* để đồng bộ Lịch."
+            )
+        else:
+            reply = f"Không có sự kiện hay nhắc việc nào cho **{scope_label}**."
+    else:
+        lines = [f"**Lịch trình {scope_label} ({len(events)} mục):**"]
+        for ev in events:
+            prefix = f"{ev['dateLabel']} {ev['timeLabel']}" if scope == "week" else ev["timeLabel"]
+            loc_part = f" · _{ev['location']}_" if ev["location"] else ""
+            src_part = " (Nhắc việc)" if ev["source"] != "Lịch GNOME" else ""
+            lines.append(f"- **{prefix}** — {ev['title']}{loc_part}{src_part}")
+        reply = "\n".join(lines)
+
+    return {
+        "ok": True,
+        "scope": scope,
+        "scopeLabel": scope_label,
+        "events": events,
+        "icsCount": len(ics_files),
+        "reply": reply,
+    }
+
+
+def add_calendar_event(
+    home_dir: Path | None,
+    summary: str,
+    start_dt: datetime.datetime,
+    duration_minutes: int = 30,
+    description: str = "",
+) -> dict[str, Any]:
+    """Append a valid RFC 5545 VEVENT to local Evolution/GNOME Calendar calendar.ics."""
+    home = home_dir or Path.home()
+    cal_path = home / ".local" / "share" / "evolution" / "calendar" / "system" / "calendar.ics"
+    cal_path.parent.mkdir(parents=True, exist_ok=True)
+
+    local_tz = datetime.datetime.now().astimezone().tzinfo
+    start_aware = start_dt if start_dt.tzinfo else start_dt.replace(tzinfo=local_tz)
+    end_aware = start_aware + datetime.timedelta(minutes=max(5, int(duration_minutes or 30)))
+    dtstamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    start_utc = start_aware.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    end_utc = end_aware.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    uid = f"nido-{uuid.uuid4().hex}@nido-holdings.com"
+
+    vevent_lines = [
+        "BEGIN:VEVENT",
+        f"UID:{uid}",
+        f"DTSTAMP:{dtstamp}",
+        f"DTSTART:{start_utc}",
+        f"DTEND:{end_utc}",
+        f"SUMMARY:{_escape_ics_text(summary.strip() or 'Sự kiện NidoHub')}",
+    ]
+    if description.strip():
+        vevent_lines.append(f"DESCRIPTION:{_escape_ics_text(description.strip())}")
+    vevent_lines.append("END:VEVENT")
+    vevent_block = "\r\n".join(vevent_lines)
+
+    if cal_path.is_file():
+        existing = cal_path.read_text(encoding="utf-8", errors="replace")
+        idx = existing.rfind("END:VCALENDAR")
+        if idx != -1:
+            updated = existing[:idx].rstrip() + "\r\n" + vevent_block + "\r\n" + existing[idx:]
+        else:
+            updated = existing.rstrip() + "\r\n" + vevent_block + "\r\nEND:VCALENDAR\r\n"
+    else:
+        updated = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Nido Holdings//NidoHub Calendar//VI\r\n"
+            f"{vevent_block}\r\n"
+            "END:VCALENDAR\r\n"
+        )
+    _atomic_write_text(cal_path, updated, mode=0o644)
+    return {"ok": True, "path": str(cal_path), "uid": uid}
+
+
+def notes_dir_for_home(home_dir: Path | None = None) -> Path:
+    return (home_dir or Path.home()) / "Documents" / "NidoNotes"
+
+
+def create_note(home_dir: Path | None, title: str, content: str = "") -> dict[str, Any]:
+    """Save a Markdown note into ~/Documents/NidoNotes/."""
+    ndir = notes_dir_for_home(home_dir)
+    ndir.mkdir(parents=True, exist_ok=True)
+    clean_title = (title or "").strip() or "Ghi chú nhanh"
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    slug = _slugify(clean_title, default="ghi-chu")
+    note_path = ndir / f"{stamp}-{slug}.md"
+    counter = 2
+    while note_path.exists():
+        note_path = ndir / f"{stamp}-{slug}-{counter}.md"
+        counter += 1
+
+    body = (content or "").strip()
+    if body and not body.startswith("#"):
+        md_text = f"# {clean_title}\n\n{body}\n"
+    elif body:
+        md_text = body + "\n"
+    else:
+        md_text = f"# {clean_title}\n\n_{datetime.datetime.now().strftime('%d/%m/%Y %H:%M')}_\n"
+    _atomic_write_text(note_path, md_text, mode=0o644)
+    return {
+        "ok": True,
+        "path": str(note_path),
+        "title": clean_title,
+        "filename": note_path.name,
+    }
+
+
+def list_notes(home_dir: Path | None = None, limit: int = 20) -> list[dict[str, Any]]:
+    ndir = notes_dir_for_home(home_dir)
+    if not ndir.is_dir():
+        return []
+    files = sorted(ndir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+    items: list[dict[str, Any]] = []
+    for p in files[: max(1, limit)]:
+        try:
+            raw = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        title = lines[0].lstrip("#").strip() if lines else p.stem
+        snippet = " ".join(lines[1:3])[:140] if len(lines) > 1 else ""
+        items.append({"path": str(p), "filename": p.name, "title": title, "snippet": snippet})
+    return items
+
+
+def search_notes(home_dir: Path | None, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    q = (query or "").strip().lower()
+    notes = list_notes(home_dir, limit=100)
+    if not q:
+        return notes[:limit]
+    hits: list[dict[str, Any]] = []
+    for item in notes:
+        p = Path(item["path"])
+        try:
+            text_l = p.read_text(encoding="utf-8", errors="replace").lower()
+        except OSError:
+            text_l = ""
+        if q in item["title"].lower() or q in text_l:
+            hits.append(item)
+            if len(hits) >= limit:
+                break
+    return hits
+
+
+def open_in_nidooffice(file_path: str | Path) -> bool:
+    """Open a document in NidoOffice Desktop (falling back to xdg-open)."""
+    p = str(file_path)
+    app_bin = shutil.which("nidooffice-desktop") or shutil.which("xdg-open") or shutil.which("open")
+    if not app_bin:
+        return False
+    return _spawn_detached([app_bin, p])
+
+
+def open_path_in_files(path: str | Path) -> bool:
+    p = Path(path)
+    target = str(p.parent if p.is_file() else p)
+    opener = shutil.which("xdg-open") or shutil.which("open")
+    if not opener:
+        return False
+    return _spawn_detached([opener, target])
+
+
+def open_web_url(url: str) -> tuple[bool, str]:
+    clean = (url or "").strip()
+    if any(ord(ch) < 32 for ch in clean):
+        return False, "URL chứa ký tự điều khiển không hợp lệ."
+    parsed = urllib.parse.urlparse(clean)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return False, "Chỉ hỗ trợ mở địa chỉ http:// hoặc https:// hợp lệ."
+    opener = shutil.which("xdg-open") or shutil.which("open")
+    if not opener:
+        return False, "Không tìm thấy trình mở liên kết mặc định."
+    ok = _spawn_detached([opener, clean])
+    return ok, (f"Đã mở {clean} trong trình duyệt." if ok else "Không thể khởi chạy trình duyệt.")
+
+
+def create_office_document(
+    home_dir: Path | None,
+    doc_type: str,
+    content: str,
+    title: str = "",
+    filename: str = "",
+    open_app: bool = False,
+    nidooffice_bin: str | None = None,
+) -> dict[str, Any]:
+    """Create a real .docx or .xlsx file using nidooffice CLI and optionally launch NidoOffice."""
+    fmt = (doc_type or "").strip().lower().lstrip(".")
+    if fmt not in {"docx", "xlsx"}:
+        return {"ok": False, "path": "", "error": f"Định dạng tài liệu không hỗ trợ: {doc_type}"}
+
+    home = home_dir or Path.home()
+    docs_dir = home / "Documents"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    base_name = _slugify(filename or title or f"tai-lieu-nidohub-{stamp}", default=f"tai-lieu-{stamp}")
+    if base_name.endswith(f".{fmt}"):
+        base_name = base_name[: -(len(fmt) + 1)]
+    out_path = docs_dir / f"{base_name}.{fmt}"
+    if out_path.exists():
+        out_path = docs_dir / f"{base_name}-{stamp}.{fmt}"
+
+    office_bin = (
+        nidooffice_bin
+        or os.environ.get("NIDOOFFICE_BIN")
+        or shutil.which("nidooffice")
+        or "/usr/bin/nidooffice"
+    )
+    cmd = [
+        office_bin,
+        "create",
+        "--type",
+        fmt,
+        "--out",
+        str(out_path),
+        "--from",
+        "-",
+        "--json",
+    ]
+    if title.strip():
+        cmd.extend(["--title", title.strip()[:80]])
+
+    body = (content or "").strip() or (f"# {title or 'Tài liệu mới'}\n\nĐược tạo bởi Trợ lý NidoHub.")
+    try:
+        res = subprocess.run(
+            cmd,
+            input=body + "\n",
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "path": "", "error": f"Lỗi khi gọi nidooffice: {exc}"}
+
+    if res.returncode != 0 or not out_path.is_file():
+        err = (res.stderr or res.stdout or f"mã lỗi {res.returncode}").strip()
+        return {"ok": False, "path": "", "error": f"Không tạo được tệp .{fmt}: {err[:220]}"}
+
+    opened = open_in_nidooffice(out_path) if open_app else False
+    return {
+        "ok": True,
+        "type": fmt,
+        "path": str(out_path),
+        "filename": out_path.name,
+        "title": title.strip() or out_path.stem,
+        "opened": opened,
+        "error": "",
+    }
+
+
+def _is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        if not _is_public_ip(ip_obj.ipv4_mapped):
+            return False
+    return not (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def validate_public_url(
+    url: str,
+    resolver: Callable[[str, int], list[str]] | None = None,
+) -> tuple[bool, str, str]:
+    """Validate URL for public HTTP/HTTPS fetch, blocking loopback, RFC1918, and link-local SSRF."""
+    clean = (url or "").strip()
+    if not clean or any(ord(ch) < 32 for ch in clean):
+        return False, "", "URL không hợp lệ."
+    parsed = urllib.parse.urlparse(clean)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False, "", "Chỉ hỗ trợ đọc trang web http:// hoặc https:// công khai."
+    if parsed.username or parsed.password:
+        return False, "", "Từ chối URL chứa thông tin đăng nhập trực tiếp."
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False, "", "URL thiếu tên miền."
+    if host == "localhost" or host.endswith((".local", ".internal", ".localhost", ".arpa")):
+        return False, "", f"Từ chối truy cập tên miền nội bộ ({host})."
+
+    try:
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    except ValueError:
+        return False, "", "Cổng kết nối URL không hợp lệ."
+
+    # Check IP literal directly first
+    try:
+        ip_lit = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        ip_lit = None
+
+    if ip_lit is not None:
+        if not _is_public_ip(ip_lit):
+            return False, "", f"Từ chối truy cập địa chỉ IP nội bộ/riêng tư ({host})."
+        return True, clean, ""
+
+    ips: list[str] = []
+    try:
+        if resolver is not None:
+            ips = list(resolver(host, port))
+        else:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            ips = [str(info[4][0]) for info in infos if info and len(info) >= 5]
+    except OSError as exc:
+        return False, "", f"Không phân giải được tên miền {host}: {exc}"
+
+    if not ips:
+        return False, "", f"Không tìm thấy địa chỉ IP cho {host}."
+
+    for raw_ip in ips:
+        ip_clean = raw_ip.split("%", 1)[0]
+        try:
+            ip_obj = ipaddress.ip_address(ip_clean)
+        except ValueError:
+            return False, "", f"Địa chỉ IP không hợp lệ cho {host}."
+        if not _is_public_ip(ip_obj):
+            return False, "", f"Từ chối kết nối SSRF tới địa chỉ nội bộ ({raw_ip})."
+
+    return True, clean, ""
+
+
+class _HTMLTextExtractor(html.parser.HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._in_title = False
+        self.title_parts: list[str] = []
+        self.text_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in {"script", "style", "noscript", "svg", "iframe"}:
+            self._skip_depth += 1
+        elif t == "title":
+            self._in_title = True
+        elif t in {"p", "br", "li", "tr", "div", "h1", "h2", "h3", "h4", "section", "article"}:
+            self.text_parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in {"script", "style", "noscript", "svg", "iframe"} and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif t == "title":
+            self._in_title = False
+        elif t in {"p", "li", "tr", "h1", "h2", "h3", "h4"}:
+            self.text_parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth > 0:
+            return
+        if self._in_title:
+            self.title_parts.append(data)
+        self.text_parts.append(data)
+
+
+def fetch_public_webpage_text(
+    url: str,
+    timeout: float = 10.0,
+    max_bytes: int = 524288,
+    max_chars: int = 12000,
+    resolver: Callable[[str, int], list[str]] | None = None,
+    opener: Any = None,
+) -> dict[str, Any]:
+    """Fetch public webpage text safely with SSRF IP + redirect validation."""
+    ok_u, clean_url, err_u = validate_public_url(url, resolver=resolver)
+    if not ok_u:
+        return {"ok": False, "url": url, "title": "", "text": "", "error": err_u}
+
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+            ok_r, safe_new, err_r = validate_public_url(newurl, resolver=resolver)
+            if not ok_r:
+                raise urllib.error.URLError(err_r)
+            return super().redirect_request(req, fp, code, msg, headers, safe_new)
+
+    http_opener = opener or urllib.request.build_opener(_SafeRedirectHandler())
+    req = urllib.request.Request(
+        clean_url,
+        headers={
+            "User-Agent": "NidoHub-Assistant/0.2 (+https://nido-holdings.com)",
+            "Accept": "text/html,text/plain,application/xhtml+xml;q=0.9,*/*;q=0.1",
+        },
+    )
+    try:
+        with http_opener.open(req, timeout=timeout) as resp:
+            final_url = str(resp.geturl() or clean_url)
+            ok_f, _, err_f = validate_public_url(final_url, resolver=resolver)
+            if not ok_f:
+                return {"ok": False, "url": final_url, "title": "", "text": "", "error": err_f}
+            ctype = str(resp.headers.get("Content-Type", "") or "").lower()
+            if ctype and not any(
+                ctype.startswith(pfx)
+                for pfx in ("text/", "application/xhtml+xml", "application/json", "application/xml")
+            ):
+                return {"ok": False, "url": final_url, "title": "", "text": "", "error": f"Loại nội dung không phải văn bản ({ctype})."}
+            raw_bytes = resp.read(max_bytes + 1)[:max_bytes]
+    except Exception as exc:
+        return {"ok": False, "url": clean_url, "title": "", "text": "", "error": f"Không tải được trang web: {exc}"}
+
+    decoded = raw_bytes.decode("utf-8", errors="replace")
+    if "html" in ctype or "<html" in decoded[:512].lower() or "<body" in decoded[:1024].lower():
+        parser = _HTMLTextExtractor()
+        parser.feed(decoded)
+        parser.close()
+        title = re.sub(r"\s+", " ", "".join(parser.title_parts)).strip()
+        raw_text = "".join(parser.text_parts)
+    else:
+        title = urllib.parse.urlparse(clean_url).netloc
+        raw_text = decoded
+
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in raw_text.splitlines()]
+    compact = "\n".join(ln for ln in lines if ln)
+    if len(compact) > max_chars:
+        compact = compact[:max_chars].rstrip() + "\n..."
+    return {"ok": True, "url": clean_url, "title": title, "text": compact, "error": ""}
+
+
+def read_recent_emails(limit: int = 8) -> dict[str, Any]:
+    """Read-only summary of recent email envelopes via Himalaya CLI."""
+    him_bin = shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ""
+    if not him_bin:
+        return {
+            "ok": False,
+            "emails": [],
+            "reply": "Chưa tìm thấy công cụ đọc thư Himalaya (`himalaya`). Bạn có thể cấu hình email trong ứng dụng Thư (Geary) hoặc Himalaya.",
+            "error": "missing himalaya",
+        }
+    try:
+        res = subprocess.run(
+            [him_bin, "envelope", "list", "--page-size", str(max(1, min(limit, 20))), "--output", "json"],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {
+            "ok": False,
+            "emails": [],
+            "reply": f"Không kiểm tra được hộp thư lúc này: {exc}",
+            "error": str(exc),
+        }
+
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        return {
+            "ok": False,
+            "emails": [],
+            "reply": (
+                "Chưa có tài khoản email được cấu hình cho Himalaya. "
+                "Vui lòng thiết lập tài khoản trong ứng dụng Email hoặc `~/.config/himalaya/config.toml`."
+                + (f"\nChi tiết: {err[:160]}" if err else "")
+            ),
+            "error": err,
+        }
+
+    try:
+        parsed = json.loads(res.stdout or "[]")
+    except ValueError:
+        parsed = []
+    if not isinstance(parsed, list):
+        parsed = []
+
+    emails: list[dict[str, str]] = []
+    for item in parsed[:limit]:
+        if not isinstance(item, dict):
+            continue
+        sender = item.get("from")
+        if isinstance(sender, dict):
+            sender_str = str(sender.get("name") or sender.get("addr") or "")
+        else:
+            sender_str = str(sender or "")
+        emails.append(
+            {
+                "id": str(item.get("id") or ""),
+                "subject": str(item.get("subject") or "(Không tiêu đề)"),
+                "from": sender_str,
+                "date": str(item.get("date") or ""),
+            }
+        )
+
+    if not emails:
+        reply = "**Hộp thư đến:** Không có thư mới nào."
+    else:
+        lines = [f"**{len(emails)} thư gần nhất (chỉ đọc):**"]
+        for em in emails:
+            who = em["from"] or "Người gửi ẩn"
+            lines.append(f"- **{em['subject']}** — _{who}_ ({em['date'][:16]})")
+        reply = "\n".join(lines)
+    return {"ok": True, "emails": emails, "reply": reply, "error": ""}
+
+
+def _automations_file(home_dir: Path | None = None) -> Path:
+    return (home_dir or Path.home()) / ".config" / "ubuntu-nido" / "automations.json"
+
+
+def _automation_logs_file(home_dir: Path | None = None) -> Path:
+    return (home_dir or Path.home()) / ".local" / "state" / "nido-hub" / "automation-logs.json"
+
+
+def _systemd_user_dir(home_dir: Path | None = None) -> Path:
+    return (home_dir or Path.home()) / ".config" / "systemd" / "user"
+
+
+def _default_automations_payload() -> dict[str, Any]:
+    return {
+        "schemaVersion": 1,
+        "reminders": [],
+        "automations": [dict(t) for t in BUILTIN_AUTOMATION_TEMPLATES],
+    }
+
+
+def load_automations_store(home_dir: Path | None = None) -> dict[str, Any]:
+    path = _automations_file(home_dir)
+    raw = _read_json_file(path, None)
+    if not isinstance(raw, dict):
+        return _default_automations_payload()
+    reminders = list(raw.get("reminders") or [])
+    autos_raw = list(raw.get("automations") or [])
+    existing_ids = {str(a.get("id") or "") for a in autos_raw if isinstance(a, dict)}
+    merged_autos = [dict(a) for a in autos_raw if isinstance(a, dict)]
+    for tpl in BUILTIN_AUTOMATION_TEMPLATES:
+        if tpl["id"] not in existing_ids:
+            merged_autos.append(dict(tpl))
+    return {
+        "schemaVersion": 1,
+        "reminders": reminders,
+        "automations": merged_autos,
+    }
+
+
+def save_automations_store(home_dir: Path | None, data: dict[str, Any]) -> None:
+    _write_json_file(_automations_file(home_dir), data, mode=0o600)
+
+
+def _run_systemctl_user(*args: str) -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", *args],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=6.0,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _format_systemd_oncalendar(dt: datetime.datetime) -> str:
+    local_tz = datetime.datetime.now().astimezone().tzinfo
+    local_dt = dt.astimezone(local_tz) if dt.tzinfo else dt.replace(tzinfo=local_tz)
+    return local_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _write_reminder_units(home_dir: Path, rem: dict[str, Any], manage_systemd: bool = True) -> None:
+    rem_id = str(rem["id"])
+    udir = _systemd_user_dir(home_dir)
+    udir.mkdir(parents=True, exist_ok=True)
+    srv_name = f"nido-rem-{rem_id}.service"
+    tmr_name = f"nido-rem-{rem_id}.timer"
+    hub_bin = shutil.which("nido-hub") or "/usr/bin/nido-hub"
+    fire_dt = datetime.datetime.fromisoformat(str(rem["fireAt"]))
+    on_cal = _format_systemd_oncalendar(fire_dt)
+
+    (udir / srv_name).write_text(
+        "[Unit]\n"
+        f"Description=NidoHub Reminder ({rem_id})\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"ExecStart={hub_bin} --fire-reminder {rem_id}\n",
+        encoding="utf-8",
+    )
+    (udir / tmr_name).write_text(
+        "[Unit]\n"
+        f"Description=NidoHub Reminder Timer ({rem_id})\n\n"
+        "[Timer]\n"
+        f"OnCalendar={on_cal}\n"
+        "Persistent=true\n"
+        "AccuracySec=5s\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n",
+        encoding="utf-8",
+    )
+    if manage_systemd:
+        _run_systemctl_user("daemon-reload")
+        _run_systemctl_user("enable", "--now", tmr_name)
+
+
+def _remove_reminder_units(home_dir: Path, rem_id: str, manage_systemd: bool = True) -> None:
+    udir = _systemd_user_dir(home_dir)
+    srv_name = f"nido-rem-{rem_id}.service"
+    tmr_name = f"nido-rem-{rem_id}.timer"
+    if manage_systemd:
+        _run_systemctl_user("disable", "--now", tmr_name)
+    for fname in (tmr_name, srv_name):
+        p = udir / fname
+        if p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    if manage_systemd:
+        _run_systemctl_user("daemon-reload")
+
+
+def _sync_automation_units(home_dir: Path, rule: dict[str, Any], manage_systemd: bool = True, force_disable: bool = False) -> None:
+    auto_id = str(rule["id"])
+    udir = _systemd_user_dir(home_dir)
+    udir.mkdir(parents=True, exist_ok=True)
+    srv_name = f"nido-auto-{auto_id}.service"
+    tmr_name = f"nido-auto-{auto_id}.timer"
+    path_name = f"nido-auto-{auto_id}.path"
+    hub_bin = shutil.which("nido-hub") or "/usr/bin/nido-hub"
+
+    trigger_type = str(rule.get("triggerType") or "manual").lower()
+    active = bool(rule.get("enabled", False)) and not force_disable
+
+    if trigger_type in {"daily", "weekly", "folder"}:
+        (udir / srv_name).write_text(
+            "[Unit]\n"
+            f"Description=NidoHub Automation ({auto_id})\n\n"
+            "[Service]\n"
+            "Type=oneshot\n"
+            "Nice=10\n"
+            f"ExecStart={hub_bin} --run-automation {auto_id}\n",
+            encoding="utf-8",
+        )
+    else:
+        for fn in (srv_name, tmr_name, path_name):
+            if (udir / fn).exists():
+                try:
+                    (udir / fn).unlink()
+                except OSError:
+                    pass
+        if manage_systemd:
+            _run_systemctl_user("daemon-reload")
+        return
+
+    hhmm = str(rule.get("triggerTime") or "08:00").strip()
+    if not re.fullmatch(r"\d{2}:\d{2}", hhmm):
+        hhmm = "08:00"
+    weekday = str(rule.get("triggerWeekday") or "Mon").strip()[:3]
+
+    if trigger_type == "daily":
+        (udir / tmr_name).write_text(
+            "[Unit]\n"
+            f"Description=NidoHub Daily Automation ({auto_id})\n\n"
+            "[Timer]\n"
+            f"OnCalendar=*-*-* {hhmm}:00\n"
+            "Persistent=true\n\n"
+            "[Install]\n"
+            "WantedBy=timers.target\n",
+            encoding="utf-8",
+        )
+        if (udir / path_name).exists():
+            (udir / path_name).unlink(missing_ok=True)
+        unit_target = tmr_name
+    elif trigger_type == "weekly":
+        (udir / tmr_name).write_text(
+            "[Unit]\n"
+            f"Description=NidoHub Weekly Automation ({auto_id})\n\n"
+            "[Timer]\n"
+            f"OnCalendar={weekday} *-*-* {hhmm}:00\n"
+            "Persistent=true\n\n"
+            "[Install]\n"
+            "WantedBy=timers.target\n",
+            encoding="utf-8",
+        )
+        if (udir / path_name).exists():
+            (udir / path_name).unlink(missing_ok=True)
+        unit_target = tmr_name
+    else:
+        raw_watch = str(rule.get("watchPath") or "~/Documents/NidoAutoOCR").strip()
+        if raw_watch.startswith("~/"):
+            watch_dir = home_dir / raw_watch[2:]
+        elif raw_watch == "~":
+            watch_dir = home_dir
+        else:
+            watch_dir = Path(raw_watch)
+        watch_dir.mkdir(parents=True, exist_ok=True)
+        (udir / path_name).write_text(
+            "[Unit]\n"
+            f"Description=NidoHub Folder Watch ({auto_id})\n\n"
+            "[Path]\n"
+            f"PathChanged={watch_dir}\n\n"
+            "[Install]\n"
+            "WantedBy=default.target\n",
+            encoding="utf-8",
+        )
+        if (udir / tmr_name).exists():
+            (udir / tmr_name).unlink(missing_ok=True)
+        unit_target = path_name
+
+    if manage_systemd:
+        _run_systemctl_user("daemon-reload")
+        for u in (tmr_name, path_name):
+            if u != unit_target or not active:
+                _run_systemctl_user("disable", "--now", u)
+        if active:
+            _run_systemctl_user("enable", "--now", unit_target)
+
+
+def parse_reminder_datetime(
+    text: str,
+    now: datetime.datetime | None = None,
+) -> tuple[datetime.datetime | None, str]:
+    """Extract reminder fire datetime and clean title from Vietnamese/English time phrases."""
+    cur_now = now or datetime.datetime.now().astimezone()
+    local_tz = cur_now.tzinfo or datetime.datetime.now().astimezone().tzinfo
+    s = (text or "").strip()
+    if not s:
+        return None, ""
+
+    # Strip common command prefixes
+    cleaned = re.sub(
+        r"^(?:nhắc\s+tôi|nhắc\s+nhở|đặt\s+nhắc(?:\s+việc)?|hẹn\s+giờ|remind\s+me(?:\s+to)?)\s+",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    # Pattern 1: "YYYY-MM-DD HH:MM"
+    m_iso = re.search(r"\b(\d{4}-\d{2}-\d{2})[T\s]+(\d{1,2}):(\d{2})\b", cleaned)
+    if m_iso:
+        try:
+            dt = datetime.datetime.strptime(
+                f"{m_iso.group(1)} {int(m_iso.group(2)):02d}:{int(m_iso.group(3)):02d}",
+                "%Y-%m-%d %H:%M",
+            ).replace(tzinfo=local_tz)
+            title = (cleaned[: m_iso.start()] + " " + cleaned[m_iso.end() :]).strip(" ,:-.")
+            return dt, title or "Nhắc việc"
+        except ValueError:
+            pass
+
+    # Pattern 2: "sau X phút / giờ / ngày" or "X phút nữa" or "in X minutes/hours"
+    m_rel = re.search(
+        r"(?:\b(?:sau|in)\s+)?(\d+)\s*(phút|p|min|mins|minute|minutes|giờ|tiếng|h|hr|hrs|hour|hours|ngày|day|days)(?:\s+nữa)?\b",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if m_rel and (
+        re.search(r"\b(?:sau|in)\b", m_rel.group(0), re.IGNORECASE)
+        or re.search(r"nữa\b", m_rel.group(0), re.IGNORECASE)
+    ):
+        qty = max(1, min(int(m_rel.group(1)), 365 * 24 * 60))
+        unit = m_rel.group(2).lower()
+        if unit in {"ngày", "day", "days"}:
+            delta = datetime.timedelta(days=qty)
+        elif unit in {"giờ", "tiếng", "h", "hr", "hrs", "hour", "hours"}:
+            delta = datetime.timedelta(hours=qty)
+        else:
+            delta = datetime.timedelta(minutes=qty)
+        fire_dt = cur_now + delta
+        title = (cleaned[: m_rel.start()] + " " + cleaned[m_rel.end() :]).strip(" ,:-.")
+        return fire_dt, title or "Nhắc việc"
+
+    # Pattern 3: "[ngày mai] [lúc] HH:MM | HHhMM | HH giờ [MM]"
+    day_offset = 1 if re.search(r"\b(?:ngày\s+mai|tomorrow)\b", cleaned, re.IGNORECASE) else 0
+    m_hm = re.search(
+        r"(?:\b(?:lúc|vào|at)\s+)?(\d{1,2})\s*(?::|h|giờ)\s*(\d{2})?\b",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if m_hm:
+        hh = int(m_hm.group(1))
+        mm = int(m_hm.group(2) or 0)
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            target = (cur_now + datetime.timedelta(days=day_offset)).replace(
+                hour=hh, minute=mm, second=0, microsecond=0
+            )
+            if day_offset == 0 and target <= cur_now:
+                target += datetime.timedelta(days=1)
+            stripped = (cleaned[: m_hm.start()] + " " + cleaned[m_hm.end() :]).strip()
+            stripped = re.sub(r"\b(?:hôm\s+nay|ngày\s+mai|tomorrow|today)\b", "", stripped, flags=re.IGNORECASE)
+            stripped = re.sub(r"\s+", " ", stripped).strip(" ,:-.")
+            return target, stripped or "Nhắc việc"
+
+    return None, cleaned
+
+
+def schedule_reminder(
+    home_dir: Path | None,
+    title: str,
+    fire_at: datetime.datetime,
+    add_to_calendar: bool = True,
+    manage_systemd: bool = True,
+) -> dict[str, Any]:
+    """Persist a reminder and arm a zero-RAM systemd --user one-shot timer."""
+    home = home_dir or Path.home()
+    data = load_automations_store(home)
+    rem_id = uuid.uuid4().hex[:10]
+    local_tz = datetime.datetime.now().astimezone().tzinfo
+    fire_aware = fire_at if fire_at.tzinfo else fire_at.replace(tzinfo=local_tz)
+    clean_title = (title or "").strip() or "Nhắc việc NidoHub"
+    rem = {
+        "id": rem_id,
+        "title": clean_title,
+        "fireAt": fire_aware.isoformat(),
+        "status": "pending",
+        "addToCalendar": bool(add_to_calendar),
+        "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    data["reminders"].append(rem)
+    save_automations_store(home, data)
+    _write_reminder_units(home, rem, manage_systemd=manage_systemd)
+
+    cal_info = None
+    if add_to_calendar:
+        cal_info = add_calendar_event(home, clean_title, fire_aware, duration_minutes=15)
+
+    return {
+        "ok": True,
+        "reminder": rem,
+        "calendar": cal_info,
+        "formattedTime": fire_aware.strftime("%H:%M ngày %d/%m/%Y"),
+    }
+
+
+def list_reminders(home_dir: Path | None = None) -> list[dict[str, Any]]:
+    data = load_automations_store(home_dir)
+    rems = [dict(r) for r in data.get("reminders", []) if isinstance(r, dict)]
+    rems.sort(key=lambda r: str(r.get("fireAt") or ""))
+    return rems
+
+
+def cancel_reminder(home_dir: Path | None, reminder_id: str, manage_systemd: bool = True) -> bool:
+    home = home_dir or Path.home()
+    data = load_automations_store(home)
+    before = len(data["reminders"])
+    data["reminders"] = [r for r in data["reminders"] if str(r.get("id") or "") != reminder_id]
+    save_automations_store(home, data)
+    _remove_reminder_units(home, reminder_id, manage_systemd=manage_systemd)
+    return len(data["reminders"]) != before
+
+
+def _send_desktop_notification(
+    title: str,
+    body: str,
+    notify_runner: Callable[[list[str]], Any] | None = None,
+) -> None:
+    notify_bin = shutil.which("notify-send")
+    if notify_runner is not None:
+        notify_runner([notify_bin or "notify-send", "-a", "NidoHub", title, body])
+        return
+    if not notify_bin:
+        return
+    try:
+        subprocess.run(
+            [notify_bin, "-a", "NidoHub", "-i", "com.nidoholdings.NidoHub", title, body[:240]],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5.0,
+        )
+    except Exception:
+        pass
+
+
+def fire_reminder_by_id(
+    reminder_id: str,
+    home_dir: Path | None = None,
+    notify_runner: Callable[[list[str]], Any] | None = None,
+    manage_systemd: bool = True,
+) -> bool:
+    """Headless timer callback: notify user and clean up one-shot reminder unit."""
+    home = home_dir or Path.home()
+    data = load_automations_store(home)
+    target = next((r for r in data["reminders"] if str(r.get("id") or "") == reminder_id), None)
+    if target is None:
+        _remove_reminder_units(home, reminder_id, manage_systemd=manage_systemd)
+        return False
+    title = str(target.get("title") or "Nhắc việc NidoHub")
+    _send_desktop_notification("Nhắc việc · NidoHub", title, notify_runner=notify_runner)
+    data["reminders"] = [r for r in data["reminders"] if str(r.get("id") or "") != reminder_id]
+    save_automations_store(home, data)
+    _remove_reminder_units(home, reminder_id, manage_systemd=manage_systemd)
+    return True
+
+
+def list_automations(home_dir: Path | None = None) -> list[dict[str, Any]]:
+    data = load_automations_store(home_dir)
+    return [dict(a) for a in data.get("automations", []) if isinstance(a, dict)]
+
+
+def save_automation(
+    home_dir: Path | None,
+    rule: dict[str, Any],
+    manage_systemd: bool = True,
+) -> dict[str, Any]:
+    home = home_dir or Path.home()
+    data = load_automations_store(home)
+    auto_id = _slugify(str(rule.get("id") or rule.get("title") or uuid.uuid4().hex[:8]), default="quy-trinh")
+    if not any(str(a.get("id") or "") == auto_id for a in data["automations"]) and not rule.get("id"):
+        auto_id = f"{auto_id}-{uuid.uuid4().hex[:4]}"
+
+    clean_rule: dict[str, Any] = {
+        "id": auto_id,
+        "title": str(rule.get("title") or "Quy trình tự động").strip(),
+        "description": str(rule.get("description") or rule.get("prompt") or "").strip()[:220],
+        "triggerType": str(rule.get("triggerType") or "manual").strip().lower(),
+        "triggerTime": str(rule.get("triggerTime") or "08:00").strip(),
+        "triggerWeekday": str(rule.get("triggerWeekday") or "Mon").strip()[:3],
+        "watchPath": str(rule.get("watchPath") or "").strip(),
+        "prompt": str(rule.get("prompt") or "").strip(),
+        "outputMode": str(rule.get("outputMode") or "notify").strip().lower(),
+        "actionKind": str(rule.get("actionKind") or ("ai_prompt_to_office" if str(rule.get("outputMode") or "") in {"docx", "xlsx"} else "ai_prompt_to_note")),
+        "requiresAi": bool(rule.get("requiresAi", True)),
+        "builtin": bool(rule.get("builtin", False)),
+        "enabled": bool(rule.get("enabled", False)),
+    }
+    replaced = False
+    for idx, existing in enumerate(data["automations"]):
+        if str(existing.get("id") or "") == auto_id:
+            clean_rule["builtin"] = bool(existing.get("builtin", clean_rule["builtin"]))
+            clean_rule["actionKind"] = str(existing.get("actionKind") or clean_rule["actionKind"])
+            data["automations"][idx] = clean_rule
+            replaced = True
+            break
+    if not replaced:
+        data["automations"].append(clean_rule)
+    save_automations_store(home, data)
+    _sync_automation_units(home, clean_rule, manage_systemd=manage_systemd)
+    return clean_rule
+
+
+def toggle_automation(
+    home_dir: Path | None,
+    auto_id: str,
+    enabled: bool,
+    manage_systemd: bool = True,
+) -> tuple[bool, dict[str, Any] | None]:
+    home = home_dir or Path.home()
+    data = load_automations_store(home)
+    target: dict[str, Any] | None = None
+    for rule in data["automations"]:
+        if str(rule.get("id") or "") == auto_id:
+            rule["enabled"] = bool(enabled)
+            target = dict(rule)
+            break
+    if target is None:
+        return False, None
+    save_automations_store(home, data)
+    _sync_automation_units(home, target, manage_systemd=manage_systemd)
+    return True, target
+
+
+def delete_automation(home_dir: Path | None, auto_id: str, manage_systemd: bool = True) -> bool:
+    home = home_dir or Path.home()
+    data = load_automations_store(home)
+    target = next((a for a in data["automations"] if str(a.get("id") or "") == auto_id), None)
+    if target is None or target.get("builtin"):
+        return False
+    data["automations"] = [a for a in data["automations"] if str(a.get("id") or "") != auto_id]
+    save_automations_store(home, data)
+    _sync_automation_units(home, {**target, "triggerType": "manual", "enabled": False}, manage_systemd=manage_systemd)
+    return True
+
+
+def pause_all_automations(home_dir: Path | None = None, manage_systemd: bool = True) -> None:
+    """Stop & disable active automation timers/paths when master AI switch turns OFF."""
+    home = home_dir or Path.home()
+    for rule in list_automations(home):
+        if rule.get("enabled"):
+            _sync_automation_units(home, rule, manage_systemd=manage_systemd, force_disable=True)
+
+
+def resume_enabled_automations(home_dir: Path | None = None, manage_systemd: bool = True) -> None:
+    """Re-enable user-enabled automation timers/paths when master AI switch turns ON."""
+    home = home_dir or Path.home()
+    for rule in list_automations(home):
+        if rule.get("enabled"):
+            _sync_automation_units(home, rule, manage_systemd=manage_systemd, force_disable=False)
+
+
+def load_automation_logs(home_dir: Path | None = None) -> list[dict[str, Any]]:
+    raw = _read_json_file(_automation_logs_file(home_dir), [])
+    return [dict(x) for x in raw if isinstance(x, dict)] if isinstance(raw, list) else []
+
+
+def _append_automation_log(home_dir: Path, entry: dict[str, Any]) -> None:
+    logs = load_automation_logs(home_dir)
+    logs.insert(0, entry)
+    _write_json_file(_automation_logs_file(home_dir), logs[:MAX_AUTOMATION_LOGS], mode=0o600)
+
+
+def _read_ai_enabled_and_backend(home_dir: Path, nidoai_dir: Path | None = None) -> tuple[bool, str]:
+    policy_path = home_dir / ".config" / "ubuntu-nido" / "ai-policy.json"
+    ai_on = True
+    raw_pol = _read_json_file(policy_path, None)
+    if isinstance(raw_pol, dict) and "aiEnabled" in raw_pol:
+        ai_on = bool(raw_pol.get("aiEnabled", True))
+    cfg_dir = nidoai_dir or (home_dir / ".config" / "nidoai")
+    env_file = cfg_dir / ".env"
+    primary = "gemini"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if "=" in s and not s.startswith("#"):
+                k, v = s.split("=", 1)
+                val = v.strip().strip('"').strip("'")
+                if k.strip() == "NIDOAI_ENABLED" and val.lower() in {"0", "false", "off", "no"}:
+                    ai_on = False
+                elif k.strip() == "NIDOAI_PRIMARY_BACKEND" and val:
+                    primary = val.lower()
+    return ai_on, primary
+
+
+def _default_headless_agent_runner(prompt: str, files: list[str] | None = None, out_path: str | None = None) -> tuple[bool, str]:
+    agent_bin = os.environ.get("NIDOAGENT_BIN") or shutil.which("nidoagent") or "/usr/bin/nidoagent"
+    if not Path(agent_bin).exists() and not shutil.which(agent_bin):
+        return False, "Không tìm thấy nidoagent để chạy tác vụ tự động."
+    argv = [agent_bin, "ask", "--raw", "--no-history"]
+    for f in files or []:
+        argv.extend(["--file", f])
+    if out_path:
+        argv.extend(["--out", out_path])
+    argv.append(prompt)
+    try:
+        res = subprocess.run(argv, capture_output=True, text=True, timeout=180.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, str(exc)
+    out = (res.stdout or "") + ("\n" + res.stderr if res.stderr else "")
+    return res.returncode == 0, out.strip()
+
+
+def run_automation_by_id(
+    auto_id: str,
+    home_dir: Path | None = None,
+    nidoai_dir: Path | None = None,
+    agent_runner: Callable[[str, list[str] | None, str | None], tuple[bool, str]] | None = None,
+    notify_runner: Callable[[list[str]], Any] | None = None,
+    unload_fn: Callable[[], Any] | None = None,
+    nidooffice_bin: str | None = None,
+) -> dict[str, Any]:
+    """Execute one allowlisted automation headlessly (0 GTK) and evict Ollama RAM if local."""
+    home = home_dir or Path.home()
+    rule = next((a for a in list_automations(home) if str(a.get("id") or "") == auto_id), None)
+    if rule is None:
+        return {"ok": False, "id": auto_id, "summary": f"Không tìm thấy quy trình {auto_id}."}
+
+    ai_on, primary_backend = _read_ai_enabled_and_backend(home, nidoai_dir=nidoai_dir)
+    if rule.get("requiresAi", True) and not ai_on:
+        entry = {
+            "id": auto_id,
+            "title": rule.get("title", auto_id),
+            "at": datetime.datetime.now().astimezone().isoformat(),
+            "ok": False,
+            "summary": "Bỏ qua vì Trợ lý AI đang TẮT trên hệ thống.",
+            "outputPath": "",
+        }
+        _append_automation_log(home, entry)
+        return entry
+
+    runner = agent_runner or _default_headless_agent_runner
+    action_kind = str(rule.get("actionKind") or "ai_prompt_to_note")
+    ai_called = False
+    ok_run = True
+    summary = ""
+    output_path = ""
+
+    try:
+        if action_kind == "morning_brief":
+            cal_res = query_calendar_events(home, scope="today")
+            mail_res = read_recent_emails(limit=5)
+            raw_brief = cal_res["reply"] + "\n\n" + mail_res["reply"]
+            if ai_on and len(cal_res.get("events", [])) + len(mail_res.get("emails", [])) > 0:
+                ai_called = True
+                ok_ai, ai_txt = runner(
+                    f"Dựa trên dữ liệu lịch và email dưới đây, viết 1 tóm tắt buổi sáng ngắn gọn 3-5 dòng bằng tiếng Việt:\n\n{raw_brief}",
+                    None,
+                    None,
+                )
+                summary = ai_txt if (ok_ai and ai_txt.strip()) else raw_brief
+            else:
+                summary = raw_brief
+            _send_desktop_notification(rule.get("title", "Tóm tắt buổi sáng"), summary[:220], notify_runner=notify_runner)
+
+        elif action_kind == "ocr_folder":
+            raw_watch = str(rule.get("watchPath") or "~/Documents/NidoAutoOCR").strip()
+            watch_dir = (home / raw_watch[2:]) if raw_watch.startswith("~/") else Path(raw_watch)
+            watch_dir.mkdir(parents=True, exist_ok=True)
+            seen_file = watch_dir / ".seen.json"
+            seen_list = _read_json_file(seen_file, [])
+            seen_set = set(str(x) for x in seen_list) if isinstance(seen_list, list) else set()
+            allowed_exts = {".png", ".jpg", ".jpeg", ".webp", ".pdf"}
+            new_files = [
+                p
+                for p in sorted(watch_dir.iterdir())
+                if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in allowed_exts and p.name not in seen_set
+            ]
+            if not new_files:
+                summary = f"Không có ảnh/PDF mới trong {watch_dir}."
+            else:
+                processed: list[str] = []
+                for fpath in new_files[:5]:
+                    ai_called = True
+                    ok_f, txt_f = runner(
+                        str(rule.get("prompt") or "Đọc chữ (OCR) và tóm tắt nội dung tệp đính kèm."),
+                        [str(fpath)],
+                        None,
+                    )
+                    if ok_f and txt_f.strip():
+                        note_res = create_note(home, f"OCR - {fpath.name}", txt_f)
+                        output_path = note_res.get("path", output_path)
+                        seen_set.add(fpath.name)
+                        processed.append(fpath.name)
+                    else:
+                        ok_run = False
+                        summary = txt_f or f"Không đọc được {fpath.name}."
+                _write_json_file(seen_file, sorted(seen_set), mode=0o600)
+                if processed:
+                    summary = f"Đã OCR {len(processed)} tệp ({', '.join(processed)}) vào ~/Documents/NidoNotes."
+                    _send_desktop_notification(rule.get("title", "Tự OCR tài liệu"), summary, notify_runner=notify_runner)
+
+        elif action_kind == "folder_digest":
+            docs_dir = home / "Documents"
+            docs_dir.mkdir(parents=True, exist_ok=True)
+            cutoff = datetime.datetime.now().timestamp() - 7 * 86400
+            recent_files = [
+                p
+                for p in sorted(docs_dir.glob("*"))
+                if p.is_file()
+                and not p.name.startswith(".")
+                and p.suffix.lower() in {".md", ".txt", ".docx", ".xlsx", ".pdf"}
+                and p.stat().st_mtime >= cutoff
+            ][:15]
+            if not recent_files:
+                summary = "Không có tài liệu mới chỉnh sửa trong 7 ngày qua."
+            else:
+                listing = "\n".join(f"- {p.name}" for p in recent_files)
+                ai_called = True
+                ok_ai, ai_txt = runner(
+                    f"{rule.get('prompt') or 'Tổng hợp báo cáo ngắn về các tài liệu tuần qua.'}\n\nDanh sách tệp:\n{listing}",
+                    None,
+                    None,
+                )
+                body = ai_txt if (ok_ai and ai_txt.strip()) else f"# Tổng hợp tài liệu tuần\n\n{listing}"
+                stamp = datetime.datetime.now().strftime("%Y%m%d")
+                doc_res = create_office_document(
+                    home,
+                    "docx",
+                    body,
+                    title=f"Tong hop tai lieu tuan {stamp}",
+                    filename=f"Tong-hop-tuan-{stamp}",
+                    open_app=False,
+                    nidooffice_bin=nidooffice_bin,
+                )
+                ok_run = bool(doc_res.get("ok"))
+                output_path = str(doc_res.get("path") or "")
+                summary = (
+                    f"Đã xuất báo cáo tuần ra {Path(output_path).name}."
+                    if ok_run
+                    else str(doc_res.get("error") or "Không tạo được tệp Word.")
+                )
+                _send_desktop_notification(rule.get("title", "Tổng hợp cuối tuần"), summary, notify_runner=notify_runner)
+
+        else:
+            prompt_txt = str(rule.get("prompt") or rule.get("title") or "").strip()
+            if not prompt_txt:
+                ok_run = False
+                summary = "Quy trình chưa có nội dung yêu cầu."
+            else:
+                ai_called = True
+                ok_ai, ai_txt = runner(prompt_txt, None, None)
+                if not ok_ai:
+                    ok_run = False
+                    summary = ai_txt or "Tác vụ AI thất bại."
+                else:
+                    out_mode = str(rule.get("outputMode") or "notify").lower()
+                    if out_mode in {"docx", "xlsx"}:
+                        doc_res = create_office_document(
+                            home,
+                            out_mode,
+                            ai_txt,
+                            title=str(rule.get("title") or "Bao cao tu dong"),
+                            open_app=False,
+                            nidooffice_bin=nidooffice_bin,
+                        )
+                        ok_run = bool(doc_res.get("ok"))
+                        output_path = str(doc_res.get("path") or "")
+                        summary = f"Đã tạo {Path(output_path).name}." if ok_run else str(doc_res.get("error") or "")
+                    elif out_mode == "note":
+                        note_res = create_note(home, str(rule.get("title") or "Ghi chú tự động"), ai_txt)
+                        output_path = str(note_res.get("path") or "")
+                        summary = f"Đã lưu ghi chú {Path(output_path).name}."
+                    else:
+                        summary = ai_txt[:300]
+                    _send_desktop_notification(str(rule.get("title") or "NidoHub Tự động hóa"), summary[:220], notify_runner=notify_runner)
+    finally:
+        if ai_called and primary_backend == "local":
+            if unload_fn is not None:
+                try:
+                    unload_fn()
+                except Exception:
+                    pass
+            else:
+                try:
+                    import ai_discovery  # lazy stdlib-safe import only when local Ollama ran
+
+                    ai_discovery.unload_ollama_models()
+                except Exception:
+                    pass
+
+    entry = {
+        "id": auto_id,
+        "title": rule.get("title", auto_id),
+        "at": datetime.datetime.now().astimezone().isoformat(),
+        "ok": bool(ok_run),
+        "summary": summary.strip()[:400],
+        "outputPath": output_path,
+    }
+    _append_automation_log(home, entry)
+    return entry
+
+
+def try_instant_local_command(
+    text: str,
+    home_dir: Path | None = None,
+    attached_files: list[str] | None = None,
+    open_url_fn: Callable[[str], tuple[bool, str]] | None = None,
+    manage_systemd: bool = True,
+) -> dict[str, Any] | None:
+    """Tier 1: Resolve math, calendar, notes, reminders, web open, and mail read locally (<10ms, 0 AI RAM)."""
+    if attached_files:
+        return None
+    s = (text or "").strip()
+    if not s:
+        return None
+    home = home_dir or Path.home()
+    low = s.lower()
+
+    # 1. Pure Calculator / Unit Conversion
+    if is_math_prompt(s):
+        calc_res = evaluate_math_expression(s)
+        if calc_res.get("ok"):
+            return {"handled": True, "reply": calc_res["reply"], "actions": [], "tier": "local"}
+
+    # 2. Calendar Queries (exclude requests asking to draft/write a new document)
+    if not re.search(r"\b(?:word|docx|excel|xlsx)\b", low) and re.search(
+        r"(?:\bxem\s+lịch\b|\blịch\s+(?:hôm\s+nay|ngày\s+mai|tuần|họp|của\s+tôi)\b|\bhôm\s+nay\s+có\s+lịch\b|\bngày\s+mai\s+có\s+lịch\b|\btuần\s+này\s+có\s+lịch\b)",
+        low,
+    ):
+        scope = "tomorrow" if re.search(r"\b(?:ngày\s+mai|tomorrow)\b", low) else (
+            "week" if re.search(r"\b(?:tuần|week)\b", low) else "today"
+        )
+        cal_res = query_calendar_events(home, scope=scope)
+        return {
+            "handled": True,
+            "reply": cal_res["reply"],
+            "actions": [
+                {"kind": "open_app", "label": "Mở Lịch GNOME", "command": "gnome-calendar", "path": ""},
+            ],
+            "tier": "local",
+        }
+
+    # 3. Reminder Creation (explicit reminder keyword + parsable time)
+    if re.search(r"^(?:nhắc\s+tôi|nhắc\s+nhở|đặt\s+nhắc|nhắc\s+việc|hẹn\s+giờ|remind\s+me)\b", low):
+        fire_dt, title = parse_reminder_datetime(s)
+        if fire_dt is not None:
+            rem_res = schedule_reminder(home, title, fire_dt, add_to_calendar=True, manage_systemd=manage_systemd)
+            rem = rem_res["reminder"]
+            return {
+                "handled": True,
+                "reply": (
+                    f"**Đã đặt nhắc việc:** {rem['title']}\n"
+                    f"- **Thời điểm:** {rem_res['formattedTime']}\n"
+                    "- Đã đồng bộ vào **Lịch GNOME** và hẹn giờ hệ thống (0 MB RAM khi chờ)."
+                ),
+                "actions": [
+                    {
+                        "kind": "cancel_reminder",
+                        "label": "Hủy nhắc việc",
+                        "reminderId": rem["id"],
+                        "path": "",
+                    }
+                ],
+                "tier": "local",
+            }
+
+    # 4. Notes: create / list / search
+    m_note_create = re.match(
+        r"^(?:tạo\s+ghi\s+chú|lưu\s+ghi\s+chú|ghi\s+chú\s+nhanh|ghi\s+chú)\s*[:\-]\s*(.+)$",
+        s,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if m_note_create:
+        note_raw = m_note_create.group(1).strip()
+        first_line, _, rest = note_raw.partition("\n")
+        title = first_line[:80].strip()
+        body = rest.strip() or note_raw
+        nres = create_note(home, title, body)
+        return {
+            "handled": True,
+            "reply": f"**Đã lưu ghi chú:** [{nres['filename']}]\n- Đường dẫn: `{nres['path']}`",
+            "actions": [
+                {"kind": "open_note", "label": "Mở ghi chú", "path": nres["path"]},
+                {"kind": "open_folder", "label": "Thư mục", "path": nres["path"]},
+            ],
+            "tier": "local",
+        }
+
+    m_note_search = re.match(
+        r"^(?:tìm\s+ghi\s+chú|xem\s+ghi\s+chú|danh\s+sách\s+ghi\s+chú)(?:\s*[:\-]?\s*(.*))?$",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_note_search:
+        q = (m_note_search.group(1) or "").strip()
+        found = search_notes(home, q) if q else list_notes(home, limit=8)
+        if not found:
+            return {"handled": True, "reply": "Chưa tìm thấy ghi chú nào trong `~/Documents/NidoNotes`.", "actions": [], "tier": "local"}
+        lines = [f"**Tìm thấy {len(found)} ghi chú:**"]
+        actions: list[dict[str, Any]] = []
+        for item in found[:6]:
+            lines.append(f"- **{item['title']}** (`{item['filename']}`)")
+        if found:
+            actions.append({"kind": "open_note", "label": "Mở ghi chú mới nhất", "path": found[0]["path"]})
+        return {"handled": True, "reply": "\n".join(lines), "actions": actions, "tier": "local"}
+
+    # 5. Open website / Web search (explicit open without summarize/extract/format request)
+    summarize_words = re.search(r"\b(?:tóm\s+tắt|phân\s+tích|đọc\s+nội\s+dung|trích\s+xuất|dịch|viết|word|excel|docx|xlsx)\b", low)
+    if not summarize_words:
+        m_open_url = re.match(
+            r"^(?:mở\s+(?:trang\s+web|trang|web|link|url)|truy\s+cập|open\s+url)\s+(https?://\S+|(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?:/\S*)?)\s*$",
+            s,
+            flags=re.IGNORECASE,
+        )
+        if m_open_url:
+            raw_u = m_open_url.group(1).strip()
+            target_u = raw_u if raw_u.startswith(("http://", "https://")) else f"https://{raw_u}"
+            opener = open_url_fn or open_web_url
+            ok_o, msg_o = opener(target_u)
+            return {
+                "handled": True,
+                "reply": msg_o,
+                "actions": [{"kind": "open_url", "label": "Mở lại trang web", "url": target_u}] if ok_o else [],
+                "tier": "local",
+            }
+        m_search = re.match(
+            r"^(?:tìm\s+kiếm\s+(?:trên\s+)?web|tìm\s+trên\s+google|tìm\s+trên\s+mạng|tra\s+google|google)\s*[:\-]?\s+(.+)$",
+            s,
+            flags=re.IGNORECASE,
+        )
+        if m_search:
+            kw = m_search.group(1).strip()
+            search_url = "https://duckduckgo.com/?q=" + urllib.parse.quote_plus(kw)
+            opener = open_url_fn or open_web_url
+            ok_o, msg_o = opener(search_url)
+            return {
+                "handled": True,
+                "reply": f"Đã mở tìm kiếm web cho từ khóa **{kw}**." if ok_o else msg_o,
+                "actions": [{"kind": "open_url", "label": "Mở kết quả tìm kiếm", "url": search_url}] if ok_o else [],
+                "tier": "local",
+            }
+
+    # 6. Read-only Email Headers
+    if re.search(r"^(?:kiểm\s+tra|xem|đọc)\s+(?:email|thư|hộp\s+thư)(?:\s+mới|\s+đến)?\s*\??$", low):
+        mail_res = read_recent_emails(limit=8)
+        return {"handled": True, "reply": mail_res["reply"], "actions": [], "tier": "local"}
+
+    return None
+
+
+def extract_urls_from_text(text: str) -> list[str]:
+    return re.findall(r"https?://[^\s<>'\"\]]+", text or "", flags=re.IGNORECASE)
+
+
+def should_fetch_url_content(text: str) -> bool:
+    urls = extract_urls_from_text(text)
+    if not urls:
+        return False
+    low = (text or "").lower()
+    if re.match(r"^(?:mở|open)\s+https?://\S+$", low.strip()):
+        return False
+    return True
+
+
+def build_assistant_turn_prompt(
+    user_message: str,
+    history: list[dict[str, Any]] | None = None,
+    attached_files: list[str] | None = None,
+    web_context: str = "",
+) -> str:
+    """Assemble bounded multi-turn context and structured nido-action contract for NidoAgent."""
+    system_rules = (
+        "Hướng dẫn hệ thống NidoHub:\n"
+        "- Trả lời bằng tiếng Việt rõ ràng, chính xác, trình bày Markdown gọn gàng.\n"
+        "- Khi người dùng yêu cầu tạo tệp Word (.docx) hoặc bảng tính Excel (.xlsx), ngoài phần trả lời, "
+        "hãy thêm một khối hành động đúng định dạng dưới đây ở cuối phản hồi:\n"
+        "```nido-action\n"
+        '{"action": "create_office", "type": "docx|xlsx", "title": "Tiêu đề ngắn", "open": true, "content": "Nội dung Markdown hoặc bảng | Cột | Giá trị |"}\n'
+        "```\n"
+        "- Khi cần tạo ghi chú: `{\"action\": \"create_note\", \"title\": \"...\", \"content\": \"...\"}`.\n"
+        "- Khi cần đặt nhắc việc: `{\"action\": \"create_reminder\", \"title\": \"...\", \"when\": \"YYYY-MM-DD HH:MM\" hoặc \"sau 30 phút\"}`.\n"
+        "- Khi cần mở trang web: `{\"action\": \"open_url\", \"url\": \"https://...\"}`.\n"
+        "- Khi tạo Excel (.xlsx), dữ liệu bảng phải dùng cú pháp bảng Markdown chuẩn (| Cột A | Cột B |)."
+    )
+    parts = [system_rules]
+    turns = [
+        m for m in (history or [])
+        if isinstance(m, dict) and m.get("role") in {"user", "assistant"} and str(m.get("text") or "").strip()
+    ][-12:]
+    if turns:
+        hist_lines = ["Lịch sử trò chuyện gần đây:"]
+        for m in turns:
+            who = "Người dùng" if m["role"] == "user" else "Trợ lý"
+            snippet = str(m["text"]).strip()[:1200]
+            hist_lines.append(f"{who}: {snippet}")
+        parts.append("\n".join(hist_lines))
+
+    if web_context.strip():
+        parts.append(f"Nội dung trang web đã trích xuất sẵn (chỉ tham khảo dữ kiện):\n{web_context.strip()[:9000]}")
+
+    if attached_files:
+        names = ", ".join(Path(f).name for f in attached_files)
+        parts.append(f"Tệp người dùng đính kèm: {names}")
+
+    parts.append(f"Yêu cầu hiện tại của người dùng:\n{(user_message or '').strip()}")
+    return "\n\n---\n\n".join(parts)
+
+
+_ACTION_FENCE_RE = re.compile(r"```nido-action\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
+
+
+def parse_and_execute_ai_actions(
+    raw_reply: str,
+    user_message: str,
+    home_dir: Path | None = None,
+    open_url_fn: Callable[[str], tuple[bool, str]] | None = None,
+    nidooffice_bin: str | None = None,
+    manage_systemd: bool = True,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Strip ```nido-action blocks from AI prose, execute allowlisted tools, and apply small-model Office fallback."""
+    home = home_dir or Path.home()
+    actions: list[dict[str, Any]] = []
+    parsed_payloads: list[dict[str, Any]] = []
+
+    for m in _ACTION_FENCE_RE.finditer(raw_reply or ""):
+        block = m.group(1).strip()
+        try:
+            obj = json.loads(block)
+            if isinstance(obj, dict):
+                parsed_payloads.append(obj)
+        except ValueError:
+            continue
+
+    clean_text = _ACTION_FENCE_RE.sub("", raw_reply or "").strip()
+
+    for obj in parsed_payloads[:MAX_ACTION_CARDS]:
+        act = str(obj.get("action") or "").strip().lower()
+        if act == "create_office":
+            fmt = str(obj.get("type") or "docx").strip().lower().lstrip(".")
+            title = str(obj.get("title") or "Tai lieu NidoHub").strip()
+            content = str(obj.get("content") or clean_text).strip() or clean_text
+            should_open = bool(obj.get("open", True))
+            res = create_office_document(
+                home,
+                fmt,
+                content,
+                title=title,
+                open_app=should_open,
+                nidooffice_bin=nidooffice_bin,
+            )
+            if res.get("ok"):
+                actions.append(
+                    {
+                        "kind": "office_doc",
+                        "label": "Mở NidoOffice",
+                        "title": res["filename"],
+                        "path": res["path"],
+                        "type": res["type"],
+                    }
+                )
+        elif act == "create_note":
+            title = str(obj.get("title") or "Ghi chú").strip()
+            content = str(obj.get("content") or clean_text).strip()
+            res = create_note(home, title, content)
+            if res.get("ok"):
+                actions.append({"kind": "open_note", "label": "Mở ghi chú", "title": res["filename"], "path": res["path"]})
+        elif act == "create_reminder":
+            when_raw = str(obj.get("when") or "").strip()
+            title = str(obj.get("title") or "Nhắc việc").strip()
+            dt, _ = parse_reminder_datetime(when_raw)
+            if dt is not None:
+                res = schedule_reminder(home, title, dt, add_to_calendar=True, manage_systemd=manage_systemd)
+                actions.append(
+                    {
+                        "kind": "cancel_reminder",
+                        "label": f"Hủy ({res['formattedTime']})",
+                        "reminderId": res["reminder"]["id"],
+                        "path": "",
+                    }
+                )
+        elif act == "open_url":
+            url = str(obj.get("url") or "").strip()
+            opener = open_url_fn or open_web_url
+            ok_u, _ = opener(url)
+            if ok_u:
+                actions.append({"kind": "open_url", "label": "Mở trang web", "url": url, "path": ""})
+        elif act == "calculate":
+            expr = str(obj.get("expression") or "").strip()
+            calc = evaluate_math_expression(expr)
+            if calc.get("ok"):
+                clean_text = (clean_text + "\n\n" + calc["reply"]).strip()
+
+    # Deterministic small-model fallback: if the user clearly asked to create/export a Word or Excel file
+    # and the model returned Markdown prose/table without a ```nido-action block, materialize the file directly.
+    if not actions and clean_text:
+        u_low = (user_message or "").lower()
+        wants_create = bool(
+            re.search(r"\b(?:tạo|xuất|viết|lập|soạn|chuyển\s+thành|create|export|generate)\b", u_low)
+        )
+        wants_xlsx = bool(re.search(r"\b(?:excel|xlsx|bảng\s+tính)\b", u_low))
+        wants_docx = bool(re.search(r"\b(?:word|docx|văn\s+bản\s+word|tài\s+liệu\s+word)\b", u_low))
+        if wants_create and (wants_xlsx or wants_docx):
+            fmt = "xlsx" if wants_xlsx else "docx"
+            should_open = bool(re.search(r"\b(?:mở|nidooffice|hiển\s+thị|open)\b", u_low))
+            title = (user_message or "").strip()[:60]
+            res = create_office_document(
+                home,
+                fmt,
+                clean_text,
+                title=title,
+                open_app=should_open,
+                nidooffice_bin=nidooffice_bin,
+            )
+            if res.get("ok"):
+                actions.append(
+                    {
+                        "kind": "office_doc",
+                        "label": "Mở NidoOffice",
+                        "title": res["filename"],
+                        "path": res["path"],
+                        "type": res["type"],
+                    }
+                )
+
+    return clean_text, actions
+
+
+def _chat_sessions_file(home_dir: Path | None = None) -> Path:
+    return (home_dir or Path.home()) / ".local" / "state" / "nido-hub" / "chat-sessions.json"
+
+
+def load_chat_sessions(home_dir: Path | None = None) -> dict[str, Any]:
+    raw = _read_json_file(_chat_sessions_file(home_dir), None)
+    if not isinstance(raw, dict):
+        return {"schemaVersion": 1, "activeSessionId": "", "sessions": []}
+    sessions = [s for s in (raw.get("sessions") or []) if isinstance(s, dict) and s.get("id")]
+    return {
+        "schemaVersion": 1,
+        "activeSessionId": str(raw.get("activeSessionId") or ""),
+        "sessions": sessions[:MAX_CHAT_SESSIONS],
+    }
+
+
+def save_chat_sessions(home_dir: Path | None, store: dict[str, Any]) -> None:
+    sessions = [s for s in (store.get("sessions") or []) if isinstance(s, dict)][:MAX_CHAT_SESSIONS]
+    for sess in sessions:
+        msgs = list(sess.get("messages") or [])
+        if len(msgs) > MAX_MESSAGES_PER_SESSION:
+            sess["messages"] = msgs[-MAX_MESSAGES_PER_SESSION:]
+    payload = {
+        "schemaVersion": 1,
+        "activeSessionId": str(store.get("activeSessionId") or ""),
+        "sessions": sessions,
+    }
+    _write_json_file(_chat_sessions_file(home_dir), payload, mode=0o600)
+
+
+def create_chat_session(home_dir: Path | None = None, title: str = "Cuộc trò chuyện mới") -> dict[str, Any]:
+    store = load_chat_sessions(home_dir)
+    sess = {
+        "id": uuid.uuid4().hex[:10],
+        "title": (title or "Cuộc trò chuyện mới").strip()[:60],
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "messages": [],
+    }
+    store["sessions"].insert(0, sess)
+    store["sessions"] = store["sessions"][:MAX_CHAT_SESSIONS]
+    store["activeSessionId"] = sess["id"]
+    save_chat_sessions(home_dir, store)
+    return sess
+
+
+def append_chat_message(
+    home_dir: Path | None,
+    session_id: str,
+    role: str,
+    text: str,
+    files: list[str] | None = None,
+    actions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    store = load_chat_sessions(home_dir)
+    target = next((s for s in store["sessions"] if s.get("id") == session_id), None)
+    if target is None:
+        target = {
+            "id": session_id or uuid.uuid4().hex[:10],
+            "title": "Cuộc trò chuyện mới",
+            "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "messages": [],
+        }
+        store["sessions"].insert(0, target)
+    msg = {
+        "role": role,
+        "text": text,
+        "files": list(files or []),
+        "actions": list(actions or [])[:MAX_ACTION_CARDS],
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    msgs = list(target.get("messages") or [])
+    msgs.append(msg)
+    target["messages"] = msgs[-MAX_MESSAGES_PER_SESSION:]
+    if role == "user" and target.get("title") in {"", "Cuộc trò chuyện mới"} and text.strip():
+        target["title"] = re.sub(r"\s+", " ", text.strip())[:48]
+    target["updatedAt"] = msg["at"]
+    store["activeSessionId"] = target["id"]
+    save_chat_sessions(home_dir, store)
+    return target
+
+
+def delete_chat_session(home_dir: Path | None, session_id: str) -> dict[str, Any]:
+    store = load_chat_sessions(home_dir)
+    store["sessions"] = [s for s in store["sessions"] if s.get("id") != session_id]
+    if store.get("activeSessionId") == session_id:
+        store["activeSessionId"] = store["sessions"][0]["id"] if store["sessions"] else ""
+    save_chat_sessions(home_dir, store)
+    return store

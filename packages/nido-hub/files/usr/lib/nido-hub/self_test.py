@@ -59,6 +59,33 @@ from app_store import (  # noqa: E402
     parse_apt_upgradable_sim,
     summarize_update_buckets,
 )
+from assistant_tools import (  # noqa: E402
+    add_calendar_event,
+    append_chat_message,
+    build_assistant_turn_prompt,
+    cancel_reminder,
+    create_chat_session,
+    create_note,
+    evaluate_math_expression,
+    fetch_public_webpage_text,
+    fire_reminder_by_id,
+    list_automations,
+    list_notes,
+    list_reminders,
+    load_automation_logs,
+    load_chat_sessions,
+    parse_and_execute_ai_actions,
+    parse_reminder_datetime,
+    query_calendar_events,
+    run_automation_by_id,
+    save_automation,
+    schedule_reminder,
+    search_notes,
+    should_fetch_url_content,
+    toggle_automation,
+    try_instant_local_command,
+    validate_public_url,
+)
 from markdown_render import (  # noqa: E402
     parse_inline_spans,
     parse_markdown_blocks,
@@ -1563,6 +1590,237 @@ def run_self_test(app_mod: Any) -> int:
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+        # --- Assistant Tools: Calculator, Calendar, Notes, SSRF, Reminders, Automations & Tiered Router ---
+        import datetime as _dt
+
+        c1 = evaluate_math_expression("15% của 2.400.000")
+        assert c1["ok"] and c1["value"] == "360000", c1
+        c2 = evaluate_math_expression("4.850.000 * 1.08")
+        assert c2["ok"] and c2["value"] == "5238000", c2
+        c3 = evaluate_math_expression("10 km sang mile")
+        assert c3["ok"] and c3["value"].startswith("6.2137"), c3
+        c4 = evaluate_math_expression("30 C sang F")
+        assert c4["ok"] and c4["value"] == "86", c4
+        c_inj = evaluate_math_expression("__import__('os').system('id')")
+        assert not c_inj["ok"], c_inj
+        c_dos = evaluate_math_expression("9**9**9")
+        assert not c_dos["ok"], c_dos
+
+        asst_home = root / "asst_home"
+        asst_home.mkdir()
+        ics_dir = asst_home / ".cache/evolution/calendar/google-work"
+        ics_dir.mkdir(parents=True)
+        fixed_now = _dt.datetime(2030, 5, 10, 9, 0, tzinfo=_dt.timezone.utc)
+        (ics_dir / "calendar.ics").write_text(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+            "BEGIN:VEVENT\r\nSUMMARY:Hop nhom\r\n , quy\r\n"
+            "DTSTART:20300510T100000Z\r\nDTEND:20300510T110000Z\r\nLOCATION:Phong A1\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nSUMMARY:Da huy\r\nSTATUS:CANCELLED\r\n"
+            "DTSTART:20300510T120000Z\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nSUMMARY:Standup\r\nRRULE:FREQ=DAILY\r\n"
+            "DTSTART:20300501T083000Z\r\nEND:VEVENT\r\n"
+            "END:VCALENDAR\r\n",
+            encoding="utf-8",
+        )
+        cal_q = query_calendar_events(asst_home, scope="today", now=fixed_now)
+        cal_titles = [e["title"] for e in cal_q["events"]]
+        assert "Hop nhom, quy" in cal_titles and "Standup" in cal_titles and "Da huy" not in cal_titles, cal_q
+        add_cal = add_calendar_event(asst_home, "Hop khach hang", fixed_now + _dt.timedelta(hours=2), duration_minutes=45)
+        assert add_cal["ok"] and Path(add_cal["path"]).is_file(), add_cal
+        cal_q2 = query_calendar_events(asst_home, scope="today", now=fixed_now)
+        assert any(e["title"] == "Hop khach hang" for e in cal_q2["events"]), cal_q2
+
+        # Notes create/list/search
+        n1 = create_note(asst_home, "Hop du an Q3", "Chốt ngân sách 200 triệu.")
+        assert n1["ok"] and Path(n1["path"]).is_file(), n1
+        assert len(list_notes(asst_home)) == 1
+        assert len(search_notes(asst_home, "ngân sách")) == 1
+
+        # Reminders parsing, systemd timer generation, calendar add, and firing cleanup
+        rem_dt, rem_title = parse_reminder_datetime("Nhắc tôi nộp báo cáo sau 20 phút", now=fixed_now)
+        assert rem_dt == fixed_now + _dt.timedelta(minutes=20) and "nộp báo cáo" in rem_title, (rem_dt, rem_title)
+        rem_res = schedule_reminder(asst_home, rem_title, rem_dt, add_to_calendar=True, manage_systemd=False)
+        rid = rem_res["reminder"]["id"]
+        assert (asst_home / f".config/systemd/user/nido-rem-{rid}.timer").is_file()
+        assert (asst_home / f".config/systemd/user/nido-rem-{rid}.service").is_file()
+        assert len(list_reminders(asst_home)) == 1
+        notified: list[list[str]] = []
+        assert fire_reminder_by_id(
+            rid, asst_home, notify_runner=lambda cmd: notified.append(cmd), manage_systemd=False
+        )
+        assert len(notified) == 1 and len(list_reminders(asst_home)) == 0
+        assert not (asst_home / f".config/systemd/user/nido-rem-{rid}.timer").exists()
+
+        # SSRF protections
+        for bad_u in (
+            "http://127.0.0.1:18090/health",
+            "http://169.254.169.254/latest/meta-data",
+            "http://10.0.0.5/",
+            "http://[::1]:8080/",
+            "file:///etc/passwd",
+            "http://localhost/admin",
+        ):
+            ok_s, _, _ = validate_public_url(bad_u)
+            assert not ok_s, f"SSRF guard failed to block {bad_u}"
+        ok_dns_priv, _, _ = validate_public_url("https://evil.example/", resolver=lambda _h, _p: ["192.168.1.1"])
+        assert not ok_dns_priv
+        ok_pub, _, _ = validate_public_url("https://example.org/", resolver=lambda _h, _p: ["93.184.216.34"])
+        assert ok_pub
+        ssrf_fetch = fetch_public_webpage_text("http://127.0.0.1:18090/")
+        assert not ssrf_fetch["ok"], ssrf_fetch
+
+        # Automations: 3 built-ins default OFF, AI-OFF guard, folder watch .seen.json dedup, Ollama unload
+        autos = list_automations(asst_home)
+        assert len(autos) == 3 and all(not a["enabled"] for a in autos), autos
+        pol_dir = asst_home / ".config/ubuntu-nido"
+        pol_dir.mkdir(parents=True, exist_ok=True)
+        (pol_dir / "ai-policy.json").write_text(json.dumps({"aiEnabled": False}) + "\n", encoding="utf-8")
+        off_run = run_automation_by_id("auto-ocr-folder", home_dir=asst_home)
+        assert not off_run["ok"] and "TẮT" in off_run["summary"], off_run
+
+        (pol_dir / "ai-policy.json").write_text(json.dumps({"aiEnabled": True}) + "\n", encoding="utf-8")
+        cfg_nidoai = asst_home / ".config/nidoai"
+        cfg_nidoai.mkdir(parents=True, exist_ok=True)
+        (cfg_nidoai / ".env").write_text("NIDOAI_ENABLED=1\nNIDOAI_PRIMARY_BACKEND=local\n", encoding="utf-8")
+        ocr_watch = asst_home / "Documents/NidoAutoOCR"
+        ocr_watch.mkdir(parents=True, exist_ok=True)
+        (ocr_watch / "hoa-don.png").write_bytes(b"fake-png")
+        ocr_calls: list[str] = []
+        unload_hits: list[int] = [0]
+        r_ocr1 = run_automation_by_id(
+            "auto-ocr-folder",
+            home_dir=asst_home,
+            nidoai_dir=cfg_nidoai,
+            agent_runner=lambda p, files, _o: (ocr_calls.append(str(files)), (True, "# Hóa đơn\nTổng: 500k"))[1],
+            notify_runner=lambda _c: None,
+            unload_fn=lambda: unload_hits.__setitem__(0, unload_hits[0] + 1),
+        )
+        assert r_ocr1["ok"] and len(ocr_calls) == 1 and unload_hits[0] == 1, (r_ocr1, unload_hits)
+        r_ocr2 = run_automation_by_id(
+            "auto-ocr-folder",
+            home_dir=asst_home,
+            nidoai_dir=cfg_nidoai,
+            agent_runner=lambda p, files, _o: (ocr_calls.append(str(files)), (True, "dup"))[1],
+            notify_runner=lambda _c: None,
+            unload_fn=lambda: unload_hits.__setitem__(0, unload_hits[0] + 1),
+        )
+        assert r_ocr2["ok"] and len(ocr_calls) == 1, "Folder watch must deduplicate processed files via .seen.json"
+        assert len(load_automation_logs(asst_home)) >= 2
+
+        # Custom automation CRUD + toggle without touching host systemd
+        custom_a = save_automation(
+            asst_home,
+            {"title": "Bao cao ngay", "triggerType": "daily", "triggerTime": "18:00", "prompt": "Viet bao cao", "outputMode": "note", "enabled": True},
+            manage_systemd=False,
+        )
+        assert (asst_home / f".config/systemd/user/nido-auto-{custom_a['id']}.timer").is_file()
+        ok_tog, _ = toggle_automation(asst_home, custom_a["id"], False, manage_systemd=False)
+        assert ok_tog
+
+        # Tier-1 local router vs Tier-2 AI fallthrough & action block execution
+        t_calc = try_instant_local_command("15% của 2.400.000", home_dir=asst_home, manage_systemd=False)
+        assert t_calc and t_calc["handled"] and "360" in t_calc["reply"], t_calc
+        t_url_open = try_instant_local_command(
+            "mở trang https://example.org",
+            home_dir=asst_home,
+            open_url_fn=lambda u: (True, f"Opened {u}"),
+            manage_systemd=False,
+        )
+        assert t_url_open and t_url_open["handled"], t_url_open
+        t_url_sum = try_instant_local_command(
+            "tóm tắt trang https://example.org",
+            home_dir=asst_home,
+            manage_systemd=False,
+        )
+        assert t_url_sum is None and should_fetch_url_content("tóm tắt trang https://example.org")
+
+        # Action parser + small-model fallback with stub nidooffice CLI
+        stub_office = root / "stub-nidooffice.py"
+        stub_office.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "out_p = Path(args[args.index('--out') + 1])\n"
+            "_data = sys.stdin.read()\n"
+            "out_p.parent.mkdir(parents=True, exist_ok=True)\n"
+            "out_p.write_text(_data, encoding='utf-8')\n"
+            "print(json.dumps({'ok': True, 'path': str(out_p)}))\n",
+            encoding="utf-8",
+        )
+        stub_office.chmod(0o755)
+        raw_ai = (
+            "Dưới đây là bảng dự toán:\n\n"
+            "```nido-action\n"
+            '{"action": "create_office", "type": "xlsx", "title": "Du toan Q3", "open": false, "content": "| Muc | Gia |\\n|---|---|\\n| A | 100 |"}\n'
+            "```\n"
+        )
+        clean_ai, act_cards = parse_and_execute_ai_actions(
+            raw_ai,
+            "Tạo file excel dự toán",
+            home_dir=asst_home,
+            nidooffice_bin=str(stub_office),
+            manage_systemd=False,
+        )
+        assert "nido-action" not in clean_ai and len(act_cards) == 1 and act_cards[0]["kind"] == "office_doc"
+        assert Path(act_cards[0]["path"]).is_file()
+
+        # Fallback when small local model returns table without ```nido-action fence
+        _, fb_cards = parse_and_execute_ai_actions(
+            "| Hang muc | Chi phi |\n|---|---|\n| An trua | 50000 |",
+            "Tạo file excel chi phí ăn trưa",
+            home_dir=asst_home,
+            nidooffice_bin=str(stub_office),
+            manage_systemd=False,
+        )
+        assert len(fb_cards) == 1 and fb_cards[0]["type"] == "xlsx" and Path(fb_cards[0]["path"]).is_file()
+
+        # Chat session persistence & streaming run_agent_task
+        cs = create_chat_session(asst_home)
+        append_chat_message(asst_home, cs["id"], "user", "Xin chào")
+        append_chat_message(asst_home, cs["id"], "assistant", "Chào bạn!")
+        loaded_cs = load_chat_sessions(asst_home)
+        assert loaded_cs["sessions"][0]["title"] == "Xin chào" and len(loaded_cs["sessions"][0]["messages"]) == 2, loaded_cs
+        prompt_ctx = build_assistant_turn_prompt("Tiếp tục", history=loaded_cs["sessions"][0]["messages"])
+        assert "Chào bạn!" in prompt_ctx
+
+        fake_stream_agent = root / "fake-nidoagent-stream.py"
+        fake_stream_agent.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys, time\n"
+            "sys.stdout.write('Hello '); sys.stdout.flush()\n"
+            "time.sleep(0.05)\n"
+            "sys.stdout.write('World\\n'); sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        fake_stream_agent.chmod(0o755)
+        prev_ag = os.environ.get("NIDOAGENT_BIN")
+        prev_al = os.environ.get("NIDOAGENT_ALLOW_UNCONFIGURED_TEST")
+        os.environ["NIDOAGENT_BIN"] = str(fake_stream_agent)
+        os.environ["NIDOAGENT_ALLOW_UNCONFIGURED_TEST"] = "1"
+        try:
+            chunks_seen: list[str] = []
+            ok_st, full_st = unsigned_backend.run_agent_task(
+                "stream test",
+                raw_mode=True,
+                no_history=True,
+                on_chunk=chunks_seen.append,
+            )
+            assert ok_st and "Hello World" in full_st and "".join(chunks_seen).strip() == "Hello World", (
+                ok_st,
+                full_st,
+                chunks_seen,
+            )
+        finally:
+            if prev_ag is None:
+                os.environ.pop("NIDOAGENT_BIN", None)
+            else:
+                os.environ["NIDOAGENT_BIN"] = prev_ag
+            if prev_al is None:
+                os.environ.pop("NIDOAGENT_ALLOW_UNCONFIGURED_TEST", None)
+            else:
+                os.environ["NIDOAGENT_ALLOW_UNCONFIGURED_TEST"] = prev_al
 
     print("nido-hub self-test passed.")
     return 0

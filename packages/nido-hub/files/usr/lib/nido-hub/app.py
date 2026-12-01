@@ -10,6 +10,7 @@ import importlib
 import json
 import os
 import secrets
+import select
 import shutil
 import signal
 import subprocess
@@ -21,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.13"
+NIDO_HUB_VERSION = "0.2.14"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -86,6 +87,37 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "UNIVERSAL_ADAPTER_MODELS": ("printer_probe", "UNIVERSAL_ADAPTER_MODELS"),
     "build_network_printer_spec": ("printer_probe", "build_network_printer_spec"),
     "probe_printers": ("printer_probe", "probe_printers"),
+    # assistant_tools
+    "append_chat_message": ("assistant_tools", "append_chat_message"),
+    "build_assistant_turn_prompt": ("assistant_tools", "build_assistant_turn_prompt"),
+    "cancel_reminder": ("assistant_tools", "cancel_reminder"),
+    "create_chat_session": ("assistant_tools", "create_chat_session"),
+    "create_office_document": ("assistant_tools", "create_office_document"),
+    "delete_automation": ("assistant_tools", "delete_automation"),
+    "delete_chat_session": ("assistant_tools", "delete_chat_session"),
+    "evaluate_math_expression": ("assistant_tools", "evaluate_math_expression"),
+    "extract_urls_from_text": ("assistant_tools", "extract_urls_from_text"),
+    "fetch_public_webpage_text": ("assistant_tools", "fetch_public_webpage_text"),
+    "fire_reminder_by_id": ("assistant_tools", "fire_reminder_by_id"),
+    "list_automations": ("assistant_tools", "list_automations"),
+    "list_reminders": ("assistant_tools", "list_reminders"),
+    "load_automation_logs": ("assistant_tools", "load_automation_logs"),
+    "load_chat_sessions": ("assistant_tools", "load_chat_sessions"),
+    "open_in_nidooffice": ("assistant_tools", "open_in_nidooffice"),
+    "open_path_in_files": ("assistant_tools", "open_path_in_files"),
+    "open_web_url": ("assistant_tools", "open_web_url"),
+    "parse_and_execute_ai_actions": ("assistant_tools", "parse_and_execute_ai_actions"),
+    "parse_reminder_datetime": ("assistant_tools", "parse_reminder_datetime"),
+    "pause_all_automations": ("assistant_tools", "pause_all_automations"),
+    "query_calendar_events": ("assistant_tools", "query_calendar_events"),
+    "resume_enabled_automations": ("assistant_tools", "resume_enabled_automations"),
+    "run_automation_by_id": ("assistant_tools", "run_automation_by_id"),
+    "save_automation": ("assistant_tools", "save_automation"),
+    "save_chat_sessions": ("assistant_tools", "save_chat_sessions"),
+    "schedule_reminder": ("assistant_tools", "schedule_reminder"),
+    "should_fetch_url_content": ("assistant_tools", "should_fetch_url_content"),
+    "toggle_automation": ("assistant_tools", "toggle_automation"),
+    "try_instant_local_command": ("assistant_tools", "try_instant_local_command"),
 }
 
 
@@ -376,6 +408,44 @@ NIDO_HUB_CSS = """
     border-top: 1px solid alpha(@window_fg_color, 0.08);
     padding-top: 10px;
 }
+.nido-chat-user {
+    background-color: alpha(#0D9488, 0.16);
+    border: 1px solid alpha(#0D9488, 0.28);
+    border-radius: 14px;
+    padding: 10px 14px;
+}
+.nido-chat-ai {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.08);
+    border-radius: 14px;
+    padding: 12px 14px;
+}
+.nido-chat-tv {
+    background-color: transparent;
+}
+.nido-action-card {
+    background-color: alpha(#0D9488, 0.09);
+    border: 1px solid alpha(#0D9488, 0.24);
+    border-radius: 10px;
+    padding: 8px 12px;
+}
+.nido-composer-box {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.12);
+    border-radius: 14px;
+    padding: 8px 10px;
+}
+.nido-starter-card {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.09);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+.nido-chip-btn {
+    font-size: 12px;
+    padding: 2px 10px;
+    border-radius: 999px;
+}
 """
 
 GEMINI_FREE_KEY_URL = "https://aistudio.google.com/apikey"
@@ -644,7 +714,15 @@ class NidoHubBackend:
                     stderr=subprocess.DEVNULL,
                     timeout=8,
                 )
+            try:
+                _lazy_attr("resume_enabled_automations")(self.home_dir)
+            except Exception:
+                pass
         else:
+            try:
+                _lazy_attr("pause_all_automations")(self.home_dir)
+            except Exception:
+                pass
             try:
                 _lazy_attr("unload_ollama_models")()
             except Exception:
@@ -1508,6 +1586,9 @@ class NidoHubBackend:
         out_path: str | None = None,
         timeout_sec: float = 180.0,
         handle: Any = None,
+        raw_mode: bool = False,
+        no_history: bool = False,
+        on_chunk: Any = None,
     ) -> tuple[bool, str]:
         ready, block_msg = self.is_agent_execution_ready()
         if not ready:
@@ -1515,6 +1596,10 @@ class NidoHubBackend:
         self.ensure_gateway_ready(start_service="NIDOAGENT_BIN" not in os.environ)
         agent_bin = os.environ.get("NIDOAGENT_BIN") or shutil.which("nidoagent") or "/usr/bin/nidoagent"
         argv = [agent_bin, "ask"]
+        if raw_mode:
+            argv.append("--raw")
+        if no_history:
+            argv.append("--no-history")
         for fpath in files or []:
             argv.extend(["--file", fpath])
         if out_path:
@@ -1526,14 +1611,13 @@ class NidoHubBackend:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True if on_chunk is None else False,
             start_new_session=True,
         )
         if handle is not None:
             handle.attach(proc, use_pgid=True)
-        try:
-            stdout, stderr = proc.communicate(timeout=timeout_sec)
-        except subprocess.TimeoutExpired:
+
+        def _kill_proc_group() -> None:
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError, OSError):
@@ -1545,18 +1629,222 @@ class NidoHubBackend:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError, OSError):
                     proc.kill()
+
+        if on_chunk is None:
             try:
-                proc.communicate(timeout=1.0)
+                stdout, stderr = proc.communicate(timeout=timeout_sec)
+            except subprocess.TimeoutExpired:
+                _kill_proc_group()
+                try:
+                    proc.communicate(timeout=1.0)
+                except Exception:
+                    pass
+                return (
+                    False,
+                    f"Tác vụ Trợ lý quá thời gian chờ ({int(timeout_sec)} giây) và đã được dừng an toàn.",
+                )
+            if handle is not None and getattr(handle, "cancelled", False):
+                return False, "Đã dừng tác vụ Trợ lý."
+            output = (stdout or "") + ("\n" + stderr if stderr else "")
+            return proc.returncode == 0, output.strip()
+
+        # Live streaming mode: drain stderr in background thread so buffers never deadlock.
+        stderr_chunks: list[bytes] = []
+
+        def _drain_stderr() -> None:
+            if proc.stderr is None:
+                return
+            try:
+                while True:
+                    chunk = proc.stderr.read(4096)
+                    if not chunk:
+                        break
+                    stderr_chunks.append(chunk)
             except Exception:
                 pass
+
+        err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        err_thread.start()
+
+        stdout_chunks: list[bytes] = []
+        deadline = time.monotonic() + float(timeout_sec)
+        timed_out = False
+        stdout_fd = proc.stdout.fileno() if proc.stdout is not None else -1
+        while stdout_fd >= 0:
+            if handle is not None and getattr(handle, "cancelled", False):
+                _kill_proc_group()
+                break
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                timed_out = True
+                _kill_proc_group()
+                break
+            try:
+                rlist, _, _ = select.select([stdout_fd], [], [], min(0.25, rem))
+            except (OSError, ValueError):
+                break
+            if not rlist:
+                if proc.poll() is not None:
+                    # Drain any remaining bytes after exit
+                    try:
+                        tail = os.read(stdout_fd, 65536)
+                        if tail:
+                            stdout_chunks.append(tail)
+                            try:
+                                on_chunk(tail.decode("utf-8", errors="replace"))
+                            except Exception:
+                                pass
+                    except OSError:
+                        pass
+                    break
+                continue
+            try:
+                data = os.read(stdout_fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            stdout_chunks.append(data)
+            try:
+                on_chunk(data.decode("utf-8", errors="replace"))
+            except Exception:
+                pass
+
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            _kill_proc_group()
+        err_thread.join(timeout=1.0)
+
+        if timed_out:
             return (
                 False,
                 f"Tác vụ Trợ lý quá thời gian chờ ({int(timeout_sec)} giây) và đã được dừng an toàn.",
             )
         if handle is not None and getattr(handle, "cancelled", False):
             return False, "Đã dừng tác vụ Trợ lý."
-        output = (stdout or "") + ("\n" + stderr if stderr else "")
+        stdout_str = b"".join(stdout_chunks).decode("utf-8", errors="replace")
+        stderr_str = b"".join(stderr_chunks).decode("utf-8", errors="replace")
+        output = stdout_str + ("\n" + stderr_str if stderr_str.strip() else "")
         return proc.returncode == 0, output.strip()
+
+    def get_assistant_source_pill(
+        self,
+        ai_on: bool | None = None,
+        agent_states: list[dict[str, Any]] | None = None,
+        nido_acct: dict[str, Any] | None = None,
+    ) -> tuple[str, str]:
+        """Return compact (label, status_level) for the active AI route pill in Trợ lý."""
+        is_on = self.is_ai_enabled() if ai_on is None else bool(ai_on)
+        if not is_on:
+            return "AI đang tắt", "muted"
+        env = self.load_env()
+        primary = (env.get("NIDOAI_PRIMARY_BACKEND") or "").strip().lower()
+        local_model = (env.get("NIDOAI_LOCAL_MODEL") or "").strip()
+        if primary == "local" and local_model:
+            return f"Ollama · {local_model[:18]}", "ok"
+        acct = nido_acct if isinstance(nido_acct, dict) else self.get_nido_account_status(refresh_quota=False)
+        if primary == "nido" and acct.get("signedIn"):
+            return "Tài khoản Nido", "ok"
+        agents = agent_states if isinstance(agent_states, list) else _lazy_attr("read_agents_status")(self.nidoai_dir)
+        signed = [str(a.get("id", "")).upper() for a in (agents or []) if isinstance(a, dict) and a.get("signedIn")]
+        if signed:
+            return f"{signed[0]} · Sẵn sàng", "ok"
+        if acct.get("signedIn"):
+            return "Tài khoản Nido", "ok"
+        if (env.get("GEMINI_API_KEY") or "").strip():
+            return "Google Gemini", "ok"
+        if (env.get("OPENAI_API_KEY") or "").strip():
+            return "OpenAI", "ok"
+        if (env.get("ANTHROPIC_API_KEY") or "").strip():
+            return "Anthropic Claude", "ok"
+        return "Chưa kết nối AI", "warn"
+
+    def export_text_to_office(
+        self,
+        doc_type: str,
+        content: str,
+        title: str = "",
+        open_app: bool = True,
+    ) -> dict[str, Any]:
+        return _lazy_attr("create_office_document")(
+            self.home_dir,
+            doc_type,
+            content,
+            title=title,
+            open_app=open_app,
+        )
+
+    def run_assistant_chat_turn(
+        self,
+        user_text: str,
+        history: list[dict[str, Any]] | None = None,
+        files: list[str] | None = None,
+        handle: Any = None,
+        on_chunk: Any = None,
+        on_status: Any = None,
+    ) -> dict[str, Any]:
+        """Run Tier 1 instant local tools first (<10ms); fall back to streaming NidoAgent + safe action cards."""
+        local_res = _lazy_attr("try_instant_local_command")(
+            user_text,
+            home_dir=self.home_dir,
+            attached_files=files,
+        )
+        if isinstance(local_res, dict) and local_res.get("handled"):
+            return {
+                "ok": True,
+                "reply": str(local_res.get("reply") or ""),
+                "actions": list(local_res.get("actions") or []),
+                "tier": "local",
+            }
+
+        web_context = ""
+        if _lazy_attr("should_fetch_url_content")(user_text):
+            urls = _lazy_attr("extract_urls_from_text")(user_text)
+            if urls:
+                if on_status is not None:
+                    on_status(f"Đang đọc nội dung từ {urls[0][:60]}...")
+                web_res = _lazy_attr("fetch_public_webpage_text")(urls[0])
+                if web_res.get("ok"):
+                    web_context = f"URL: {web_res['url']}\nTiêu đề: {web_res['title']}\n\n{web_res['text']}"
+                else:
+                    web_context = f"Không tải được URL {urls[0]}: {web_res.get('error', '')}"
+
+        prompt_full = _lazy_attr("build_assistant_turn_prompt")(
+            user_text,
+            history=history,
+            attached_files=files,
+            web_context=web_context,
+        )
+        ok_ai, raw_reply = self.run_agent_task(
+            prompt_full,
+            files=files,
+            out_path=None,
+            handle=handle,
+            raw_mode=True,
+            no_history=True,
+            on_chunk=on_chunk,
+        )
+        if not ok_ai:
+            return {"ok": False, "reply": raw_reply, "actions": [], "tier": "ai"}
+
+        clean_reply, actions = _lazy_attr("parse_and_execute_ai_actions")(
+            raw_reply,
+            user_text,
+            home_dir=self.home_dir,
+        )
+        return {
+            "ok": True,
+            "reply": clean_reply or raw_reply,
+            "actions": actions,
+            "tier": "ai",
+        }
 
 
 ALLOWED_SETTINGS_PANELS = frozenset({"online-accounts", "users", "printers", "system", "about"})
@@ -1609,6 +1897,16 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
         help="Run headless backend self-tests and exit",
     )
     parser.add_argument(
+        "--run-automation",
+        default=None,
+        help="Run a scheduled NidoHub automation headlessly (zero GTK) and exit",
+    )
+    parser.add_argument(
+        "--fire-reminder",
+        default=None,
+        help="Fire a scheduled one-shot NidoHub reminder notification headlessly and exit",
+    )
+    parser.add_argument(
         "package_file",
         nargs="?",
         default=None,
@@ -1648,6 +1946,7 @@ def run_self_test() -> int:
             "agent_accounts",
             "ai_discovery",
             "app_store",
+            "assistant_tools",
             "markdown_render",
             "nido_account",
             "printer_probe",
@@ -4440,213 +4739,967 @@ def run_gtk_app(
                 if "assistant" in built_pages:
                     return
                 built_pages.add("assistant")
-                # --- Page 1: AI Assistant & Document Tasks ---
-                agent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-                agent_box.set_margin_top(18)
-                agent_box.set_margin_bottom(24)
-                agent_box.set_margin_start(20)
-                agent_box.set_margin_end(20)
+
+                def _clear_container(container: Any) -> None:
+                    while True:
+                        child = container.get_first_child()
+                        if child is None:
+                            break
+                        container.remove(child)
+
+                agent_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+                agent_box.set_margin_top(14)
+                agent_box.set_margin_bottom(16)
+                agent_box.set_margin_start(18)
+                agent_box.set_margin_end(18)
                 agent_box.set_vexpand(True)
 
-                agent_gate_group = _make_group(
-                    title="Chưa sẵn sàng chạy Trợ lý AI",
-                    description="Bật Trợ lý AI và đăng nhập ít nhất 1 tài khoản để sử dụng tác vụ thông minh.",
-                )
-                agent_gate_row = _make_plain_row(
+                # --- Compact Top Sub-Mode Bar ---
+                top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                top_bar.set_hexpand(True)
+
+                mode_switch_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                mode_switch_box.add_css_class("linked")
+                btn_mode_chat = Gtk.ToggleButton(label="Trò chuyện", active=True)
+                btn_mode_auto = Gtk.ToggleButton(label="Tự động hóa")
+                btn_mode_auto.set_group(btn_mode_chat)
+                mode_switch_box.append(btn_mode_chat)
+                mode_switch_box.append(btn_mode_auto)
+                top_bar.append(mode_switch_box)
+
+                spacer_top = Gtk.Box(hexpand=True)
+                top_bar.append(spacer_top)
+
+                chat_top_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                session_ids: list[str] = []
+                syncing_session_dd = [False]
+                session_dd = Gtk.DropDown.new_from_strings(["Cuộc trò chuyện mới"])
+                session_dd.set_size_request(180, -1)
+                new_chat_btn = Gtk.Button(label="Mới")
+                source_pill_btn = Gtk.Button(label="Đang kiểm tra AI...")
+                source_pill_btn.add_css_class("pill")
+                source_pill_btn.add_css_class("nido-status-badge")
+                source_pill_btn.add_css_class("nido-badge-muted")
+                source_pill_btn.set_tooltip_text("Mở Cài đặt AI để đổi mô hình hoặc tài khoản")
+                chat_top_controls.append(session_dd)
+                chat_top_controls.append(new_chat_btn)
+                chat_top_controls.append(source_pill_btn)
+                top_bar.append(chat_top_controls)
+
+                auto_top_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                auto_top_controls.set_visible(False)
+                add_rem_btn = Gtk.Button(label="+ Nhắc việc")
+                add_rem_btn.add_css_class("pill")
+                add_auto_btn = Gtk.Button(label="+ Quy trình")
+                add_auto_btn.add_css_class("suggested-action")
+                add_auto_btn.add_css_class("pill")
+                auto_top_controls.append(add_rem_btn)
+                auto_top_controls.append(add_auto_btn)
+                top_bar.append(auto_top_controls)
+
+                agent_box.append(top_bar)
+
+                # --- Slim Non-Blocking AI Gate Notice (local tools stay active even when AI is OFF) ---
+                gate_group = _make_group()
+                gate_row = _make_plain_row(
                     Adw.ActionRow(),
-                    "Chưa đăng nhập tài khoản AI",
-                    "Đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT hoặc Claude trong tab Cài đặt.",
+                    "Chưa kết nối tài khoản AI",
+                    "Tính toán, xem lịch, đặt nhắc việc, ghi chú và mở web vẫn hoạt động trực tiếp trên máy.",
                 )
-                agent_gate_btn = Gtk.Button(label="Mở Cài đặt", valign=Gtk.Align.CENTER)
-                agent_gate_btn.add_css_class("suggested-action")
-                agent_gate_row.add_suffix(agent_gate_btn)
-                agent_gate_group.add(agent_gate_row)
-                agent_box.append(agent_gate_group)
+                gate_btn = Gtk.Button(label="Mở Cài đặt", valign=Gtk.Align.CENTER)
+                gate_btn.add_css_class("suggested-action")
+                gate_row.add_suffix(gate_btn)
+                gate_group.add(gate_row)
+                gate_group.set_visible(False)
+                agent_box.append(gate_group)
 
-                ctrl_group = _make_group(
-                    title="Xử lý tài liệu với NidoAgent",
-                    description="Đính kèm tài liệu (.docx, .xlsx, .pdf, .md) hoặc ảnh chụp (.png, .jpg, .webp) để đọc chữ, tóm tắt hoặc xuất báo cáo nhanh.",
-                )
-                prompt_row = _make_plain_row(Adw.EntryRow(), "Yêu cầu thực hiện")
-                prompt_row.set_text("Tổng hợp các thông tin và giá trị chính từ tài liệu đính kèm.")
-                ctrl_group.add(prompt_row)
-
-                files_row = _make_plain_row(Adw.ActionRow(), "Tệp đính kèm", "Chưa chọn tệp nào")
-                pick_btn = Gtk.Button(label="Chọn tệp...", valign=Gtk.Align.CENTER)
-                clear_btn = Gtk.Button(label="Xóa", valign=Gtk.Align.CENTER)
-                files_row.add_suffix(pick_btn)
-                files_row.add_suffix(clear_btn)
-                ctrl_group.add(files_row)
-
-                export_modes = [
-                    ("", "Hiển thị trực tiếp trên màn hình"),
-                    (".docx", "Xuất tệp Word (.docx)"),
-                    (".xlsx", "Xuất bảng tính Excel (.xlsx)"),
-                ]
-                export_row = _make_plain_row(
-                    Adw.ComboRow(model=Gtk.StringList.new([m[1] for m in export_modes])),
-                    "Định dạng xuất",
-                )
-                ctrl_group.add(export_row)
-                agent_box.append(ctrl_group)
-
-                agent_act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-                agent_act_box.set_halign(Gtk.Align.START)
-                run_btn = Gtk.Button(label="Chạy tác vụ")
-                run_btn.add_css_class("suggested-action")
-                run_btn.add_css_class("pill")
-                stop_agent_btn = Gtk.Button(label="Dừng")
-                stop_agent_btn.add_css_class("destructive-action")
-                stop_agent_btn.add_css_class("pill")
-                stop_agent_btn.set_visible(False)
-                stop_agent_btn.set_sensitive(False)
-                copy_btn = Gtk.Button(label="Sao chép")
-                copy_btn.add_css_class("pill")
-                copy_btn.set_sensitive(False)
-                agent_act_box.append(run_btn)
-                agent_act_box.append(stop_agent_btn)
-                agent_act_box.append(copy_btn)
-                agent_box.append(agent_act_box)
-
-                scroller = Gtk.ScrolledWindow(vexpand=True)
-                scroller.set_size_request(-1, 220)
-                out_view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-                out_view.set_monospace(False)
-                out_view.set_left_margin(16)
-                out_view.set_right_margin(16)
-                out_view.set_top_margin(14)
-                out_view.set_bottom_margin(14)
-                out_view.set_pixels_below_lines(4)
-                out_buf = out_view.get_buffer()
-                scroller.set_child(out_view)
-
-                out_frame = Gtk.Frame()
-                out_frame.add_css_class("nido-result-frame")
-                out_frame.set_vexpand(True)
-                out_frame.set_child(scroller)
-                agent_box.append(out_frame)
-
-                last_agent_plain: list[str] = [""]
-                agent_tab_usable: list[bool] = [False]
-
-                def _apply_assistant_tab_widgets(ai_on: bool, agent_ready: bool) -> None:
-                    usable = bool(ai_on and agent_ready)
-                    agent_tab_usable[0] = usable
-                    agent_gate_group.set_visible(not usable)
-                    if not ai_on:
-                        agent_gate_row.set_title("Trợ lý AI đang tắt trên NidoOS")
-                        agent_gate_row.set_subtitle(
-                            "Hệ thống không chạy dịch vụ AI. Bật lại Trợ lý AI khi bạn cần xử lý tài liệu."
-                        )
-                        agent_gate_btn.set_label("Bật Trợ lý AI")
-                    elif not agent_ready:
-                        agent_gate_row.set_title("Chưa đăng nhập tài khoản AI")
-                        agent_gate_row.set_subtitle(
-                            "Vui lòng đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT hoặc Claude để bắt đầu."
-                        )
-                        agent_gate_btn.set_label("Mở Cài đặt")
-                    for w in (ctrl_group, prompt_row, pick_btn, clear_btn, export_row, run_btn):
-                        w.set_sensitive(usable)
-                    if not usable:
-                        copy_btn.set_sensitive(False)
-
-                def _on_agent_gate_clicked(_b: Gtk.Button) -> None:
+                def _on_agent_gate_clicked(_b: Any) -> None:
                     if not backend.is_ai_enabled():
                         _enter_onboarding_view()
                     else:
                         _ensure_settings_built()
                         stack.set_visible_child_name("settings")
 
-                agent_gate_btn.connect("clicked", _on_agent_gate_clicked)
+                gate_btn.connect("clicked", _on_agent_gate_clicked)
+                source_pill_btn.connect("clicked", _on_agent_gate_clicked)
 
-                def on_copy_result(_b: Gtk.Button) -> None:
-                    txt = last_agent_plain[0].strip()
-                    if not txt:
-                        return
+                sub_stack = Gtk.Stack()
+                sub_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+                sub_stack.set_vexpand(True)
+                agent_box.append(sub_stack)
+
+                # ================================================================
+                # VIEW 1: TRÒ CHUYỆN (Single ScrolledWindow + Pinned Composer)
+                # ================================================================
+                chat_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+                chat_page.set_vexpand(True)
+
+                chat_scroll = Gtk.ScrolledWindow(vexpand=True)
+                chat_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                messages_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+                messages_box.set_margin_top(6)
+                messages_box.set_margin_bottom(8)
+                messages_box.set_margin_start(2)
+                messages_box.set_margin_end(2)
+                chat_scroll.set_child(messages_box)
+                chat_page.append(chat_scroll)
+
+                def _scroll_chat_bottom() -> bool:
                     try:
-                        clipboard = win.get_clipboard()
-                        clipboard.set(txt)
-                        _add_toast(toast_overlay, "Đã sao chép kết quả vào bộ nhớ tạm.")
+                        vadj = chat_scroll.get_vadjustment()
+                        vadj.set_value(max(0.0, vadj.get_upper() - vadj.get_page_size()))
                     except Exception:
                         pass
+                    return False
 
-                def on_pick_files(_b: Gtk.Button) -> None:
-                    dialog = Gtk.FileDialog(title="Chọn tài liệu cho NidoAgent")
+                # Composer state & attachments
+                chat_busy = [False]
+                sessions_store: dict[str, Any] = _lazy_attr("load_chat_sessions")(backend.home_dir)
+                if not sessions_store.get("sessions"):
+                    first_sess = _lazy_attr("create_chat_session")(backend.home_dir)
+                    sessions_store = _lazy_attr("load_chat_sessions")(backend.home_dir)
+                    active_session_id = [first_sess["id"]]
+                else:
+                    active_session_id = [
+                        sessions_store.get("activeSessionId") or sessions_store["sessions"][0]["id"]
+                    ]
+
+                composer_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                composer_box.add_css_class("nido-composer-box")
+
+                attach_chips_box = Gtk.FlowBox()
+                attach_chips_box.set_selection_mode(Gtk.SelectionMode.NONE)
+                attach_chips_box.set_row_spacing(4)
+                attach_chips_box.set_column_spacing(6)
+                attach_chips_box.set_visible(False)
+                composer_box.append(attach_chips_box)
+
+                comp_scroll = Gtk.ScrolledWindow()
+                comp_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                if hasattr(comp_scroll, "set_min_content_height"):
+                    comp_scroll.set_min_content_height(38)
+                if hasattr(comp_scroll, "set_max_content_height"):
+                    comp_scroll.set_max_content_height(110)
+                if hasattr(comp_scroll, "set_propagate_natural_height"):
+                    comp_scroll.set_propagate_natural_height(True)
+
+                comp_tv = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR)
+                comp_tv.add_css_class("nido-chat-tv")
+                comp_tv.set_left_margin(6)
+                comp_tv.set_right_margin(6)
+                comp_tv.set_top_margin(4)
+                comp_tv.set_bottom_margin(4)
+                comp_buf = comp_tv.get_buffer()
+                comp_scroll.set_child(comp_tv)
+                composer_box.append(comp_scroll)
+
+                comp_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                attach_btn = Gtk.Button(label="Đính kèm", icon_name="mail-attachment-symbolic")
+                attach_btn.add_css_class("flat")
+                attach_btn.add_css_class("nido-chip-btn")
+                hint_lbl = Gtk.Label(label="Enter gửi · Shift+Enter xuống dòng", xalign=0.0, hexpand=True)
+                hint_lbl.add_css_class("dim-label")
+                hint_lbl.add_css_class("caption")
+                stop_chat_btn = Gtk.Button(label="Dừng")
+                stop_chat_btn.add_css_class("destructive-action")
+                stop_chat_btn.add_css_class("pill")
+                stop_chat_btn.set_visible(False)
+                send_btn = Gtk.Button(label="Gửi")
+                send_btn.add_css_class("suggested-action")
+                send_btn.add_css_class("pill")
+                comp_bar.append(attach_btn)
+                comp_bar.append(hint_lbl)
+                comp_bar.append(stop_chat_btn)
+                comp_bar.append(send_btn)
+                composer_box.append(comp_bar)
+
+                chat_page.append(composer_box)
+                sub_stack.add_named(chat_page, "chat")
+
+                def _rebuild_attachment_chips() -> None:
+                    _clear_container(attach_chips_box)
+                    attach_chips_box.set_visible(bool(self.selected_files))
+                    for idx, fpath in enumerate(list(self.selected_files)):
+                        chip = Gtk.Button(label=f"{Path(fpath).name} ×")
+                        chip.add_css_class("nido-chip-btn")
+                        chip.set_tooltip_text(fpath)
+
+                        def _rm(_b: Gtk.Button, pos: int = idx) -> None:
+                            if 0 <= pos < len(self.selected_files):
+                                self.selected_files.pop(pos)
+                                _rebuild_attachment_chips()
+
+                        chip.connect("clicked", _rm)
+                        attach_chips_box.append(chip)
+
+                def _get_active_session() -> dict[str, Any]:
+                    for s in sessions_store.get("sessions", []):
+                        if s.get("id") == active_session_id[0]:
+                            return s
+                    sess = _lazy_attr("create_chat_session")(backend.home_dir)
+                    sessions_store.update(_lazy_attr("load_chat_sessions")(backend.home_dir))
+                    active_session_id[0] = sess["id"]
+                    return sess
+
+                def _sync_session_dropdown() -> None:
+                    sessions_store.update(_lazy_attr("load_chat_sessions")(backend.home_dir))
+                    sess_list = list(sessions_store.get("sessions") or [])
+                    if not sess_list:
+                        created = _lazy_attr("create_chat_session")(backend.home_dir)
+                        sessions_store.update(_lazy_attr("load_chat_sessions")(backend.home_dir))
+                        sess_list = list(sessions_store.get("sessions") or [])
+                        active_session_id[0] = created["id"]
+                    session_ids.clear()
+                    labels: list[str] = []
+                    sel_idx = 0
+                    for i, s in enumerate(sess_list):
+                        session_ids.append(str(s["id"]))
+                        labels.append(str(s.get("title") or "Cuộc trò chuyện"))
+                        if s["id"] == active_session_id[0]:
+                            sel_idx = i
+                    syncing_session_dd[0] = True
+                    try:
+                        session_dd.set_model(Gtk.StringList.new(labels))
+                        session_dd.set_selected(sel_idx)
+                    finally:
+                        syncing_session_dd[0] = False
+
+                def _run_action_card(act: dict[str, Any]) -> None:
+                    kind = str(act.get("kind") or "")
+                    path_str = str(act.get("path") or "")
+                    if kind == "office_doc" and path_str:
+                        if not _lazy_attr("open_in_nidooffice")(path_str):
+                            _add_toast(toast_overlay, f"Đã lưu tệp tại {path_str}")
+                    elif kind == "open_note" and path_str:
+                        opener = shutil.which("xdg-open") or shutil.which("open")
+                        if not (opener and _spawn_detached([opener, path_str])):
+                            _add_toast(toast_overlay, f"Đã lưu ghi chú tại {path_str}")
+                    elif kind == "open_folder" and path_str:
+                        _lazy_attr("open_path_in_files")(path_str)
+                    elif kind == "open_url":
+                        _, msg_u = _lazy_attr("open_web_url")(str(act.get("url") or ""))
+                        _add_toast(toast_overlay, msg_u)
+                    elif kind == "open_app":
+                        cmd_name = str(act.get("command") or "")
+                        app_bin = shutil.which(cmd_name) if cmd_name else None
+                        if app_bin:
+                            _spawn_detached([app_bin])
+                        else:
+                            _add_toast(toast_overlay, "Không tìm thấy ứng dụng trên máy.")
+                    elif kind == "cancel_reminder":
+                        rem_id = str(act.get("reminderId") or "")
+                        if rem_id and _lazy_attr("cancel_reminder")(backend.home_dir, rem_id):
+                            _add_toast(toast_overlay, "Đã hủy nhắc việc.")
+                            if "refresh_automations" in ui_hooks:
+                                ui_hooks["refresh_automations"]()
+
+                def _append_action_cards(parent_box: Any, actions: list[dict[str, Any]]) -> None:
+                    if not actions:
+                        return
+                    cards_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    cards_box.set_margin_top(6)
+                    cards_box.set_halign(Gtk.Align.START)
+                    for act in actions[:4]:
+                        kind = str(act.get("kind") or "")
+                        lbl_txt = str(act.get("label") or "Mở")
+                        btn = Gtk.Button(label=lbl_txt)
+                        btn.add_css_class("nido-chip-btn")
+                        if kind == "office_doc":
+                            btn.add_css_class("suggested-action")
+                        btn.connect("clicked", lambda _b, a=act: _run_action_card(a))
+                        cards_box.append(btn)
+                        if kind == "office_doc" and act.get("path"):
+                            dir_btn = Gtk.Button(label="Thư mục")
+                            dir_btn.add_css_class("nido-chip-btn")
+                            dir_btn.connect(
+                                "clicked",
+                                lambda _b, p=act["path"]: _lazy_attr("open_path_in_files")(p),
+                            )
+                            cards_box.append(dir_btn)
+                    parent_box.append(cards_box)
+
+                def _add_message_bubble(
+                    role: str,
+                    text: str,
+                    files: list[str] | None = None,
+                    actions: list[dict[str, Any]] | None = None,
+                ) -> dict[str, Any]:
+                    row_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                    row_wrap.set_hexpand(True)
+
+                    if role == "user":
+                        bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                        bubble.add_css_class("nido-chat-user")
+                        bubble.set_halign(Gtk.Align.END)
+                        lbl = Gtk.Label(label=text, xalign=0.0, wrap=True, selectable=True)
+                        lbl.set_max_width_chars(62)
+                        bubble.append(lbl)
+                        if files:
+                            f_lbl = Gtk.Label(
+                                label="Tệp: " + ", ".join(Path(f).name for f in files[:4]),
+                                xalign=0.0,
+                                wrap=True,
+                            )
+                            f_lbl.add_css_class("dim-label")
+                            f_lbl.add_css_class("caption")
+                            bubble.append(f_lbl)
+                        row_wrap.append(bubble)
+                        messages_box.append(row_wrap)
+                        _ui_idle(_scroll_chat_bottom)
+                        return {"row": row_wrap}
+
+                    bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                    bubble.add_css_class("nido-chat-ai")
+                    bubble.set_hexpand(True)
+
+                    tv = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR, cursor_visible=False)
+                    tv.add_css_class("nido-chat-tv")
+                    tv.set_hexpand(True)
+                    tv.set_vexpand(False)
+                    tv.set_pixels_below_lines(3)
+                    tbuf = tv.get_buffer()
+                    if text:
+                        _lazy_attr("render_markdown_to_gtk_buffer")(tbuf, text)
+                    bubble.append(tv)
+
+                    act_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                    _append_action_cards(act_slot, list(actions or []))
+                    bubble.append(act_slot)
+
+                    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    footer.set_halign(Gtk.Align.END)
+                    footer.set_visible(bool(text.strip()))
+                    text_ref = [text]
+
+                    copy_b = Gtk.Button(label="Sao chép")
+                    copy_b.add_css_class("flat")
+                    copy_b.add_css_class("nido-chip-btn")
+
+                    def _on_copy(_b: Gtk.Button) -> None:
+                        plain = _lazy_attr("render_markdown_to_plain")(text_ref[0]).strip()
+                        if not plain:
+                            return
+                        try:
+                            win.get_clipboard().set(plain)
+                            _add_toast(toast_overlay, "Đã sao chép nội dung.")
+                        except Exception:
+                            pass
+
+                    copy_b.connect("clicked", _on_copy)
+
+                    word_b = Gtk.Button(label="Xuất Word")
+                    word_b.add_css_class("flat")
+                    word_b.add_css_class("nido-chip-btn")
+                    excel_b = Gtk.Button(label="Xuất Excel")
+                    excel_b.add_css_class("flat")
+                    excel_b.add_css_class("nido-chip-btn")
+
+                    def _on_export(_b: Gtk.Button, fmt: str) -> None:
+                        res = backend.export_text_to_office(fmt, text_ref[0], title=f"NidoHub {fmt.upper()}", open_app=True)
+                        if res.get("ok"):
+                            _add_toast(toast_overlay, f"Đã tạo {res['filename']} và mở NidoOffice.")
+                        else:
+                            _add_toast(toast_overlay, str(res.get("error") or "Không thể xuất tệp."))
+
+                    word_b.connect("clicked", _on_export, "docx")
+                    excel_b.connect("clicked", _on_export, "xlsx")
+
+                    footer.append(copy_b)
+                    footer.append(word_b)
+                    footer.append(excel_b)
+                    bubble.append(footer)
+
+                    row_wrap.append(bubble)
+                    messages_box.append(row_wrap)
+                    _ui_idle(_scroll_chat_bottom)
+                    return {
+                        "row": row_wrap,
+                        "buffer": tbuf,
+                        "action_slot": act_slot,
+                        "footer": footer,
+                        "text_ref": text_ref,
+                    }
+
+                def _render_active_session_messages() -> None:
+                    _clear_container(messages_box)
+                    sess = _get_active_session()
+                    msgs = list(sess.get("messages") or [])
+                    if not msgs:
+                        empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+                        empty_box.set_valign(Gtk.Align.CENTER)
+                        empty_box.set_vexpand(True)
+                        empty_box.set_margin_top(24)
+                        empty_box.set_margin_bottom(18)
+
+                        ico = Gtk.Image.new_from_icon_name("user-available-symbolic")
+                        ico.set_pixel_size(40)
+                        ico.add_css_class("dim-label")
+                        ttl = Gtk.Label(label="Bạn muốn làm gì hôm nay?")
+                        ttl.add_css_class("title-2")
+                        sub = Gtk.Label(
+                            label="Trò chuyện cùng AI, tạo Word/Excel trong NidoOffice, tính nhanh, xem lịch hoặc hẹn nhắc việc.",
+                            wrap=True,
+                        )
+                        sub.add_css_class("dim-label")
+                        empty_box.append(ico)
+                        empty_box.append(ttl)
+                        empty_box.append(sub)
+
+                        starters_grid = Gtk.FlowBox()
+                        starters_grid.set_max_children_per_line(2)
+                        starters_grid.set_min_children_per_line(1)
+                        starters_grid.set_row_spacing(8)
+                        starters_grid.set_column_spacing(8)
+                        starters_grid.set_selection_mode(Gtk.SelectionMode.NONE)
+                        starters_grid.set_halign(Gtk.Align.CENTER)
+
+                        starters = (
+                            ("Tạo bảng Excel chi tiêu tháng này", "Tạo file Excel bảng quản lý chi tiêu tháng này gồm 5 hạng mục mẫu và mở NidoOffice"),
+                            ("Xem lịch hôm nay", "Xem lịch hôm nay"),
+                            ("Đặt nhắc việc sau 30 phút", "Nhắc tôi nghỉ giải lao uống nước sau 30 phút"),
+                            ("Tính nhanh 15% của 2.400.000", "15% của 2.400.000"),
+                        )
+                        for s_title, s_prompt in starters:
+                            sb = Gtk.Button(label=s_title)
+                            sb.add_css_class("nido-starter-card")
+                            sb.connect("clicked", lambda _b, p=s_prompt: _submit_prompt_text(p))
+                            starters_grid.append(sb)
+                        empty_box.append(starters_grid)
+                        messages_box.append(empty_box)
+                        return
+
+                    for m in msgs:
+                        _add_message_bubble(
+                            str(m.get("role") or "assistant"),
+                            str(m.get("text") or ""),
+                            files=list(m.get("files") or []),
+                            actions=list(m.get("actions") or []),
+                        )
+
+                def _submit_prompt_text(override_text: str | None = None) -> None:
+                    if chat_busy[0] or active_tasks.get("agent") is not None:
+                        return
+                    if override_text is not None:
+                        prompt_txt = override_text.strip()
+                    else:
+                        start_it, end_it = comp_buf.get_bounds()
+                        prompt_txt = comp_buf.get_text(start_it, end_it, False).strip()
+                    chosen_files = list(self.selected_files)
+                    if not prompt_txt and not chosen_files:
+                        return
+                    if not prompt_txt and chosen_files:
+                        prompt_txt = "Tóm tắt nội dung và các điểm chính trong tệp đính kèm."
+
+                    if override_text is None:
+                        comp_buf.set_text("")
+                    self.selected_files = []
+                    _rebuild_attachment_chips()
+
+                    sess = _get_active_session()
+                    prior_history = list(sess.get("messages") or [])
+                    if not prior_history:
+                        _clear_container(messages_box)
+
+                    _lazy_attr("append_chat_message")(
+                        backend.home_dir,
+                        sess["id"],
+                        "user",
+                        prompt_txt,
+                        files=chosen_files,
+                    )
+                    _sync_session_dropdown()
+                    _add_message_bubble("user", prompt_txt, files=chosen_files)
+
+                    ai_ui = _add_message_bubble("assistant", "Đang suy nghĩ...", actions=[])
+                    ai_ui["footer"].set_visible(False)
+
+                    agent_handle = _lazy_attr("OperationHandle")(label="NidoAgent")
+                    active_tasks["agent"] = agent_handle
+                    chat_busy[0] = True
+                    send_btn.set_sensitive(False)
+                    stop_chat_btn.set_visible(True)
+                    stop_chat_btn.set_sensitive(True)
+
+                    stream_state: dict[str, Any] = {"parts": [], "last_paint": 0.0}
+
+                    def _on_chunk(chunk: str) -> None:
+                        stream_state["parts"].append(chunk)
+                        now_t = time.monotonic()
+                        if now_t - stream_state["last_paint"] < 0.06:
+                            return
+                        stream_state["last_paint"] = now_t
+                        preview = "".join(stream_state["parts"])
+
+                        def _paint() -> bool:
+                            ai_ui["buffer"].set_text(preview)
+                            _scroll_chat_bottom()
+                            return False
+
+                        _ui_idle(_paint)
+
+                    def _on_status(msg_s: str) -> None:
+                        def _paint_s() -> bool:
+                            ai_ui["buffer"].set_text(msg_s)
+                            return False
+
+                        _ui_idle(_paint_s)
+
+                    def worker() -> None:
+                        res = backend.run_assistant_chat_turn(
+                            prompt_txt,
+                            history=prior_history,
+                            files=chosen_files,
+                            handle=agent_handle,
+                            on_chunk=_on_chunk,
+                            on_status=_on_status,
+                        )
+
+                        def finish_turn() -> bool:
+                            active_tasks["agent"] = None
+                            chat_busy[0] = False
+                            send_btn.set_sensitive(True)
+                            stop_chat_btn.set_visible(False)
+                            stop_chat_btn.set_sensitive(False)
+
+                            final_reply = str(res.get("reply") or "").strip()
+                            actions = list(res.get("actions") or [])
+                            ai_ui["text_ref"][0] = final_reply
+                            _lazy_attr("render_markdown_to_gtk_buffer")(ai_ui["buffer"], final_reply)
+                            _clear_container(ai_ui["action_slot"])
+                            _append_action_cards(ai_ui["action_slot"], actions)
+                            ai_ui["footer"].set_visible(bool(final_reply))
+
+                            _lazy_attr("append_chat_message")(
+                                backend.home_dir,
+                                sess["id"],
+                                "assistant",
+                                final_reply,
+                                actions=actions,
+                            )
+                            _scroll_chat_bottom()
+                            return False
+
+                        _ui_idle(finish_turn)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                def _on_stop_chat(_b: Gtk.Button) -> None:
+                    h = active_tasks.get("agent")
+                    if h is not None:
+                        h.cancel()
+                        _b.set_sensitive(False)
+
+                def _on_pick_files(_b: Gtk.Button) -> None:
+                    dialog = Gtk.FileDialog(title="Đính kèm tài liệu hoặc ảnh")
 
                     def on_done(dlg: Any, res: Any) -> None:
                         try:
                             gfiles = dlg.open_multiple_finish(res)
-                            self.selected_files = [
-                                gf.get_path() for gf in gfiles if gf.get_path()
-                            ]
-                            files_row.set_subtitle(
-                                f"Đã chọn {len(self.selected_files)} tệp: "
-                                + ", ".join(Path(p).name for p in self.selected_files[:3])
-                            )
+                            paths = [gf.get_path() for gf in gfiles if gf.get_path()]
+                            for p in paths:
+                                if p not in self.selected_files:
+                                    self.selected_files.append(p)
+                            _rebuild_attachment_chips()
                         except Exception:
                             pass
 
                     dialog.open_multiple(win, None, on_done)
 
-                def on_clear_files(_b: Gtk.Button) -> None:
-                    self.selected_files = []
-                    files_row.set_subtitle("Chưa chọn tệp nào")
-
-                def on_stop_agent(_b: Gtk.Button) -> None:
-                    h = active_tasks.get("agent")
-                    if h is None:
+                def _on_new_chat(_b: Gtk.Button) -> None:
+                    if chat_busy[0]:
                         return
-                    h.cancel()
-                    _b.set_sensitive(False)
+                    sess = _lazy_attr("create_chat_session")(backend.home_dir)
+                    active_session_id[0] = sess["id"]
+                    _sync_session_dropdown()
+                    _render_active_session_messages()
 
-                def on_run_agent(_b: Gtk.Button) -> None:
-                    if active_tasks.get("agent") is not None:
+                def _on_session_changed(_dd: Any, _param: Any) -> None:
+                    if syncing_session_dd[0] or chat_busy[0]:
                         return
-                    agent_handle = _lazy_attr("OperationHandle")(label="NidoAgent")
-                    active_tasks["agent"] = agent_handle
-                    _b.set_sensitive(False)
-                    stop_agent_btn.set_visible(True)
-                    stop_agent_btn.set_sensitive(True)
-                    copy_btn.set_sensitive(False)
-                    out_buf.set_text("Đang xử lý yêu cầu...")
-                    ext = export_modes[export_row.get_selected()][0]
-                    out_file = ""
-                    if ext:
-                        docs_dir = backend.home_dir / "Documents"
-                        docs_dir.mkdir(parents=True, exist_ok=True)
-                        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-                        out_file = str(docs_dir / f"Bao-cao-NidoAgent-{stamp}{ext}")
+                    idx = int(session_dd.get_selected())
+                    if 0 <= idx < len(session_ids):
+                        active_session_id[0] = session_ids[idx]
+                        sessions_store["activeSessionId"] = active_session_id[0]
+                        _lazy_attr("save_chat_sessions")(backend.home_dir, sessions_store)
+                        _render_active_session_messages()
 
-                    prompt_txt = prompt_row.get_text()
-                    chosen = list(self.selected_files)
+                key_ctrl = Gtk.EventControllerKey()
 
-                    def worker() -> None:
-                        _, result_txt = backend.run_agent_task(
-                            prompt=prompt_txt,
-                            files=chosen,
-                            out_path=out_file or None,
-                            handle=agent_handle,
+                def _on_comp_key(_ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:
+                    is_enter = keyval in (Gdk.KEY_Return, getattr(Gdk, "KEY_KP_Enter", keyval))
+                    if is_enter and not (state & Gdk.ModifierType.SHIFT_MASK):
+                        _submit_prompt_text()
+                        return True
+                    return False
+
+                key_ctrl.connect("key-pressed", _on_comp_key)
+                comp_tv.add_controller(key_ctrl)
+
+                attach_btn.connect("clicked", _on_pick_files)
+                send_btn.connect("clicked", lambda _b: _submit_prompt_text())
+                stop_chat_btn.connect("clicked", _on_stop_chat)
+                new_chat_btn.connect("clicked", _on_new_chat)
+                session_dd.connect("notify::selected", _on_session_changed)
+
+                _sync_session_dropdown()
+                _render_active_session_messages()
+
+                # ================================================================
+                # VIEW 2: TỰ ĐỘNG HÓA (Zero-RAM systemd timers & Folder watches)
+                # ================================================================
+                auto_scroll = Gtk.ScrolledWindow(vexpand=True)
+                auto_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                auto_page_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+                auto_page_box.set_margin_top(6)
+                auto_page_box.set_margin_bottom(18)
+                auto_scroll.set_child(auto_page_box)
+
+                rem_group = _make_group(
+                    title="Nhắc việc đang hẹn",
+                    description="Hẹn bằng bộ đếm giờ hệ thống (0 MB RAM khi chờ) và tự nhắc qua thông báo màn hình.",
+                )
+                auto_group = _make_group(
+                    title="Quy trình tự động",
+                    description="Bật từng quy trình khi cần dùng. Khi tắt Trợ lý AI trong Cài đặt, mọi lịch chạy tự động đều tạm dừng.",
+                )
+                auto_page_box.append(rem_group)
+                auto_page_box.append(auto_group)
+                sub_stack.add_named(auto_scroll, "automation")
+
+                rem_rows_list: list[Any] = []
+                auto_rows_list: list[Any] = []
+
+                def _open_logs_dialog(auto_id: str, title: str) -> None:
+                    logs = [
+                        x for x in _lazy_attr("load_automation_logs")(backend.home_dir)
+                        if not auto_id or x.get("id") == auto_id
+                    ][:12]
+                    use_adw_dlg = hasattr(Adw, "Dialog")
+                    dlg = (
+                        Adw.Dialog(title=f"Nhật ký · {title}", content_width=480, content_height=360)
+                        if use_adw_dlg
+                        else Adw.Window(title=f"Nhật ký · {title}", modal=True)
+                    )
+                    if not use_adw_dlg:
+                        dlg.set_transient_for(win)
+                        dlg.set_default_size(480, 360)
+                    tb = Adw.ToolbarView()
+                    tb.add_top_bar(Adw.HeaderBar())
+                    sc, bd = _make_scrolled_canvas(max_width=460)
+                    grp = _make_group(title="Lịch sử chạy gần đây")
+                    if not logs:
+                        grp.add(_make_plain_row(Adw.ActionRow(), "Chưa có lượt chạy nào", "Bấm 'Chạy ngay' để thử quy trình này."))
+                    else:
+                        for entry in logs:
+                            st_icon = "Hoàn tất" if entry.get("ok") else "Lỗi"
+                            at_str = str(entry.get("at") or "")[:19].replace("T", " ")
+                            r = _make_plain_row(
+                                Adw.ActionRow(),
+                                f"{st_icon} · {at_str}",
+                                str(entry.get("summary") or "")[:180],
+                            )
+                            out_p = str(entry.get("outputPath") or "")
+                            if out_p and Path(out_p).is_file():
+                                open_b = Gtk.Button(label="Mở tệp", valign=Gtk.Align.CENTER)
+                                open_b.add_css_class("flat")
+                                open_b.connect(
+                                    "clicked",
+                                    lambda _b, p=out_p: (
+                                        _lazy_attr("open_in_nidooffice")(p)
+                                        if p.endswith((".docx", ".xlsx"))
+                                        else _lazy_attr("open_path_in_files")(p)
+                                    ),
+                                )
+                                r.add_suffix(open_b)
+                            grp.add(r)
+                    bd.append(grp)
+                    tb.set_content(sc)
+                    if use_adw_dlg:
+                        dlg.set_child(tb)
+                        dlg.present(win)
+                    else:
+                        dlg.set_content(tb)
+                        dlg.present()
+
+                def _refresh_automations_ui() -> None:
+                    for old_r in rem_rows_list:
+                        rem_group.remove(old_r)
+                    rem_rows_list.clear()
+                    for old_a in auto_rows_list:
+                        auto_group.remove(old_a)
+                    auto_rows_list.clear()
+
+                    rems = _lazy_attr("list_reminders")(backend.home_dir)
+                    if not rems:
+                        r0 = _make_plain_row(
+                            Adw.ActionRow(),
+                            "Chưa có nhắc việc nào đang hẹn",
+                            "Gõ 'Nhắc tôi ... lúc 15:30' trong Trò chuyện hoặc bấm '+ Nhắc việc'.",
                         )
+                        rem_group.add(r0)
+                        rem_rows_list.append(r0)
+                    else:
+                        for rem in rems:
+                            try:
+                                dt_str = datetime.datetime.fromisoformat(str(rem.get("fireAt") or "")).strftime("%H:%M · %d/%m/%Y")
+                            except ValueError:
+                                dt_str = str(rem.get("fireAt") or "")
+                            rr = _make_plain_row(Adw.ActionRow(), str(rem.get("title") or "Nhắc việc"), dt_str)
+                            del_b = Gtk.Button(label="Xóa", valign=Gtk.Align.CENTER)
+                            del_b.add_css_class("flat")
+                            del_b.connect(
+                                "clicked",
+                                lambda _b, rid=str(rem["id"]): (
+                                    _lazy_attr("cancel_reminder")(backend.home_dir, rid),
+                                    _refresh_automations_ui(),
+                                    _add_toast(toast_overlay, "Đã xóa nhắc việc."),
+                                ),
+                            )
+                            rr.add_suffix(del_b)
+                            rem_group.add(rr)
+                            rem_rows_list.append(rr)
 
-                        def finish_agent() -> bool:
-                            active_tasks["agent"] = None
-                            stop_agent_btn.set_visible(False)
-                            stop_agent_btn.set_sensitive(False)
-                            _b.set_sensitive(agent_tab_usable[0])
-                            _lazy_attr("render_markdown_to_gtk_buffer")(out_buf, result_txt)
-                            last_agent_plain[0] = _lazy_attr("render_markdown_to_plain")(result_txt)
-                            copy_btn.set_sensitive(bool(last_agent_plain[0].strip()))
-                            return False
+                    rules = _lazy_attr("list_automations")(backend.home_dir)
+                    for rule in rules:
+                        ttype = str(rule.get("triggerType") or "manual")
+                        if ttype == "daily":
+                            sched_lbl = f"Hằng ngày · {rule.get('triggerTime', '08:00')}"
+                        elif ttype == "weekly":
+                            sched_lbl = f"Hằng tuần ({rule.get('triggerWeekday', 'Fri')}) · {rule.get('triggerTime', '17:00')}"
+                        elif ttype == "folder":
+                            sched_lbl = f"Theo dõi thư mục · {rule.get('watchPath', '~/Documents/NidoAutoOCR')}"
+                        else:
+                            sched_lbl = "Chạy thủ công"
+                        desc = str(rule.get("description") or "").strip()
+                        sub_txt = f"{sched_lbl} — {desc}" if desc else sched_lbl
+                        ar = _make_plain_row(Adw.ActionRow(), str(rule.get("title") or rule["id"]), sub_txt)
 
-                        _ui_idle(finish_agent)
+                        run_now_b = Gtk.Button(label="Chạy ngay", valign=Gtk.Align.CENTER)
+                        run_now_b.add_css_class("flat")
 
-                    threading.Thread(target=worker, daemon=True).start()
+                        def _on_run_rule(_b: Gtk.Button, rid: str = str(rule["id"]), ttl: str = str(rule.get("title") or "")) -> None:
+                            _b.set_sensitive(False)
+                            _b.set_label("Đang chạy...")
 
-                pick_btn.connect("clicked", on_pick_files)
-                clear_btn.connect("clicked", on_clear_files)
-                run_btn.connect("clicked", on_run_agent)
-                stop_agent_btn.connect("clicked", on_stop_agent)
-                copy_btn.connect("clicked", on_copy_result)
+                            def wk() -> None:
+                                out_r = _lazy_attr("run_automation_by_id")(
+                                    rid, backend.home_dir, backend.nidoai_dir
+                                )
+
+                                def dn() -> bool:
+                                    _b.set_sensitive(True)
+                                    _b.set_label("Chạy ngay")
+                                    _add_toast(toast_overlay, f"{ttl}: {out_r.get('summary', '')[:120]}")
+                                    return False
+
+                                _ui_idle(dn)
+
+                            threading.Thread(target=wk, daemon=True).start()
+
+                        run_now_b.connect("clicked", _on_run_rule)
+
+                        log_b = Gtk.Button(label="Log", valign=Gtk.Align.CENTER)
+                        log_b.add_css_class("flat")
+                        log_b.connect("clicked", lambda _b, rid=str(rule["id"]), ttl=str(rule.get("title") or ""): _open_logs_dialog(rid, ttl))
+
+                        sw = Gtk.Switch(active=bool(rule.get("enabled", False)), valign=Gtk.Align.CENTER)
+
+                        def _on_toggle_rule(_s: Any, _p: Any, rid: str = str(rule["id"])) -> None:
+                            _lazy_attr("toggle_automation")(backend.home_dir, rid, bool(_s.get_active()))
+
+                        sw.connect("notify::active", _on_toggle_rule)
+
+                        ar.add_suffix(run_now_b)
+                        ar.add_suffix(log_b)
+                        if not rule.get("builtin"):
+                            rm_b = Gtk.Button(label="Xóa", valign=Gtk.Align.CENTER)
+                            rm_b.add_css_class("flat")
+                            rm_b.connect(
+                                "clicked",
+                                lambda _b, rid=str(rule["id"]): (
+                                    _lazy_attr("delete_automation")(backend.home_dir, rid),
+                                    _refresh_automations_ui(),
+                                    _add_toast(toast_overlay, "Đã xóa quy trình."),
+                                ),
+                            )
+                            ar.add_suffix(rm_b)
+                        ar.add_suffix(sw)
+                        auto_group.add(ar)
+                        auto_rows_list.append(ar)
+
+                ui_hooks["refresh_automations"] = _refresh_automations_ui
+
+                def _open_new_reminder_dialog(_b: Any) -> None:
+                    use_adw_dlg = hasattr(Adw, "Dialog")
+                    dlg = (
+                        Adw.Dialog(title="Thêm nhắc việc", content_width=420, content_height=340)
+                        if use_adw_dlg
+                        else Adw.Window(title="Thêm nhắc việc", modal=True)
+                    )
+                    if not use_adw_dlg:
+                        dlg.set_transient_for(win)
+                        dlg.set_default_size(420, 340)
+                    tb = Adw.ToolbarView()
+                    tb.add_top_bar(Adw.HeaderBar())
+                    sc, bd = _make_scrolled_canvas(max_width=400)
+                    grp = _make_group(title="Thông tin nhắc việc")
+                    title_e = _make_plain_row(Adw.EntryRow(), "Nội dung")
+                    when_e = _make_plain_row(Adw.EntryRow(), "Thời gian")
+                    when_e.set_text("sau 30 phút")
+                    cal_sw_row = _make_plain_row(Adw.SwitchRow(), "Thêm vào Lịch GNOME", "Hiển thị trong ứng dụng Lịch của NidoOS")
+                    cal_sw_row.set_active(True)
+                    grp.add(title_e)
+                    grp.add(when_e)
+                    grp.add(cal_sw_row)
+                    bd.append(grp)
+                    err_l = Gtk.Label(xalign=0.0, wrap=True)
+                    err_l.add_css_class("error")
+                    err_l.set_visible(False)
+                    bd.append(err_l)
+                    bbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+                    c_btn = Gtk.Button(label="Hủy")
+                    s_btn = Gtk.Button(label="Lưu")
+                    s_btn.add_css_class("suggested-action")
+                    s_btn.add_css_class("pill")
+                    c_btn.connect("clicked", lambda _x: dlg.close())
+
+                    def _save_rem(_x: Any) -> None:
+                        dt, _ = _lazy_attr("parse_reminder_datetime")(when_e.get_text())
+                        if dt is None:
+                            err_l.set_text("Hãy nhập dạng: 'sau 30 phút', 'lúc 15:30', 'ngày mai 9h' hoặc 'YYYY-MM-DD HH:MM'.")
+                            err_l.set_visible(True)
+                            return
+                        res = _lazy_attr("schedule_reminder")(
+                            backend.home_dir,
+                            title_e.get_text().strip() or "Nhắc việc",
+                            dt,
+                            add_to_calendar=bool(cal_sw_row.get_active()),
+                        )
+                        dlg.close()
+                        _refresh_automations_ui()
+                        _add_toast(toast_overlay, f"Đã hẹn lúc {res['formattedTime']}")
+
+                    s_btn.connect("clicked", _save_rem)
+                    bbar.append(c_btn)
+                    bbar.append(s_btn)
+                    bd.append(bbar)
+                    tb.set_content(sc)
+                    if use_adw_dlg:
+                        dlg.set_child(tb)
+                        dlg.present(win)
+                    else:
+                        dlg.set_content(tb)
+                        dlg.present()
+
+                def _open_new_automation_dialog(_b: Any) -> None:
+                    use_adw_dlg = hasattr(Adw, "Dialog")
+                    dlg = (
+                        Adw.Dialog(title="Tạo quy trình tự động", content_width=460, content_height=480)
+                        if use_adw_dlg
+                        else Adw.Window(title="Tạo quy trình tự động", modal=True)
+                    )
+                    if not use_adw_dlg:
+                        dlg.set_transient_for(win)
+                        dlg.set_default_size(460, 480)
+                    tb = Adw.ToolbarView()
+                    tb.add_top_bar(Adw.HeaderBar())
+                    sc, bd = _make_scrolled_canvas(max_width=440)
+                    grp = _make_group(title="Cấu hình quy trình")
+                    name_e = _make_plain_row(Adw.EntryRow(), "Tên quy trình")
+                    triggers = [("manual", "Chạy thủ công"), ("daily", "Hằng ngày"), ("weekly", "Hằng tuần"), ("folder", "Theo dõi thư mục")]
+                    trig_row = _make_plain_row(Adw.ComboRow(model=Gtk.StringList.new([t[1] for t in triggers])), "Kích hoạt")
+                    time_e = _make_plain_row(Adw.EntryRow(), "Giờ chạy (HH:MM)")
+                    time_e.set_text("08:30")
+                    time_e.set_visible(False)
+                    watch_e = _make_plain_row(Adw.EntryRow(), "Thư mục theo dõi")
+                    watch_e.set_text("~/Documents/NidoAutoOCR")
+                    watch_e.set_visible(False)
+                    prompt_e = _make_plain_row(Adw.EntryRow(), "Yêu cầu xử lý cho AI")
+                    outs = [("notify", "Thông báo màn hình"), ("note", "Lưu ghi chú (.md)"), ("docx", "Xuất Word (.docx)"), ("xlsx", "Xuất Excel (.xlsx)")]
+                    out_row = _make_plain_row(Adw.ComboRow(model=Gtk.StringList.new([o[1] for o in outs])), "Định dạng xuất")
+
+                    def _sync_trig(*_a: Any) -> None:
+                        tk = triggers[trig_row.get_selected()][0]
+                        time_e.set_visible(tk in {"daily", "weekly"})
+                        watch_e.set_visible(tk == "folder")
+
+                    trig_row.connect("notify::selected", _sync_trig)
+                    for row_w in (name_e, trig_row, time_e, watch_e, prompt_e, out_row):
+                        grp.add(row_w)
+                    bd.append(grp)
+
+                    bbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
+                    c_btn = Gtk.Button(label="Hủy")
+                    s_btn = Gtk.Button(label="Lưu & Bật")
+                    s_btn.add_css_class("suggested-action")
+                    s_btn.add_css_class("pill")
+                    c_btn.connect("clicked", lambda _x: dlg.close())
+
+                    def _save_auto(_x: Any) -> None:
+                        tk = triggers[trig_row.get_selected()][0]
+                        ok_fmt = outs[out_row.get_selected()][0]
+                        _lazy_attr("save_automation")(
+                            backend.home_dir,
+                            {
+                                "title": name_e.get_text().strip() or "Quy trình mới",
+                                "triggerType": tk,
+                                "triggerTime": time_e.get_text().strip() or "08:30",
+                                "watchPath": watch_e.get_text().strip() or "~/Documents/NidoAutoOCR",
+                                "prompt": prompt_e.get_text().strip() or name_e.get_text().strip(),
+                                "outputMode": ok_fmt,
+                                "enabled": True,
+                            },
+                        )
+                        dlg.close()
+                        _refresh_automations_ui()
+                        _add_toast(toast_overlay, "Đã lưu quy trình tự động.")
+
+                    s_btn.connect("clicked", _save_auto)
+                    bbar.append(c_btn)
+                    bbar.append(s_btn)
+                    bd.append(bbar)
+                    tb.set_content(sc)
+                    if use_adw_dlg:
+                        dlg.set_child(tb)
+                        dlg.present(win)
+                    else:
+                        dlg.set_content(tb)
+                        dlg.present()
+
+                add_rem_btn.connect("clicked", _open_new_reminder_dialog)
+                add_auto_btn.connect("clicked", _open_new_automation_dialog)
+
+                def _on_submode_toggled(*_a: Any) -> None:
+                    is_auto = bool(btn_mode_auto.get_active())
+                    sub_stack.set_visible_child_name("automation" if is_auto else "chat")
+                    chat_top_controls.set_visible(not is_auto)
+                    auto_top_controls.set_visible(is_auto)
+                    if is_auto:
+                        _refresh_automations_ui()
+
+                btn_mode_chat.connect("toggled", _on_submode_toggled)
+                btn_mode_auto.connect("toggled", _on_submode_toggled)
+
+                def _apply_assistant_tab_widgets(ai_on: bool, agent_ready: bool) -> None:
+                    usable = bool(ai_on and agent_ready)
+                    gate_group.set_visible(not usable)
+                    if not ai_on:
+                        gate_row.set_title("Trợ lý AI đang tắt trên NidoOS")
+                        gate_row.set_subtitle(
+                            "Tính toán, lịch, nhắc việc, ghi chú và mở web vẫn hoạt động bình thường. Bật AI để trò chuyện và tạo tài liệu thông minh."
+                        )
+                        gate_btn.set_label("Bật Trợ lý AI")
+                    elif not agent_ready:
+                        gate_row.set_title("Chưa đăng nhập tài khoản AI")
+                        gate_row.set_subtitle(
+                            "Công cụ cục bộ vẫn sẵn sàng. Đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT hoặc Ollama để dùng AI."
+                        )
+                        gate_btn.set_label("Mở Cài đặt")
+                    pill_label, pill_level = backend.get_assistant_source_pill(ai_on=ai_on)
+                    source_pill_btn.set_label(pill_label)
+                    for cls in ("nido-badge-ok", "nido-badge-warn", "nido-badge-muted"):
+                        source_pill_btn.remove_css_class(cls)
+                    source_pill_btn.add_css_class(f"nido-badge-{pill_level}")
 
                 ui_hooks["apply_assistant_tab"] = _apply_assistant_tab_widgets
                 if assistant_tab_state["ai_on"] is not None:
@@ -5398,6 +6451,14 @@ def main() -> int:
 
     if args.self_test:
         return run_self_test()
+
+    if args.fire_reminder:
+        ok_rem = _lazy_attr("fire_reminder_by_id")(args.fire_reminder)
+        return 0 if ok_rem else 1
+
+    if args.run_automation:
+        res_auto = _lazy_attr("run_automation_by_id")(args.run_automation)
+        return 0 if res_auto.get("ok") else 1
 
     install_nido_crash_hook()
     backend = NidoHubBackend()
