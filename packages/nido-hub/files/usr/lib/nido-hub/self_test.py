@@ -822,6 +822,21 @@ def run_self_test(app_mod: Any) -> int:
         assert caps_nido["nidooffice_ai"]["ready"] is True and caps_nido["nidoagent"]["ready"] is True
         assert caps_nido["nidobox_ocr"]["ready"] is False, "Text-only Nido AI proxy must not mark Vision OCR ready"
 
+        caps_nido_dual = compute_capability_matrix(
+            {
+                "primaryBackend": {"kind": "nido", "configured": True, "reachable": True, "defaultModel": "nido-llama"},
+                "backends": {
+                    "nido": {"configured": True, "reachable": True, "defaultModel": "nido-llama"},
+                    "gemini": {"configured": True, "reachable": True, "defaultModel": "gemini-2.5-flash"},
+                },
+            },
+            local_empty,
+            [],
+            nido_account=st_nido,
+        )
+        assert caps_nido_dual["nidobox_ocr"]["ready"] is True, f"Dual Nido+Gemini must mark OCR AI ready: {caps_nido_dual}"
+        assert "GEMINI" in caps_nido_dual["nidobox_ocr"]["detail"]
+
         gate_nido = evaluate_ai_onboarding_gate(True, [], nido_account=st_nido)
         assert gate_nido["canComplete"] and gate_nido["signedInProviders"] == ["nido"]
         ok_ob_nido, _ = nido_backend.complete_ai_onboarding(ai_enabled=True, restart_service=False, agent_states=[])

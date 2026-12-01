@@ -123,12 +123,12 @@ from pathlib import Path
 dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.3_all.deb",
-    "nidoagent-cli_0.2.3_all.deb",
-    "nido-desktop-settings_0.2.13_all.deb",
-    "nido-hub_0.2.10_all.deb",
+    "nidoagent-cli_0.2.4_all.deb",
+    "nido-desktop-settings_0.2.14_all.deb",
+    "nido-hub_0.2.11_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
-    "nido-desktop_0.2.19_all.deb",
+    "nido-desktop_0.2.20_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -196,7 +196,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.13_all.deb":
+        elif fname == "nido-desktop-settings_0.2.14_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/goa.conf",
@@ -270,7 +270,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.2.10_all.deb":
+        elif fname == "nido-hub_0.2.11_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
@@ -301,7 +301,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.19_all.deb":
+        elif fname == "nido-desktop_0.2.20_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -315,7 +315,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.13)", "nido-hub (>= 0.2.10)", "nidoagent-cli (>= 0.2.3)", "nidoai-gateway (>= 0.2.3)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard1)", "nido-ime-bridge (>= 0.2.10)", "nidobox (>= 1.5.8)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.14)", "nido-hub (>= 0.2.11)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.3)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard1)", "nido-ime-bridge (>= 0.2.10)", "nidobox (>= 1.5.9)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -379,7 +379,7 @@ for suite in ("resolute", "noble"):
             base = v.split("-", 1)[0].split("+", 1)[0]
             return tuple(int(x) for x in base.split(".") if x.isdigit())
 
-        for v_pkg, min_ver in (("nidobox", (1, 5, 8)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 9))):
+        for v_pkg, min_ver in (("nidobox", (1, 5, 9)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 9))):
             vendor_debs = sorted((repo.parent / "packages" / "vendor").glob(f"{v_pkg}_*_{arch}.deb"))
             if not vendor_debs:
                 continue
@@ -405,7 +405,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.10+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.11+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -414,9 +414,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.10\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.10"
+assert "Version: 0.2.11\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.11"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.10+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.11+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -445,9 +445,9 @@ extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
     "nidoai-gateway_0.2.3_all.deb",
-    "nidoagent-cli_0.2.3_all.deb",
-    "nido-desktop-settings_0.2.13_all.deb",
-    "nido-hub_0.2.10_all.deb",
+    "nidoagent-cli_0.2.4_all.deb",
+    "nido-desktop-settings_0.2.14_all.deb",
+    "nido-hub_0.2.11_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
 ):
@@ -1437,6 +1437,32 @@ try:
     assert isinstance(ask_json.get("sessionId"), str) and len(ask_json["sessionId"]) >= 16, ask_json
     assert Path(ask_json["outPath"]).resolve() == ask_out_xlsx.resolve() and ask_out_xlsx.is_file()
     assert any(Path(p).resolve() == docx_path.resolve() for p in ask_json["attachedFiles"])
+
+    # Verify image attachment delegates cleanly via NIDOBOX_BIN ocr --preserve-tables (never raw PNG bytes)
+    mock_img = sandbox / "invoice.png"
+    mock_img.write_bytes(b"\x89PNG\r\n\x1a\nFAKEPNG")
+    mock_nidobox = sandbox / "mock-nidobox"
+    mock_nidobox.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "assert 'ocr' in sys.argv and '--preserve-tables' in sys.argv, f'Bad nidobox args: {sys.argv}'\n"
+        "print('| Mat hang | Tong |\\n| --- | --- |\\n| Hoa don A | 150000 |')\n",
+        encoding="utf-8",
+    )
+    mock_nidobox.chmod(0o755)
+    _received_chat_requests.clear()
+    ask_img_env = dict(ask_env, NIDOBOX_BIN=str(mock_nidobox))
+    ask_img_json = _json.loads(
+        subprocess.run(
+            [nidoagent_bin, "ask", "--no-history", "--json", "--file", str(mock_img), "Doc hoa don"],
+            text=True, check=True, env=ask_img_env, capture_output=True,
+        ).stdout
+    )
+    assert ask_img_json["ok"] is True
+    assert _received_chat_requests, "Expected gateway chat payload for image attachment"
+    last_user_msg = str((_received_chat_requests[-1].get("messages") or [{}])[-1].get("content") or "")
+    assert 'extractor="nidobox-ocr"' in last_user_msg and "| Hoa don A | 150000 |" in last_user_msg, last_user_msg
+    assert "FAKEPNG" not in last_user_msg, "Raw PNG bytes must not be injected directly"
 
     history_file = sandbox / "home/.nidoai/history.jsonl"
     assert history_file.is_file(), "Expected history.jsonl to be created after nidoagent ask"

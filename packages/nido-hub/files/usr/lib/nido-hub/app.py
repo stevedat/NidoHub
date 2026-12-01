@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.9"
+NIDO_HUB_VERSION = "0.2.11"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -4108,7 +4108,7 @@ def run_gtk_app(
 
                 ctrl_group = _make_group(
                     title="Xử lý tài liệu với NidoAgent",
-                    description="Đính kèm tài liệu (.docx, .xlsx, .pdf, .md) để tóm tắt hoặc xuất báo cáo nhanh.",
+                    description="Đính kèm tài liệu (.docx, .xlsx, .pdf, .md) hoặc ảnh chụp (.png, .jpg, .webp) để đọc chữ, tóm tắt hoặc xuất báo cáo nhanh.",
                 )
                 prompt_row = _make_plain_row(Adw.EntryRow(), "Yêu cầu thực hiện")
                 prompt_row.set_text("Tổng hợp các thông tin và giá trị chính từ tài liệu đính kèm.")

@@ -643,40 +643,58 @@ def compute_capability_matrix(
     nido_total = int(nido_quota.get("aiCreditsQuota") or 0) if nido_quota else 0
     nido_ai_ready = bool(nido_signed_in and nido_pro and (nido_remaining > 0 or not nido_quota))
 
+    backends_map = (gateway_health or {}).get("backends") if isinstance(gateway_health, dict) else None
+    if not isinstance(backends_map, dict):
+        backends_map = {}
+
+    secondary_vision_kind = ""
+    secondary_vision_model = ""
+    for vk in ("gemini", "openai", "anthropic"):
+        b_info = backends_map.get(vk)
+        if isinstance(b_info, dict) and b_info.get("configured") and b_info.get("reachable", True):
+            secondary_vision_kind = vk
+            secondary_vision_model = str(b_info.get("defaultModel") or "")
+            break
+    if not secondary_vision_kind:
+        lb_info = backends_map.get("local")
+        if isinstance(lb_info, dict) and lb_info.get("configured") and lb_info.get("reachable") and bool(local_info.get("hasVisionLocalModel")):
+            secondary_vision_kind = "local"
+            secondary_vision_model = str(lb_info.get("defaultModel") or "")
+
     if gw_kind == "local":
         has_local_models = bool(local_info.get("hasReadyLocalModel"))
         gw_ready = gw_configured and gw_reachable and has_local_models
-        vision_ready = gw_ready and (
-            is_vision_model(gw_model) or bool(local_info.get("hasVisionLocalModel"))
-        )
+        vision_ready = (gw_ready and (is_vision_model(gw_model) or bool(local_info.get("hasVisionLocalModel")))) or bool(secondary_vision_kind)
     elif gw_kind == "nido":
         # Respect server-confirmed Nido Pro quota when nido_account metadata is available
         gw_ready = gw_configured and gw_reachable and (nido_ai_ready if nido_signed_in else True)
-        vision_ready = False
+        vision_ready = bool(secondary_vision_kind)
     else:
         gw_ready = gw_configured and gw_reachable
-        vision_ready = gw_ready and gw_kind in ("gemini", "openai", "anthropic")
+        vision_ready = (gw_ready and gw_kind in ("gemini", "openai", "anthropic")) or bool(secondary_vision_kind)
 
     signed_agents = [a for a in agent_states if a.get("signedIn")]
     installed_agents = [a for a in agent_states if a.get("installed")]
 
     # 1. NidoBox OCR & Vision
     if vision_ready:
+        eff_kind = gw_kind if (gw_kind in ("gemini", "openai", "anthropic") or (gw_kind == "local" and not secondary_vision_kind)) else secondary_vision_kind
+        eff_model = gw_model if eff_kind == gw_kind else secondary_vision_model
         ocr_detail = (
-            f"Sẵn sàng qua {gw_kind.upper()} ({gw_model or 'auto'}) — OCR bật theo nhu cầu khi bấm Scan OCR."
+            f"Sẵn sàng qua {eff_kind.upper()} ({eff_model or 'auto'}) — OCR AI giữ bảng, Dịch Anh–Việt & xuất NidoOffice bật theo nhu cầu."
         )
     elif gw_ready and gw_kind == "local":
         ocr_detail = (
-            "Đang tắt — Ollama hiện chỉ có model văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b để bật Vision OCR."
+            "Đang tắt — Ollama hiện chỉ có model văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b để bật OCR AI."
         )
     elif gw_kind == "nido" and (nido_ai_ready or gw_ready):
         ocr_detail = (
-            "Cần thêm khóa Gemini miễn phí hoặc mô hình Ollama hỗ trợ ảnh để dùng Scan OCR."
+            "Dịch Anh–Việt & xuất NidoOffice sẵn sàng qua Tài khoản Nido; thêm khóa Gemini miễn phí hoặc Ollama Vision để dùng thêm OCR AI giữ bảng."
         )
     elif gw_kind == "local" and local_info.get("ollama", {}).get("running") and not local_info.get("hasReadyLocalModel"):
-        ocr_detail = "Đang tắt — Ollama đang chạy nhưng có 0 model. Hãy tải gemma3:4b để bật Vision OCR."
+        ocr_detail = "Đang tắt — Ollama đang chạy nhưng có 0 model. Hãy tải gemma3:4b để bật OCR AI."
     else:
-        ocr_detail = "Đang tắt (mặc định an toàn) — NidoBox OCR cần khóa API ở Cài đặt nâng cao hoặc model Vision Ollama."
+        ocr_detail = "Đang tắt (mặc định an toàn) — OCR AI cần khóa API ở Cài đặt nâng cao hoặc model Vision Ollama."
 
     # 2. NidoOffice AI (supports Nido Account, NidoAI Gateway, and native Agent CLIs)
     office_agent_names = ", ".join(str(a.get("id", "")).upper() for a in signed_agents)
