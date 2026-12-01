@@ -59,6 +59,33 @@ from app_store import (  # noqa: E402
     parse_apt_upgradable_sim,
     summarize_update_buckets,
 )
+from assistant_actions import (  # noqa: E402
+    ActionExecResult,
+    cancel_pending_action,
+    check_system_updates_preview,
+    confirm_pending_action,
+    control_audio,
+    control_brightness,
+    control_power_profile,
+    control_wifi,
+    extract_local_file_preview,
+    inspect_system_resources,
+    nidobox_archive_action,
+    nidobox_convert_images,
+    nidobox_ocr_to_office,
+    open_known_app,
+    plan_organize_folder,
+    read_clipboard_text,
+    resolve_path_within_home,
+    save_email_draft,
+    search_emails,
+    search_local_files,
+    set_color_scheme,
+    set_dnd,
+    set_night_light,
+    stage_pending_action,
+    undo_organize_folder,
+)
 from assistant_tools import (  # noqa: E402
     add_calendar_event,
     append_chat_message,
@@ -76,6 +103,7 @@ from assistant_tools import (  # noqa: E402
     load_chat_sessions,
     parse_and_execute_ai_actions,
     parse_reminder_datetime,
+    prepare_assistant_context,
     query_calendar_events,
     run_automation_by_id,
     save_automation,
@@ -1821,6 +1849,136 @@ def run_self_test(app_mod: Any) -> int:
                 os.environ.pop("NIDOAGENT_ALLOW_UNCONFIGURED_TEST", None)
             else:
                 os.environ["NIDOAGENT_ALLOW_UNCONFIGURED_TEST"] = prev_al
+
+        # --- Packages 1, 2, 3: System Controls, NidoBox, Files, Drafts, Safe Confirmations & Undo ---
+        cmd_log: list[tuple[list[str], str | None]] = []
+
+        def _rec_runner(cmd: list[str], stdin_txt: str | None = None, _timeout: float = 10.0) -> ActionExecResult:
+            cmd_log.append((list(cmd), stdin_txt))
+            joined = " ".join(cmd)
+            if "apt-get" in joined:
+                return ActionExecResult(0, "Inst nido-hub (0.2.16)\nInst mesa-vulkan (26.0)\n", "")
+            if "envelope list" in joined:
+                return ActionExecResult(0, json.dumps([{"id": "42", "subject": "Hoa don Q4", "from": "ke-toan@example.org", "date": "2026-12-01"}]), "")
+            if "ocr-to-office" in joined:
+                out_p = Path(cmd[cmd.index("--out") + 1])
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_bytes(b"fake-office-bytes")
+                return ActionExecResult(0, json.dumps({"ok": True, "out": str(out_p)}), "")
+            if "archive" in joined and "inspect" in joined:
+                return ActionExecResult(0, json.dumps({"entries": [{"name": "bao-cao.docx"}, {"name": "du-lieu.xlsx"}]}), "")
+            if "wl-paste" in joined:
+                return ActionExecResult(0, "Noi dung dang copy tu Clipboard", "")
+            return ActionExecResult(0, "OK", "")
+
+        assert set_color_scheme("dark", runner=_rec_runner)["ok"]
+        assert any("prefer-dark" in c[0] for c in cmd_log), cmd_log
+        assert set_night_light(True, runner=_rec_runner)["ok"]
+        assert set_dnd(True, runner=_rec_runner)["ok"]
+        assert control_audio("set", 150, runner=_rec_runner)["ok"]
+        assert any("100%" in c[0] for c in cmd_log), "Audio must clamp to 100%"
+        assert control_brightness("set", 1, runner=_rec_runner)["ok"]
+        assert any("5%" in c[0] for c in cmd_log), "Brightness must clamp to minimum 5%"
+        assert control_power_profile("power-saver", runner=_rec_runner)["ok"]
+        assert control_wifi("on", runner=_rec_runner)["ok"]
+        assert not open_known_app("rm -rf /", runner=_rec_runner)["ok"], "Non-allowlisted app must fail"
+        assert open_known_app("nidooffice", runner=_rec_runner)["ok"]
+
+        sys_res = inspect_system_resources(
+            asst_home,
+            runner=_rec_runner,
+            ollama_ps_fn=lambda: {"ollama": {"loadedModels": ["qwen3.5:4b"]}},
+        )
+        assert sys_res["ok"] and any(a["kind"] == "unload_ollama" for a in sys_res["actions"]), sys_res
+
+        # Path confinement + symlink escape blocking
+        assert not resolve_path_within_home("/etc/passwd", asst_home)[0]
+        esc_link = asst_home / "escape-link"
+        esc_link.symlink_to("/etc/hosts")
+        assert not resolve_path_within_home(esc_link, asst_home)[0], "Symlink outside $HOME must be rejected"
+
+        # Local file search + preview + NidoBox wrappers
+        docs_sub = asst_home / "Documents"
+        docs_sub.mkdir(parents=True, exist_ok=True)
+        (docs_sub / "Hợp đồng tháng 12.md").write_text("# Hợp đồng\nĐiều khoản thanh toán trong 15 ngày.", encoding="utf-8")
+        (docs_sub / "anh-chup.png").write_bytes(b"PNG")
+        (docs_sub / "tailieu.zip").write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+        hits_vi = search_local_files(asst_home, "hop dong")
+        assert len(hits_vi) == 1 and "Hợp đồng" in hits_vi[0]["name"], hits_vi
+        prev_md = extract_local_file_preview(asst_home, hits_vi[0]["path"])
+        assert prev_md["ok"] and "thanh toán" in prev_md["text"], prev_md
+
+        ocr_doc = nidobox_ocr_to_office(asst_home, docs_sub / "anh-chup.png", doc_type="xlsx", open_app=False, runner=_rec_runner)
+        assert ocr_doc["ok"] and ocr_doc["type"] == "xlsx" and Path(ocr_doc["path"]).is_file(), ocr_doc
+        conv_res = nidobox_convert_images(asst_home, [str(docs_sub / "anh-chup.png")], fmt="webp", runner=_rec_runner)
+        assert conv_res["ok"]
+        arc_ins = nidobox_archive_action(asst_home, "inspect", [str(docs_sub / "tailieu.zip")], runner=_rec_runner)
+        assert arc_ins["ok"] and "bao-cao.docx" in arc_ins["reply"], arc_ins
+
+        # Email search + Draft MIME injection protection
+        em_hits = search_emails("hoa don", runner=_rec_runner)
+        assert em_hits["ok"] and len(em_hits["emails"]) == 1, em_hits
+        bad_draft = save_email_draft("invalid-email", "Hi", "Body", runner=_rec_runner)
+        assert not bad_draft["ok"]
+        ok_draft = save_email_draft("nv@example.org\r\nBcc: attacker@evil", "Chủ đề\r\nInject", "Nội dung", runner=_rec_runner)
+        assert not ok_draft["ok"], "Header injection in email address must be blocked"
+        ok_draft2 = save_email_draft("nv@example.org", "Báo cáo\nQ4", "Kính gửi anh,", runner=_rec_runner)
+        assert ok_draft2["ok"]
+        sent_stdin = [c[1] for c in cmd_log if c[1] and "To: nv@example.org" in c[1]][-1]
+        assert "Subject: Báo cáo Q4\r\n" in sent_stdin, repr(sent_stdin)
+
+        # Tier-1 system & confirmation routing + Organize Folder -> Confirm -> Replay Block -> Undo
+        dl_dir = asst_home / "Downloads"
+        dl_dir.mkdir(parents=True, exist_ok=True)
+        (dl_dir / "anh1.png").write_bytes(b"img")
+        (dl_dir / "baocao.pdf").write_bytes(b"pdf")
+        (dl_dir / "dang-tai.crdownload").write_bytes(b"tmp")
+
+        t_org = try_instant_local_command("Dọn thư mục Downloads", home_dir=asst_home, manage_systemd=False)
+        assert t_org and t_org["handled"] and t_org["actions"][0]["kind"] == "pending_confirm", t_org
+        tok = t_org["actions"][0]["token"]
+        assert (dl_dir / "anh1.png").exists(), "Must NOT move files before 1-click confirmation"
+
+        conf = confirm_pending_action(asst_home, tok)
+        assert conf["ok"] and conf["movedCount"] == 2 and (dl_dir / "dang-tai.crdownload").is_file(), conf
+        assert (dl_dir / "Hình ảnh" / "anh1.png").is_file() and (dl_dir / "Tài liệu" / "baocao.pdf").is_file()
+        replay = confirm_pending_action(asst_home, tok)
+        assert not replay["ok"], "Confirmation token must be single-use"
+
+        undone = undo_organize_folder(asst_home, conf["undoId"])
+        assert undone["ok"] and undone["restoredCount"] == 2 and (dl_dir / "anh1.png").is_file(), undone
+
+        # Expired & cancelled confirmation tokens
+        exp_card = stage_pending_action(asst_home, "system_power", "Tắt", "...", {"verb": "suspend"})
+        assert cancel_pending_action(asst_home, exp_card["token"])
+        assert not confirm_pending_action(asst_home, exp_card["token"])["ok"]
+
+        t_pwr = try_instant_local_command("Tắt máy", home_dir=asst_home, manage_systemd=False)
+        assert t_pwr and t_pwr["actions"][0]["kind"] == "pending_confirm" and t_pwr["actions"][0]["destructive"] is True
+        t_upd = try_instant_local_command("Kiểm tra cập nhật hệ thống", home_dir=asst_home, action_runner=_rec_runner)
+        assert t_upd and t_upd["actions"][0]["kind"] == "pending_confirm" and t_upd["actions"][0]["actionKind"] == "system_update"
+        upd_conf = confirm_pending_action(asst_home, t_upd["actions"][0]["token"])
+        assert upd_conf["ok"] and upd_conf.get("openTab") == "apps"
+        assert check_system_updates_preview(runner=_rec_runner)["count"] == 2
+
+        # Context enrichment (clipboard + matched local file) & Tier-2 propose_send_email + save_email_draft
+        assert read_clipboard_text(runner=_rec_runner)[1] == "Noi dung dang copy tu Clipboard"
+        _, ex_ctx = prepare_assistant_context(
+            "Tóm tắt nội dung clipboard và tìm file hợp đồng tháng 12 để trích xuất",
+            home_dir=asst_home,
+            clipboard_reader=lambda: (True, "Văn bản đang sao chép"),
+        )
+        assert "Văn bản đang sao chép" in ex_ctx and "Điều khoản thanh toán" in ex_ctx, ex_ctx
+
+        _, prop_cards = parse_and_execute_ai_actions(
+            "Tôi đã soạn sẵn email:\n```nido-action\n"
+            '{"action": "propose_send_email", "to": "boss@example.org", "subject": "Bao cao", "body": "Da xong"}\n'
+            "```\n",
+            "Gửi email báo cáo cho sếp",
+            home_dir=asst_home,
+        )
+        assert len(prop_cards) == 1 and prop_cards[0]["kind"] == "pending_confirm" and prop_cards[0]["actionKind"] == "send_email"
 
     print("nido-hub self-test passed.")
     return 0

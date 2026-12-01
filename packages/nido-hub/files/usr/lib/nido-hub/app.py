@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.14"
+NIDO_HUB_VERSION = "0.2.15"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -109,6 +109,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "parse_and_execute_ai_actions": ("assistant_tools", "parse_and_execute_ai_actions"),
     "parse_reminder_datetime": ("assistant_tools", "parse_reminder_datetime"),
     "pause_all_automations": ("assistant_tools", "pause_all_automations"),
+    "prepare_assistant_context": ("assistant_tools", "prepare_assistant_context"),
     "query_calendar_events": ("assistant_tools", "query_calendar_events"),
     "resume_enabled_automations": ("assistant_tools", "resume_enabled_automations"),
     "run_automation_by_id": ("assistant_tools", "run_automation_by_id"),
@@ -118,6 +119,11 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "should_fetch_url_content": ("assistant_tools", "should_fetch_url_content"),
     "toggle_automation": ("assistant_tools", "toggle_automation"),
     "try_instant_local_command": ("assistant_tools", "try_instant_local_command"),
+    # assistant_actions
+    "cancel_pending_action": ("assistant_actions", "cancel_pending_action"),
+    "confirm_pending_action": ("assistant_actions", "confirm_pending_action"),
+    "read_clipboard_text": ("assistant_actions", "read_clipboard_text"),
+    "undo_organize_folder": ("assistant_actions", "undo_organize_folder"),
 }
 
 
@@ -445,6 +451,12 @@ NIDO_HUB_CSS = """
     font-size: 12px;
     padding: 2px 10px;
     border-radius: 999px;
+}
+.nido-confirm-card {
+    background-color: alpha(#F59E0B, 0.10);
+    border: 1px solid alpha(#F59E0B, 0.34);
+    border-radius: 12px;
+    padding: 10px 12px;
 }
 """
 
@@ -1781,6 +1793,18 @@ class NidoHubBackend:
             open_app=open_app,
         )
 
+    def confirm_pending_action(self, token: str) -> dict[str, Any]:
+        return _lazy_attr("confirm_pending_action")(self.home_dir, token)
+
+    def cancel_pending_action(self, token: str) -> bool:
+        return bool(_lazy_attr("cancel_pending_action")(self.home_dir, token))
+
+    def undo_organize_folder(self, undo_id: str) -> dict[str, Any]:
+        return _lazy_attr("undo_organize_folder")(self.home_dir, undo_id)
+
+    def read_clipboard_text(self) -> tuple[bool, str]:
+        return _lazy_attr("read_clipboard_text")()
+
     def run_assistant_chat_turn(
         self,
         user_text: str,
@@ -1790,7 +1814,7 @@ class NidoHubBackend:
         on_chunk: Any = None,
         on_status: Any = None,
     ) -> dict[str, Any]:
-        """Run Tier 1 instant local tools first (<10ms); fall back to streaming NidoAgent + safe action cards."""
+        """Run Tier 1 instant local tools first (<50ms); fall back to streaming NidoAgent + safe action cards."""
         local_res = _lazy_attr("try_instant_local_command")(
             user_text,
             home_dir=self.home_dir,
@@ -1804,23 +1828,19 @@ class NidoHubBackend:
                 "tier": "local",
             }
 
-        web_context = ""
-        if _lazy_attr("should_fetch_url_content")(user_text):
-            urls = _lazy_attr("extract_urls_from_text")(user_text)
-            if urls:
-                if on_status is not None:
-                    on_status(f"Đang đọc nội dung từ {urls[0][:60]}...")
-                web_res = _lazy_attr("fetch_public_webpage_text")(urls[0])
-                if web_res.get("ok"):
-                    web_context = f"URL: {web_res['url']}\nTiêu đề: {web_res['title']}\n\n{web_res['text']}"
-                else:
-                    web_context = f"Không tải được URL {urls[0]}: {web_res.get('error', '')}"
+        web_context, extra_context = _lazy_attr("prepare_assistant_context")(
+            user_text,
+            home_dir=self.home_dir,
+            attached_files=files,
+            on_status=on_status,
+        )
 
         prompt_full = _lazy_attr("build_assistant_turn_prompt")(
             user_text,
             history=history,
             attached_files=files,
             web_context=web_context,
+            extra_context=extra_context,
         )
         ok_ai, raw_reply = self.run_agent_task(
             prompt_full,
@@ -1946,6 +1966,7 @@ def run_self_test() -> int:
             "agent_accounts",
             "ai_discovery",
             "app_store",
+            "assistant_actions",
             "assistant_tools",
             "markdown_render",
             "nido_account",
@@ -4899,6 +4920,23 @@ def run_gtk_app(
                 attach_btn.set_tooltip_text("Đính kèm tài liệu (.docx, .xlsx, .pdf, .md) hoặc ảnh")
                 attach_btn.add_css_class("flat")
                 attach_btn.add_css_class("nido-chip-btn")
+                paste_cb_btn = Gtk.Button(icon_name="edit-paste-symbolic")
+                paste_cb_btn.set_tooltip_text("Dán nội dung từ bộ nhớ tạm (Clipboard) vào ô nhập")
+                paste_cb_btn.add_css_class("flat")
+                paste_cb_btn.add_css_class("nido-chip-btn")
+
+                def _on_paste_cb(_b: Gtk.Button) -> None:
+                    ok_cb, cb_txt = backend.read_clipboard_text()
+                    if not ok_cb or not cb_txt.strip():
+                        _add_toast(toast_overlay, "Clipboard hiện đang trống.")
+                        return
+                    start_i, end_i = comp_buf.get_bounds()
+                    cur = comp_buf.get_text(start_i, end_i, False)
+                    sep = "\n\n" if cur.strip() else ""
+                    comp_buf.set_text(cur + sep + cb_txt.strip()[:4000])
+                    _add_toast(toast_overlay, "Đã dán nội dung từ Clipboard.")
+
+                paste_cb_btn.connect("clicked", _on_paste_cb)
                 hint_lbl = Gtk.Label(label="Enter gửi · Shift+Enter xuống dòng", xalign=0.0, hexpand=True)
                 hint_lbl.add_css_class("dim-label")
                 hint_lbl.add_css_class("caption")
@@ -4910,6 +4948,7 @@ def run_gtk_app(
                 send_btn.add_css_class("suggested-action")
                 send_btn.add_css_class("pill")
                 comp_bar.append(attach_btn)
+                comp_bar.append(paste_cb_btn)
                 comp_bar.append(hint_lbl)
                 comp_bar.append(stop_chat_btn)
                 comp_bar.append(send_btn)
@@ -4972,6 +5011,13 @@ def run_gtk_app(
                     if kind == "office_doc" and path_str:
                         if not _lazy_attr("open_in_nidooffice")(path_str):
                             _add_toast(toast_overlay, f"Đã lưu tệp tại {path_str}")
+                    elif kind == "open_file" and path_str:
+                        if path_str.endswith((".docx", ".xlsx", ".pptx")):
+                            _lazy_attr("open_in_nidooffice")(path_str)
+                        else:
+                            opener = shutil.which("xdg-open") or shutil.which("open")
+                            if not (opener and _spawn_detached([opener, path_str])):
+                                _add_toast(toast_overlay, f"Đường dẫn: {path_str}")
                     elif kind == "open_note" and path_str:
                         opener = shutil.which("xdg-open") or shutil.which("open")
                         if not (opener and _spawn_detached([opener, path_str])):
@@ -4981,6 +5027,21 @@ def run_gtk_app(
                     elif kind == "open_url":
                         _, msg_u = _lazy_attr("open_web_url")(str(act.get("url") or ""))
                         _add_toast(toast_overlay, msg_u)
+                    elif kind == "open_settings_panel":
+                        panel_id = str(act.get("panel") or "")
+                        if panel_id:
+                            _, msg_p = launch_settings_panel(panel_id)
+                            _add_toast(toast_overlay, msg_p)
+                    elif kind == "open_tab":
+                        tab_id = str(act.get("tab") or "apps")
+                        _ensure_page_built(tab_id)
+                        stack.set_visible_child_name(tab_id)
+                    elif kind == "unload_ollama":
+                        def _wk_ul() -> None:
+                            _, msg_u = backend.unload_local_models()
+                            _ui_idle(lambda: (_add_toast(toast_overlay, msg_u), False)[1])
+
+                        threading.Thread(target=_wk_ul, daemon=True).start()
                     elif kind == "open_app":
                         cmd_name = str(act.get("command") or "")
                         app_bin = shutil.which(cmd_name) if cmd_name else None
@@ -4998,27 +5059,110 @@ def run_gtk_app(
                 def _append_action_cards(parent_box: Any, actions: list[dict[str, Any]]) -> None:
                     if not actions:
                         return
-                    cards_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-                    cards_box.set_margin_top(6)
-                    cards_box.set_halign(Gtk.Align.START)
-                    for act in actions[:4]:
-                        kind = str(act.get("kind") or "")
-                        lbl_txt = str(act.get("label") or "Mở")
-                        btn = Gtk.Button(label=lbl_txt)
-                        btn.add_css_class("nido-chip-btn")
-                        if kind == "office_doc":
-                            btn.add_css_class("suggested-action")
-                        btn.connect("clicked", lambda _b, a=act: _run_action_card(a))
-                        cards_box.append(btn)
-                        if kind == "office_doc" and act.get("path"):
-                            dir_btn = Gtk.Button(label="Thư mục")
-                            dir_btn.add_css_class("nido-chip-btn")
-                            dir_btn.connect(
-                                "clicked",
-                                lambda _b, p=act["path"]: _lazy_attr("open_path_in_files")(p),
-                            )
-                            cards_box.append(dir_btn)
-                    parent_box.append(cards_box)
+                    confirm_acts = [a for a in actions if str(a.get("kind") or "") == "pending_confirm"]
+                    regular_acts = [a for a in actions if str(a.get("kind") or "") != "pending_confirm"]
+
+                    for cact in confirm_acts[:2]:
+                        cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                        cbox.add_css_class("nido-confirm-card")
+                        cbox.set_margin_top(6)
+                        ctitle = Gtk.Label(label=str(cact.get("title") or "Xác nhận thao tác"), xalign=0.0, wrap=True)
+                        ctitle.add_css_class("heading")
+                        csum = Gtk.Label(label=str(cact.get("summary") or ""), xalign=0.0, wrap=True)
+                        csum.add_css_class("caption")
+                        csum.add_css_class("dim-label")
+                        cbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                        cbar.set_halign(Gtk.Align.START)
+
+                        ok_b = Gtk.Button(label=str(cact.get("confirmLabel") or "Xác nhận"))
+                        ok_b.add_css_class("nido-chip-btn")
+                        ok_b.add_css_class("destructive-action" if cact.get("destructive") else "suggested-action")
+                        no_b = Gtk.Button(label="Hủy")
+                        no_b.add_css_class("nido-chip-btn")
+                        st_lbl = Gtk.Label(xalign=0.0, wrap=True)
+                        st_lbl.add_css_class("caption")
+                        st_lbl.set_visible(False)
+
+                        tok = str(cact.get("token") or "")
+
+                        def _on_confirm(_b: Gtk.Button, t: str = tok, ob: Any = ok_b, nb: Any = no_b, sl: Any = st_lbl, br: Any = cbar) -> None:
+                            ob.set_sensitive(False)
+                            nb.set_sensitive(False)
+                            ob.set_label("Đang thực hiện...")
+
+                            def _wk() -> None:
+                                res_c = backend.confirm_pending_action(t)
+
+                                def _dn() -> bool:
+                                    ob.set_visible(False)
+                                    nb.set_visible(False)
+                                    sl.set_text(str(res_c.get("message") or "Đã xử lý."))
+                                    sl.set_visible(True)
+                                    if res_c.get("openTab"):
+                                        tab_id = str(res_c["openTab"])
+                                        _ensure_page_built(tab_id)
+                                        stack.set_visible_child_name(tab_id)
+                                    uid = str(res_c.get("undoId") or "")
+                                    if uid:
+                                        undo_b = Gtk.Button(label="Hoàn tác")
+                                        undo_b.add_css_class("nido-chip-btn")
+
+                                        def _on_undo(_ub: Gtk.Button, u: str = uid, ub_ref: Any = undo_b, sl2: Any = sl) -> None:
+                                            ub_ref.set_sensitive(False)
+                                            ur = backend.undo_organize_folder(u)
+                                            ub_ref.set_visible(False)
+                                            sl2.set_text(str(ur.get("message") or "Đã hoàn tác."))
+                                            _add_toast(toast_overlay, str(ur.get("message") or ""))
+
+                                        undo_b.connect("clicked", _on_undo)
+                                        br.append(undo_b)
+                                    _add_toast(toast_overlay, str(res_c.get("message") or ""))
+                                    return False
+
+                                _ui_idle(_dn)
+
+                            threading.Thread(target=_wk, daemon=True).start()
+
+                        def _on_cancel(_b: Gtk.Button, t: str = tok, ob: Any = ok_b, nb: Any = no_b, sl: Any = st_lbl) -> None:
+                            backend.cancel_pending_action(t)
+                            ob.set_visible(False)
+                            nb.set_visible(False)
+                            sl.set_text("Đã hủy thao tác này.")
+                            sl.set_visible(True)
+
+                        ok_b.connect("clicked", _on_confirm)
+                        no_b.connect("clicked", _on_cancel)
+                        cbar.append(ok_b)
+                        cbar.append(no_b)
+                        cbar.append(st_lbl)
+                        cbox.append(ctitle)
+                        if str(cact.get("summary") or "").strip():
+                            cbox.append(csum)
+                        cbox.append(cbar)
+                        parent_box.append(cbox)
+
+                    if regular_acts:
+                        cards_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                        cards_box.set_margin_top(6)
+                        cards_box.set_halign(Gtk.Align.START)
+                        for act in regular_acts[:4]:
+                            kind = str(act.get("kind") or "")
+                            lbl_txt = str(act.get("label") or "Mở")
+                            btn = Gtk.Button(label=lbl_txt)
+                            btn.add_css_class("nido-chip-btn")
+                            if kind == "office_doc":
+                                btn.add_css_class("suggested-action")
+                            btn.connect("clicked", lambda _b, a=act: _run_action_card(a))
+                            cards_box.append(btn)
+                            if kind in {"office_doc", "open_file"} and act.get("path"):
+                                dir_btn = Gtk.Button(label="Thư mục")
+                                dir_btn.add_css_class("nido-chip-btn")
+                                dir_btn.connect(
+                                    "clicked",
+                                    lambda _b, p=act["path"]: _lazy_attr("open_path_in_files")(p),
+                                )
+                                cards_box.append(dir_btn)
+                        parent_box.append(cards_box)
 
                 def _add_message_bubble(
                     role: str,
@@ -5157,9 +5301,9 @@ def run_gtk_app(
 
                         starters = (
                             ("Tạo bảng Excel chi tiêu tháng này", "Tạo file Excel bảng quản lý chi tiêu tháng này gồm 5 hạng mục mẫu và mở NidoOffice"),
+                            ("Kiểm tra RAM & tài nguyên máy", "Máy đang tốn RAM ở đâu?"),
+                            ("Dọn thư mục Downloads (xem trước)", "Dọn thư mục Downloads"),
                             ("Xem lịch hôm nay", "Xem lịch hôm nay"),
-                            ("Đặt nhắc việc sau 30 phút", "Nhắc tôi nghỉ giải lao uống nước sau 30 phút"),
-                            ("Tính nhanh 15% của 2.400.000", "15% của 2.400.000"),
                         )
                         for s_title, s_prompt in starters:
                             sb = Gtk.Button(label=s_title)
