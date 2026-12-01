@@ -254,6 +254,88 @@ def _http_json(
         return 0, None, str(exc)
 
 
+def _http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str] | None = None,
+    timeout: float = 2.5,
+) -> tuple[int, Any, str]:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "User-Agent": "NidoHub-AI/1.0",
+            "Content-Type": "application/json",
+            **(headers or {}),
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                return resp.status, json.loads(raw), ""
+            except Exception:
+                return resp.status, None, raw[:180]
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")[:200]
+        except Exception:
+            pass
+        return exc.code, None, err_body or str(exc)
+    except Exception as exc:
+        return 0, None, str(exc)
+
+
+def unload_ollama_models(
+    http_getter: Callable[[str, dict[str, str] | None, float], tuple[int, Any, str]] | None = None,
+    http_poster: Callable[[str, dict[str, Any], dict[str, str] | None, float], tuple[int, Any, str]] | None = None,
+) -> tuple[bool, list[str], str]:
+    """Immediately evict loaded Ollama model weights from RAM/VRAM via keep_alive=0 (loopback only)."""
+    getter = http_getter or _http_json
+    poster = http_poster or _http_post_json
+    st, data, _ = getter("http://127.0.0.1:11434/api/ps", None, 0.5)
+    if st != 200 or not isinstance(data, dict):
+        return True, [], "Ollama hiện không chạy trên máy."
+    raw_models = data.get("models")
+    if not isinstance(raw_models, list) or not raw_models:
+        return True, [], "Không có mô hình Ollama nào đang nạp trong RAM."
+
+    unloaded: list[str] = []
+    failed: list[str] = []
+    freed_bytes = 0
+    for item in raw_models:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("model") or "").strip()
+        if not name:
+            continue
+        sz = item.get("size")
+        if isinstance(sz, (int, float)) and sz > 0:
+            freed_bytes += int(sz)
+        st_p, _, _ = poster(
+            "http://127.0.0.1:11434/api/generate",
+            {"model": name, "keep_alive": 0},
+            None,
+            3.0,
+        )
+        if 200 <= st_p < 300:
+            unloaded.append(name)
+        else:
+            failed.append(name)
+
+    if unloaded and not failed:
+        gib_note = f" (~{freed_bytes / (1024 ** 3):.1f} GB)" if freed_bytes >= 100 * 1024 * 1024 else ""
+        return True, unloaded, f"Đã giải phóng RAM cho {', '.join(unloaded)}{gib_note}."
+    if unloaded:
+        return True, unloaded, f"Đã giải phóng {', '.join(unloaded)} (chưa dừng được: {', '.join(failed)})."
+    if failed:
+        return False, [], f"Chưa thể giải phóng RAM cho {', '.join(failed)}."
+    return True, [], "Không có mô hình Ollama nào đang nạp trong RAM."
+
+
 def probe_local_ai_runtimes(
     home_dir: Path | None = None,
     http_getter: Callable[[str, dict[str, str] | None, float], tuple[int, Any, str]] | None = None,
@@ -264,6 +346,8 @@ def probe_local_ai_runtimes(
 
     runtimes: list[dict[str, Any]] = []
     ollama_models: list[str] = []
+    ollama_loaded_models: list[str] = []
+    ollama_loaded_ram_mib = 0
     ollama_running = False
 
     # 1. Ollama (127.0.0.1:11434)
@@ -273,6 +357,20 @@ def probe_local_ai_runtimes(
         for m in data.get("models", []):
             if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"].strip():
                 ollama_models.append(m["name"].strip())
+        # Probe /api/ps ONLY when Ollama is already reachable (<1ms loopback, 0 overhead otherwise)
+        st_ps, data_ps, _ = getter("http://127.0.0.1:11434/api/ps", None, 0.35)
+        if st_ps == 200 and isinstance(data_ps, dict):
+            total_ps_bytes = 0
+            for pm in data_ps.get("models", []):
+                if not isinstance(pm, dict):
+                    continue
+                pname = str(pm.get("name") or pm.get("model") or "").strip()
+                if pname:
+                    ollama_loaded_models.append(pname)
+                psz = pm.get("size")
+                if isinstance(psz, (int, float)) and psz > 0:
+                    total_ps_bytes += int(psz)
+            ollama_loaded_ram_mib = total_ps_bytes // (1024 * 1024)
     if ollama_running:
         ol_state = "ready" if ollama_models else "installed-no-models"
     elif ollama_bin:
@@ -290,6 +388,8 @@ def probe_local_ai_runtimes(
             "state": ol_state,
             "models": ollama_models,
             "visionModels": [m for m in ollama_models if is_vision_model(m)],
+            "loadedModels": ollama_loaded_models,
+            "loadedRamMib": ollama_loaded_ram_mib,
         }
     )
 
@@ -680,8 +780,9 @@ def compute_capability_matrix(
     if vision_ready:
         eff_kind = gw_kind if (gw_kind in ("gemini", "openai", "anthropic") or (gw_kind == "local" and not secondary_vision_kind)) else secondary_vision_kind
         eff_model = gw_model if eff_kind == gw_kind else secondary_vision_model
+        eff_label = "Ollama" if eff_kind == "local" else eff_kind.upper()
         ocr_detail = (
-            f"Sẵn sàng qua {eff_kind.upper()} ({eff_model or 'auto'}) — OCR AI giữ bảng, Dịch Anh–Việt & xuất NidoOffice bật theo nhu cầu."
+            f"Sẵn sàng qua {eff_label} ({eff_model or 'auto'}) — OCR AI giữ bảng, Dịch Anh–Việt & xuất NidoOffice."
         )
     elif gw_ready and gw_kind == "local":
         ocr_detail = (
@@ -703,19 +804,20 @@ def compute_capability_matrix(
         acct_email = str(nido_acct.get("email") or "").strip()
         credits_part = f" · còn {nido_remaining}/{nido_total} lượt" if nido_total > 0 else ""
         office_detail = (
-            f"Sẵn sàng qua Tài khoản Nido ({acct_email or 'Pro'}{credits_part})"
-            + (f" + {office_agent_names}." if signed_agents else ".")
+            f"Ưu tiên Tài khoản Nido ({acct_email or 'Pro'}{credits_part})"
+            + (f" · song song {office_agent_names}." if signed_agents else ".")
         )
     elif gw_ready:
-        office_detail = f"Sẵn sàng qua nguồn AI ({gw_kind} / {gw_model or 'auto'})" + (
-            f" + {office_agent_names}." if signed_agents else "."
+        gw_label = "Ollama" if gw_kind == "local" else gw_kind.upper()
+        office_detail = f"Ưu tiên {gw_label} ({gw_model or 'auto'})" + (
+            f" · song song {office_agent_names}." if signed_agents else "."
         )
     elif nido_ai_ready:
         credits_part = f" (còn {nido_remaining}/{nido_total} lượt)" if nido_total > 0 else ""
         office_detail = f"Sẵn sàng qua Tài khoản Nido {nido_acct.get('planName', 'Pro')}{credits_part}."
     elif signed_agents:
         office_detail = (
-            f"Sẵn sàng qua tài khoản ({office_agent_names}) — chọn trực tiếp trong NidoOffice."
+            f"Sẵn sàng qua tài khoản {office_agent_names} — chọn trực tiếp trong NidoOffice."
         )
     elif nido_signed_in and not nido_pro:
         office_detail = (
@@ -729,16 +831,18 @@ def compute_capability_matrix(
     # 3. NidoAgent & Coding Agents
     agent_ready = bool(signed_agents) or gw_ready or nido_ai_ready
     if nido_ai_ready or (gw_ready and gw_kind == "nido"):
-        extra = f" + {', '.join(str(a.get('id', '')).upper() for a in signed_agents)}" if signed_agents else ""
+        extra = f" · song song {', '.join(str(a.get('id', '')).upper() for a in signed_agents)}" if signed_agents else ""
         credits_part = f" · còn {nido_remaining} lượt" if nido_total > 0 else ""
-        agent_detail = f"Sẵn sàng với Tài khoản Nido ({nido_acct.get('email') or 'Pro'}{credits_part}){extra}."
+        agent_detail = f"Ưu tiên Tài khoản Nido ({nido_acct.get('email') or 'Pro'}{credits_part}){extra}."
     elif signed_agents:
         names = ", ".join(str(a.get("id", "")).upper() for a in signed_agents)
-        agent_detail = f"Sẵn sàng với tài khoản: {names}" + (
-            f" + {gw_kind}" if gw_ready else ""
+        gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
+        agent_detail = f"Ưu tiên tài khoản {names}" + (
+            f" · kèm {gw_label} ngoại tuyến." if (gw_ready and gw_kind == "local") else (f" · kèm {gw_label}." if gw_ready else ".")
         )
     elif gw_ready:
-        agent_detail = f"Sẵn sàng qua nguồn AI ({gw_kind}). Có thể đăng nhập thêm Tài khoản Nido hoặc Google/ChatGPT/Claude."
+        gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
+        agent_detail = f"Sẵn sàng qua {gw_label}. Có thể đăng nhập thêm Tài khoản Nido hoặc Google/ChatGPT/Claude."
     elif nido_signed_in and not nido_pro:
         agent_detail = "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc đăng nhập thêm Google/ChatGPT/Claude."
     elif installed_agents:
@@ -799,12 +903,19 @@ def build_ai_readiness_report(
         )
 
     ol = local_info.get("ollama", {})
+    loaded_models = [str(m) for m in (ol.get("loadedModels") or []) if m]
+    loaded_ram_mib = int(ol.get("loadedRamMib") or 0)
     if ol.get("state") == "ready":
-        ol_txt = f"Ollama đang chạy ({len(ol.get('models', []))} model: {', '.join(ol.get('models', [])[:3])})"
+        n_mod = len(ol.get("models", []))
+        if loaded_models:
+            ram_part = f" (~{loaded_ram_mib / 1024.0:.1f} GB)" if loaded_ram_mib >= 100 else ""
+            ol_txt = f"Đang nạp trong RAM: {', '.join(loaded_models[:2])}{ram_part} · Đã tải {n_mod} mô hình"
+        else:
+            ol_txt = f"Sẵn sàng (0 mô hình trong RAM) · Đã tải {n_mod} mô hình: {', '.join(ol.get('models', [])[:3])}"
     elif ol.get("state") == "installed-no-models":
-        ol_txt = "Ollama đang chạy nhưng chưa tải model nào (0 model)"
+        ol_txt = "Ollama đang chạy nhưng chưa tải mô hình nào"
     elif ol.get("state") == "installed-not-running":
-        ol_txt = "Đã cài Ollama nhưng dịch vụ chưa chạy"
+        ol_txt = "Đã cài Ollama (đang dừng, không tốn RAM)"
     else:
         ol_txt = "Chưa cài Ollama"
 
@@ -820,6 +931,125 @@ def build_ai_readiness_report(
         "recommendedModels": [asdict(m) for m in rec_models],
         "nidoAccount": nido_account or {"signedIn": False},
         "anyAiReady": any(c["ready"] for c in caps.values()),
+    }
+
+
+def describe_ai_routing_state(
+    primary_backend: str,
+    local_model: str,
+    local_info: dict[str, Any],
+    agent_states: list[dict[str, Any]],
+    nido_account: dict[str, Any] | None = None,
+    env_keys: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Summarize active AI priority mode and quick switch options in plain Vietnamese."""
+    p_kind = (primary_backend or "gemini").strip().lower()
+    env_map = env_keys if isinstance(env_keys, dict) else {}
+    nido_acct = nido_account if isinstance(nido_account, dict) else {}
+    nido_pro = bool(nido_acct.get("signedIn") and nido_acct.get("isPro"))
+    signed_agents = [
+        str(a.get("id", "")).upper()
+        for a in (agent_states or [])
+        if isinstance(a, dict) and a.get("signedIn") and a.get("id")
+    ]
+    installed_local = [str(m) for m in (local_info.get("installedModels") or []) if m]
+    vision_local = [str(m) for m in (local_info.get("visionModels") or []) if m]
+    clean_local_model = (local_model or "").strip()
+    suggested_local = ""
+    if clean_local_model and any(
+        m == clean_local_model or m.startswith(f"{clean_local_model}:") for m in installed_local
+    ):
+        suggested_local = clean_local_model
+    elif vision_local:
+        suggested_local = vision_local[0]
+    elif installed_local:
+        suggested_local = installed_local[0]
+
+    # Determine the best non-local account / cloud fallback label
+    if nido_pro:
+        cloud_label = "Tài khoản Nido"
+    elif signed_agents:
+        cloud_label = f"tài khoản {', '.join(signed_agents)}"
+    elif (env_map.get("GEMINI_API_KEY") or "").strip():
+        cloud_label = "Google Gemini"
+    elif (env_map.get("OPENAI_API_KEY") or "").strip():
+        cloud_label = "OpenAI"
+    elif (env_map.get("ANTHROPIC_API_KEY") or "").strip():
+        cloud_label = "Anthropic Claude"
+    else:
+        cloud_label = ""
+
+    if p_kind == "local" and (installed_local or clean_local_model):
+        active_m = clean_local_model or suggested_local or "Ollama"
+        if signed_agents:
+            subtitle = (
+                f"Đang ưu tiên Ollama ({active_m}) cho NidoBox & ứng dụng; "
+                f"tài khoản {', '.join(signed_agents)} vẫn sẵn sàng song song."
+            )
+            action_label = f"Về {', '.join(signed_agents[:2])}"
+        elif cloud_label:
+            subtitle = f"Đang ưu tiên Ollama ({active_m}) chạy ngoại tuyến trên máy."
+            action_label = f"Về {cloud_label}" if len(cloud_label) <= 18 else "Về AI đám mây"
+        else:
+            subtitle = f"Đang dùng Ollama ({active_m}) chạy ngoại tuyến trên máy."
+            action_label = "Ngưng Ollama"
+        return {
+            "mode": "local",
+            "subtitle": subtitle,
+            "actionKind": "deactivate_local",
+            "actionLabel": action_label,
+            "suggestedLocalModel": active_m,
+            "cloudLabel": cloud_label,
+        }
+
+    # Non-local mode (Nido / API key / CLI-only AGY)
+    active_cloud = ""
+    if p_kind == "nido" and nido_pro:
+        active_cloud = "Tài khoản Nido"
+    elif p_kind == "gemini" and (env_map.get("GEMINI_API_KEY") or "").strip():
+        active_cloud = "Google Gemini"
+    elif p_kind == "openai" and (env_map.get("OPENAI_API_KEY") or "").strip():
+        active_cloud = "OpenAI"
+    elif p_kind == "anthropic" and (env_map.get("ANTHROPIC_API_KEY") or "").strip():
+        active_cloud = "Anthropic Claude"
+    elif cloud_label:
+        active_cloud = cloud_label
+
+    if active_cloud and suggested_local:
+        subtitle = f"Đang ưu tiên {active_cloud}; Ollama ({suggested_local}) ở chế độ chờ."
+        return {
+            "mode": "cloud" if (p_kind != "local" and (nido_pro or any(env_map.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")))) else "cli-only",
+            "subtitle": subtitle,
+            "actionKind": "activate_local",
+            "actionLabel": "Bật Ollama",
+            "suggestedLocalModel": suggested_local,
+            "cloudLabel": active_cloud,
+        }
+    if active_cloud:
+        return {
+            "mode": "cloud" if (nido_pro or any(env_map.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"))) else "cli-only",
+            "subtitle": f"Đang ưu tiên {active_cloud}.",
+            "actionKind": "none",
+            "actionLabel": "",
+            "suggestedLocalModel": "",
+            "cloudLabel": active_cloud,
+        }
+    if suggested_local:
+        return {
+            "mode": "unconfigured",
+            "subtitle": f"Chưa bật nguồn chính; sẵn sàng kích hoạt Ollama ({suggested_local}).",
+            "actionKind": "activate_local",
+            "actionLabel": "Bật Ollama",
+            "suggestedLocalModel": suggested_local,
+            "cloudLabel": "",
+        }
+    return {
+        "mode": "unconfigured",
+        "subtitle": "Chưa chọn nguồn AI chính — đăng nhập tài khoản hoặc tải mô hình Ollama.",
+        "actionKind": "none",
+        "actionLabel": "",
+        "suggestedLocalModel": "",
+        "cloudLabel": "",
     }
 
 

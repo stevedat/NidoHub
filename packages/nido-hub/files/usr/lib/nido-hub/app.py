@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.12"
+NIDO_HUB_VERSION = "0.2.13"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -53,6 +53,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "OLLAMA_DEFAULT_BASE_URL": ("ai_discovery", "OLLAMA_DEFAULT_BASE_URL"),
     "build_ai_readiness_report": ("ai_discovery", "build_ai_readiness_report"),
     "compute_capability_matrix": ("ai_discovery", "compute_capability_matrix"),
+    "describe_ai_routing_state": ("ai_discovery", "describe_ai_routing_state"),
     "detect_hardware": ("ai_discovery", "detect_hardware"),
     "detect_hardware_fast": ("ai_discovery", "detect_hardware_fast"),
     "ensure_ollama_running": ("ai_discovery", "ensure_ollama_running"),
@@ -66,6 +67,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "pull_ollama_model": ("ai_discovery", "pull_ollama_model"),
     "recommend_local_models": ("ai_discovery", "recommend_local_models"),
     "resolve_ollama_binary": ("ai_discovery", "resolve_ollama_binary"),
+    "unload_ollama_models": ("ai_discovery", "unload_ollama_models"),
     # app_store
     "CATEGORY_LABELS": ("app_store", "CATEGORY_LABELS"),
     "SOURCE_LABELS": ("app_store", "SOURCE_LABELS"),
@@ -643,6 +645,10 @@ class NidoHubBackend:
                     timeout=8,
                 )
         else:
+            try:
+                _lazy_attr("unload_ollama_models")()
+            except Exception:
+                pass
             subprocess.run(
                 ["systemctl", "--user", "disable", "--now", "nidoai-gateway.socket", "nidoai-gateway.service"],
                 check=False,
@@ -1174,6 +1180,88 @@ class NidoHubBackend:
             verify_live=True,
         )
         return True, f"{msg_p} {saved_msg}"
+
+    def unload_local_models(
+        self,
+        stop_user_service: bool = False,
+        unload_fn: Any = None,
+    ) -> tuple[bool, str]:
+        """Evict loaded Ollama weights from RAM/VRAM; optionally stop NidoOS user ollama.service."""
+        unloader = unload_fn or _lazy_attr("unload_ollama_models")
+        ok_u, unloaded, msg_u = unloader()
+        user_unit = self.home_dir / ".config" / "systemd" / "user" / "ollama.service"
+        stopped_user = False
+        if stop_user_service and user_unit.is_file() and shutil.which("systemctl"):
+            try:
+                res = subprocess.run(
+                    ["systemctl", "--user", "stop", "ollama.service"],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=8,
+                )
+                stopped_user = res.returncode == 0
+            except Exception:
+                stopped_user = False
+        if stopped_user and not unloaded:
+            return True, "Đã dừng tiến trình Ollama của người dùng để giải phóng RAM."
+        if stopped_user:
+            return ok_u, f"{msg_u} Đã dừng tiến trình Ollama cục bộ."
+        return ok_u, msg_u
+
+    def deactivate_local_model(
+        self,
+        restart_service: bool = True,
+        unload_fn: Any = None,
+        agent_states: list[dict[str, Any]] | None = None,
+    ) -> tuple[bool, str]:
+        """Deactivate Ollama as primary backend, release loaded RAM, and restore best cloud/account route."""
+        self.unload_local_models(stop_user_service=True, unload_fn=unload_fn)
+        full_env = self.load_env()
+        nido_status = self.get_nido_account_status(refresh_quota=False)
+        nido_pro = bool(nido_status.get("signedIn") and nido_status.get("isPro"))
+        agents = (
+            agent_states
+            if agent_states is not None
+            else _lazy_attr("read_agents_status")(self.nidoai_dir)
+        )
+        signed_agents = [
+            str(a.get("id", "")).upper()
+            for a in (agents or [])
+            if isinstance(a, dict) and a.get("signedIn") and a.get("id")
+        ]
+
+        if nido_pro and (full_env.get("NIDO_ACCOUNT_ACCESS_TOKEN") or full_env.get("NIDO_ACCOUNT_REFRESH_TOKEN")):
+            fallback = "nido"
+            target_label = "Tài khoản Nido"
+        elif (full_env.get("GEMINI_API_KEY") or "").strip():
+            fallback = "gemini"
+            target_label = "Google Gemini"
+        elif (full_env.get("OPENAI_API_KEY") or "").strip():
+            fallback = "openai"
+            target_label = "OpenAI"
+        elif (full_env.get("ANTHROPIC_API_KEY") or "").strip():
+            fallback = "anthropic"
+            target_label = "Anthropic Claude"
+        else:
+            # CLI-only (e.g. Google Pro/Ultra via agy) or unconfigured:
+            # clear NIDOAI_LOCAL_BASE_URL cleanly without logging out agy or nagging for API key.
+            fallback = "gemini"
+            target_label = f"tài khoản {', '.join(signed_agents)}" if signed_agents else "chế độ chờ"
+
+        # Preserve NIDOAI_LOCAL_MODEL so re-enabling Ollama later recalls the user's model
+        saved_local_model = (full_env.get("NIDOAI_LOCAL_MODEL") or "").strip()
+        self.save_ai_settings(
+            primary_backend=fallback,
+            local_base_url="",
+            local_model=saved_local_model,
+            restart_service=restart_service,
+            verify_live=False,
+        )
+        return (
+            True,
+            f"Đã ngưng dùng Ollama và giải phóng RAM — hệ thống chuyển về {target_label}.",
+        )
 
     def disconnect_agent(self, provider_id: str) -> tuple[bool, str]:
         return _lazy_attr("disconnect_agent_provider")(provider_id, self.home_dir, self.nidoai_dir)
@@ -2222,13 +2310,40 @@ def run_gtk_app(
                 ai_master_switch.set_active(ai_enabled_init)
                 ai_control_group.add(ai_master_switch)
 
+                init_routing = _lazy_attr("describe_ai_routing_state")(
+                    env.get("NIDOAI_PRIMARY_BACKEND", "gemini"),
+                    env.get("NIDOAI_LOCAL_MODEL", ""),
+                    initial_report["local"],
+                    initial_states_list,
+                    nido_account=initial_nido_acct,
+                    env_keys=env,
+                )
+                ai_routing_state: dict[str, Any] = dict(init_routing)
+                ai_routing_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Chế độ ưu tiên AI",
+                    init_routing["subtitle"],
+                )
+                ai_routing_btn = Gtk.Button(
+                    label=init_routing["actionLabel"] or "Bật Ollama",
+                    valign=Gtk.Align.CENTER,
+                )
+                ai_routing_btn.set_visible(init_routing["actionKind"] != "none")
+                ai_routing_row.add_suffix(ai_routing_btn)
+                ai_control_group.add(ai_routing_row)
+
                 # Forward refs updated by refresh_readiness_ui()
                 ollama_status_row: Any = None
                 ollama_install_btn: Any = None
-                ollama_model_btns: list[tuple[str, Gtk.Button]] = []
+                ollama_unload_btn: Any = None
+                ollama_model_btns: list[tuple[str, Gtk.Label, Gtk.Button]] = []
                 custom_ollama_rows: list[Any] = []
                 ollama_rec_ids: list[str] = []
                 ollama_installed_cache: set[str] = set()
+                ollama_active_state: dict[str, Any] = {
+                    "is_local_primary": env.get("NIDOAI_PRIMARY_BACKEND", "gemini") == "local",
+                    "active_model": env.get("NIDOAI_LOCAL_MODEL", "").strip(),
+                }
                 agent_rows: dict[str, tuple[Any, Gtk.Button, Any]] = {}
                 nido_acct_row: Any = None
                 nido_auth_btn: Any = None
@@ -2660,12 +2775,17 @@ def run_gtk_app(
                     "Nền tảng Ollama",
                     initial_report["ollamaStatusVi"],
                 )
+                ollama_status_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                ollama_status_btns.set_valign(Gtk.Align.CENTER)
+                ollama_unload_btn = Gtk.Button(label="Giải phóng RAM", valign=Gtk.Align.CENTER)
+                ollama_unload_btn.add_css_class("flat")
+                ollama_unload_btn.set_visible(bool(ol_init.get("running")))
                 ollama_install_btn = Gtk.Button(
                     label="Đã cài" if ol_init.get("installed") else "Cài Ollama",
                     valign=Gtk.Align.CENTER,
                 )
                 if ol_init.get("installed"):
-                    ollama_install_btn.set_sensitive(False)
+                    ollama_install_btn.set_visible(False)
                 else:
                     ollama_install_btn.add_css_class("suggested-action")
 
@@ -2697,8 +2817,61 @@ def run_gtk_app(
 
                     threading.Thread(target=worker, daemon=True).start()
 
+                def _trigger_unload_local(trigger_btn: Gtk.Button) -> None:
+                    if active_tasks["ollama"] is not None:
+                        _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
+                        return
+                    ol_handle = _lazy_attr("OperationHandle")(label="Giải phóng RAM Ollama")
+                    active_tasks["ollama"] = ol_handle
+                    trigger_btn.set_sensitive(False)
+                    trigger_btn.set_label("Đang giải phóng...")
+
+                    def worker() -> None:
+                        stop_usr = not bool(ollama_active_state.get("is_local_primary"))
+                        _, msg_u = backend.unload_local_models(stop_user_service=stop_usr)
+
+                        def finish() -> bool:
+                            active_tasks["ollama"] = None
+                            trigger_btn.set_sensitive(True)
+                            trigger_btn.set_label("Giải phóng RAM")
+                            _add_toast(toast_overlay, msg_u[:150])
+                            refresh_readiness_ui(persist_agents=False)
+                            return False
+
+                        _ui_idle(finish)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                def _trigger_deactivate_local(trigger_btn: Gtk.Button) -> None:
+                    if active_tasks["ollama"] is not None:
+                        _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
+                        return
+                    ol_handle = _lazy_attr("OperationHandle")(label="Ngưng dùng Ollama")
+                    active_tasks["ollama"] = ol_handle
+                    trigger_btn.set_sensitive(False)
+                    trigger_btn.set_label("Đang chuyển...")
+
+                    def worker() -> None:
+                        ok_d, msg_d = backend.deactivate_local_model(restart_service=True)
+
+                        def finish() -> bool:
+                            active_tasks["ollama"] = None
+                            trigger_btn.set_sensitive(True)
+                            if ok_d:
+                                ollama_row.set_text("")
+                            _add_toast(toast_overlay, msg_d[:150])
+                            refresh_readiness_ui(persist_agents=False)
+                            return False
+
+                        _ui_idle(finish)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                ollama_unload_btn.connect("clicked", _trigger_unload_local)
                 ollama_install_btn.connect("clicked", on_install_ollama_clicked)
-                ollama_status_row.add_suffix(ollama_install_btn)
+                ollama_status_btns.append(ollama_unload_btn)
+                ollama_status_btns.append(ollama_install_btn)
+                ollama_status_row.add_suffix(ollama_status_btns)
                 ollama_expander.add_row(ollama_status_row)
 
                 installed_models_init = list(initial_report["local"].get("installedModels", []))
@@ -2754,6 +2927,17 @@ def run_gtk_app(
 
                     threading.Thread(target=worker, daemon=True).start()
 
+                def _on_ai_routing_btn_clicked(_b: Gtk.Button) -> None:
+                    kind = str(ai_routing_state.get("actionKind") or "none")
+                    if kind == "deactivate_local":
+                        _trigger_deactivate_local(_b)
+                    elif kind == "activate_local":
+                        target_m = str(ai_routing_state.get("suggestedLocalModel") or "").strip()
+                        if target_m:
+                            _trigger_local_model_action(_b, target_m, True)
+
+                ai_routing_btn.connect("clicked", _on_ai_routing_btn_clicked)
+
                 for rec in initial_report["recommendedModels"]:
                     mid = str(rec["id"])
                     ollama_rec_ids.append(mid)
@@ -2774,25 +2958,37 @@ def run_gtk_app(
                     is_active = cur_primary_init == "local" and _is_model_match(
                         cur_local_model_init, mid
                     )
+                    m_suffix = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    m_suffix.set_valign(Gtk.Align.CENTER)
+                    m_badge = Gtk.Label(label="Đang dùng", valign=Gtk.Align.CENTER)
+                    m_badge.add_css_class("nido-status-badge")
+                    m_badge.add_css_class("nido-badge-ok")
+                    m_badge.set_visible(is_active)
                     m_btn = Gtk.Button(
-                        label="Đang dùng" if is_active else ("Kích hoạt" if is_pulled else "Tải & bật"),
+                        label="Ngưng dùng" if is_active else ("Kích hoạt" if is_pulled else "Tải & bật"),
                         valign=Gtk.Align.CENTER,
                     )
-                    if is_active:
-                        m_btn.set_sensitive(False)
-                    elif rec["recommended"] or is_pulled:
+                    if not is_active and (rec["recommended"] or is_pulled):
                         m_btn.add_css_class("suggested-action")
 
                     def on_pull_model_clicked(_b: Gtk.Button, target_mid: str = mid) -> None:
+                        active_now = bool(ollama_active_state.get("is_local_primary")) and _is_model_match(
+                            str(ollama_active_state.get("active_model") or ""), target_mid
+                        )
+                        if active_now:
+                            _trigger_deactivate_local(_b)
+                            return
                         pulled_now = any(
                             _is_model_match(m, target_mid) for m in ollama_installed_cache
                         )
                         _trigger_local_model_action(_b, target_mid, pulled_now)
 
                     m_btn.connect("clicked", on_pull_model_clicked)
-                    m_row.add_suffix(m_btn)
+                    m_suffix.append(m_badge)
+                    m_suffix.append(m_btn)
+                    m_row.add_suffix(m_suffix)
                     ollama_expander.add_row(m_row)
-                    ollama_model_btns.append((mid, m_btn))
+                    ollama_model_btns.append((mid, m_badge, m_btn))
 
                 def _rebuild_custom_ollama_rows(
                     installed_list: list[str],
@@ -2811,30 +3007,39 @@ def run_gtk_app(
                     for cm in custom_items:
                         cm_id = str(cm["id"])
                         cm_sub = (
-                            "Đã tải trên Ollama · Hỗ trợ ảnh (Vision OCR) & văn bản"
+                            "Đã tải trên máy · Hỗ trợ ảnh (OCR) & văn bản"
                             if cm.get("supports_vision")
-                            else "Đã tải trên Ollama · Xử lý văn bản & lệnh"
+                            else "Đã tải trên máy · Xử lý văn bản & lệnh"
                         )
                         cm_row = _make_plain_row(Adw.ActionRow(), cm_id, cm_sub)
                         cm_active = is_local_primary and (
                             active_local_model == cm_id
                             or active_local_model == cm_id.split(":", 1)[0]
                         )
+                        cm_suffix = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                        cm_suffix.set_valign(Gtk.Align.CENTER)
+                        cm_badge = Gtk.Label(label="Đang dùng", valign=Gtk.Align.CENTER)
+                        cm_badge.add_css_class("nido-status-badge")
+                        cm_badge.add_css_class("nido-badge-ok")
+                        cm_badge.set_visible(cm_active)
                         cm_btn = Gtk.Button(
-                            label="Đang dùng" if cm_active else "Kích hoạt",
+                            label="Ngưng dùng" if cm_active else "Kích hoạt",
                             valign=Gtk.Align.CENTER,
                         )
-                        if cm_active:
-                            cm_btn.set_sensitive(False)
-                        else:
+                        if not cm_active:
                             cm_btn.add_css_class("suggested-action")
-                        cm_btn.connect(
-                            "clicked",
-                            lambda _b, target_mid=cm_id: _trigger_local_model_action(
-                                _b, target_mid, True
-                            ),
-                        )
-                        cm_row.add_suffix(cm_btn)
+                        if cm_active:
+                            cm_btn.connect("clicked", lambda _b: _trigger_deactivate_local(_b))
+                        else:
+                            cm_btn.connect(
+                                "clicked",
+                                lambda _b, target_mid=cm_id: _trigger_local_model_action(
+                                    _b, target_mid, True
+                                ),
+                            )
+                        cm_suffix.append(cm_badge)
+                        cm_suffix.append(cm_btn)
+                        cm_row.add_suffix(cm_suffix)
                         ollama_expander.add_row(cm_row)
                         custom_ollama_rows.append(cm_row)
 
@@ -2895,6 +3100,7 @@ def run_gtk_app(
                 advanced_system_group.add(system_expander)
 
                 def _apply_ai_sections_visibility(ai_on: bool) -> None:
+                    ai_routing_row.set_visible(bool(ai_on))
                     for exp in (other_ai_expander, apikey_expander, ollama_expander):
                         if not ai_on and hasattr(exp, "set_expanded"):
                             exp.set_expanded(False)
@@ -3258,12 +3464,15 @@ def run_gtk_app(
                     ol_info = rep["local"]["ollama"]
                     if ollama_status_row is not None:
                         ollama_status_row.set_subtitle(rep["ollamaStatusVi"])
+                    if ollama_unload_btn is not None:
+                        ollama_unload_btn.set_visible(bool(ol_info.get("running")))
+                        ollama_unload_btn.set_sensitive(True)
+                        ollama_unload_btn.set_label("Giải phóng RAM")
                     if ollama_install_btn is not None:
                         if ol_info.get("installed"):
-                            ollama_install_btn.set_label("Đã cài")
-                            ollama_install_btn.set_sensitive(False)
-                            ollama_install_btn.remove_css_class("suggested-action")
+                            ollama_install_btn.set_visible(False)
                         else:
+                            ollama_install_btn.set_visible(True)
                             ollama_install_btn.set_label("Cài Ollama")
                             ollama_install_btn.set_sensitive(True)
                             ollama_install_btn.add_css_class("suggested-action")
@@ -3272,26 +3481,46 @@ def run_gtk_app(
                     ollama_installed_cache.update(installed_list)
                     active_local_model = full_env.get("NIDOAI_LOCAL_MODEL", "").strip()
                     is_local_primary = p_kind == "local"
+                    ollama_active_state["is_local_primary"] = is_local_primary
+                    ollama_active_state["active_model"] = active_local_model
+                    routing_now = _lazy_attr("describe_ai_routing_state")(
+                        p_kind,
+                        active_local_model,
+                        rep["local"],
+                        list(states_map.values()),
+                        nido_account=nido_acct,
+                        env_keys=full_env,
+                    )
+                    ai_routing_state.clear()
+                    ai_routing_state.update(routing_now)
+                    ai_routing_row.set_subtitle(routing_now["subtitle"])
+                    ai_routing_btn.set_visible(routing_now["actionKind"] != "none")
+                    ai_routing_btn.set_sensitive(True)
+                    if routing_now["actionLabel"]:
+                        ai_routing_btn.set_label(routing_now["actionLabel"])
                     if not ollama_row.get_text() and full_env.get("NIDOAI_LOCAL_BASE_URL"):
                         ollama_row.set_text(full_env["NIDOAI_LOCAL_BASE_URL"])
                     if not local_model_row.get_text() and active_local_model:
                         local_model_row.set_text(active_local_model)
-                    for mid, mbtn in ollama_model_btns:
+                    for mid, mbadge, mbtn in ollama_model_btns:
                         is_pulled = any(
                             _is_model_match(m, mid) for m in ollama_installed_cache
                         )
                         is_active = is_local_primary and _is_model_match(
                             active_local_model, mid
                         )
+                        mbadge.set_visible(is_active)
                         if is_active:
-                            mbtn.set_label("Đang dùng")
-                            mbtn.set_sensitive(False)
+                            mbtn.set_label("Ngưng dùng")
+                            mbtn.set_sensitive(True)
                             mbtn.remove_css_class("suggested-action")
                         else:
                             mbtn.set_label("Kích hoạt" if is_pulled else "Tải & bật")
                             mbtn.set_sensitive(True)
                             if is_pulled:
                                 mbtn.add_css_class("suggested-action")
+                            else:
+                                mbtn.remove_css_class("suggested-action")
                     _rebuild_custom_ollama_rows(
                         installed_list, active_local_model, is_local_primary
                     )

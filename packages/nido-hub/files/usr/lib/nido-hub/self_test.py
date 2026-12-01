@@ -37,6 +37,7 @@ from ai_discovery import (  # noqa: E402
     _ensure_ollama_user_service,
     compute_capability_matrix,
     compute_ollama_memory_limits,
+    describe_ai_routing_state,
     ensure_ollama_running,
     is_vision_model,
     list_custom_ollama_models,
@@ -44,6 +45,7 @@ from ai_discovery import (  # noqa: E402
     parse_ollama_sha256sum,
     probe_local_ai_runtimes,
     recommend_local_models,
+    unload_ollama_models,
 )
 from app_store import (  # noqa: E402
     SOURCE_LABELS,
@@ -627,6 +629,90 @@ def run_self_test(app_mod: Any) -> int:
             restart_service=False,
         )
         assert backend.load_env_file_only().get("NIDOAI_LOCAL_MODEL") == "gemma3:4b"
+
+        # Verify unload_ollama_models evicts loaded models via keep_alive=0
+        evicted_posts: list[tuple[str, dict[str, Any]]] = []
+
+        def _mock_ps_get(url: str, _h: Any, _t: float) -> tuple[int, Any, str]:
+            if url.endswith("/api/ps"):
+                return 200, {"models": [{"name": "gemma3:4b", "size": 3_000_000_000}]}, ""
+            if url.endswith("/api/tags"):
+                return 200, {"models": [{"name": "gemma3:4b"}]}, ""
+            return 0, None, "refused"
+
+        def _mock_ps_post(url: str, payload: dict[str, Any], _h: Any, _t: float) -> tuple[int, Any, str]:
+            evicted_posts.append((url, payload))
+            return 200, {"done": True}, ""
+
+        ok_ul, ul_names, ul_msg = unload_ollama_models(
+            http_getter=_mock_ps_get, http_poster=_mock_ps_post
+        )
+        assert ok_ul and ul_names == ["gemma3:4b"] and "GB" in ul_msg, (ok_ul, ul_names, ul_msg)
+        assert evicted_posts == [
+            ("http://127.0.0.1:11434/api/generate", {"model": "gemma3:4b", "keep_alive": 0})
+        ], evicted_posts
+        ok_idle, idle_names, _ = unload_ollama_models(
+            http_getter=lambda _u, _h, _t: (200, {"models": []}, ""),
+            http_poster=_mock_ps_post,
+        )
+        assert ok_idle and idle_names == []
+
+        # Verify probe_local_ai_runtimes captures loadedModels & loadedRamMib from /api/ps
+        probed_ps = probe_local_ai_runtimes(home_dir=backend.home_dir, http_getter=_mock_ps_get)
+        assert probed_ps["ollama"]["loadedModels"] == ["gemma3:4b"]
+        assert probed_ps["ollama"]["loadedRamMib"] > 2000
+
+        # Verify describe_ai_routing_state + capability details for AGY + Ollama coexistence
+        agy_only_agents = [{"id": "agy", "installed": True, "signedIn": True}]
+        rt_local_agy = describe_ai_routing_state(
+            "local", "gemma3:4b", probed_ps, agy_only_agents, nido_account={"signedIn": False}
+        )
+        assert rt_local_agy["mode"] == "local" and rt_local_agy["actionKind"] == "deactivate_local"
+        assert "AGY" in rt_local_agy["subtitle"] and "AGY" in rt_local_agy["actionLabel"], rt_local_agy
+        rt_cli_standby = describe_ai_routing_state(
+            "gemini", "gemma3:4b", probed_ps, agy_only_agents, nido_account={"signedIn": False}, env_keys={}
+        )
+        assert rt_cli_standby["mode"] == "cli-only" and rt_cli_standby["actionKind"] == "activate_local"
+        assert rt_cli_standby["suggestedLocalModel"] == "gemma3:4b", rt_cli_standby
+        caps_dual_ol_agy = compute_capability_matrix(
+            {"primaryBackend": {"kind": "local", "configured": True, "reachable": True, "defaultModel": "gemma3:4b"}},
+            probed_ps,
+            agy_only_agents,
+        )
+        assert caps_dual_ol_agy["nidobox_ocr"]["ready"] is True
+        assert "Ollama" in caps_dual_ol_agy["nidobox_ocr"]["detail"]
+        assert "LOCAL" not in caps_dual_ol_agy["nidobox_ocr"]["detail"]
+        assert "Ollama" in caps_dual_ol_agy["nidooffice_ai"]["detail"] and "AGY" in caps_dual_ol_agy["nidooffice_ai"]["detail"]
+
+        # Verify deactivate_local_model restores AGY cleanly (no API key) while preserving NIDOAI_LOCAL_MODEL
+        agy_deact_home = backend.home_dir.parent / "agy-deact-home"
+        agy_deact_home.mkdir()
+        agy_deact_backend = NidoHubBackend(
+            home_dir=agy_deact_home,
+            secret_store=NidoSecretStore(platform="linux", env={"NIDO_SECRET_STORE": "file"}),
+        )
+        agy_deact_backend.save_ai_settings(
+            primary_backend="local",
+            local_base_url=OLLAMA_DEFAULT_BASE_URL,
+            local_model="gemma3:4b",
+            restart_service=False,
+        )
+        unload_called = [False]
+
+        def _fake_unload() -> tuple[bool, list[str], str]:
+            unload_called[0] = True
+            return True, ["gemma3:4b"], "Đã giải phóng RAM cho gemma3:4b."
+
+        ok_deact, msg_deact = agy_deact_backend.deactivate_local_model(
+            restart_service=False,
+            unload_fn=_fake_unload,
+            agent_states=agy_only_agents,
+        )
+        assert ok_deact and unload_called[0] and "AGY" in msg_deact, (ok_deact, msg_deact)
+        env_after_deact = agy_deact_backend.load_env_file_only()
+        assert env_after_deact.get("NIDOAI_PRIMARY_BACKEND") != "local"
+        assert "NIDOAI_LOCAL_BASE_URL" not in env_after_deact
+        assert env_after_deact.get("NIDOAI_LOCAL_MODEL") == "gemma3:4b"
 
         for sample in (
             "Thành phần & Ứng dụng <Ubuntu-Nido>",
