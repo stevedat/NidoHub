@@ -241,6 +241,7 @@ if [ "${1:-}" = "configure" ]; then
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl try-restart earlyoom.service >/dev/null 2>&1 || true
+    systemctl try-reload-or-restart systemd-oomd.service >/dev/null 2>&1 || true
     # Enable NVIDIA suspend/resume helpers automatically when proprietary NVIDIA units are installed
     for _nv_unit in nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service; do
       if [ -f "/usr/lib/systemd/system/${_nv_unit}" ] || [ -f "/lib/systemd/system/${_nv_unit}" ]; then

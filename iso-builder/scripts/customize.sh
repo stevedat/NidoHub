@@ -421,6 +421,8 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     test -f /etc/systemd/zram-generator.conf
     test -f /usr/lib/systemd/zram-generator.conf.d/50-nidoos.conf
     test -f /usr/lib/systemd/system/earlyoom.service.d/10-nidoos.conf
+    test -f /usr/lib/systemd/oomd.conf.d/50-nidoos.conf
+    test -f /usr/lib/systemd/system/user@.service.d/50-nidoos-oomd.conf
     test -f /etc/udev/rules.d/60-nido-io-scheduler.rules
     test -f /etc/default/grub.d/60-nidoos.cfg
     test -f /etc/default/grub.d/zz-nidoos-kdump-guard.cfg
