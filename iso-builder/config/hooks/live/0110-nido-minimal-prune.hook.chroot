@@ -57,6 +57,10 @@ PRUNE_PATTERNS=(
   'remmina-plugin-*'
   'deja-dup'
   'thunderbird'
+  # Reclaim 320 MiB - 4 GiB reserved crashkernel RAM on desktop installs
+  # (only a Recommends of ubuntu-desktop-minimal; apport/whoopsie are masked;
+  # QA/developers can opt back in anytime via: sudo apt install kdump-tools).
+  'kdump-tools'
 )
 
 if dpkg -s ptyxis >/dev/null 2>&1; then

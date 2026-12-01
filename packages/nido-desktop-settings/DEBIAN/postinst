@@ -248,10 +248,34 @@ if [ "${1:-}" = "configure" ]; then
       fi
     done
   fi
+  # One-time migration for upgraded installs: disable stock Ubuntu default
+  # kdump-tools (preserving admin remote SSH/NFS/FTP configs and future opt-ins)
+  # so zz-nidoos-kdump-guard.cfg reclaims 320 MiB - 4 GiB crashkernel RAM on reboot.
+  _nido_need_grub_update=0
   if [ ! -f /run/casper-md5check.json ] && [ ! -d /snap/ubuntu-desktop-bootstrap ] \
-    && [ -f /boot/grub/grub.cfg ] && ! grep -qs 'nowatchdog' /boot/grub/grub.cfg \
-    && command -v update-grub >/dev/null 2>&1; then
-    update-grub >/dev/null 2>&1 || true
+    && [ ! -f /var/lib/ubuntu-nido/kdump-default-off-v1 ] \
+    && { [ -f /boot/grub/grub.cfg ] || [ -d /run/systemd/system ]; }; then
+    if [ -f /etc/default/kdump-tools ] \
+      && grep -Eq '^[[:space:]]*USE_KDUMP=["'\'']?1["'\'']?([[:space:]]|#|$)' /etc/default/kdump-tools \
+      && ! grep -Eq '^[[:space:]]*(SSH|NFS|FTP)=["'\'']?[^[:space:]#"'\'']+' /etc/default/kdump-tools; then
+      sed -i -E 's/^([[:space:]]*)USE_KDUMP=["'\'']?1["'\'']?([[:space:]]|#|$)/\1USE_KDUMP=0\2/' /etc/default/kdump-tools || true
+      if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl disable --now kdump-tools.service >/dev/null 2>&1 || true
+      fi
+      _nido_need_grub_update=1
+    fi
+    mkdir -p /var/lib/ubuntu-nido
+    date -u +"%Y-%m-%dT%H:%M:%SZ" > /var/lib/ubuntu-nido/kdump-default-off-v1 || true
+  fi
+  if [ ! -f /run/casper-md5check.json ] && [ ! -d /snap/ubuntu-desktop-bootstrap ] \
+    && [ -f /boot/grub/grub.cfg ] && command -v update-grub >/dev/null 2>&1; then
+    if [ "$_nido_need_grub_update" -eq 1 ] || ! grep -qs 'nowatchdog' /boot/grub/grub.cfg; then
+      update-grub >/dev/null 2>&1 || true
+    elif grep -qs 'crashkernel=' /boot/grub/grub.cfg \
+      && [ -f /etc/default/kdump-tools ] \
+      && grep -Eq '^[[:space:]]*USE_KDUMP=["'\'']?0["'\'']?([[:space:]]|#|$)' /etc/default/kdump-tools; then
+      update-grub >/dev/null 2>&1 || true
+    fi
   fi
   if [ -x /usr/libexec/ubuntu-nido/configure-firewall ]; then
     /usr/libexec/ubuntu-nido/configure-firewall --ensure-rules >/dev/null 2>&1 || true

@@ -423,6 +423,7 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     test -f /usr/lib/systemd/system/earlyoom.service.d/10-nidoos.conf
     test -f /etc/udev/rules.d/60-nido-io-scheduler.rules
     test -f /etc/default/grub.d/60-nidoos.cfg
+    test -f /etc/default/grub.d/zz-nidoos-kdump-guard.cfg
     dpkg -s earlyoom >/dev/null 2>&1
     dpkg -s systemd-zram-generator >/dev/null 2>&1
     grep -q "^Prompt=never$" /etc/update-manager/release-upgrades

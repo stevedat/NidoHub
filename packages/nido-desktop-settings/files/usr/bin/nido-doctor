@@ -457,9 +457,17 @@ _MISSING_FW_RE = re.compile(
     r"direct firmware load.*failed|firmware.*not found|failed to load firmware|failed with error -2",
     re.IGNORECASE,
 )
+_NVME_POLL_TIMEOUT_RE = re.compile(
+    r"nvme\d*.*timeout,\s*completion polled",
+    re.IGNORECASE,
+)
 
 
-def check_hw_firmware_dmesg(dmesg_text: str | None = None, restricted: bool = False) -> CheckResult:
+def check_hw_firmware_dmesg(
+    dmesg_text: str | None = None,
+    restricted: bool = False,
+    vm_type: str | None = None,
+) -> CheckResult:
     if restricted:
         return CheckResult(
             "Firmware / Kernel Log",
@@ -468,10 +476,10 @@ def check_hw_firmware_dmesg(dmesg_text: str | None = None, restricted: bool = Fa
         )
     raw = dmesg_text
     if raw is None:
-        rc, out, err = _run(["dmesg", "-l", "err,crit"], timeout=8.0)
+        rc, out, err = _run(["dmesg", "-l", "warn,err,crit"], timeout=8.0)
         if rc != 0:
             rc_j, out_j, err_j = _run(
-                ["journalctl", "-k", "-p", "err", "-b", "--no-pager", "-n", "100"], timeout=8.0
+                ["journalctl", "-k", "-p", "warning", "-b", "--no-pager", "-n", "200"], timeout=8.0
             )
             if rc_j == 0:
                 raw = out_j
@@ -486,15 +494,27 @@ def check_hw_firmware_dmesg(dmesg_text: str | None = None, restricted: bool = Fa
                 return CheckResult("Firmware / Kernel Log", "INFO", "kernel log unavailable in environment")
         else:
             raw = out
-    hits = [ln.strip() for ln in (raw or "").splitlines() if ln.strip() and _MISSING_FW_RE.search(ln)]
-    if hits:
-        snippets = "; ".join(h[:110] for h in hits[:3])
-        return CheckResult(
-            "Firmware / Kernel Log",
-            "WARN",
-            f"{len(hits)} missing-firmware log(s): {snippets}",
-        )
-    return CheckResult("Firmware / Kernel Log", "PASS", "0 missing-firmware errors in kernel log")
+    lines = [ln.strip() for ln in (raw or "").splitlines() if ln.strip()]
+    fw_hits = [ln for ln in lines if _MISSING_FW_RE.search(ln)]
+    nvme_hits = [ln for ln in lines if _NVME_POLL_TIMEOUT_RE.search(ln)]
+    issues: list[str] = []
+    if fw_hits:
+        snippets = "; ".join(h[:110] for h in fw_hits[:3])
+        issues.append(f"{len(fw_hits)} missing-firmware log(s): {snippets}")
+    if nvme_hits:
+        if vm_type is None:
+            _, vt, _ = _run(["systemd-detect-virt", "--vm"])
+            vm_val = vt.strip()
+        else:
+            vm_val = vm_type.strip()
+        if vm_val == "vmware":
+            hint = "VMware virtual NVMe lost IRQ — switch virtual disk to SATA or tune nvme_core.default_ps_max_latency_us=0"
+        else:
+            hint = "check SSD firmware or test nvme_core.default_ps_max_latency_us=0"
+        issues.append(f"{len(nvme_hits)} NVMe IRQ timeout(s) ({hint})")
+    if issues:
+        return CheckResult("Firmware / Kernel Log", "WARN", " | ".join(issues))
+    return CheckResult("Firmware / Kernel Log", "PASS", "0 missing-firmware or NVMe IRQ timeout errors in kernel log")
 
 
 def check_hw_graphics_wayland(
@@ -704,6 +724,40 @@ def check_hw_peripherals_and_sleep(
     else:
         out.append(CheckResult("ZRAM Swap", "WARN", "zram0 inactive"))
     return out
+
+
+def check_hw_crashkernel_ram(root: Path = Path("/")) -> CheckResult:
+    crash_size_p = root / "sys/kernel/kexec_crash_size"
+    reserved_bytes = 0
+    if crash_size_p.is_file():
+        try:
+            reserved_bytes = int(crash_size_p.read_text(encoding="utf-8", errors="replace").strip())
+        except (OSError, ValueError):
+            reserved_bytes = 0
+    if reserved_bytes <= 0:
+        return CheckResult("Crashkernel RAM", "PASS", "0 MiB reserved (full physical RAM available)")
+    mib = reserved_bytes // (1024 * 1024)
+    kdump_cfg = root / "etc/default/kdump-tools"
+    use_kdump = ""
+    if kdump_cfg.is_file():
+        try:
+            for ln in kdump_cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = re.match(r"^\s*USE_KDUMP\s*=\s*['\"]?(\d+)['\"]?", ln)
+                if m:
+                    use_kdump = m.group(1)
+        except OSError:
+            pass
+    if use_kdump == "0":
+        return CheckResult(
+            "Crashkernel RAM",
+            "INFO",
+            f"{mib} MiB currently reserved (USE_KDUMP=0 active — reboot to reclaim)",
+        )
+    return CheckResult(
+        "Crashkernel RAM",
+        "INFO",
+        f"{mib} MiB reserved by crashkernel (set USE_KDUMP=0 + update-grub or purge kdump-tools to reclaim)",
+    )
 
 
 def check_hw_userland_2604() -> CheckResult:
@@ -1035,6 +1089,7 @@ def collect_hw_audit() -> tuple[list[CheckResult], dict[str, str]]:
     results.extend(check_hw_peripherals_and_sleep())
     results.extend(
         [
+            check_hw_crashkernel_ram(),
             check_hw_userland_2604(),
             _check_systemd_failed_units(),
             check_package_integrity(),
@@ -1206,7 +1261,24 @@ def run_self_test() -> int:
         assert check_hw_firmware_dmesg("xhci_hcd: timeout").status == "PASS"
         fw_warn = check_hw_firmware_dmesg("iwlwifi 0000:00:14.3: Direct firmware load for iwlwifi-ty-a0.pnvm failed with error -2")
         assert fw_warn.status == "WARN" and "missing-firmware" in fw_warn.detail, fw_warn
+        nvme_vm = check_hw_firmware_dmesg("nvme nvme0: I/O tag 96 (3060) QID 2 timeout, completion polled", vm_type="vmware")
+        assert nvme_vm.status == "WARN" and "SATA" in nvme_vm.detail, nvme_vm
+        nvme_bm = check_hw_firmware_dmesg("nvme nvme0: I/O tag 96 (3060) QID 2 timeout, completion polled", vm_type="none")
+        assert nvme_bm.status == "WARN" and "SSD firmware" in nvme_bm.detail, nvme_bm
         assert check_hw_firmware_dmesg(restricted=True).status == "INFO"
+
+        ck_root = root / "ck-root"
+        (ck_root / "sys/kernel").mkdir(parents=True)
+        (ck_root / "etc/default").mkdir(parents=True)
+        (ck_root / "sys/kernel/kexec_crash_size").write_text("0\n", encoding="utf-8")
+        assert check_hw_crashkernel_ram(ck_root).status == "PASS"
+        (ck_root / "sys/kernel/kexec_crash_size").write_text(f"{512 * 1024 * 1024}\n", encoding="utf-8")
+        (ck_root / "etc/default/kdump-tools").write_text("USE_KDUMP=0\n", encoding="utf-8")
+        ck_off = check_hw_crashkernel_ram(ck_root)
+        assert ck_off.status == "INFO" and "512 MiB" in ck_off.detail and "reboot to reclaim" in ck_off.detail, ck_off
+        (ck_root / "etc/default/kdump-tools").write_text("USE_KDUMP=1\n", encoding="utf-8")
+        ck_on = check_hw_crashkernel_ram(ck_root)
+        assert ck_on.status == "INFO" and "512 MiB" in ck_on.detail and "purge kdump-tools" in ck_on.detail, ck_on
 
         hw_root = root / "hw-root"
         (hw_root / "drm-intel/card0/device").mkdir(parents=True)

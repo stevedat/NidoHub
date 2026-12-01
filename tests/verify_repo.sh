@@ -125,11 +125,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.17_all.deb",
+    "nido-desktop-settings_0.2.18_all.deb",
     "nido-hub_0.2.12_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
-    "nido-desktop_0.2.26_all.deb",
+    "nido-desktop_0.2.27_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -197,7 +197,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.17_all.deb":
+        elif fname == "nido-desktop-settings_0.2.18_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -211,6 +211,7 @@ for fname in expected:
                 "./etc/sysctl.d/90-nidoos-hardening.conf",
                 "./etc/sysctl.d/91-nidoos-memory.conf",
                 "./etc/default/grub.d/60-nidoos.cfg",
+                "./etc/default/grub.d/zz-nidoos-kdump-guard.cfg",
                 "./etc/modules-load.d/nido-uinput.conf",
                 "./etc/udev/rules.d/60-nido-io-scheduler.rules",
                 "./etc/udev/rules.d/70-nido-uinput.rules",
@@ -305,7 +306,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.26_all.deb":
+        elif fname == "nido-desktop_0.2.27_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -319,7 +320,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.17)", "nido-hub (>= 0.2.12)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.4)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.18)", "nido-hub (>= 0.2.12)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.4)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -450,7 +451,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.17_all.deb",
+    "nido-desktop-settings_0.2.18_all.deb",
     "nido-hub_0.2.12_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
@@ -2249,8 +2250,34 @@ for req_io in ('ENV{DEVTYPE}=="disk"', 'ATTR{queue/scheduler}="none"', 'ATTR{que
 grub_cfg = (root / "packages/nido-desktop-settings/files/etc/default/grub.d/60-nidoos.cfg").read_text(encoding="utf-8")
 assert "nowatchdog" in grub_cfg and "nosmt" not in grub_cfg and "mitigations=off" not in grub_cfg, f"Unexpected grub.d config: {grub_cfg}"
 subprocess.run(["sh", "-n", str(root / "packages/nido-desktop-settings/files/etc/default/grub.d/60-nidoos.cfg")], check=True)
+kdump_guard_path = root / "packages/nido-desktop-settings/files/etc/default/grub.d/zz-nidoos-kdump-guard.cfg"
+kdump_guard_txt = kdump_guard_path.read_text(encoding="utf-8")
+assert kdump_guard_path.name > "kdump-tools.cfg", "kdump guard drop-in must sort lexically AFTER kdump-tools.cfg"
+assert "USE_KDUMP" in kdump_guard_txt and "crashkernel=" in kdump_guard_txt, "zz-nidoos-kdump-guard.cfg missing USE_KDUMP/crashkernel guard"
+subprocess.run(["sh", "-n", str(kdump_guard_path)], check=True)
+with tempfile.TemporaryDirectory() as td_kd:
+    td_p = Path(td_kd)
+    fake_kd = td_p / "kdump-tools"
+    patched_guard = td_p / "zz-guard.cfg"
+    patched_guard.write_text(kdump_guard_txt.replace("/etc/default/kdump-tools", str(fake_kd)), encoding="utf-8")
+    fake_kd.write_text("USE_KDUMP=0\n", encoding="utf-8")
+    out_off = subprocess.run(
+        ["sh", "-c", f'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash nowatchdog crashkernel=2G-4G:320M,4G-32G:512M"; . "{patched_guard}"; printf "%s" "$GRUB_CMDLINE_LINUX_DEFAULT"'],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert out_off == "quiet splash nowatchdog", f"USE_KDUMP=0 must strip crashkernel=: got {out_off!r}"
+    fake_kd.write_text("USE_KDUMP=1\n", encoding="utf-8")
+    out_on = subprocess.run(
+        ["sh", "-c", f'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash nowatchdog crashkernel=2G-4G:320M,4G-32G:512M"; . "{patched_guard}"; printf "%s" "$GRUB_CMDLINE_LINUX_DEFAULT"'],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert "crashkernel=2G-4G:320M,4G-32G:512M" in out_on, f"USE_KDUMP=1 must preserve crashkernel=: got {out_on!r}"
+settings_postinst_txt = (root / "packages/nido-desktop-settings/DEBIAN/postinst").read_text(encoding="utf-8")
+assert "kdump-default-off-v1" in settings_postinst_txt, "nido-desktop-settings postinst missing one-time kdump migration"
+doctor_txt = (root / "packages/nido-desktop-settings/files/usr/bin/nido-doctor").read_text(encoding="utf-8")
+assert "_NVME_POLL_TIMEOUT_RE" in doctor_txt and "check_hw_crashkernel_ram" in doctor_txt, "nido-doctor missing NVMe timeout & crashkernel audit"
 prune_hook_txt = (root / "iso-builder/config/hooks/live/0110-nido-minimal-prune.hook.chroot").read_text(encoding="utf-8")
-assert "fstrim.timer" in prune_hook_txt and "min(ram / 2, 8192)" in prune_hook_txt, "0110-nido-minimal-prune hook must enable fstrim.timer & zram 8192 cap"
+assert "fstrim.timer" in prune_hook_txt and "min(ram / 2, 8192)" in prune_hook_txt and "'kdump-tools'" in prune_hook_txt, "0110-nido-minimal-prune hook must enable fstrim.timer, zram 8192 cap, and prune kdump-tools"
 gw_aa_txt = (root / "packages/nidoai-gateway/files/etc/apparmor.d/nidoai-gateway").read_text(encoding="utf-8")
 for req_aa in ("/usr/libexec/nidoai/nidoai-sea mrix,", "/usr/bin/secret-tool ix,", "/usr/bin/mkdir ix,", "/usr/bin/chmod ix,", "/usr/lib/cargo/bin/coreutils/chmod ix,", "/usr/bin/which* rix,", "@{PROC}/version* r,", "unix,", "dbus (send, receive) bus=session,", "network inet dgram,"):
     assert req_aa in gw_aa_txt, f"nidoai-gateway AppArmor profile missing {req_aa}"
