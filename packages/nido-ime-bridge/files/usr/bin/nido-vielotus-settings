@@ -193,18 +193,20 @@ load_config() {
                     *) LATIN_AUTO_ACCENT="true" ;;
                 esac
                 ;;
-            NIDO_BS_BACKEND)
+            NIDO_BS_BACKEND|DIRECT_BS_BACKEND)
                 case "${val}" in
-                    forward|FORWARD) NIDO_BS_BACKEND="forward" ;;
-                    uinput|UINPUT) NIDO_BS_BACKEND="uinput" ;;
+                    forward|FORWARD|Forward) NIDO_BS_BACKEND="forward" ;;
+                    uinput|UINPUT|Uinput) NIDO_BS_BACKEND="uinput" ;;
                     *) NIDO_BS_BACKEND="auto" ;;
                 esac
                 ;;
-            NIDO_BS_DELAY_US)
+            NIDO_BS_DELAY_US|DIRECT_BS_DELAY_US)
                 case "${val}" in
                     ''|*[!0-9]*) NIDO_BS_DELAY_US="22000" ;;
                     *)
-                        if [ "${val}" -gt 100000 ] 2>/dev/null; then
+                        if [ "${val}" -lt 0 ] 2>/dev/null; then
+                            NIDO_BS_DELAY_US="0"
+                        elif [ "${val}" -gt 100000 ] 2>/dev/null; then
                             NIDO_BS_DELAY_US="100000"
                         else
                             NIDO_BS_DELAY_US="${val}"
@@ -464,7 +466,7 @@ CHK_PYEOF
                 fi
             fi
             python3 - "${FCITX_PROFILE}" "${FCITX_IM}" "${SET_DEFAULT_IM}" <<'PYEOF' 2>/dev/null || true
-import os, re, sys
+import os, re, shutil, sys, tempfile
 
 profile_path, im_name = sys.argv[1], sys.argv[2]
 set_default = sys.argv[3] == "1"
@@ -472,6 +474,30 @@ text = ""
 if os.path.exists(profile_path):
     with open(profile_path, "r", encoding="utf-8", errors="ignore") as f:
         text = f.read()
+
+def atomic_write_profile(path, content):
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    bak_path = path + ".vielotus.bak"
+    if os.path.isfile(path) and not os.path.exists(bak_path):
+        try:
+            shutil.copy2(path, bak_path)
+        except OSError:
+            pass
+    fd, tmp_path = tempfile.mkstemp(prefix=".profile.", dir=parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as tf:
+            tf.write(content)
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 default_im_new = im_name if set_default else "keyboard-us"
 default_profile = f"""[Groups/0]
@@ -500,8 +526,7 @@ Layout=
 
 m_start = re.search(r"^\[Groups/0\]\s*$", text, flags=re.M)
 if not m_start:
-    with open(profile_path, "w", encoding="utf-8") as f:
-        f.write(default_profile)
+    atomic_write_profile(profile_path, default_profile)
 else:
     start_pos = m_start.start()
     m_next = re.search(r"^\[(?!Groups/0(?:/|\])).*\]\s*$", text[m_start.end():], flags=re.M)
@@ -532,8 +557,7 @@ else:
             changed = True
 
     if changed:
-        with open(profile_path, "w", encoding="utf-8") as f:
-            f.write(prefix + grp0 + suffix)
+        atomic_write_profile(profile_path, prefix + grp0 + suffix)
 PYEOF
         fi
     fi
@@ -698,6 +722,13 @@ else:
 if changed:
     parent = os.path.dirname(os.path.abspath(kwinrc_path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
+    bak_path = kwinrc_path + ".vielotus.bak"
+    if os.path.isfile(kwinrc_path) and not os.path.exists(bak_path):
+        try:
+            import shutil as _shutil
+            _shutil.copy2(kwinrc_path, bak_path)
+        except OSError:
+            pass
     fd, tmp_path = tempfile.mkstemp(prefix=".kwinrc.", dir=parent)
     try:
         os.fchmod(fd, 0o600)
@@ -1040,6 +1071,34 @@ errors = 0
 print("✦ === Chẩn đoán Môi trường SenBoard (VieLotusIM Doctor) ===")
 print(f"• Hệ điều hành / Kiến trúc : {platform.system()} {platform.release()} ({platform.machine()})")
 
+distro_name = ""
+if os.path.isfile("/etc/os-release"):
+    try:
+        with open("/etc/os-release", "r", encoding="utf-8", errors="ignore") as osf:
+            for ln in osf:
+                s = ln.strip()
+                if s.startswith("PRETTY_NAME=") and "=" in s:
+                    distro_name = s.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+    except Exception:
+        pass
+if distro_name:
+    extra_sys = []
+    if os.path.exists("/run/ostree-booted"):
+        extra_sys.append("ostree/immutable")
+    if os.path.exists("/etc/NIXOS"):
+        extra_sys.append("NixOS")
+    getenforce_bin = shutil.which("getenforce")
+    if getenforce_bin:
+        try:
+            se = subprocess.check_output([getenforce_bin], stderr=subprocess.DEVNULL, timeout=1).decode().strip()
+            if se:
+                extra_sys.append(f"SELinux:{se}")
+        except Exception:
+            pass
+    suffix_sys = f" [{' | '.join(extra_sys)}]" if extra_sys else ""
+    print(f"• Bản phân phối Linux      : {distro_name}{suffix_sys}")
+
 session_type = os.environ.get("XDG_SESSION_TYPE", "").strip()
 if not session_type:
     if os.environ.get("WAYLAND_DISPLAY"):
@@ -1066,6 +1125,10 @@ if fcitx_up:
     daemons.append("fcitx5")
 if daemons:
     print(f"• Tiến trình bộ gõ         : ✓ Đang chạy ({', '.join(daemons)})")
+    if ibus_up and fcitx_up:
+        warnings += 1
+        print("  ⚠ Xung đột dual-daemon: cả ibus-daemon và fcitx5 đang chạy đồng thời (dễ nuốt phím/xung đột phím tắt).")
+        print("    ↳ Giải pháp: tắt tiến trình không dùng (chạy IBus trên GNOME/NidoOS hoặc Fcitx5 trên KDE) và kiểm tra im-config.")
 else:
     warnings += 1
     print("• Tiến trình bộ gõ         : ⚠ Chưa phát hiện ibus-daemon hoặc fcitx5 đang chạy")
@@ -1376,6 +1439,92 @@ if is_kde and session_type == "wayland":
     else:
         warnings += 1
         print("• Bàn phím ảo KWin Wayland : ⚠ Chưa liên kết Fcitx5 trong KWin Wayland (bấm 'Tự sửa & Kích hoạt' hoặc mở Virtual Keyboard)")
+
+# Zero-Underline /dev/uinput capability check (recognizes both NidoOS and VieLotus udev rules)
+udev_rule_ok = any(
+    os.path.isfile(rp)
+    for rp in (
+        "/etc/udev/rules.d/70-nido-uinput.rules",
+        "/usr/lib/udev/rules.d/70-nido-uinput.rules",
+        "/usr/lib/udev/rules.d/70-vielotus-uinput.rules",
+        "/etc/udev/rules.d/70-vielotus-uinput.rules",
+    )
+)
+if os.path.exists("/dev/uinput") and os.access("/dev/uinput", os.W_OK):
+    print("• Bàn phím ảo /dev/uinput  : ✓ Sẵn sàng (quyền ghi trực tiếp không gạch chân)")
+elif udev_rule_ok:
+    if not os.path.isdir("/run/systemd/seats"):
+        in_input_grp = False
+        try:
+            import grp
+            input_gid = grp.getgrnam("input").gr_gid
+            in_input_grp = (input_gid == os.getgid()) or (input_gid in os.getgroups())
+        except Exception:
+            pass
+        if not in_input_grp and os.geteuid() != 0:
+            warnings += 1
+            print("• Bàn phím ảo /dev/uinput  : ⚠ Hệ thống không có systemd-logind và user chưa thuộc nhóm 'input' (sudo usermod -aG input \"$USER\")")
+        else:
+            print("• Bàn phím ảo /dev/uinput  : ℹ Có rule udev; dùng ForwardKey dự phòng nếu chưa nạp module uinput")
+    else:
+        print("• Bàn phím ảo /dev/uinput  : ℹ Có rule udev; dùng ForwardKey dự phòng nếu trong container/chưa nạp uinput")
+else:
+    print("• Bàn phím ảo /dev/uinput  : ℹ Dùng ForwardKey dự phòng (chưa thấy rule udev uinput)")
+
+# im-config (~/.xinputrc) & competing Vietnamese IME checks (preserving NidoOS nido-vielotus as primary!)
+xinputrc_path = os.path.expanduser("~/.xinputrc")
+if os.path.isfile(xinputrc_path):
+    try:
+        x_mode = ""
+        with open(xinputrc_path, "r", encoding="utf-8", errors="ignore") as xf:
+            for ln in xf:
+                s = ln.strip()
+                if s.startswith("run_im "):
+                    x_mode = s.split()[1].strip().lower()
+                    break
+        if x_mode:
+            if x_mode in ("none", "xim"):
+                warnings += 1
+                print(f"• Cấu hình im-config       : ⚠ ~/.xinputrc đang đặt 'run_im {x_mode}' (có thể chặn IBus); khuyến nghị chạy 'im-config -n default' hoặc 'im-config -n ibus'")
+            elif (fcitx_up and not ibus_up and x_mode == "ibus") or (ibus_up and not fcitx_up and x_mode in ("fcitx", "fcitx5")):
+                warnings += 1
+                print(f"• Cấu hình im-config       : ⚠ ~/.xinputrc đặt 'run_im {x_mode}' nhưng tiến trình đang chạy lại khác — dễ gây xung đột sau khi đăng nhập lại")
+            else:
+                print(f"• Cấu hình im-config       : ✓ ~/.xinputrc ({x_mode})")
+    except Exception:
+        pass
+
+competing_imes = []
+if gsettings_bin and ("gnome" in desktop.lower() or "ubuntu" in desktop.lower()):
+    try:
+        import ast as _ast
+        _src_raw = subprocess.check_output(
+            [gsettings_bin, "get", "org.gnome.desktop.input-sources", "sources"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        ).decode("utf-8", errors="replace").strip()
+        if _src_raw.startswith("@a(ss) "):
+            _src_raw = _src_raw[len("@a(ss) "):]
+        for kind, eid in (_ast.literal_eval(_src_raw) if _src_raw else []):
+            if kind == "ibus" and eid.lower() in ("bamboo", "ibus-bamboo", "unikey", "ibus-unikey"):
+                competing_imes.append(f"GNOME/{eid}")
+    except Exception:
+        pass
+fcitx_profile_path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "fcitx5", "profile")
+if os.path.isfile(fcitx_profile_path):
+    try:
+        with open(fcitx_profile_path, "r", encoding="utf-8", errors="ignore") as pf:
+            for ln in pf:
+                s = ln.strip()
+                if s.startswith("Name="):
+                    im_n = s.split("=", 1)[1].strip().lower()
+                    if im_n in ("unikey", "bamboo"):
+                        competing_imes.append(f"Fcitx5/{im_n}")
+    except Exception:
+        pass
+if competing_imes:
+    warnings += 1
+    print(f"• Bộ gõ xung đột           : ⚠ Đang bật song song bộ gõ tiếng Việt khác ({', '.join(sorted(set(competing_imes)))}) — nên gỡ bớt để tránh xung đột phím tắt.")
 
 print("----------------------------------------------------------------------")
 if errors == 0 and warnings == 0:

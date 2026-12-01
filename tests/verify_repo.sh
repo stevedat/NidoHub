@@ -128,7 +128,7 @@ expected = [
     "nido-hub_0.2.11_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
-    "nido-desktop_0.2.20_all.deb",
+    "nido-desktop_0.2.21_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -301,7 +301,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.20_all.deb":
+        elif fname == "nido-desktop_0.2.21_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -315,7 +315,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.14)", "nido-hub (>= 0.2.11)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.3)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard1)", "nido-ime-bridge (>= 0.2.10)", "nidobox (>= 1.5.9)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.14)", "nido-hub (>= 0.2.11)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.3)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.11)", "nidobox (>= 1.5.9)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -379,7 +379,7 @@ for suite in ("resolute", "noble"):
             base = v.split("-", 1)[0].split("+", 1)[0]
             return tuple(int(x) for x in base.split(".") if x.isdigit())
 
-        for v_pkg, min_ver in (("nidobox", (1, 5, 9)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 9))):
+        for v_pkg, min_ver in (("nidobox", (1, 5, 9)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 11))):
             vendor_debs = sorted((repo.parent / "packages" / "vendor").glob(f"{v_pkg}_*_{arch}.deb"))
             if not vendor_debs:
                 continue
@@ -2144,8 +2144,13 @@ for req_ui_tok in (
     "Be Vietnam Pro",
     "#2DD4BF",
     "NIDO_BRIDGE_ACTIVE",
+    "atomic_write_profile",
+    "vielotus.bak",
+    "dual-daemon",
+    "im-config",
 ):
     assert req_ui_tok in nido_vl_txt, f"nido-vielotus-settings missing NidoOS customization token: {req_ui_tok}"
+assert '"unikey", "ibus-unikey", "nido-vielotus"' not in nido_vl_txt, "nido-vielotus must never be flagged as competing IME on NidoOS"
 nido_vl_postinst = (root / "packages/nido-ime-bridge/DEBIAN/postinst").read_text(encoding="utf-8")
 nido_vl_postrm = (root / "packages/nido-ime-bridge/DEBIAN/postrm").read_text(encoding="utf-8")
 assert "dpkg-divert --package nido-ime-bridge --add" in nido_vl_postinst, "postinst must dpkg-divert vielotus-settings"
