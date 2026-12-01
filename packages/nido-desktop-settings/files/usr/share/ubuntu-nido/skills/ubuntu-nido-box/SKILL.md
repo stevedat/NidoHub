@@ -21,7 +21,7 @@ GUI window and support `--json` for structured output (returning
 
 ## Preflight
 
-Verify NidoBox engine, distro, and OCR availability first:
+Verify NidoBox engine, distro, OCR, AI policy/connectivity, and NidoOffice availability first:
 
 ```bash
 nidobox capabilities --json
@@ -29,24 +29,37 @@ nidobox version --json
 nidobox --self-test
 ```
 
-`nidobox capabilities --json` reports `engineAvailable`, `ecosystem`, and
-`ocr` (`mode`: `system` | `agent` | `unavailable`, installed Tesseract
-languages, and configured NidoAI vision fallback).
+`nidobox capabilities --json` reports:
+- `engineAvailable` & `ecosystem`
+- `ocr` (`mode`: `system` | `agent` | `unavailable`, installed Tesseract languages, Vision fallback)
+- `ai` (`policyEnabled`, `gatewayReachable`, `primaryKind`, `textAvailable`, `textModel`, `visionAvailable`, `visionModel`)
+- `nidoofficeAvailable` (`true` when `nidooffice` CLI is installed)
+
+Notice that NidoOS AI integration respects NidoHub's AI ON/OFF policy (`~/.config/ubuntu-nido/ai-policy.json` and `~/.nidoai/.env.local`), wakes `nidoai-gateway.service` on-demand when needed (zero idle RAM), and separates **Text AI** (supported by all backends including Tài khoản Nido, Gemini, OpenAI, Anthropic, and Ollama) from **Vision AI** (Gemini, OpenAI, Anthropic, or vision-capable Ollama models like `gemma3`/`qwen2.5vl`).
 
 ## Headless Agent-Native Workflows (`--json`)
 
-### 1. Offline / Agent OCR with Sensitive-Data Detection
+### 1. Offline / AI OCR (with Table Preservation), Translation & NidoOffice Export
 
-Extract text from screenshots, scanned invoices, or photos (`--mode auto`
-prefers offline Tesseract `vie+eng`, falling back to NidoAI Gateway Vision when
-configured):
+Extract text from screenshots, scanned invoices, receipts, or photos:
 
 ```bash
-# Structured JSON (includes ocrText, ocrRegions, sensitiveCount, ocrProvider)
+# Structured JSON (auto prefers offline Tesseract vie+eng; agent uses NidoAI Vision)
 nidobox ocr /path/to/image.png --mode auto --json
+
+# AI Vision OCR preserving complex layouts and tables as Markdown pipe tables
+nidobox ocr /path/to/invoice.png --mode agent --preserve-tables --json
 
 # Plain text for shell pipelines (e.g. pipe into nidooffice create)
 nidobox ocr /path/to/image.png --mode system
+
+# Translate EN <-> VI via NidoAI Gateway (works with Nido Account, Gemini, OpenAI, Ollama)
+nidobox translate --text "Total revenue increased by 24%" --to vi --json
+nidobox ocr /path/to/doc.png --mode auto | nidobox translate --to auto
+
+# End-to-end 1-step image -> editable Word (.docx) or Excel (.xlsx) via NidoOffice
+nidobox ocr-to-office /path/to/report.png --type docx --out /tmp/report.docx --json
+nidobox ocr-to-office /path/to/table.png --type xlsx --mode agent --out /tmp/table.xlsx --json
 ```
 
 ### 2. Batch Image Conversion & Resizing

@@ -46,7 +46,7 @@
       "protected": true,
       "status": "available",
       "packages": ["nidobox"],
-      "description": "NidoDrop LAN QR, Chụp & OCR Tiếng Việt, đổi ảnh đa luồng, giải nén giữ dấu & mở khoá ổ NTFS."
+      "description": "NidoDrop LAN QR, Chụp & OCR (ngoại tuyến & AI giữ bảng), dịch & xuất NidoOffice, đổi ảnh đa luồng, giải nén giữ dấu & mở khoá ổ NTFS."
     }
   ],
   "apps": [
