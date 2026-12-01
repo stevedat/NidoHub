@@ -864,7 +864,7 @@ else:
 repair_only = sys.argv[2] == "1"
 force_rebind = sys.argv[3] == "1"
 
-# Ensure user IBus component cache has the latest '🇻🇳 tex' / '🇻🇳 vni' symbols
+# Ensure user IBus component cache has the latest '🇻🇳T' / '🇻🇳V' symbols
 ibus_cache_dir = os.path.expanduser("~/.cache/ibus/bus")
 cache_refreshed = False
 if os.path.isdir(ibus_cache_dir):
@@ -1387,7 +1387,7 @@ if gsettings_bin and ("gnome" in desktop.lower() or "ubuntu" in desktop.lower())
         mru_list = list(ast.literal_eval(mru_raw)) if mru_raw else []
         if mru_list and mru_list[0] == ("xkb", "vn"):
             warnings += 1
-            print("• Nguồn gõ GNOME đang bật  : ⚠ Đang chọn bàn phím tĩnh 'Vietnamese (vi)' xuất mã NFD rời dấu — hãy chuyển sang 'SenBoard (🇻🇳 tex)'!")
+            print("• Nguồn gõ GNOME đang bật  : ⚠ Đang chọn bàn phím tĩnh 'Vietnamese (vi)' xuất mã NFD rời dấu — hãy chuyển sang 'SenBoard (🇻🇳T)'!")
         elif any(s[0] == "ibus" and s[1] in ("nido-vielotus", "nido-vielotus-vni") for s in (mru_list or src_list)):
             active_id = mru_list[0][1] if (mru_list and mru_list[0][0] == "ibus") else "nido-vielotus"
             print(f"• Nguồn gõ GNOME đang bật  : ✓ Đã đăng ký SenBoard NidoOS Không gạch chân ({active_id})")
@@ -1399,7 +1399,7 @@ if gsettings_bin and ("gnome" in desktop.lower() or "ubuntu" in desktop.lower())
             else:
                 print(f"• Nguồn gõ GNOME đang bật  : ✓ Đã đăng ký SenBoard ({active_id})")
             if ("xkb", "vn") in src_list:
-                print("  ℹ Lưu ý: Danh sách bàn phím còn mục tĩnh 'Vietnamese (vi)' — trên thanh trên cùng hãy chọn '🇻🇳 tex', không chọn 'vi'.")
+                print("  ℹ Lưu ý: Danh sách bàn phím còn mục tĩnh 'Vietnamese (vi)' — trên thanh trên cùng hãy chọn '🇻🇳T', không chọn 'vi'.")
     except Exception:
         pass
 
@@ -1530,7 +1530,7 @@ print("----------------------------------------------------------------------")
 if errors == 0 and warnings == 0:
     print("✓ Kết luận: Hệ thống SenBoard hoạt động hoàn hảo (0 lỗi, 0 cảnh báo).")
     if is_gnome:
-        print("  ℹ Lưu ý GNOME Wayland: Nếu vừa mới cài mà thanh trên cùng chưa hiện '🇻🇳 tex' hoặc Settings hiện chữ 'vielotus', hãy Log Out & Log In 1 lần.")
+        print("  ℹ Lưu ý GNOME Wayland: Nếu vừa mới cài mà thanh trên cùng chưa hiện '🇻🇳T' hoặc Settings hiện chữ 'vielotus', hãy Log Out & Log In 1 lần.")
     elif is_kde:
         print("  ℹ Lưu ý KDE Wayland: Nếu ứng dụng mở sẵn trước khi cài chưa nhận gõ tiếng Việt, hãy mở lại ứng dụng đó (hoặc Log Out & Log In 1 lần).")
 elif errors == 0:
@@ -1660,7 +1660,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.10"
+NIDO_BRIDGE_VERSION = "0.2.12"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -3095,7 +3095,7 @@ def detect_linux_ime_status():
                     return (
                         "warn",
                         tr("Đang chọn bàn phím tĩnh 'Vietnamese (vi)'", "Static layout 'Vietnamese (vi)' active"),
-                        tr("Hãy chọn '🇻🇳 tex' trên thanh trên cùng để gõ dấu (không chọn 'vi')", "Pick '🇻🇳 tex' in the top bar for diacritics (not 'vi')"),
+                        tr("Hãy chọn '🇻🇳T' trên thanh trên cùng để gõ dấu (không chọn 'vi')", "Pick '🇻🇳T' in the top bar for diacritics (not 'vi')"),
                     )
                 if NIDO_BRIDGE_ACTIVE and mru_list and mru_list[0][0] == "ibus" and mru_list[0][1] in ("vielotus", "vielotus-vni"):
                     return (
@@ -3105,7 +3105,11 @@ def detect_linux_ime_status():
                     )
             except Exception:
                 pass
-        im_badge = "vni" if cfg["INPUT_METHOD"] == "vni" else "tex"
+        tlang = normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi"))
+        if tlang == "vi":
+            im_badge = "VI • VNI" if cfg["INPUT_METHOD"] == "vni" else "VI • Telex"
+        else:
+            im_badge = LANG_META.get(tlang, (tlang.upper(), "", ""))[0]
         if NIDO_BRIDGE_ACTIVE:
             return (
                 "ok",
@@ -3311,6 +3315,7 @@ def on_select_im(mode):
         cfg["INPUT_METHOD"] = mode
         refresh_hero_cards()
         refresh_test_entry_placeholder()
+        refresh_status_card()
         save_current_config()
 
 def on_toggle_flex(*_):
@@ -3334,6 +3339,7 @@ def on_select_typing_lang(lang_code):
     refresh_hero_cards()
     refresh_tile2()
     refresh_test_entry_placeholder()
+    refresh_status_card()
     refresh_footer_status()
     save_current_config()
 
@@ -3430,6 +3436,7 @@ def open_manage_langs_sheet(*_, auto_close=False):
         refresh_hero_cards()
         refresh_tile2()
         refresh_test_entry_placeholder()
+        refresh_status_card()
         refresh_footer_status()
         save_current_config()
 
@@ -5374,10 +5381,10 @@ case "${1:-}" in
         save_and_apply "${INPUT_METHOD}" "1" "1" "${SET_DEF}" "1"
         if vl_cli_is_en; then
             echo "✅ Enabled SenBoard IME (${INPUT_METHOD})."
-            echo "ℹ Ubuntu/GNOME (Wayland) note: if '🇻🇳 tex' is missing in the top bar or Settings shows 'vielotus', Log Out & Log Back In once."
+            echo "ℹ Ubuntu/GNOME (Wayland) note: if '🇻🇳T' is missing in the top bar or Settings shows 'vielotus', Log Out & Log Back In once."
         else
             echo "✅ Đã kích hoạt bộ gõ SenBoard (${INPUT_METHOD}) theo yêu cầu."
-            echo "ℹ Lưu ý Ubuntu/GNOME (Wayland): Nếu thanh trên cùng chưa hiện '🇻🇳 tex' hoặc Settings chỉ hiện chữ 'vielotus', hãy Đăng xuất (Log Out) & Đăng nhập lại 1 lần."
+            echo "ℹ Lưu ý Ubuntu/GNOME (Wayland): Nếu thanh trên cùng chưa hiện '🇻🇳T' hoặc Settings chỉ hiện chữ 'vielotus', hãy Đăng xuất (Log Out) & Đăng nhập lại 1 lần."
         fi
         exit 0
         ;;
@@ -5875,7 +5882,7 @@ from tkinter import ttk
 
 config_path = sys.argv[1]
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.10"
+NIDO_BRIDGE_VERSION = "0.2.12"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",

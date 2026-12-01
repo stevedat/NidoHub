@@ -22,6 +22,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <gio/gio.h>
 #include <glib.h>
 #include <ibus.h>
 #include <linux/input-event-codes.h>
@@ -38,7 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.10"
+#define NIDO_IME_VERSION "0.2.12"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -666,6 +667,29 @@ static const char *vl_typing_lang_native_name(int lang_id) {
         "Italiano"
     };
     return (lang_id >= 0 && lang_id < 8) ? kNames[lang_id] : kNames[0];
+}
+
+/* Dynamic GNOME Shell Top Bar symbol (IBus InputMode property).
+ * GNOME Shell's js/ui/status/keyboard.js accepts 1..2 Unicode grapheme clusters
+ * (`Intl.Segmenter` granularity='grapheme'): 🇻🇳T / 🇻🇳V = 2 graphemes; EN..IT = 2. */
+static const char *vl_input_mode_symbol(int lang_id, vielotus_input_method_t method) {
+    switch (lang_id) {
+        case VIELOTUS_LANG_VIETNAMESE:
+            return (method == VIELOTUS_INPUT_VNI)
+                ? "\xF0\x9F\x87\xBB\xF0\x9F\x87\xB3V"
+                : "\xF0\x9F\x87\xBB\xF0\x9F\x87\xB3T";
+        case VIELOTUS_LANG_ENGLISH:    return "EN";
+        case VIELOTUS_LANG_SPANISH:    return "ES";
+        case VIELOTUS_LANG_PORTUGUESE: return "PT";
+        case VIELOTUS_LANG_FRENCH:     return "FR";
+        case VIELOTUS_LANG_GERMAN:     return "DE";
+        case VIELOTUS_LANG_INDONESIAN: return "ID";
+        case VIELOTUS_LANG_ITALIAN:    return "IT";
+        default:
+            return (method == VIELOTUS_INPUT_VNI)
+                ? "\xF0\x9F\x87\xBB\xF0\x9F\x87\xB3V"
+                : "\xF0\x9F\x87\xBB\xF0\x9F\x87\xB3T";
+    }
 }
 
 static uint32_t vl_parse_enabled_languages_mask(const char *csv) {
@@ -3409,6 +3433,10 @@ struct _NidoVielotusEngine {
     NidoCoreState core;
     gchar *config_dir;
     time_t config_mtime;
+    long config_mtime_nsec;
+    ino_t config_ino;
+    GFileMonitor *config_dir_monitor;
+    gulong config_dir_monitor_sig;
     time_t macros_mtime;
     bool macros_had_file;
     bool engine_enabled;
@@ -3416,6 +3444,7 @@ struct _NidoVielotusEngine {
     VlPresentationRules presentation_rules;
 
     IBusPropList *prop_list;
+    IBusProperty *prop_input_mode;
     IBusProperty *prop_telex;
     IBusProperty *prop_vni;
     IBusProperty *prop_latin_auto;
@@ -3428,6 +3457,7 @@ struct _NidoVielotusEngine {
     IBusProperty *prop_dev;
     bool prop_is_en;
     int prop_typing_lang;
+    vielotus_input_method_t prop_method;
     uint32_t prop_enabled_mask;
     bool prop_latin_auto_val;
 
@@ -3896,12 +3926,31 @@ static void update_prop_toggle(NidoVielotusEngine *self, IBusProperty *prop, boo
     ibus_engine_update_property(IBUS_ENGINE(self), prop);
 }
 
+static void record_config_stat(NidoVielotusEngine *self, const struct stat *st) {
+    if (!self || !st) {
+        return;
+    }
+    self->config_mtime = st->st_mtime;
+    self->config_mtime_nsec = st->st_mtim.tv_nsec;
+    self->config_ino = st->st_ino;
+}
+
+static bool config_stat_changed(const NidoVielotusEngine *self, const struct stat *st) {
+    if (!self || !st) {
+        return true;
+    }
+    return st->st_mtime != self->config_mtime ||
+           st->st_mtim.tv_nsec != self->config_mtime_nsec ||
+           st->st_ino != self->config_ino;
+}
+
 static void sync_properties_ui(NidoVielotusEngine *self) {
     bool want_en = vl_ui_is_english(self->core.cfg.ui_language);
     uint32_t want_mask = self->core.cfg.enabled_languages_mask | (1u << (uint32_t)self->core.cfg.typing_lang);
     if (!self->prop_list ||
         want_en != self->prop_is_en ||
         self->core.cfg.typing_lang != self->prop_typing_lang ||
+        self->core.method != self->prop_method ||
         want_mask != self->prop_enabled_mask ||
         self->core.cfg.latin_auto_accent != self->prop_latin_auto_val) {
         build_properties(self);
@@ -3930,12 +3979,12 @@ static void reload_user_config_if_changed(NidoVielotusEngine *self, bool force, 
     gchar *cfg_path = g_build_filename(self->config_dir, "config.env", NULL);
     struct stat st;
     if (stat(cfg_path, &st) == 0) {
-        if (force || st.st_mtime != self->config_mtime) {
+        if (force || config_stat_changed(self, &st)) {
             gchar *content = NULL;
             if (g_file_get_contents(cfg_path, &content, NULL, NULL)) {
                 parse_config_env_text(content, &self->core.cfg);
                 g_free(content);
-                self->config_mtime = st.st_mtime;
+                record_config_stat(self, &st);
                 if (apply_input_method && self->core.cfg.has_input_method) {
                     self->core.method = self->core.cfg.config_method;
                 }
@@ -3994,11 +4043,76 @@ static IBusProperty *make_toggle_prop(const char *key, const char *label, bool c
     );
 }
 
+static bool is_watched_config_file(GFile *f) {
+    if (!f) {
+        return false;
+    }
+    gchar *base = g_file_get_basename(f);
+    if (!base) {
+        return false;
+    }
+    bool match = (strcmp(base, "config.env") == 0 ||
+                  strcmp(base, "macros.json") == 0 ||
+                  strcmp(base, "typing-modes.yml") == 0);
+    g_free(base);
+    return match;
+}
+
+static void on_config_dir_changed(
+    GFileMonitor *monitor,
+    GFile *file,
+    GFile *other_file,
+    GFileMonitorEvent event_type,
+    gpointer user_data
+) {
+    (void)monitor;
+    NidoVielotusEngine *self = (NidoVielotusEngine *)user_data;
+    if (!self) {
+        return;
+    }
+    switch (event_type) {
+        case G_FILE_MONITOR_EVENT_CHANGED:
+        case G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT:
+        case G_FILE_MONITOR_EVENT_CREATED:
+        case G_FILE_MONITOR_EVENT_DELETED:
+        case G_FILE_MONITOR_EVENT_RENAMED:
+        case G_FILE_MONITOR_EVENT_MOVED_IN:
+            break;
+        default:
+            return;
+    }
+    if (!is_watched_config_file(file) && !is_watched_config_file(other_file)) {
+        return;
+    }
+    reload_user_config_if_changed(self, false, true);
+}
+
+static void start_config_dir_monitor(NidoVielotusEngine *self) {
+    if (!self || !self->config_dir || self->config_dir_monitor) {
+        return;
+    }
+    g_mkdir_with_parents(self->config_dir, 0700);
+    GFile *dir = g_file_new_for_path(self->config_dir);
+    GError *err = NULL;
+    GFileMonitor *mon = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &err);
+    g_object_unref(dir);
+    if (err) {
+        g_error_free(err);
+    }
+    if (mon) {
+        self->config_dir_monitor = mon;
+        self->config_dir_monitor_sig = g_signal_connect(
+            mon, "changed", G_CALLBACK(on_config_dir_changed), self
+        );
+    }
+}
+
 static void build_properties(NidoVielotusEngine *self) {
     if (self->prop_list) {
         g_object_unref(self->prop_list);
         self->prop_list = NULL;
     }
+    self->prop_input_mode = NULL;
     self->prop_telex = NULL;
     self->prop_vni = NULL;
     self->prop_latin_auto = NULL;
@@ -4018,9 +4132,14 @@ static void build_properties(NidoVielotusEngine *self) {
     const uint32_t enabled_mask = self->core.cfg.enabled_languages_mask | (1u << (uint32_t)tlang);
     self->prop_is_en = is_en;
     self->prop_typing_lang = tlang;
+    self->prop_method = self->core.method;
     self->prop_enabled_mask = enabled_mask;
     self->prop_latin_auto_val = self->core.cfg.latin_auto_accent;
 
+    /* Standard GNOME Shell / IBus "InputMode" property drives the Top Bar indicator
+     * dynamically (🇻🇳T / 🇻🇳V for Vietnamese Telex/VNI; EN, ES, PT, FR, DE, ID, IT
+     * for global Latin languages) while grouping enabled languages in a clean submenu. */
+    IBusPropList *lang_sub = ibus_prop_list_new();
     for (int lid = 0; lid < 8; lid++) {
         if ((enabled_mask & (1u << (uint32_t)lid)) == 0u) {
             continue;
@@ -4038,8 +4157,44 @@ static void build_properties(NidoVielotusEngine *self) {
             (tlang == lid) ? PROP_STATE_CHECKED : PROP_STATE_UNCHECKED,
             NULL
         );
-        ibus_prop_list_append(self->prop_list, lang_prop);
+        ibus_prop_list_append(lang_sub, lang_prop);
     }
+
+    char mode_label[96];
+    if (tlang == VIELOTUS_LANG_VIETNAMESE) {
+        snprintf(
+            mode_label,
+            sizeof(mode_label),
+            "%s: %s (%s)",
+            is_en ? "Language" : "Ngôn ngữ",
+            vl_typing_lang_native_name(tlang),
+            self->core.method == VIELOTUS_INPUT_VNI ? "VNI" : "Telex"
+        );
+    } else {
+        snprintf(
+            mode_label,
+            sizeof(mode_label),
+            "%s: %s",
+            is_en ? "Language" : "Ngôn ngữ",
+            vl_typing_lang_native_name(tlang)
+        );
+    }
+    self->prop_input_mode = ibus_property_new(
+        "InputMode",
+        PROP_TYPE_MENU,
+        ibus_text_new_from_string(mode_label),
+        NULL,
+        ibus_text_new_from_string(is_en ? "Active typing language" : "Ngôn ngữ gõ đang bật"),
+        TRUE,
+        TRUE,
+        PROP_STATE_UNCHECKED,
+        lang_sub
+    );
+    ibus_property_set_symbol(
+        self->prop_input_mode,
+        ibus_text_new_from_string(vl_input_mode_symbol(tlang, self->core.method))
+    );
+    ibus_prop_list_append(self->prop_list, self->prop_input_mode);
 
     IBusProperty *sep_lang = ibus_property_new(
         "sep-lang", PROP_TYPE_SEPARATOR, NULL, NULL, NULL, TRUE, TRUE, PROP_STATE_UNCHECKED, NULL
@@ -4817,7 +4972,7 @@ static void engine_enable(IBusEngine *engine) {
         gchar *cfg_path = g_build_filename(self->config_dir, "config.env", NULL);
         struct stat st;
         if (stat(cfg_path, &st) == 0) {
-            self->config_mtime = st.st_mtime;
+            record_config_stat(self, &st);
         }
         g_free(cfg_path);
     }
@@ -4981,7 +5136,7 @@ static void engine_property_activate(IBusEngine *engine, const gchar *prop_name,
             gchar *cfg_path = g_build_filename(self->config_dir, "config.env", NULL);
             struct stat st;
             if (stat(cfg_path, &st) == 0) {
-                self->config_mtime = st.st_mtime;
+                record_config_stat(self, &st);
             }
             g_free(cfg_path);
         }
@@ -5026,6 +5181,15 @@ static void engine_finalize(GObject *obj) {
         g_vl.destroy_session(self->core.session);
         self->core.session = NULL;
     }
+    if (self->config_dir_monitor) {
+        if (self->config_dir_monitor_sig != 0) {
+            g_signal_handler_disconnect(self->config_dir_monitor, self->config_dir_monitor_sig);
+            self->config_dir_monitor_sig = 0;
+        }
+        g_file_monitor_cancel(self->config_dir_monitor);
+        g_object_unref(self->config_dir_monitor);
+        self->config_dir_monitor = NULL;
+    }
     if (self->prop_list) {
         g_object_unref(self->prop_list);
         self->prop_list = NULL;
@@ -5049,6 +5213,7 @@ static void nido_vielotus_engine_init(NidoVielotusEngine *self) {
     self->core.active_presentation_mode = VL_PRESENTATION_AUTOMATIC;
     self->core.session = g_vl.create_session();
     self->config_dir = get_vielotus_config_dir();
+    start_config_dir_monitor(self);
     build_properties(self);
 }
 
@@ -6007,6 +6172,21 @@ static int run_self_test(const char *capi_path) {
                         lcfg.typing_lang, csv, lcfg.ui_language);
                 ok = false;
             }
+        }
+
+        /* 7e. Dynamic GNOME Top Bar InputMode symbol mapping (<= 2 graphemes) */
+        if (strcmp(vl_input_mode_symbol(VIELOTUS_LANG_VIETNAMESE, VIELOTUS_INPUT_TELEX), "\xF0\x9F\x87\xBB\xF0\x9F\x87\xB3T") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_VIETNAMESE, VIELOTUS_INPUT_VNI), "\xF0\x9F\x87\xBB\xF0\x9F\x87\xB3V") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_ENGLISH, VIELOTUS_INPUT_TELEX), "EN") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_ENGLISH, VIELOTUS_INPUT_VNI), "EN") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_SPANISH, VIELOTUS_INPUT_TELEX), "ES") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_PORTUGUESE, VIELOTUS_INPUT_TELEX), "PT") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_FRENCH, VIELOTUS_INPUT_TELEX), "FR") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_GERMAN, VIELOTUS_INPUT_TELEX), "DE") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_INDONESIAN, VIELOTUS_INPUT_TELEX), "ID") != 0 ||
+            strcmp(vl_input_mode_symbol(VIELOTUS_LANG_ITALIAN, VIELOTUS_INPUT_TELEX), "IT") != 0) {
+            fprintf(stderr, "[FAIL] Dynamic InputMode symbol mapping mismatch\n");
+            ok = false;
         }
 
         st.cfg.typing_lang = VIELOTUS_LANG_VIETNAMESE;

@@ -6,7 +6,7 @@
 <component>
     <name>org.nidoos.IBus.VieLotus</name>
     <description>NidoOS SenBoard Zero-Underline Global Keyboard</description>
-    <version>0.2.10</version>
+    <version>0.2.12</version>
     <author>Nido Holdings</author>
     <homepage>https://nido-holdings.com</homepage>
     <license>MIT</license>
@@ -27,7 +27,7 @@
             <icon>vielotus</icon>
             <layout>us</layout>
             <rank>100</rank>
-            <symbol>🇻🇳 tex</symbol>
+            <symbol>🇻🇳T</symbol>
             <setup>/usr/bin/vielotus-settings</setup>
         </engine>
         <engine>
@@ -40,7 +40,7 @@
             <icon>vielotus</icon>
             <layout>us</layout>
             <rank>99</rank>
-            <symbol>🇻🇳 vni</symbol>
+            <symbol>🇻🇳V</symbol>
             <setup>/usr/bin/vielotus-settings</setup>
         </engine>
     </engines>
