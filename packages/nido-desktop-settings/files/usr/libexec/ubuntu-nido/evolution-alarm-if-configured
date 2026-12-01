@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Launch Evolution Calendar Alarm Notify only when the user actually has at
+# least one GNOME Online Account (Google / Microsoft 365 / Nextcloud) or a
+# local calendar event / task. Avoids keeping ~150-220 MB of Evolution daemons
+# resident at login on clean desktops with no configured calendars.
+set -euo pipefail
+
+ALARM_BIN="${NIDO_EVOLUTION_ALARM_BIN:-/usr/libexec/evolution-data-server/evolution-alarm-notify}"
+XDG_CFG="${XDG_CONFIG_HOME:-${HOME}/.config}"
+XDG_DATA="${XDG_DATA_HOME:-${HOME}/.local/share}"
+GOA_CONF="${XDG_CFG}/goa-1.0/accounts.conf"
+EV_CAL_DIR="${XDG_DATA}/evolution/calendar"
+EV_TASK_DIR="${XDG_DATA}/evolution/tasks"
+
+should_launch_evolution_alarm() {
+  if [ -f "$GOA_CONF" ] && grep -qsE '^\[Account ' "$GOA_CONF" 2>/dev/null; then
+    return 0
+  fi
+  if [ -d "$EV_CAL_DIR" ] && grep -rqs 'BEGIN:VEVENT' "$EV_CAL_DIR" 2>/dev/null; then
+    return 0
+  fi
+  if [ -d "$EV_TASK_DIR" ] && grep -rqs 'BEGIN:VTODO' "$EV_TASK_DIR" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+run_self_test() {
+  local tmp_dir fake_alarm rc
+  tmp_dir="$(mktemp -d /tmp/nido-evo-alarm-test.XXXXXX)"
+  trap 'rm -rf "${tmp_dir:-}"' RETURN
+
+  fake_alarm="${tmp_dir}/fake-alarm"
+  cat > "$fake_alarm" <<'EOF'
+#!/usr/bin/env bash
+echo "EVOLUTION_ALARM_LAUNCHED"
+EOF
+  chmod 755 "$fake_alarm"
+
+  # 1. Clean HOME -> must skip (0 MB resident)
+  local out
+  out="$(HOME="${tmp_dir}/clean" XDG_CONFIG_HOME="${tmp_dir}/clean/.config" XDG_DATA_HOME="${tmp_dir}/clean/.local/share" NIDO_EVOLUTION_ALARM_BIN="$fake_alarm" bash "$0")"
+  [ -z "$out" ] || { echo "Expected skip on clean HOME, got: $out" >&2; return 1; }
+
+  # 2. Empty calendar.ics (no VEVENT) -> must skip
+  mkdir -p "${tmp_dir}/empty_cal/.local/share/evolution/calendar/system"
+  printf 'BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n' > "${tmp_dir}/empty_cal/.local/share/evolution/calendar/system/calendar.ics"
+  out="$(HOME="${tmp_dir}/empty_cal" XDG_CONFIG_HOME="${tmp_dir}/empty_cal/.config" XDG_DATA_HOME="${tmp_dir}/empty_cal/.local/share" NIDO_EVOLUTION_ALARM_BIN="$fake_alarm" bash "$0")"
+  [ -z "$out" ] || { echo "Expected skip on empty calendar, got: $out" >&2; return 1; }
+
+  # 3. GNOME Online Account configured -> must launch
+  mkdir -p "${tmp_dir}/with_goa/.config/goa-1.0"
+  printf '[Account account_123456]\nProvider=google\n' > "${tmp_dir}/with_goa/.config/goa-1.0/accounts.conf"
+  out="$(HOME="${tmp_dir}/with_goa" XDG_CONFIG_HOME="${tmp_dir}/with_goa/.config" XDG_DATA_HOME="${tmp_dir}/with_goa/.local/share" NIDO_EVOLUTION_ALARM_BIN="$fake_alarm" bash "$0")"
+  [ "$out" = "EVOLUTION_ALARM_LAUNCHED" ] || { echo "Expected launch with GOA account, got: $out" >&2; return 1; }
+
+  # 4. Local calendar event present -> must launch
+  mkdir -p "${tmp_dir}/with_event/.local/share/evolution/calendar/system"
+  printf 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Test\nEND:VEVENT\nEND:VCALENDAR\n' > "${tmp_dir}/with_event/.local/share/evolution/calendar/system/calendar.ics"
+  out="$(HOME="${tmp_dir}/with_event" XDG_CONFIG_HOME="${tmp_dir}/with_event/.config" XDG_DATA_HOME="${tmp_dir}/with_event/.local/share" NIDO_EVOLUTION_ALARM_BIN="$fake_alarm" bash "$0")"
+  [ "$out" = "EVOLUTION_ALARM_LAUNCHED" ] || { echo "Expected launch with local VEVENT, got: $out" >&2; return 1; }
+
+  # 5. Missing binary -> graceful exit 0
+  rc=0
+  HOME="${tmp_dir}/with_goa" XDG_CONFIG_HOME="${tmp_dir}/with_goa/.config" XDG_DATA_HOME="${tmp_dir}/with_goa/.local/share" NIDO_EVOLUTION_ALARM_BIN="${tmp_dir}/missing-bin" bash "$0" || rc=$?
+  [ "$rc" -eq 0 ] || { echo "Expected exit 0 on missing binary, got: $rc" >&2; return 1; }
+
+  echo "evolution-alarm-if-configured self-test passed."
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  run_self_test
+  exit 0
+fi
+
+if should_launch_evolution_alarm && [ -x "$ALARM_BIN" ]; then
+  exec "$ALARM_BIN" "$@"
+fi
+exit 0

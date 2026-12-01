@@ -143,7 +143,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoai-gateway_0.2.3${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoai-gateway_0.2.4${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 3. Native nidoagent-cli_<ver>_<arch>.deb (delegates to unified SEA binary, zero raw JS source)
   local ag_work="${work_tmp}/nidoagent-cli"

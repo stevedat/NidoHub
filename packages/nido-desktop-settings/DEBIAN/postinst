@@ -133,11 +133,18 @@ if [ -e /etc/xdg/autostart/vielotus-onboard.desktop ]; then
   rm -f /etc/xdg/autostart/vielotus-onboard.desktop
 fi
 
-# Restore Evolution calendar alarm notifications so Google/Microsoft 365/Nextcloud reminders work
-if dpkg-divert --list /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop 2>/dev/null \
-  | grep -q '/etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop.nido-disabled'; then
+# Replace unconditional Evolution alarm autostart with on-demand conditional launcher
+# (nido-evolution-alarm-notify.desktop -> evolution-alarm-if-configured) so calendar
+# reminders still work for users with Google/M365/Nextcloud accounts or local events,
+# while saving ~150-220 MB idle RAM on sessions without configured calendars.
+if [ -e /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop ]; then
+  if ! dpkg-divert --list /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop 2>/dev/null \
+    | grep -q '/etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop.nido-disabled'; then
+    dpkg-divert --local --rename \
+      --divert /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop.nido-disabled \
+      --add /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop >/dev/null 2>&1 || true
+  fi
   rm -f /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop
-  dpkg-divert --local --rename --remove /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop >/dev/null 2>&1 || true
 fi
 
 if [ -f /usr/lib/systemd/system/nido-installer-fonts.service ]; then
@@ -242,6 +249,18 @@ if [ "${1:-}" = "configure" ]; then
   fi
   if [ -x /usr/libexec/ubuntu-nido/configure-firewall ]; then
     /usr/libexec/ubuntu-nido/configure-firewall --ensure-rules >/dev/null 2>&1 || true
+  fi
+  # One-time migration for upgraded installs: switch snapd.service to on-demand
+  # socket activation (~57 MB RAM saved) when zero user snaps are installed.
+  if [ ! -f /run/casper-md5check.json ] && [ ! -d /snap/ubuntu-desktop-bootstrap ] \
+    && [ ! -f /var/lib/ubuntu-nido/snapd-socket-only-v1 ] \
+    && [ -d /run/systemd/system ] && command -v snap >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+    _nido_user_snaps="$(snap list 2>/dev/null | awk 'NR>1 && $1 !~ /^(bare|core[0-9]*|snapd|gnome-|gtk-common-themes|mesa-|firmware-updater|prompting-client)$/ {print $1}' || true)"
+    if [ -z "$_nido_user_snaps" ]; then
+      systemctl disable --now snapd.service snapd.seeded.service >/dev/null 2>&1 || true
+    fi
+    mkdir -p /var/lib/ubuntu-nido
+    date -u +"%Y-%m-%dT%H:%M:%SZ" > /var/lib/ubuntu-nido/snapd-socket-only-v1 || true
   fi
 fi
 

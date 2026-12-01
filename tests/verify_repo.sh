@@ -22,6 +22,7 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/packages/nido-desktop-settings/DEBIAN/prerm"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/bind-installer-fonts"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall"
+  "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/evolution-alarm-if-configured"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/local/bin/nido-welcome"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/local/bin/nidoagent-quicklaunch"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/etc/skel/.local/share/nautilus/scripts/Giao-cho-NidoAgent"
@@ -122,13 +123,13 @@ from pathlib import Path
 
 dist = Path(sys.argv[1])
 expected = [
-    "nidoai-gateway_0.2.3_all.deb",
+    "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.14_all.deb",
+    "nido-desktop-settings_0.2.15_all.deb",
     "nido-hub_0.2.11_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
-    "nido-desktop_0.2.22_all.deb",
+    "nido-desktop_0.2.23_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -184,7 +185,7 @@ for fname in expected:
         names = [m.name for m in tf.getmembers()]
         leaked = [n for n in names if n.endswith("/.env") or n.endswith("/.env.local") or n == "./.env" or n == "./.env.local"]
         assert not leaked, f"{fname}: SECRET LEAKED: {leaked}"
-        if fname == "nidoai-gateway_0.2.3_all.deb":
+        if fname == "nidoai-gateway_0.2.4_all.deb":
             assert "./usr/lib/nidoai/src/cli.mjs" in names, f"{fname}: missing pure JS cli.mjs entry"
             assert "./usr/lib/nidoai/src/gateway/anthropic-adapter.js" in names, f"{fname}: missing unified anthropic-adapter.js"
             assert "./usr/lib/nidoai/src/gateway/nido-account-adapter.js" in names, f"{fname}: missing nido-account-adapter.js"
@@ -196,9 +197,11 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.14_all.deb":
+        elif fname == "nido-desktop-settings_0.2.15_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
+                "./etc/xdg/autostart/nido-evolution-alarm-notify.desktop",
+                "./usr/libexec/ubuntu-nido/evolution-alarm-if-configured",
                 "./etc/goa.conf",
                 "./etc/dconf/profile/user",
                 "./etc/dconf/profile/gdm",
@@ -301,7 +304,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.22_all.deb":
+        elif fname == "nido-desktop_0.2.23_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -315,7 +318,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.14)", "nido-hub (>= 0.2.11)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.3)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.9)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.15)", "nido-hub (>= 0.2.11)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.4)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -379,7 +382,7 @@ for suite in ("resolute", "noble"):
             base = v.split("-", 1)[0].split("+", 1)[0]
             return tuple(int(x) for x in base.split(".") if x.isdigit())
 
-        for v_pkg, min_ver in (("nidobox", (1, 5, 9)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 12))):
+        for v_pkg, min_ver in (("nidobox", (1, 5, 10)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 12))):
             vendor_debs = sorted((repo.parent / "packages" / "vendor").glob(f"{v_pkg}_*_{arch}.deb"))
             if not vendor_debs:
                 continue
@@ -444,9 +447,9 @@ extract_root = sandbox / "rootfs"
 extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
-    "nidoai-gateway_0.2.3_all.deb",
+    "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.14_all.deb",
+    "nido-desktop-settings_0.2.15_all.deb",
     "nido-hub_0.2.11_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
@@ -2168,8 +2171,11 @@ settings_postinst_txt = (root / "packages/nido-desktop-settings/DEBIAN/postinst"
 assert "os-release.ubuntu" in hook_0100_txt and "lsb-release.ubuntu" in hook_0100_txt, "0100 hook must dpkg-divert os-release and lsb-release"
 assert "if [ -f /etc/nido-release ]; then" in settings_postinst_txt, "nido-desktop-settings postinst must guard os-release diversion with /etc/nido-release"
 assert "os-release.ubuntu" in settings_postinst_txt and "lsb-release.ubuntu" in settings_postinst_txt, "nido-desktop-settings postinst must dpkg-divert os-release and lsb-release"
-assert "org.gnome.Evolution-alarm-notify.desktop" not in hook_0110_txt, "0110 hook must preserve Evolution alarm notifications for Online Accounts calendar reminders"
-assert "org.gnome.Evolution-alarm-notify.desktop.nido-disabled" in settings_postinst_txt and "dpkg-divert --local --rename --remove /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop" in settings_postinst_txt, "nido-desktop-settings postinst must restore diverted Evolution alarm-notify"
+assert "org.gnome.Evolution-alarm-notify.desktop" in hook_0110_txt, "0110 hook must divert unconditional Evolution alarm autostart (replaced by conditional launcher)"
+assert "org.gnome.Evolution-alarm-notify.desktop.nido-disabled" in settings_postinst_txt and "dpkg-divert --local --rename" in settings_postinst_txt, "nido-desktop-settings postinst must divert unconditional Evolution alarm-notify"
+assert "snapd-socket-only-v1" in settings_postinst_txt and "systemctl disable --now snapd.service snapd.seeded.service" in settings_postinst_txt, "nido-desktop-settings postinst must migrate zero-user-snap installs to snapd socket-only"
+evo_alarm_script = root / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/evolution-alarm-if-configured"
+subprocess.run(["bash", str(evo_alarm_script), "--self-test"], check=True)
 subprocess.run(["bash", str(root / "scripts/build_ime_bridge.sh"), "--dry-run"], check=True)
 subprocess.run(["bash", str(root / "scripts/build_installer_vi.sh"), "--dry-run"], check=True)
 
@@ -2194,7 +2200,7 @@ subprocess.run(["bash", str(vm_gsk_script), "--self-test"], check=True)
 gw_unit_txt = (root / "packages/nidoai-gateway/files/usr/lib/systemd/user/nidoai-gateway.service").read_text(encoding="utf-8")
 assert "ConditionPathExists=%h/.config/ubuntu-nido/ai-policy.json" in gw_unit_txt, "nidoai-gateway.service must wait for ai-policy.json"
 assert "After=dbus.socket gnome-keyring-daemon.service" in gw_unit_txt, "nidoai-gateway.service must order after dbus & gnome-keyring"
-for req_gw_opt in ("NIDOAI_IDLE_TIMEOUT_MS=600000", "MemoryHigh=256M", "MemoryMax=512M", "OOMScoreAdjust=300", "Also=nidoai-gateway.socket"):
+for req_gw_opt in ("NIDOAI_IDLE_TIMEOUT_MS=180000", "MemoryHigh=256M", "MemoryMax=512M", "OOMScoreAdjust=300", "Also=nidoai-gateway.socket"):
     assert req_gw_opt in gw_unit_txt, f"nidoai-gateway.service missing {req_gw_opt}"
 for bad_user_opt in ("PrivateTmp=", "ProtectKernelTunables=", "ProtectKernelModules=", "ProtectControlGroups="):
     assert bad_user_opt not in gw_unit_txt, f"Unprivileged user unit nidoai-gateway.service must not set root-only {bad_user_opt}"

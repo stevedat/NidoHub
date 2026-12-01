@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar Reminders (On-Demand)
+Name[vi]=Nhắc nhở Lịch (Theo nhu cầu)
+Comment=Launch Evolution calendar notifications only when Online Accounts or local calendar events exist
+Comment[vi]=Chỉ khởi chạy nhắc nhở Lịch khi đã kết nối tài khoản trực tuyến hoặc có sự kiện cục bộ
+Exec=/usr/libexec/ubuntu-nido/evolution-alarm-if-configured
+Terminal=false
+NoDisplay=true
+OnlyShowIn=GNOME;
+X-GNOME-Autostart-Delay=10
