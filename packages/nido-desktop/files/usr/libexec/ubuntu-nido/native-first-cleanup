@@ -110,8 +110,8 @@ if [ -x /usr/bin/firefox ] && ! grep -qs "snap install firefox" /usr/bin/firefox
   rm -f /var/lib/snapd/desktop/applications/firefox_*.desktop 2>/dev/null || true
 fi
 
-# 3. Switch snapd to on-demand socket activation when zero user snaps remain (~150 MB RAM saved)
-USER_SNAPS="$(snap list 2>/dev/null | awk 'NR>1 && $1 !~ /^(bare|core[0-9]*|snapd|gnome-|gtk-common-themes|mesa-|firmware-updater|prompting-client)$/ {print $1}')"
+# 3. Switch snapd to on-demand socket activation when zero user snaps remain (~57-150 MB RAM saved)
+USER_SNAPS="$(snap list 2>/dev/null | awk 'NR>1 && $1 !~ /^(bare|core[0-9]*|snapd|gnome-.*|gtk-common-themes|mesa-.*|firmware-updater|prompting-client)$/ {print $1}')"
 if [ -z "$USER_SNAPS" ] && command -v systemctl >/dev/null 2>&1; then
   systemctl disable --now snapd.service snapd.seeded.service >/dev/null 2>&1 || true
 fi

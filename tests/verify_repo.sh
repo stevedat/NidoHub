@@ -125,11 +125,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.15_all.deb",
+    "nido-desktop-settings_0.2.16_all.deb",
     "nido-hub_0.2.11_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
-    "nido-desktop_0.2.23_all.deb",
+    "nido-desktop_0.2.24_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -197,7 +197,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.15_all.deb":
+        elif fname == "nido-desktop-settings_0.2.16_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/xdg/autostart/nido-evolution-alarm-notify.desktop",
@@ -304,7 +304,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.23_all.deb":
+        elif fname == "nido-desktop_0.2.24_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -318,7 +318,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.15)", "nido-hub (>= 0.2.11)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.4)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.16)", "nido-hub (>= 0.2.11)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.4)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -449,7 +449,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.15_all.deb",
+    "nido-desktop-settings_0.2.16_all.deb",
     "nido-hub_0.2.11_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
@@ -2173,7 +2173,15 @@ assert "if [ -f /etc/nido-release ]; then" in settings_postinst_txt, "nido-deskt
 assert "os-release.ubuntu" in settings_postinst_txt and "lsb-release.ubuntu" in settings_postinst_txt, "nido-desktop-settings postinst must dpkg-divert os-release and lsb-release"
 assert "org.gnome.Evolution-alarm-notify.desktop" in hook_0110_txt, "0110 hook must divert unconditional Evolution alarm autostart (replaced by conditional launcher)"
 assert "org.gnome.Evolution-alarm-notify.desktop.nido-disabled" in settings_postinst_txt and "dpkg-divert --local --rename" in settings_postinst_txt, "nido-desktop-settings postinst must divert unconditional Evolution alarm-notify"
-assert "snapd-socket-only-v1" in settings_postinst_txt and "systemctl disable --now snapd.service snapd.seeded.service" in settings_postinst_txt, "nido-desktop-settings postinst must migrate zero-user-snap installs to snapd socket-only"
+assert "snapd-socket-only-v2" in settings_postinst_txt and "gnome-.*|gtk-common-themes|mesa-.*" in settings_postinst_txt and "systemctl disable --now snapd.service snapd.seeded.service" in settings_postinst_txt, "nido-desktop-settings postinst must migrate zero-user-snap installs (matching gnome-46-2404 & mesa-2404) to snapd socket-only"
+cleanup_script_txt = (root / "packages/nido-desktop/files/usr/libexec/ubuntu-nido/native-first-cleanup").read_text(encoding="utf-8")
+assert "gnome-.*|gtk-common-themes|mesa-.*" in cleanup_script_txt, "native-first-cleanup snap regex must match versioned gnome-* and mesa-* base snaps"
+snap_awk_filter = r'NR>1 && $1 !~ /^(bare|core[0-9]*|snapd|gnome-.*|gtk-common-themes|mesa-.*|firmware-updater|prompting-client)$/ {print $1}'
+base_snaps_sample = "Name Version Rev\nbare 1.0 5\ncore24 2026 1\ngnome-46-2404 0 1\ngtk-common-themes 0 1\nmesa-2404 25 1\nprompting-client 0 1\nsnapd 2.75 1\n"
+res_base = subprocess.run(["awk", snap_awk_filter], input=base_snaps_sample, text=True, capture_output=True, check=True)
+assert res_base.stdout.strip() == "", f"Base-only snaps must produce empty user snaps, got: {res_base.stdout!r}"
+res_user = subprocess.run(["awk", snap_awk_filter], input=base_snaps_sample + "spotify 1.2 9\n", text=True, capture_output=True, check=True)
+assert res_user.stdout.strip() == "spotify", f"Expected user snap 'spotify', got: {res_user.stdout!r}"
 evo_alarm_script = root / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/evolution-alarm-if-configured"
 subprocess.run(["bash", str(evo_alarm_script), "--self-test"], check=True)
 subprocess.run(["bash", str(root / "scripts/build_ime_bridge.sh"), "--dry-run"], check=True)

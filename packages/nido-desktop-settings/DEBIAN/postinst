@@ -253,14 +253,14 @@ if [ "${1:-}" = "configure" ]; then
   # One-time migration for upgraded installs: switch snapd.service to on-demand
   # socket activation (~57 MB RAM saved) when zero user snaps are installed.
   if [ ! -f /run/casper-md5check.json ] && [ ! -d /snap/ubuntu-desktop-bootstrap ] \
-    && [ ! -f /var/lib/ubuntu-nido/snapd-socket-only-v1 ] \
+    && [ ! -f /var/lib/ubuntu-nido/snapd-socket-only-v2 ] \
     && [ -d /run/systemd/system ] && command -v snap >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
-    _nido_user_snaps="$(snap list 2>/dev/null | awk 'NR>1 && $1 !~ /^(bare|core[0-9]*|snapd|gnome-|gtk-common-themes|mesa-|firmware-updater|prompting-client)$/ {print $1}' || true)"
+    _nido_user_snaps="$(snap list 2>/dev/null | awk 'NR>1 && $1 !~ /^(bare|core[0-9]*|snapd|gnome-.*|gtk-common-themes|mesa-.*|firmware-updater|prompting-client)$/ {print $1}' || true)"
     if [ -z "$_nido_user_snaps" ]; then
       systemctl disable --now snapd.service snapd.seeded.service >/dev/null 2>&1 || true
     fi
     mkdir -p /var/lib/ubuntu-nido
-    date -u +"%Y-%m-%dT%H:%M:%SZ" > /var/lib/ubuntu-nido/snapd-socket-only-v1 || true
+    date -u +"%Y-%m-%dT%H:%M:%SZ" > /var/lib/ubuntu-nido/snapd-socket-only-v2 || true
   fi
 fi
 
