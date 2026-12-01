@@ -99,7 +99,7 @@ native-packages-arm64:
 
 release-apt-native:
 	DEB_VERSION_SUFFIX="" bash packages/build-all.sh
-	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.4_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.4_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.16_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.16_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.4_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.4_amd64.deb ]; then \
+	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.4_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.4_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.17_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.17_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.4_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.4_amd64.deb ]; then \
 		APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
 	fi
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --out-dir apt-repo

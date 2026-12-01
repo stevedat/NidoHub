@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.16"
+NIDO_HUB_VERSION = "0.2.17"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -4762,6 +4762,12 @@ def run_gtk_app(
                 built_pages.add("assistant")
 
                 def _clear_container(container: Any) -> None:
+                    try:
+                        cur_f = win.get_focus()
+                        if cur_f is not None and hasattr(cur_f, "is_ancestor") and cur_f.is_ancestor(container):
+                            win.set_focus(None)
+                    except Exception:
+                        pass
                     while True:
                         child = container.get_first_child()
                         if child is None:
@@ -4794,7 +4800,8 @@ def run_gtk_app(
                 chat_top_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 session_ids: list[str] = []
                 syncing_session_dd = [False]
-                session_dd = Gtk.DropDown.new_from_strings(["Cuộc trò chuyện mới"])
+                session_model = Gtk.StringList.new(["Cuộc trò chuyện mới"])
+                session_dd = Gtk.DropDown(model=session_model)
                 session_dd.set_size_request(180, -1)
                 new_chat_btn = Gtk.Button(label="Mới")
                 source_pill_btn = Gtk.Button(label="Đang kiểm tra AI...")
@@ -4968,7 +4975,7 @@ def run_gtk_app(
                         def _rm(_b: Gtk.Button, pos: int = idx) -> None:
                             if 0 <= pos < len(self.selected_files):
                                 self.selected_files.pop(pos)
-                                _rebuild_attachment_chips()
+                                _ui_idle(lambda: (_rebuild_attachment_chips(), False)[1])
 
                         chip.connect("clicked", _rm)
                         attach_chips_box.append(chip)
@@ -5000,7 +5007,7 @@ def run_gtk_app(
                             sel_idx = i
                     syncing_session_dd[0] = True
                     try:
-                        session_dd.set_model(Gtk.StringList.new(labels))
+                        session_model.splice(0, session_model.get_n_items(), labels)
                         session_dd.set_selected(sel_idx)
                     finally:
                         syncing_session_dd[0] = False
@@ -5110,9 +5117,14 @@ def run_gtk_app(
                                         def _on_undo(_ub: Gtk.Button, u: str = uid, ub_ref: Any = undo_b, sl2: Any = sl) -> None:
                                             ub_ref.set_sensitive(False)
                                             ur = backend.undo_organize_folder(u)
-                                            ub_ref.set_visible(False)
-                                            sl2.set_text(str(ur.get("message") or "Đã hoàn tác."))
-                                            _add_toast(toast_overlay, str(ur.get("message") or ""))
+
+                                            def _apply_undo() -> bool:
+                                                ub_ref.set_visible(False)
+                                                sl2.set_text(str(ur.get("message") or "Đã hoàn tác."))
+                                                _add_toast(toast_overlay, str(ur.get("message") or ""))
+                                                return False
+
+                                            _ui_idle(_apply_undo)
 
                                         undo_b.connect("clicked", _on_undo)
                                         br.append(undo_b)
@@ -5125,10 +5137,15 @@ def run_gtk_app(
 
                         def _on_cancel(_b: Gtk.Button, t: str = tok, ob: Any = ok_b, nb: Any = no_b, sl: Any = st_lbl) -> None:
                             backend.cancel_pending_action(t)
-                            ob.set_visible(False)
-                            nb.set_visible(False)
-                            sl.set_text("Đã hủy thao tác này.")
-                            sl.set_visible(True)
+
+                            def _apply_cancel() -> bool:
+                                ob.set_visible(False)
+                                nb.set_visible(False)
+                                sl.set_text("Đã hủy thao tác này.")
+                                sl.set_visible(True)
+                                return False
+
+                            _ui_idle(_apply_cancel)
 
                         ok_b.connect("clicked", _on_confirm)
                         no_b.connect("clicked", _on_cancel)
@@ -5308,7 +5325,7 @@ def run_gtk_app(
                         for s_title, s_prompt in starters:
                             sb = Gtk.Button(label=s_title)
                             sb.add_css_class("nido-starter-card")
-                            sb.connect("clicked", lambda _b, p=s_prompt: _submit_prompt_text(p))
+                            sb.connect("clicked", lambda _b, p=s_prompt: _ui_idle(lambda: (_submit_prompt_text(p), False)[1]))
                             starters_grid.append(sb)
                         empty_box.append(starters_grid)
                         messages_box.append(empty_box)
@@ -5467,7 +5484,7 @@ def run_gtk_app(
                         active_session_id[0] = session_ids[idx]
                         sessions_store["activeSessionId"] = active_session_id[0]
                         _lazy_attr("save_chat_sessions")(backend.home_dir, sessions_store)
-                        _render_active_session_messages()
+                        _ui_idle(lambda: (_render_active_session_messages(), False)[1])
 
                 key_ctrl = Gtk.EventControllerKey()
 
@@ -5568,6 +5585,14 @@ def run_gtk_app(
                         dlg.present()
 
                 def _refresh_automations_ui() -> None:
+                    try:
+                        cur_f = win.get_focus()
+                        if cur_f is not None and hasattr(cur_f, "is_ancestor") and (
+                            cur_f.is_ancestor(rem_group) or cur_f.is_ancestor(auto_group)
+                        ):
+                            win.set_focus(None)
+                    except Exception:
+                        pass
                     for old_r in rem_rows_list:
                         rem_group.remove(old_r)
                     rem_rows_list.clear()
@@ -5597,8 +5622,13 @@ def run_gtk_app(
                                 "clicked",
                                 lambda _b, rid=str(rem["id"]): (
                                     _lazy_attr("cancel_reminder")(backend.home_dir, rid),
-                                    _refresh_automations_ui(),
-                                    _add_toast(toast_overlay, "Đã xóa nhắc việc."),
+                                    _ui_idle(
+                                        lambda: (
+                                            _refresh_automations_ui(),
+                                            _add_toast(toast_overlay, "Đã xóa nhắc việc."),
+                                            False,
+                                        )[2]
+                                    ),
                                 ),
                             )
                             rr.add_suffix(del_b)
@@ -5664,8 +5694,13 @@ def run_gtk_app(
                                 "clicked",
                                 lambda _b, rid=str(rule["id"]): (
                                     _lazy_attr("delete_automation")(backend.home_dir, rid),
-                                    _refresh_automations_ui(),
-                                    _add_toast(toast_overlay, "Đã xóa quy trình."),
+                                    _ui_idle(
+                                        lambda: (
+                                            _refresh_automations_ui(),
+                                            _add_toast(toast_overlay, "Đã xóa quy trình."),
+                                            False,
+                                        )[2]
+                                    ),
                                 ),
                             )
                             ar.add_suffix(rm_b)
