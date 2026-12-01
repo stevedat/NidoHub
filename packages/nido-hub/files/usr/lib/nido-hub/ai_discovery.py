@@ -834,6 +834,82 @@ def parse_ollama_sha256sum(sha_text: str, asset_name: str) -> str | None:
     return None
 
 
+def is_ollama_endpoint_active(
+    http_getter: Callable[[str, dict[str, str] | None, float], tuple[int, Any, str]] | None = None,
+    system_active_probe: Callable[[], bool] | None = None,
+) -> bool:
+    """Return True if an Ollama daemon (e.g. system ollama.service) is already serving 127.0.0.1:11434."""
+    getter = http_getter or _http_json
+    try:
+        st, data, _ = getter("http://127.0.0.1:11434/api/tags", None, 0.5)
+        if st == 200 and isinstance(data, dict):
+            return True
+    except Exception:
+        pass
+    if system_active_probe is not None:
+        try:
+            return bool(system_active_probe())
+        except Exception:
+            return False
+    if shutil.which("systemctl"):
+        try:
+            res = subprocess.run(
+                ["systemctl", "is-active", "--quiet", "ollama.service"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2.0,
+            )
+            if res.returncode == 0:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def ensure_ollama_running(
+    home_dir: Path,
+    ollama_bin: str,
+    http_getter: Callable[[str, dict[str, str] | None, float], tuple[int, Any, str]] | None = None,
+    system_active_probe: Callable[[], bool] | None = None,
+    reload_systemd: bool = True,
+) -> str:
+    """Reuse an already-running Ollama daemon on 11434; otherwise enable the user service.
+
+    Prevents creating a competing `~/.config/systemd/user/ollama.service` that would
+    collide with a system-installed `/etc/systemd/system/ollama.service` on port 11434.
+    """
+    if is_ollama_endpoint_active(
+        http_getter=http_getter, system_active_probe=system_active_probe
+    ):
+        return "external-running"
+    _ensure_ollama_user_service(home_dir, ollama_bin, reload_systemd=reload_systemd)
+    return "user-service"
+
+
+def list_custom_ollama_models(
+    installed_models: list[str],
+    recommended_ids: list[str],
+) -> list[dict[str, Any]]:
+    """Return user-pulled Ollama models that are not already covered by curated recommendations."""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for raw in installed_models:
+        mid = str(raw or "").strip()
+        if not mid or mid in seen:
+            continue
+        if any(mid == rid or mid.startswith(f"{rid}:") for rid in recommended_ids):
+            continue
+        seen.add(mid)
+        out.append(
+            {
+                "id": mid,
+                "supports_vision": is_vision_model(mid),
+            }
+        )
+    return out
+
+
 def install_ollama_user(
     home_dir: Path | None = None,
     on_progress: ProgressCallback | None = None,
@@ -843,7 +919,7 @@ def install_ollama_user(
     home = home_dir or Path.home()
     existing = resolve_ollama_binary(home)
     if existing:
-        _ensure_ollama_user_service(home, existing)
+        ensure_ollama_running(home, existing)
         return True, f"Ollama đã có sẵn tại {existing}.", existing
 
     target_arch = normalize_linux_arch(arch)
@@ -965,7 +1041,7 @@ def install_ollama_user(
 
     if on_progress:
         on_progress(95, "Đang bật dịch vụ Ollama cục bộ (127.0.0.1:11434)...")
-    _ensure_ollama_user_service(home, str(ol_bin))
+    ensure_ollama_running(home, str(ol_bin))
     if on_progress:
         on_progress(100, "Đã cài đặt & khởi chạy Ollama thành công!")
     return True, f"Đã cài đặt Ollama chính chủ (SHA256 hợp lệ) tại {ol_bin}.", str(ol_bin)
@@ -1068,7 +1144,7 @@ def pull_ollama_model(
     if not ol_bin:
         return False, "Chưa cài đặt Ollama trên máy. Hãy bấm 'Cài Ollama' trước."
 
-    _ensure_ollama_user_service(home_dir or Path.home(), ol_bin)
+    ensure_ollama_running(home_dir or Path.home(), ol_bin)
 
     if on_progress:
         on_progress(5, f"Đang tải model {clean_model} về máy (Ollama)...")

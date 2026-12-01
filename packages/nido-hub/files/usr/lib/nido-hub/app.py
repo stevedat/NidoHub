@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.11"
+NIDO_HUB_VERSION = "0.2.12"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -55,13 +55,17 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "compute_capability_matrix": ("ai_discovery", "compute_capability_matrix"),
     "detect_hardware": ("ai_discovery", "detect_hardware"),
     "detect_hardware_fast": ("ai_discovery", "detect_hardware_fast"),
+    "ensure_ollama_running": ("ai_discovery", "ensure_ollama_running"),
     "install_ollama_user": ("ai_discovery", "install_ollama_user"),
+    "is_ollama_endpoint_active": ("ai_discovery", "is_ollama_endpoint_active"),
     "is_vision_model": ("ai_discovery", "is_vision_model"),
+    "list_custom_ollama_models": ("ai_discovery", "list_custom_ollama_models"),
     "live_verify_backend": ("ai_discovery", "live_verify_backend"),
     "parse_ollama_sha256sum": ("ai_discovery", "parse_ollama_sha256sum"),
     "probe_local_ai_runtimes": ("ai_discovery", "probe_local_ai_runtimes"),
     "pull_ollama_model": ("ai_discovery", "pull_ollama_model"),
     "recommend_local_models": ("ai_discovery", "recommend_local_models"),
+    "resolve_ollama_binary": ("ai_discovery", "resolve_ollama_binary"),
     # app_store
     "CATEGORY_LABELS": ("app_store", "CATEGORY_LABELS"),
     "SOURCE_LABELS": ("app_store", "SOURCE_LABELS"),
@@ -1132,9 +1136,31 @@ class NidoHubBackend:
         ok, msg, _ = _lazy_attr("install_ollama_user")(self.home_dir, on_progress=on_progress)
         return ok, msg
 
+    def activate_local_model(self, model_name: str) -> tuple[bool, str]:
+        clean_model = model_name.strip()
+        if not clean_model:
+            return False, "Tên mô hình cục bộ không được để trống."
+        ol_bin = _lazy_attr("resolve_ollama_binary")(self.home_dir)
+        if ol_bin:
+            _lazy_attr("ensure_ollama_running")(self.home_dir, ol_bin)
+        saved_msg = self.save_ai_settings(
+            primary_backend="local",
+            local_base_url=_lazy_attr("OLLAMA_DEFAULT_BASE_URL"),
+            local_model=clean_model,
+            restart_service=True,
+            verify_live=True,
+        )
+        return True, f"Đã kích hoạt mô hình Ollama cục bộ {clean_model}. {saved_msg}"
+
     def pull_and_activate_local_model(
-        self, model_name: str, on_progress: Any = None, handle: Any = None
+        self,
+        model_name: str,
+        on_progress: Any = None,
+        handle: Any = None,
+        skip_pull: bool = False,
     ) -> tuple[bool, str]:
+        if skip_pull:
+            return self.activate_local_model(model_name)
         ok_p, msg_p = _lazy_attr("pull_ollama_model")(
             model_name, self.home_dir, on_progress=on_progress, handle=handle
         )
@@ -2200,6 +2226,9 @@ def run_gtk_app(
                 ollama_status_row: Any = None
                 ollama_install_btn: Any = None
                 ollama_model_btns: list[tuple[str, Gtk.Button]] = []
+                custom_ollama_rows: list[Any] = []
+                ollama_rec_ids: list[str] = []
+                ollama_installed_cache: set[str] = set()
                 agent_rows: dict[str, tuple[Any, Gtk.Button, Any]] = {}
                 nido_acct_row: Any = None
                 nido_auth_btn: Any = None
@@ -2672,9 +2701,62 @@ def run_gtk_app(
                 ollama_status_row.add_suffix(ollama_install_btn)
                 ollama_expander.add_row(ollama_status_row)
 
-                installed_models_init = set(initial_report["local"].get("installedModels", []))
+                installed_models_init = list(initial_report["local"].get("installedModels", []))
+                ollama_installed_cache.update(installed_models_init)
+                cur_primary_init = env.get("NIDOAI_PRIMARY_BACKEND", "gemini")
+                cur_local_model_init = env.get("NIDOAI_LOCAL_MODEL", "").strip()
+
+                def _is_model_match(installed_name: str, target_id: str) -> bool:
+                    return installed_name == target_id or installed_name.startswith(f"{target_id}:")
+
+                def _trigger_local_model_action(
+                    btn: Gtk.Button, target_mid: str, already_pulled: bool
+                ) -> None:
+                    if active_tasks["ollama"] is not None:
+                        _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
+                        return
+                    ol_handle = _lazy_attr("OperationHandle")(
+                        label=f"{'Kích hoạt' if already_pulled else 'Tải'} {target_mid}"
+                    )
+                    active_tasks["ollama"] = ol_handle
+                    btn.set_sensitive(False)
+                    btn.set_label("Đang bật..." if already_pulled else "Đang tải...")
+                    _set_ol_progress(
+                        10 if already_pulled else 4,
+                        f"Đang kết nối mô hình cục bộ {target_mid}..."
+                        if already_pulled
+                        else f"Đang tải và bật {target_mid}...",
+                    )
+
+                    def worker() -> None:
+                        ok_m, msg_m = backend.pull_and_activate_local_model(
+                            target_mid,
+                            on_progress=_set_ol_progress,
+                            handle=ol_handle,
+                            skip_pull=already_pulled,
+                        )
+
+                        def finish() -> bool:
+                            active_tasks["ollama"] = None
+                            ol_prog_row.set_visible(False)
+                            if ok_m:
+                                ollama_row.set_text(_lazy_attr("OLLAMA_DEFAULT_BASE_URL"))
+                                local_model_row.set_text(target_mid)
+                                local_idx = next(
+                                    (i for i, (k, _) in enumerate(PROVIDERS) if k == "local"), 3
+                                )
+                                prov_row.set_selected(local_idx)
+                            _add_toast(toast_overlay, msg_m[:150])
+                            refresh_readiness_ui(persist_agents=False)
+                            return False
+
+                        _ui_idle(finish)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
                 for rec in initial_report["recommendedModels"]:
                     mid = str(rec["id"])
+                    ollama_rec_ids.append(mid)
                     tags: list[str] = []
                     if rec["recommended"]:
                         tags.append("Khuyên dùng")
@@ -2688,52 +2770,77 @@ def run_gtk_app(
                         rec["label"],
                         f"{' · '.join(tags)} — {rec['reason_vi']}",
                     )
-                    is_pulled = any(m == mid or m.startswith(f"{mid}:") for m in installed_models_init)
+                    is_pulled = any(_is_model_match(m, mid) for m in ollama_installed_cache)
+                    is_active = cur_primary_init == "local" and _is_model_match(
+                        cur_local_model_init, mid
+                    )
                     m_btn = Gtk.Button(
-                        label="Kích hoạt" if is_pulled else "Tải & bật",
+                        label="Đang dùng" if is_active else ("Kích hoạt" if is_pulled else "Tải & bật"),
                         valign=Gtk.Align.CENTER,
                     )
-                    if rec["recommended"]:
+                    if is_active:
+                        m_btn.set_sensitive(False)
+                    elif rec["recommended"] or is_pulled:
                         m_btn.add_css_class("suggested-action")
 
                     def on_pull_model_clicked(_b: Gtk.Button, target_mid: str = mid) -> None:
-                        if active_tasks["ollama"] is not None:
-                            _add_toast(toast_overlay, "Đang có tác vụ tải mô hình Ollama khác chạy.")
-                            return
-                        ol_handle = _lazy_attr("OperationHandle")(label=f"Tải {target_mid}")
-                        active_tasks["ollama"] = ol_handle
-                        _b.set_sensitive(False)
-                        _b.set_label("Đang tải...")
-                        _set_ol_progress(4, f"Đang tải và bật {target_mid}...")
-
-                        def worker() -> None:
-                            ok_m, msg_m = backend.pull_and_activate_local_model(
-                                target_mid, on_progress=_set_ol_progress, handle=ol_handle
-                            )
-
-                            def finish() -> bool:
-                                active_tasks["ollama"] = None
-                                if ok_m:
-                                    ol_prog_row.set_visible(False)
-                                    ollama_row.set_text(_lazy_attr("OLLAMA_DEFAULT_BASE_URL"))
-                                    local_model_row.set_text(target_mid)
-                                    local_idx = next(
-                                        (i for i, (k, _) in enumerate(PROVIDERS) if k == "local"), 3
-                                    )
-                                    prov_row.set_selected(local_idx)
-                                _add_toast(toast_overlay, msg_m[:150])
-                                refresh_readiness_ui(persist_agents=False)
-                                return False
-
-                            _ui_idle(finish)
-
-                        threading.Thread(target=worker, daemon=True).start()
+                        pulled_now = any(
+                            _is_model_match(m, target_mid) for m in ollama_installed_cache
+                        )
+                        _trigger_local_model_action(_b, target_mid, pulled_now)
 
                     m_btn.connect("clicked", on_pull_model_clicked)
                     m_row.add_suffix(m_btn)
                     ollama_expander.add_row(m_row)
                     ollama_model_btns.append((mid, m_btn))
 
+                def _rebuild_custom_ollama_rows(
+                    installed_list: list[str],
+                    active_local_model: str,
+                    is_local_primary: bool,
+                ) -> None:
+                    for old_row in list(custom_ollama_rows):
+                        try:
+                            ollama_expander.remove(old_row)
+                        except Exception:
+                            pass
+                    custom_ollama_rows.clear()
+                    custom_items = _lazy_attr("list_custom_ollama_models")(
+                        installed_list, ollama_rec_ids
+                    )
+                    for cm in custom_items:
+                        cm_id = str(cm["id"])
+                        cm_sub = (
+                            "Đã tải trên Ollama · Hỗ trợ ảnh (Vision OCR) & văn bản"
+                            if cm.get("supports_vision")
+                            else "Đã tải trên Ollama · Xử lý văn bản & lệnh"
+                        )
+                        cm_row = _make_plain_row(Adw.ActionRow(), cm_id, cm_sub)
+                        cm_active = is_local_primary and (
+                            active_local_model == cm_id
+                            or active_local_model == cm_id.split(":", 1)[0]
+                        )
+                        cm_btn = Gtk.Button(
+                            label="Đang dùng" if cm_active else "Kích hoạt",
+                            valign=Gtk.Align.CENTER,
+                        )
+                        if cm_active:
+                            cm_btn.set_sensitive(False)
+                        else:
+                            cm_btn.add_css_class("suggested-action")
+                        cm_btn.connect(
+                            "clicked",
+                            lambda _b, target_mid=cm_id: _trigger_local_model_action(
+                                _b, target_mid, True
+                            ),
+                        )
+                        cm_row.add_suffix(cm_btn)
+                        ollama_expander.add_row(cm_row)
+                        custom_ollama_rows.append(cm_row)
+
+                _rebuild_custom_ollama_rows(
+                    installed_models_init, cur_local_model_init, cur_primary_init == "local"
+                )
                 advanced_system_group.add(ollama_expander)
 
                 # Collapsed System & Device Accounts Expander
@@ -3160,13 +3267,34 @@ def run_gtk_app(
                             ollama_install_btn.set_label("Cài Ollama")
                             ollama_install_btn.set_sensitive(True)
                             ollama_install_btn.add_css_class("suggested-action")
-                    installed_set = set(rep["local"].get("installedModels", []))
+                    installed_list = list(rep["local"].get("installedModels", []))
+                    ollama_installed_cache.clear()
+                    ollama_installed_cache.update(installed_list)
+                    active_local_model = full_env.get("NIDOAI_LOCAL_MODEL", "").strip()
+                    is_local_primary = p_kind == "local"
+                    if not ollama_row.get_text() and full_env.get("NIDOAI_LOCAL_BASE_URL"):
+                        ollama_row.set_text(full_env["NIDOAI_LOCAL_BASE_URL"])
+                    if not local_model_row.get_text() and active_local_model:
+                        local_model_row.set_text(active_local_model)
                     for mid, mbtn in ollama_model_btns:
                         is_pulled = any(
-                            m == mid or m.startswith(f"{mid}:") for m in installed_set
+                            _is_model_match(m, mid) for m in ollama_installed_cache
                         )
-                        mbtn.set_label("Kích hoạt" if is_pulled else "Tải & bật")
-                        mbtn.set_sensitive(True)
+                        is_active = is_local_primary and _is_model_match(
+                            active_local_model, mid
+                        )
+                        if is_active:
+                            mbtn.set_label("Đang dùng")
+                            mbtn.set_sensitive(False)
+                            mbtn.remove_css_class("suggested-action")
+                        else:
+                            mbtn.set_label("Kích hoạt" if is_pulled else "Tải & bật")
+                            mbtn.set_sensitive(True)
+                            if is_pulled:
+                                mbtn.add_css_class("suggested-action")
+                    _rebuild_custom_ollama_rows(
+                        installed_list, active_local_model, is_local_primary
+                    )
 
                 ui_hooks["apply_settings_readiness"] = _apply_settings_readiness
 

@@ -37,7 +37,9 @@ from ai_discovery import (  # noqa: E402
     _ensure_ollama_user_service,
     compute_capability_matrix,
     compute_ollama_memory_limits,
+    ensure_ollama_running,
     is_vision_model,
+    list_custom_ollama_models,
     live_verify_backend,
     parse_ollama_sha256sum,
     probe_local_ai_runtimes,
@@ -570,6 +572,52 @@ def run_self_test(app_mod: Any) -> int:
         )
         ol_vm_txt = ol_vm_unit.read_text(encoding="utf-8")
         assert "OLLAMA_NUM_GPU=0" in ol_vm_txt and "OLLAMA_FLASH_ATTENTION=1" in ol_vm_txt, ol_vm_txt
+
+        # Verify ensure_ollama_running reuses active system/external daemon on 11434 without port clash
+        ext_home = backend.home_dir / "ol-ext-home"
+        assert (
+            ensure_ollama_running(
+                ext_home,
+                "/usr/local/bin/ollama",
+                http_getter=lambda url, _h, _t: (200, {"models": []}, "") if "11434" in url else (0, None, "err"),
+                system_active_probe=lambda: False,
+                reload_systemd=False,
+            )
+            == "external-running"
+        )
+        assert not (ext_home / ".config" / "systemd" / "user" / "ollama.service").exists()
+        assert (
+            ensure_ollama_running(
+                ext_home,
+                "/usr/local/bin/ollama",
+                http_getter=lambda _u, _h, _t: (0, None, "down"),
+                system_active_probe=lambda: True,
+                reload_systemd=False,
+            )
+            == "external-running"
+        )
+        assert not (ext_home / ".config" / "systemd" / "user" / "ollama.service").exists()
+        assert (
+            ensure_ollama_running(
+                ext_home,
+                "/usr/local/bin/ollama",
+                http_getter=lambda _u, _h, _t: (0, None, "down"),
+                system_active_probe=lambda: False,
+                reload_systemd=False,
+            )
+            == "user-service"
+        )
+        assert (ext_home / ".config" / "systemd" / "user" / "ollama.service").is_file()
+
+        # Verify list_custom_ollama_models surfaces user-pulled models without duplicating curated ones
+        custom_ol = list_custom_ollama_models(
+            ["gemma3:4b", "llama3.2:3b", "qwen3-vl:8b", "qwen2.5:7b", "llama3.2:3b"],
+            ["gemma3:4b", "qwen2.5:1.5b", "qwen2.5:7b", "qwen2.5vl:7b", "gemma3:12b"],
+        )
+        assert custom_ol == [
+            {"id": "llama3.2:3b", "supports_vision": False},
+            {"id": "qwen3-vl:8b", "supports_vision": True},
+        ], custom_ol
 
         # Verify NIDOAI_LOCAL_MODEL persists cleanly
         backend.save_ai_settings(
