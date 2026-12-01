@@ -9,7 +9,9 @@ import email.utils
 import http.server
 import json
 import os
+import platform
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -418,6 +420,366 @@ def check_package_integrity(root: Path = Path("/")) -> CheckResult:
         return CheckResult("Package Integrity", "WARN", f"verify error: {exc}")
 
 
+_HW_GPU_DRIVERS = frozenset(
+    {
+        "i915",
+        "xe",
+        "amdgpu",
+        "radeon",
+        "nvidia",
+        "nouveau",
+        "apple",
+        "asahi",
+        "msm",
+        "panfrost",
+        "panthor",
+        "etnaviv",
+        "vc4",
+        "v3d",
+    }
+)
+_VM_GPU_DRIVERS = frozenset(
+    {
+        "vmwgfx",
+        "virtio_gpu",
+        "virtio-pci",
+        "vboxvideo",
+        "qxl",
+        "bochs-drm",
+        "bochs",
+        "cirrus",
+        "simpledrm",
+        "hyperv_drm",
+        "vkms",
+    }
+)
+_MISSING_FW_RE = re.compile(
+    r"direct firmware load.*failed|firmware.*not found|failed to load firmware|failed with error -2",
+    re.IGNORECASE,
+)
+
+
+def check_hw_firmware_dmesg(dmesg_text: str | None = None, restricted: bool = False) -> CheckResult:
+    if restricted:
+        return CheckResult(
+            "Firmware / Kernel Log",
+            "INFO",
+            "restricted kernel log (re-run with: sudo nido-doctor --hw-audit)",
+        )
+    raw = dmesg_text
+    if raw is None:
+        rc, out, err = _run(["dmesg", "-l", "err,crit"], timeout=8.0)
+        if rc != 0:
+            rc_j, out_j, err_j = _run(
+                ["journalctl", "-k", "-p", "err", "-b", "--no-pager", "-n", "100"], timeout=8.0
+            )
+            if rc_j == 0:
+                raw = out_j
+            else:
+                low_err = f"{err} {err_j}".lower()
+                if any(tok in low_err for tok in ("permitted", "permission denied", "read kernel buffer")):
+                    return CheckResult(
+                        "Firmware / Kernel Log",
+                        "INFO",
+                        "restricted kernel log (re-run with: sudo nido-doctor --hw-audit)",
+                    )
+                return CheckResult("Firmware / Kernel Log", "INFO", "kernel log unavailable in environment")
+        else:
+            raw = out
+    hits = [ln.strip() for ln in (raw or "").splitlines() if ln.strip() and _MISSING_FW_RE.search(ln)]
+    if hits:
+        snippets = "; ".join(h[:110] for h in hits[:3])
+        return CheckResult(
+            "Firmware / Kernel Log",
+            "WARN",
+            f"{len(hits)} missing-firmware log(s): {snippets}",
+        )
+    return CheckResult("Firmware / Kernel Log", "PASS", "0 missing-firmware errors in kernel log")
+
+
+def check_hw_graphics_wayland(
+    drm_dir: Path = Path("/sys/class/drm"),
+    vm_type: str | None = None,
+    gsk_renderer: str | None = None,
+    modprobe_conf: Path = Path("/etc/modprobe.d/60-nidoos-nvidia-wayland.conf"),
+    nvidia_params: Path = Path("/proc/driver/nvidia/params"),
+) -> CheckResult:
+    drivers: list[str] = []
+    pci_ids: list[str] = []
+    for uev in sorted(drm_dir.glob("card*/device/uevent")):
+        try:
+            kv = dict(
+                ln.split("=", 1)
+                for ln in uev.read_text(encoding="utf-8", errors="replace").splitlines()
+                if "=" in ln
+            )
+        except OSError:
+            continue
+        drv = kv.get("DRIVER", "").strip()
+        if drv and drv not in drivers:
+            drivers.append(drv)
+            if kv.get("PCI_ID"):
+                pci_ids.append(kv["PCI_ID"].strip())
+
+    if not drivers:
+        return CheckResult("Graphics & Wayland", "INFO", "no DRM devices detected")
+
+    if vm_type is None:
+        _, vt, _ = _run(["systemd-detect-virt", "--vm"])
+        vm_val = vt.strip()
+    else:
+        vm_val = vm_type.strip()
+    gsk_val = os.environ.get("GSK_RENDERER", "") if gsk_renderer is None else gsk_renderer.strip()
+    drv_str = ",".join(drivers)
+
+    has_hw_gpu = any(d in _HW_GPU_DRIVERS for d in drivers)
+    is_bare_metal = vm_val in ("", "none")
+
+    if is_bare_metal or has_hw_gpu:
+        if gsk_val == "cairo":
+            return CheckResult(
+                "Graphics & Wayland",
+                "WARN",
+                f"hw-accel driver={drv_str} but GSK_RENDERER=cairo forced (should stay unset on hardware GPU)",
+            )
+        if "nvidia" in drivers:
+            conf_ok = modprobe_conf.is_file() and (
+                "NVreg_PreserveVideoMemoryAllocations=1"
+                in modprobe_conf.read_text(encoding="utf-8", errors="replace")
+            )
+            param_val = ""
+            if nvidia_params.is_file():
+                for ln in nvidia_params.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if ln.startswith("PreserveVideoMemoryAllocations:"):
+                        param_val = ln.split(":", 1)[1].strip()
+                        break
+            if not conf_ok or param_val == "0":
+                return CheckResult(
+                    "Graphics & Wayland",
+                    "WARN",
+                    f"nvidia detected ({drv_str}); missing 60-nidoos-nvidia-wayland.conf or PreserveVideoMemoryAllocations={param_val or 'unset'} (enable nvidia-suspend/resume)",
+                )
+            return CheckResult(
+                "Graphics & Wayland",
+                "PASS",
+                f"nvidia Wayland suspend-guard active (driver={drv_str}, PreserveVRAM={param_val or 'configured'})",
+            )
+        return CheckResult(
+            "Graphics & Wayland",
+            "PASS",
+            f"hw-accel driver={drv_str}, GSK_RENDERER={gsk_val or 'default'}",
+        )
+
+    if any(d in _VM_GPU_DRIVERS for d in drivers) or not is_bare_metal:
+        if gsk_val == "cairo":
+            return CheckResult(
+                "Graphics & Wayland",
+                "PASS",
+                f"virtual-gpu={drv_str} on {vm_val or 'vm'}, GSK_RENDERER=cairo active",
+            )
+        return CheckResult(
+            "Graphics & Wayland",
+            "WARN",
+            f"virtual-gpu={drv_str} on {vm_val or 'vm'}, GSK_RENDERER unset (VirtualBox/VMware 3D GTK4 risk)",
+        )
+    return CheckResult("Graphics & Wayland", "INFO", f"driver={drv_str}")
+
+
+def check_hw_secure_boot_efi(root: Path = Path("/")) -> CheckResult:
+    efi_dir = root / "sys/firmware/efi"
+    if not efi_dir.is_dir():
+        return CheckResult("Firmware & Secure Boot", "INFO", "Legacy BIOS / CSM (or container)")
+
+    sb_state = "unknown"
+    if root == Path("/") and shutil.which("mokutil"):
+        rc_sb, out_sb, _ = _run(["mokutil", "--sb-state"], timeout=4.0)
+        low_sb = out_sb.lower()
+        if rc_sb == 0 or "secureboot" in low_sb:
+            if "enabled" in low_sb:
+                sb_state = "enabled"
+            elif "disabled" in low_sb:
+                sb_state = "disabled"
+    if sb_state == "unknown":
+        efivars = efi_dir / "efivars"
+        if efivars.is_dir():
+            for p in sorted(efivars.glob("SecureBoot-*")):
+                try:
+                    raw = p.read_bytes()
+                    if len(raw) >= 5:
+                        sb_state = "enabled" if raw[-1] == 1 else "disabled"
+                        break
+                except OSError:
+                    continue
+    return CheckResult("Firmware & Secure Boot", "PASS", f"UEFI (Secure Boot: {sb_state})")
+
+
+def check_hw_storage_schedulers(sys_block: Path = Path("/sys/block")) -> CheckResult:
+    if not sys_block.is_dir():
+        return CheckResult("Storage & I/O Scheduler", "INFO", "no /sys/block in environment")
+    matched: list[str] = []
+    mismatches: list[str] = []
+    for dev in sorted(sys_block.iterdir()):
+        name = dev.name
+        if not re.match(r"^(nvme\d+n\d+|vd[a-z]+|sd[a-z]+|mmcblk\d+)$", name):
+            continue
+        sched_p = dev / "queue/scheduler"
+        rot_p = dev / "queue/rotational"
+        if not sched_p.is_file() or not rot_p.is_file():
+            continue
+        try:
+            sched_raw = sched_p.read_text(encoding="utf-8", errors="replace").strip()
+            rot = rot_p.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        m = re.search(r"\[([^\]]+)\]", sched_raw)
+        active = m.group(1) if m else sched_raw
+        if (name.startswith("nvme") and rot == "0") or name.startswith("vd"):
+            ok = active == "none"
+            expected = "none"
+        elif rot == "0":
+            ok = active in ("mq-deadline", "none")
+            expected = "mq-deadline|none"
+        elif rot == "1":
+            ok = active == "bfq"
+            expected = "bfq"
+        else:
+            continue
+        if ok:
+            matched.append(f"{name}={active}")
+        else:
+            mismatches.append(f"{name}={active} (expected {expected})")
+
+    if mismatches:
+        return CheckResult("Storage & I/O Scheduler", "WARN", "; ".join(mismatches + matched))
+    if matched:
+        return CheckResult("Storage & I/O Scheduler", "PASS", ", ".join(matched))
+    return CheckResult("Storage & I/O Scheduler", "INFO", "no physical block queues visible (container)")
+
+
+def check_hw_peripherals_and_sleep(
+    root: Path = Path("/"),
+    is_live_pipewire: bool | None = None,
+) -> list[CheckResult]:
+    out: list[CheckResult] = []
+    net_dir = root / "sys/class/net"
+    wifi_cnt = sum(1 for d in net_dir.iterdir() if (d / "wireless").exists()) if net_dir.is_dir() else 0
+    bt_dir = root / "sys/class/bluetooth"
+    bt_cnt = len(list(bt_dir.glob("hci*"))) if bt_dir.is_dir() else 0
+    out.append(
+        CheckResult(
+            "Network & Bluetooth",
+            "PASS" if (wifi_cnt > 0 or bt_cnt > 0) else "INFO",
+            f"wifi={wifi_cnt}, bluetooth={bt_cnt}",
+        )
+    )
+
+    if is_live_pipewire is None:
+        rc_pw, _, _ = _run(["pgrep", "-x", "pipewire"], timeout=3.0)
+        pw_active = rc_pw == 0
+    else:
+        pw_active = is_live_pipewire
+    pw_status = "PASS" if pw_active else ("WARN" if _has_user_bus() else "INFO")
+    out.append(CheckResult("Audio (PipeWire)", pw_status, "active" if pw_active else "inactive (headless/no session)"))
+
+    mem_sleep_p = root / "sys/power/mem_sleep"
+    bat_cnt = len(list((root / "sys/class/power_supply").glob("BAT*"))) if (root / "sys/class/power_supply").is_dir() else 0
+    if mem_sleep_p.is_file():
+        ms_raw = mem_sleep_p.read_text(encoding="utf-8", errors="replace").strip()
+        m = re.search(r"\[([^\]]+)\]", ms_raw)
+        ms_active = m.group(1) if m else (ms_raw or "unknown")
+        out.append(CheckResult("Power & Sleep", "PASS", f"mem_sleep={ms_active}, batteries={bat_cnt}"))
+    else:
+        out.append(CheckResult("Power & Sleep", "INFO", f"mem_sleep unavailable, batteries={bat_cnt}"))
+
+    zram_active = (root / "sys/block/zram0/comp_algorithm").is_file()
+    if not zram_active and (root / "proc/swaps").is_file():
+        try:
+            zram_active = "zram0" in (root / "proc/swaps").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+    if zram_active:
+        out.append(CheckResult("ZRAM Swap", "PASS", "zram0 active"))
+    elif (root / ".dockerenv").exists():
+        out.append(CheckResult("ZRAM Swap", "INFO", "container environment"))
+    else:
+        out.append(CheckResult("ZRAM Swap", "WARN", "zram0 inactive"))
+    return out
+
+
+def check_hw_userland_2604() -> CheckResult:
+    _, ls_out, _ = _run(["ls", "--version"], timeout=4.0)
+    low_ls = ls_out.lower()
+    cu = "uutils" if "uutils" in low_ls else ("gnu" if "gnu" in low_ls else "other")
+    su = "none"
+    if shutil.which("sudo"):
+        _, su_out, su_err = _run(["sudo", "--version"], timeout=4.0)
+        low_su = f"{su_out}\n{su_err}".lower()
+        su = "sudo-rs" if "sudo-rs" in low_su else ("sudo.ws" if "sudo" in low_su else "other")
+    return CheckResult("Userland (26.04 Parity)", "PASS", f"coreutils={cu}, sudo={su}")
+
+
+def _check_systemd_failed_units() -> CheckResult:
+    if not Path("/run/systemd/system").is_dir():
+        return CheckResult("Systemd Failed Units", "INFO", "systemd not PID 1 (container/chroot)")
+    _, fail_sys, _ = _run(["systemctl", "--failed", "--no-legend"])
+    fail_usr = ""
+    if _has_user_bus():
+        _, fail_usr, _ = _run(["systemctl", "--user", "--failed", "--no-legend"])
+    failed_ok = not fail_sys and not fail_usr
+    return CheckResult(
+        "Systemd Failed Units",
+        "PASS" if failed_ok else "WARN",
+        "0 failed" if failed_ok else f"sys={fail_sys or '0'} | usr={fail_usr or '0'}",
+    )
+
+
+def _populate_host_summary(summary: dict[str, str], include_hw_fields: bool = False) -> None:
+    if include_hw_fields:
+        dmi_dir = Path("/sys/devices/virtual/dmi/id")
+        vendor = (
+            (dmi_dir / "sys_vendor").read_text(encoding="utf-8", errors="replace").strip()
+            if (dmi_dir / "sys_vendor").is_file()
+            else ""
+        )
+        product = (
+            (dmi_dir / "product_name").read_text(encoding="utf-8", errors="replace").strip()
+            if (dmi_dir / "product_name").is_file()
+            else ""
+        )
+        if vendor or product:
+            summary["model"] = f"{vendor} {product}".strip()
+        summary["kernel"] = platform.release()
+        _, arch, _ = _run(["dpkg", "--print-architecture"])
+        summary["arch"] = arch or platform.machine()
+        _, virt, _ = _run(["systemd-detect-virt"])
+        summary["virt"] = virt or "none"
+        summary["session"] = os.environ.get("XDG_SESSION_TYPE") or (
+            "wayland" if os.environ.get("WAYLAND_DISPLAY") else "headless"
+        )
+    _, boot_out, _ = _run(["systemd-analyze"])
+    if boot_out:
+        summary["boot"] = boot_out.splitlines()[0]
+    _, free_out, _ = _run(["free", "-h"])
+    if free_out:
+        lines = free_out.splitlines()
+        if len(lines) >= 2:
+            summary["memory"] = " | ".join(ln.strip() for ln in lines[1:3])
+    gpu_info: list[str] = []
+    for uev in sorted(Path("/sys/class/drm").glob("card*/device/uevent")):
+        try:
+            kv = dict(
+                ln.split("=", 1)
+                for ln in uev.read_text(encoding="utf-8", errors="replace").splitlines()
+                if "=" in ln
+            )
+            if kv.get("DRIVER"):
+                gpu_info.append(f"{kv['DRIVER']} ({kv.get('PCI_ID', 'n/a')})")
+        except OSError:
+            continue
+    if gpu_info:
+        summary["gpu"] = ", ".join(gpu_info)
+
+
 def check_security_hardening(root: Path = Path("/"), home_dir: Path | None = None) -> CheckResult:
     notes: list[str] = []
     warns: list[str] = []
@@ -607,18 +969,7 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
             )
 
     # 8. Systemd Failed Units
-    _, fail_sys, _ = _run(["systemctl", "--failed", "--no-legend"])
-    fail_usr = ""
-    if _has_user_bus():
-        _, fail_usr, _ = _run(["systemctl", "--user", "--failed", "--no-legend"])
-    failed_ok = not fail_sys and not fail_usr
-    results.append(
-        CheckResult(
-            "Systemd Failed Units",
-            "PASS" if failed_ok else "WARN",
-            "0 failed" if failed_ok else f"sys={fail_sys or '0'} | usr={fail_usr or '0'}",
-        )
-    )
+    results.append(_check_systemd_failed_units())
 
     # 9. Optional live `apt-get update` check
     if include_apt_update:
@@ -641,28 +992,7 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
             )
 
     # Extra host summary (Boot, Memory, GPU)
-    _, boot_out, _ = _run(["systemd-analyze"])
-    if boot_out:
-        summary["boot"] = boot_out.splitlines()[0]
-    _, free_out, _ = _run(["free", "-h"])
-    if free_out:
-        lines = free_out.splitlines()
-        if len(lines) >= 2:
-            summary["memory"] = " | ".join(ln.strip() for ln in lines[1:3])
-    gpu_info: list[str] = []
-    for uev in sorted(Path("/sys/class/drm").glob("card*/device/uevent")):
-        try:
-            kv = dict(
-                ln.split("=", 1)
-                for ln in uev.read_text(encoding="utf-8", errors="replace").splitlines()
-                if "=" in ln
-            )
-            if kv.get("DRIVER"):
-                gpu_info.append(f"{kv['DRIVER']} ({kv.get('PCI_ID', 'n/a')})")
-        except OSError:
-            continue
-    if gpu_info:
-        summary["gpu"] = ", ".join(gpu_info)
+    _populate_host_summary(summary, include_hw_fields=False)
 
     # 10. VM GTK4 Renderer check (informational/PASS on VMs with virtual GPU)
     _, vm_type, _ = _run(["systemd-detect-virt", "--vm"])
@@ -695,7 +1025,33 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
     return results, summary
 
 
-def format_report(results: list[CheckResult], summary: dict[str, str], as_json: bool = False) -> str:
+def collect_hw_audit() -> tuple[list[CheckResult], dict[str, str]]:
+    results: list[CheckResult] = [
+        check_hw_firmware_dmesg(),
+        check_hw_graphics_wayland(),
+        check_hw_secure_boot_efi(),
+        check_hw_storage_schedulers(),
+    ]
+    results.extend(check_hw_peripherals_and_sleep())
+    results.extend(
+        [
+            check_hw_userland_2604(),
+            _check_systemd_failed_units(),
+            check_package_integrity(),
+            check_security_hardening(),
+        ]
+    )
+    summary: dict[str, str] = {}
+    _populate_host_summary(summary, include_hw_fields=True)
+    return results, summary
+
+
+def format_report(
+    results: list[CheckResult],
+    summary: dict[str, str],
+    as_json: bool = False,
+    title: str = "=== NidoOS System Doctor ===",
+) -> str:
     failed = sum(1 for r in results if r.status == "FAIL")
     warned = sum(1 for r in results if r.status == "WARN")
     passed = sum(1 for r in results if r.status == "PASS")
@@ -710,14 +1066,14 @@ def format_report(results: list[CheckResult], summary: dict[str, str], as_json: 
             ensure_ascii=False,
             indent=2,
         )
-    lines = ["=== NidoOS System Doctor ==="]
+    lines = [title]
     for r in results:
-        lines.append(f"[{r.status:<4}] {r.name:<22} | {r.detail}")
+        lines.append(f"[{r.status:<4}] {r.name:<25} | {r.detail}")
     if summary:
         lines.append("--- Host Summary ---")
-        for k in ("boot", "memory", "gpu"):
+        for k in ("model", "kernel", "arch", "virt", "session", "boot", "memory", "gpu"):
             if k in summary:
-                lines.append(f"  {k:<7}: {summary[k]}")
+                lines.append(f"  {k:<8}: {summary[k]}")
     lines.append(f"Result: {passed} PASS, {warned} WARN, {failed} FAIL")
     return "\n".join(lines)
 
@@ -846,6 +1202,55 @@ def run_self_test() -> int:
         gw_down = check_gateway_and_sso(home_dir=home_on, xdg_config=home_on / ".config", nidoai_dir=home_on / ".nidoai")
         assert gw_down.status == "WARN" and "degraded" in gw_down.detail, gw_down
 
+        # Hardware & VM compatibility audit unit tests (--hw-audit)
+        assert check_hw_firmware_dmesg("xhci_hcd: timeout").status == "PASS"
+        fw_warn = check_hw_firmware_dmesg("iwlwifi 0000:00:14.3: Direct firmware load for iwlwifi-ty-a0.pnvm failed with error -2")
+        assert fw_warn.status == "WARN" and "missing-firmware" in fw_warn.detail, fw_warn
+        assert check_hw_firmware_dmesg(restricted=True).status == "INFO"
+
+        hw_root = root / "hw-root"
+        (hw_root / "drm-intel/card0/device").mkdir(parents=True)
+        (hw_root / "drm-intel/card0/device/uevent").write_text("DRIVER=i915\nPCI_ID=8086:9A49\n", encoding="utf-8")
+        assert check_hw_graphics_wayland(drm_dir=hw_root / "drm-intel", vm_type="none", gsk_renderer="").status == "PASS"
+        assert check_hw_graphics_wayland(drm_dir=hw_root / "drm-intel", vm_type="none", gsk_renderer="cairo").status == "WARN"
+
+        (hw_root / "drm-nv/card0/device").mkdir(parents=True)
+        (hw_root / "drm-nv/card0/device/uevent").write_text("DRIVER=nvidia\nPCI_ID=10DE:2786\n", encoding="utf-8")
+        nv_conf = hw_root / "60-nidoos-nvidia-wayland.conf"
+        nv_conf.write_text("options nvidia NVreg_PreserveVideoMemoryAllocations=1\n", encoding="utf-8")
+        nv_params_ok = hw_root / "nv-params-ok"
+        nv_params_ok.write_text("PreserveVideoMemoryAllocations: 1\n", encoding="utf-8")
+        nv_params_bad = hw_root / "nv-params-bad"
+        nv_params_bad.write_text("PreserveVideoMemoryAllocations: 0\n", encoding="utf-8")
+        assert check_hw_graphics_wayland(
+            drm_dir=hw_root / "drm-nv", vm_type="none", gsk_renderer="", modprobe_conf=nv_conf, nvidia_params=nv_params_ok
+        ).status == "PASS"
+        nv_warn = check_hw_graphics_wayland(
+            drm_dir=hw_root / "drm-nv", vm_type="none", gsk_renderer="", modprobe_conf=nv_conf, nvidia_params=nv_params_bad
+        )
+        assert nv_warn.status == "WARN" and "PreserveVideoMemoryAllocations=0" in nv_warn.detail, nv_warn
+
+        (hw_root / "drm-vm/card0/device").mkdir(parents=True)
+        (hw_root / "drm-vm/card0/device/uevent").write_text("DRIVER=vboxvideo\nPCI_ID=80EE:BEEF\n", encoding="utf-8")
+        assert check_hw_graphics_wayland(drm_dir=hw_root / "drm-vm", vm_type="oracle", gsk_renderer="cairo").status == "PASS"
+        assert check_hw_graphics_wayland(drm_dir=hw_root / "drm-vm", vm_type="oracle", gsk_renderer="").status == "WARN"
+
+        assert check_hw_secure_boot_efi(root=hw_root / "no-efi").status == "INFO"
+        efi_vars = hw_root / "efi-on/sys/firmware/efi/efivars"
+        efi_vars.mkdir(parents=True)
+        (efi_vars / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(b"\x06\x00\x00\x00\x01")
+        sb_on = check_hw_secure_boot_efi(root=hw_root / "efi-on")
+        assert sb_on.status == "PASS" and "enabled" in sb_on.detail, sb_on
+
+        blk_dir = hw_root / "sys-block"
+        for dev, rot, sched in (("nvme0n1", "0", "[none]"), ("sda", "0", "[mq-deadline] bfq none"), ("sdb", "1", "mq-deadline [bfq] none")):
+            (blk_dir / dev / "queue").mkdir(parents=True)
+            (blk_dir / dev / "queue/rotational").write_text(f"{rot}\n", encoding="utf-8")
+            (blk_dir / dev / "queue/scheduler").write_text(f"{sched}\n", encoding="utf-8")
+        assert check_hw_storage_schedulers(blk_dir).status == "PASS"
+        (blk_dir / "sdb/queue/scheduler").write_text("[mq-deadline] bfq none\n", encoding="utf-8")
+        assert check_hw_storage_schedulers(blk_dir).status == "WARN"
+
     sample = [
         CheckResult("OS Identity", "PASS", "arch=arm64"),
         CheckResult("APT & PackageKit", "PASS", "clean"),
@@ -867,14 +1272,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Print structured JSON output.")
     parser.add_argument("--apt", action="store_true", help="Also run live apt-get update & HTTP clock drift checks (requires sudo).")
     parser.add_argument("--online", action="store_true", help="Also probe HTTP clock drift against NidoOS APT endpoint.")
+    parser.add_argument("--hw-audit", action="store_true", help="Run anonymized hardware, firmware, GPU/Wayland, and Ubuntu 26.04 compatibility audit.")
     parser.add_argument("--self-test", action="store_true", help="Run offline unit self-test and exit.")
     args = parser.parse_args(argv)
 
     if args.self_test:
         return run_self_test()
 
-    results, summary = collect_checks(include_apt_update=args.apt, check_online=args.online)
-    print(format_report(results, summary, as_json=args.json))
+    if args.hw_audit:
+        results, summary = collect_hw_audit()
+        print(format_report(results, summary, as_json=args.json, title="=== NidoOS Hardware & Compatibility Audit ==="))
+    else:
+        results, summary = collect_checks(include_apt_update=args.apt, check_online=args.online)
+        print(format_report(results, summary, as_json=args.json))
     return 1 if any(r.status == "FAIL" for r in results) else 0
 
 

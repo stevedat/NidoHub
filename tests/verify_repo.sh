@@ -125,11 +125,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.16_all.deb",
+    "nido-desktop-settings_0.2.17_all.deb",
     "nido-hub_0.2.12_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
-    "nido-desktop_0.2.25_all.deb",
+    "nido-desktop_0.2.26_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -197,9 +197,10 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.16_all.deb":
+        elif fname == "nido-desktop-settings_0.2.17_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
+                "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
                 "./etc/xdg/autostart/nido-evolution-alarm-notify.desktop",
                 "./usr/libexec/ubuntu-nido/evolution-alarm-if-configured",
                 "./etc/goa.conf",
@@ -304,7 +305,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.25_all.deb":
+        elif fname == "nido-desktop_0.2.26_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -318,7 +319,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.16)", "nido-hub (>= 0.2.12)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.4)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.17)", "nido-hub (>= 0.2.12)", "nidoagent-cli (>= 0.2.4)", "nidoai-gateway (>= 0.2.4)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-3)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -449,7 +450,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.4_all.deb",
     "nidoagent-cli_0.2.4_all.deb",
-    "nido-desktop-settings_0.2.16_all.deb",
+    "nido-desktop-settings_0.2.17_all.deb",
     "nido-hub_0.2.12_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-3_all.deb",
@@ -2194,6 +2195,13 @@ tray_script = root / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-ni
 subprocess.run([sys.executable, str(tray_script), "--self-test"], check=True)
 doctor_script = root / "packages/nido-desktop-settings/files/usr/bin/nido-doctor"
 subprocess.run([sys.executable, str(doctor_script), "--self-test"], check=True)
+assert "--hw-audit" in doctor_script.read_text(encoding="utf-8"), "nido-doctor must support --hw-audit"
+nv_modprobe = root / "packages/nido-desktop-settings/files/etc/modprobe.d/60-nidoos-nvidia-wayland.conf"
+assert nv_modprobe.is_file() and "NVreg_PreserveVideoMemoryAllocations=1" in nv_modprobe.read_text(encoding="utf-8"), "Missing NVIDIA Wayland suspend safeguard"
+assert "nvidia-suspend.service" in settings_postinst_txt, "nido-desktop-settings postinst must auto-enable nvidia-suspend/resume services when installed"
+nidooffice_launcher = root / "packages/nidooffice-desktop/files/usr/bin/nidooffice-desktop"
+nidooffice_txt = nidooffice_launcher.read_text(encoding="utf-8")
+assert "_nido_is_software_gpu_vm" in nidooffice_txt and "--disable-gpu" in nidooffice_txt, "nidooffice-desktop must keep VM software-GPU --disable-gpu guard"
 sec_verify_script = root / "packages/nido-desktop-settings/files/usr/bin/nido-security-verify"
 subprocess.run([sys.executable, str(sec_verify_script), "--self-test"], check=True)
 fw_script = root / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall"
