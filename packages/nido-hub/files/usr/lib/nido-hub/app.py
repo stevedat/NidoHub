@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.15"
+NIDO_HUB_VERSION = "0.2.16"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -6511,9 +6511,17 @@ def run_gtk_app(
     return rc
 
 
-def enable_process_anti_dump() -> None:
-    """Disable ptrace attachment & core dumps for the running NidoHub process on Linux."""
+def enable_process_anti_dump(allow_portal: bool = False) -> None:
+    """Disable core dumps (and PR_SET_DUMPABLE=0 in headless CLI modes; GUI preserves /proc/pid/root for xdg-desktop-portal while relying on RLIMIT_CORE=0 + kernel.yama.ptrace_scope=2)."""
     if not sys.platform.startswith("linux"):
+        return
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except Exception:
+        pass
+    if allow_portal:
         return
     try:
         import ctypes
@@ -6592,20 +6600,23 @@ def install_nido_crash_hook(
 
 
 def main() -> int:
-    enable_process_anti_dump()
     args = parse_hub_argv(sys.argv[1:])
 
     if args.self_test:
+        enable_process_anti_dump(allow_portal=False)
         return run_self_test()
 
     if args.fire_reminder:
+        enable_process_anti_dump(allow_portal=False)
         ok_rem = _lazy_attr("fire_reminder_by_id")(args.fire_reminder)
         return 0 if ok_rem else 1
 
     if args.run_automation:
+        enable_process_anti_dump(allow_portal=False)
         res_auto = _lazy_attr("run_automation_by_id")(args.run_automation)
         return 0 if res_auto.get("ok") else 1
 
+    enable_process_anti_dump(allow_portal=True)
     install_nido_crash_hook()
     backend = NidoHubBackend()
     if args.first_login and not backend.is_onboarding_required():

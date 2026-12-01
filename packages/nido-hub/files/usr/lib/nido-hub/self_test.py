@@ -1980,6 +1980,26 @@ def run_self_test(app_mod: Any) -> int:
         )
         assert len(prop_cards) == 1 and prop_cards[0]["kind"] == "pending_confirm" and prop_cards[0]["actionKind"] == "send_email"
 
+        # Portal-safe anti-dump guard: allow_portal=True keeps PR_GET_DUMPABLE != 0 and sets RLIMIT_CORE=(0, 0)
+        app_mod.enable_process_anti_dump(allow_portal=True)
+        if sys.platform.startswith("linux"):
+            import subprocess as _sub
+
+            app_file = Path(app_mod.__file__).resolve()
+            chk_code = (
+                "import ctypes, resource, sys\n"
+                f"sys.path.insert(0, {str(app_file.parent)!r})\n"
+                "import app as a\n"
+                "libc = ctypes.CDLL('libc.so.6')\n"
+                "a.enable_process_anti_dump(allow_portal=True)\n"
+                "assert resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)\n"
+                "assert libc.prctl(3, 0, 0, 0, 0) == 1, 'GUI mode must keep PR_GET_DUMPABLE=1 for xdg-desktop-portal'\n"
+                "a.enable_process_anti_dump(allow_portal=False)\n"
+                "assert libc.prctl(3, 0, 0, 0, 0) == 0, 'Headless CLI mode must enforce PR_SET_DUMPABLE=0'\n"
+            )
+            res_chk = _sub.run([sys.executable, "-c", chk_code], capture_output=True, text=True, check=False)
+            assert res_chk.returncode == 0, res_chk.stderr or res_chk.stdout
+
     print("nido-hub self-test passed.")
     return 0
 

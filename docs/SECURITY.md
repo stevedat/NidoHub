@@ -31,7 +31,7 @@ NidoOS v0.2.0 implements a 4-layer defense-in-depth architecture to protect user
 - **Account Provider Endpoint Pinning**:
   - Both `nido_account.py` and `nido-account-adapter.js` ignore user-writable `~/.config/ubuntu-nido/account-provider.json`, read `/etc/ubuntu-nido/account-provider.json` only if root-owned (`0644`/`0640`), and pin HTTPS requests to verified Nido/IdP domains (unless `NIDO_ALLOW_CUSTOM_PROVIDER=1` is set).
 - **NidoHub Process Anti-Dump & Keyring Parity**:
-  - `nido-hub` calls `prctl(PR_SET_DUMPABLE, 0)` on Linux to block non-root memory inspection, and shares `/run/user/$UID/bus` discovery with `secret-store.js` for consistent GNOME Keyring (`libsecret`) storage.
+  - `nido-hub` sets `RLIMIT_CORE=0` on Linux (paired with system-wide `kernel.yama.ptrace_scope = 2` blocking non-root `ptrace`), calls `prctl(PR_SET_DUMPABLE, 0)` in headless CLI modes (keeping `/proc/<pid>/root` readable by `xdg-desktop-portal` in GUI mode), and shares `/run/user/$UID/bus` discovery with `secret-store.js` for consistent GNOME Keyring (`libsecret`) storage.
 - **NidoAgent CLI Isolation**:
   - Validates `runtime.json` `baseUrl` is loopback-only, strips gateway tokens and API keys from child Agent CLI (`agy`, `codex`, `claude`) environments, blocks attaching sensitive files (`~/.ssh/*`, `~/.gnupg/*`, `~/.nidoai/*`, `~/.config/ubuntu-nido/*`, `/etc/shadow`, `/proc/*/environ`), and wraps attached file payloads in `<untrusted_attachment>` delimiters.
 
