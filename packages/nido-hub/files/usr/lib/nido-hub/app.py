@@ -4894,7 +4894,9 @@ def run_gtk_app(
                 composer_box.append(comp_scroll)
 
                 comp_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                attach_btn = Gtk.Button(label="Đính kèm", icon_name="mail-attachment-symbolic")
+                attach_btn = Gtk.Button()
+                attach_btn.set_child(Adw.ButtonContent(icon_name="mail-attachment-symbolic", label="Đính kèm"))
+                attach_btn.set_tooltip_text("Đính kèm tài liệu (.docx, .xlsx, .pdf, .md) hoặc ảnh")
                 attach_btn.add_css_class("flat")
                 attach_btn.add_css_class("nido-chip-btn")
                 hint_lbl = Gtk.Label(label="Enter gửi · Shift+Enter xuống dòng", xalign=0.0, hexpand=True)
@@ -5326,7 +5328,7 @@ def run_gtk_app(
                 key_ctrl = Gtk.EventControllerKey()
 
                 def _on_comp_key(_ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:
-                    is_enter = keyval in (Gdk.KEY_Return, getattr(Gdk, "KEY_KP_Enter", keyval))
+                    is_enter = keyval in (Gdk.KEY_Return, getattr(Gdk, "KEY_KP_Enter", Gdk.KEY_Return))
                     if is_enter and not (state & Gdk.ModifierType.SHIFT_MASK):
                         _submit_prompt_text()
                         return True
