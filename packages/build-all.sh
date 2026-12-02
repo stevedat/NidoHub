@@ -263,7 +263,7 @@ python3 "$DEB_BUILDER" \
   --extra-files "$FLEET_SERVER_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-fleet-server_0.1.0${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-fleet-server_0.1.1${DEB_VERSION_SUFFIX}_all.deb"
 
 if [[ -n "$VIELOTUS_BIN_DIR" && -d "$VIELOTUS_BIN_DIR" ]]; then
   mkdir -p "${SCRIPT_DIR}/vendor"

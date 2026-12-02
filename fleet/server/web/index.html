@@ -28,15 +28,22 @@
       line-height: 1.5;
     }
     header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 14px 24px;
+      padding: 12px 24px;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
       position: sticky;
       top: 0;
       z-index: 20;
+    }
+    .header-inner {
+      max-width: 1220px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
     }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
     .container { max-width: 1220px; margin: 0 auto; padding: 20px 24px 48px; }
@@ -54,16 +61,25 @@
     }
     .kpi-lbl { font-size: 12px; color: var(--muted); }
     .kpi-val { font-size: 26px; font-weight: 700; margin-top: 4px; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .tabs {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      gap: 6px;
+      margin-bottom: 16px;
+      padding-bottom: 2px;
+    }
     .tab-btn {
       background: var(--surface);
       color: var(--muted);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 8px 14px;
+      padding: 7px 12px;
       cursor: pointer;
       font-size: 13px;
       font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .tab-btn.active { background: var(--teal); color: #fff; border-color: var(--teal); }
     .card {
@@ -125,7 +141,11 @@
     .pill-muted { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
     .hidden { display: none !important; }
     .login-box { max-width: 400px; margin: 72px auto; }
-    .teacher-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .teacher-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .teacher-actions .btn { justify-content: center; text-align: center; min-height: 40px; }
+    @media (max-width: 760px) {
+      .teacher-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     .status-msg { font-size: 13px; color: var(--teal-hi); margin-left: 8px; }
     .subpanel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
     details summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -134,17 +154,19 @@
 </head>
 <body>
   <header>
-    <div class="brand">
-      <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
-        <rect x="2" y="2" width="24" height="24" rx="7" fill="#0D9488"/>
-        <path d="M9 19V9l10 10V9" stroke="#FFFFFF" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <span>NidoOS Fleet Console</span>
-    </div>
-    <div class="row">
-      <span id="userBadge" class="pill pill-muted hidden"></span>
-      <button id="pwdTabBtn" class="btn btn-sm hidden" onclick="openAccountTab()">Đổi mật khẩu</button>
-      <button id="logoutBtn" class="btn btn-sm hidden" onclick="doLogout()">Đăng xuất</button>
+    <div class="header-inner">
+      <div class="brand">
+        <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
+          <rect x="2" y="2" width="24" height="24" rx="7" fill="#0D9488"/>
+          <path d="M9 19V9l10 10V9" stroke="#FFFFFF" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>NidoOS Fleet Console</span>
+      </div>
+      <div class="row" style="gap:8px">
+        <span id="userBadge" class="pill pill-muted hidden"></span>
+        <button id="pwdTabBtn" class="btn btn-sm hidden" onclick="openAccountTab()">Đổi mật khẩu</button>
+        <button id="logoutBtn" class="btn btn-sm hidden" onclick="doLogout()">Đăng xuất</button>
+      </div>
     </div>
   </header>
 
@@ -173,6 +195,7 @@
           <div class="row">
             <strong>Phòng máy điều khiển:</strong>
             <select id="groupSelect" onchange="onGroupChange()"></select>
+            <button class="btn btn-sm" onclick="refreshAll()">Làm mới</button>
             <button id="newGroupToggleBtn" class="btn btn-sm hidden" onclick="toggleCreateGroup()">+ Tạo phòng máy</button>
             <span id="groupBadge" class="pill pill-muted"></span>
           </div>
@@ -193,9 +216,9 @@
         </div>
         <div class="teacher-actions">
           <button id="btnExamOn" class="btn btn-danger" onclick="setExamMode(true)">Bật Chế độ Thi (Khóa AI/USB/LAN)</button>
-          <button id="btnExamOff" class="btn btn-primary" onclick="setExamMode(false)">Tắt Chế độ Thi</button>
-          <button class="btn" onclick="toggleGroupAi(false)">Tắt AI phòng máy</button>
-          <button class="btn" onclick="toggleGroupAi(true)">Bật AI Proxy Tổ chức</button>
+          <button id="btnExamOff" class="btn" onclick="setExamMode(false)">Tắt Chế độ Thi</button>
+          <button id="btnAiOff" class="btn" onclick="toggleGroupAi(false)">Tắt AI phòng máy</button>
+          <button id="btnAiOn" class="btn" onclick="toggleGroupAi(true)">Bật AI Proxy Tổ chức</button>
           <button class="btn btn-warn" onclick="groupAction('session_reset_now')">Reset phiên học sinh</button>
           <button class="btn" onclick="groupAction('reboot')">Khởi động lại cả phòng</button>
         </div>
@@ -206,9 +229,9 @@
         <button class="tab-btn" onclick="showTab('policy', this)">Chính sách &amp; Bảo mật</button>
         <button class="tab-btn" onclick="showTab('rollouts', this)">Cập nhật theo vòng</button>
         <button class="tab-btn" onclick="showTab('deploy', this)">Triển khai hàng loạt</button>
-        <button class="tab-btn" onclick="showTab('roster', this)">Cấp phát User CSV/LDIF</button>
+        <button class="tab-btn" onclick="showTab('roster', this)">User CSV/LDIF</button>
         <button class="tab-btn" onclick="showTab('users', this)">Tài khoản &amp; Phân quyền</button>
-        <button class="tab-btn" onclick="showTab('audit', this)">AI &amp; Nhật ký Audit</button>
+        <button class="tab-btn" onclick="showTab('audit', this)">AI &amp; Nhật ký</button>
       </div>
 
       <div id="tab-devices">
@@ -440,9 +463,10 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
       document.getElementById("appView").classList.remove("hidden");
       document.getElementById("logoutBtn").classList.remove("hidden");
       document.getElementById("pwdTabBtn").classList.remove("hidden");
+      const roleLabels = { super_admin: "Super Admin", it_admin: "IT Admin", teacher: "Giáo viên", auditor: "Kiểm toán" };
       const badge = document.getElementById("userBadge");
       badge.classList.remove("hidden");
-      badge.textContent = currentUser.displayName + " (" + currentUser.role + ")";
+      badge.textContent = currentUser.displayName + " · " + (roleLabels[currentUser.role] || currentUser.role);
       if (isItAdmin()) {
         document.getElementById("adminTabs").classList.remove("hidden");
         document.getElementById("newGroupToggleBtn").classList.remove("hidden");
@@ -488,8 +512,21 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
       const grp = groups.find((g) => g.id === selectedGroupId) || groups[0];
       const badge = document.getElementById("groupBadge");
       if (grp) {
-        badge.textContent = grp.examModeActive ? "CHẾ ĐỘ THI ĐANG BẬT" : ("AI: " + ((grp.policy.ai || {}).mode || "disabled"));
-        badge.className = "pill " + (grp.examModeActive ? "pill-err" : "pill-ok");
+        const aiMode = (grp.policy.ai || {}).mode || "disabled";
+        const examOn = !!grp.examModeActive;
+        badge.textContent = examOn ? "CHẾ ĐỘ THI ĐANG BẬT" : ("AI: " + aiMode);
+        badge.className = "pill " + (examOn ? "pill-err" : "pill-ok");
+
+        const btnExamOn = document.getElementById("btnExamOn");
+        const btnExamOff = document.getElementById("btnExamOff");
+        const btnAiOff = document.getElementById("btnAiOff");
+        const btnAiOn = document.getElementById("btnAiOn");
+        btnExamOn.disabled = examOn;
+        btnExamOff.disabled = !examOn;
+        btnExamOff.classList.toggle("btn-primary", examOn);
+        btnAiOff.disabled = examOn || aiMode === "disabled";
+        btnAiOn.disabled = examOn || aiMode === "managed-proxy";
+
         document.getElementById("policyEditor").value = JSON.stringify(grp.policy, null, 2);
         syncJsonToVisual();
       }

@@ -383,7 +383,7 @@ with tarfile.open(fileobj=io.BytesIO(f_tar), mode="r:") as ftf:
     ):
         assert req_fl in fnames, f"nido-fleet-agent_0.1.3_all.deb: missing {req_fl}"
 
-fleet_srv_deb = dist / "nido-fleet-server_0.1.0_all.deb"
+fleet_srv_deb = dist / "nido-fleet-server_0.1.1_all.deb"
 assert fleet_srv_deb.is_file(), f"Missing optional fleet server .deb: {fleet_srv_deb}"
 fs_members = parse_ar(fleet_srv_deb.read_bytes())
 fs_data_key = next(k for k in fs_members if k.startswith("data.tar"))
@@ -400,7 +400,7 @@ with tarfile.open(fileobj=io.BytesIO(fs_tar), mode="r:") as fstf:
         "./usr/lib/nido-fleet-server/deploy/nido_deploy_gen.py",
         "./usr/share/nido-security/manifests/nido-fleet-server.sha256",
     ):
-        assert req_fs in fs_names, f"nido-fleet-server_0.1.0_all.deb: missing {req_fs}"
+        assert req_fs in fs_names, f"nido-fleet-server_0.1.1_all.deb: missing {req_fs}"
 print(f"Audited all {len(expected)} core .deb archives + nido-fleet-agent + nido-fleet-server: valid ar format, zero secrets.")
 PY
 for prerm_script in \
