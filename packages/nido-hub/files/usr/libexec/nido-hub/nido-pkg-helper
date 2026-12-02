@@ -608,6 +608,12 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("install-hardware-drivers")
 
+    p_fe = sub.add_parser("fleet-enroll")
+    p_fe.add_argument("--payload-stdin", action="store_true", required=True)
+
+    sub.add_parser("fleet-sync")
+    sub.add_parser("fleet-unenroll")
+
     args = parser.parse_args(argv)
 
     try:
@@ -1001,6 +1007,127 @@ def main(argv: list[str] | None = None) -> int:
             if rc == 0:
                 emit_progress("done", 100, False, "Đã hoàn tất kiểm tra và cài đặt trình điều khiển phần cứng.")
             return rc
+
+        if args.action == "fleet-enroll":
+            raw_in = sys.stdin.read(131073)
+            if len(raw_in.encode("utf-8")) > 131072:
+                raise ValueError("Dữ liệu kết nối quá lớn (tối đa 128 KiB).")
+            try:
+                payload = json.loads(raw_in)
+            except Exception as exc:
+                raise ValueError("Dữ liệu JSON kết nối tổ chức không hợp lệ.") from exc
+            if not isinstance(payload, dict):
+                raise ValueError("Định dạng dữ liệu kết nối không hợp lệ.")
+
+            server = str(payload.get("server") or "").strip().rstrip("/")
+            token = str(payload.get("token") or "").strip()
+            group = str(payload.get("group") or "").strip()
+            hostname = str(payload.get("hostname") or "").strip()
+            ca_pem = str(payload.get("caPem") or "").strip()
+
+            if not server.startswith("https://") or not re.fullmatch(r"https://[A-Za-z0-9._:\-\[\]/]+", server):
+                raise ValueError("Địa chỉ máy chủ bắt buộc dùng HTTPS và không chứa ký tự lạ.")
+            if not token or len(token) > 256 or any(ch.isspace() for ch in token):
+                raise ValueError("Mã kích hoạt thiết bị không hợp lệ.")
+            if not re.fullmatch(r"[A-Za-z0-9._-]{0,64}", group):
+                raise ValueError("Tên nhóm hoặc phòng máy chứa ký tự không hợp lệ.")
+            if not re.fullmatch(r"[A-Za-z0-9.-]{0,63}", hostname):
+                raise ValueError("Tên máy hiển thị chỉ gồm chữ, số, dấu chấm hoặc gạch nối.")
+            if ca_pem:
+                if (
+                    len(ca_pem.encode("utf-8")) > 65536
+                    or "\x00" in ca_pem
+                    or "-----BEGIN CERTIFICATE-----" not in ca_pem
+                    or "-----END CERTIFICATE-----" not in ca_pem
+                ):
+                    raise ValueError("Tệp chứng chỉ CA nội bộ không hợp lệ (yêu cầu định dạng PEM).")
+
+            if args.dry_run:
+                emit_progress("done", 100, False, f"Dry-run OK: fleet-enroll {server}")
+                return 0
+
+            fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
+            if not Path(fleet_bin).is_file():
+                raise FileNotFoundError("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).")
+
+            emit_progress("fleet", 25, True, "Đang xác thực kết nối tới máy chủ tổ chức...")
+            cmd = [fleet_bin]
+            if args.root.resolve() != Path("/"):
+                cmd.extend(["--root", str(args.root.resolve())])
+            cmd.extend(["enroll", "--server", server, "--token-stdin"])
+            if group:
+                cmd.extend(["--group", group])
+            if hostname:
+                cmd.extend(["--hostname", hostname])
+            if ca_pem:
+                fleet_dir = args.root / "etc/ubuntu-nido/fleet"
+                fleet_dir.mkdir(parents=True, exist_ok=True)
+                os.chmod(fleet_dir, 0o700)
+                ca_dest = fleet_dir / "ca.crt"
+                fd_ca, tmp_ca = tempfile.mkstemp(prefix=".ca.", dir=str(fleet_dir))
+                try:
+                    with os.fdopen(fd_ca, "w", encoding="utf-8") as fh:
+                        fh.write(ca_pem + "\n")
+                    os.chmod(tmp_ca, 0o644)
+                    os.replace(tmp_ca, ca_dest)
+                finally:
+                    if os.path.exists(tmp_ca):
+                        os.unlink(tmp_ca)
+                cmd.extend(["--ca-file", str(ca_dest)])
+
+            res = subprocess.run(cmd, input=token + "\n", capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                err_txt = (res.stderr or res.stdout or "Không thể kết nối máy chủ tổ chức.").strip()
+                print(err_txt, file=sys.stderr)
+                return res.returncode
+
+            systemctl = shutil.which("systemctl")
+            if systemctl and args.root.resolve() == Path("/") and Path("/run/systemd/system").is_dir():
+                subprocess.run(
+                    [systemctl, "enable", "--now", "nido-fleet-agent.service"],
+                    capture_output=True,
+                    check=False,
+                )
+            emit_progress("done", 100, False, "Đã kết nối thiết bị vào tổ chức thành công.")
+            return 0
+
+        if args.action == "fleet-sync":
+            if args.dry_run:
+                emit_progress("done", 100, False, "Dry-run OK: fleet-sync")
+                return 0
+            fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
+            if not Path(fleet_bin).is_file():
+                raise FileNotFoundError("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).")
+            emit_progress("fleet", 40, True, "Đang đồng bộ chính sách từ máy chủ...")
+            cmd = [fleet_bin]
+            if args.root.resolve() != Path("/"):
+                cmd.extend(["--root", str(args.root.resolve())])
+            cmd.append("sync")
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                print((res.stderr or res.stdout or "Đồng bộ thất bại.").strip(), file=sys.stderr)
+                return res.returncode
+            emit_progress("done", 100, False, "Đã đồng bộ chính sách mới nhất.")
+            return 0
+
+        if args.action == "fleet-unenroll":
+            if args.dry_run:
+                emit_progress("done", 100, False, "Dry-run OK: fleet-unenroll")
+                return 0
+            fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
+            if not Path(fleet_bin).is_file():
+                raise FileNotFoundError("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).")
+            emit_progress("fleet", 40, True, "Đang ngắt kết nối và hoàn tác chính sách quản trị...")
+            cmd = [fleet_bin]
+            if args.root.resolve() != Path("/"):
+                cmd.extend(["--root", str(args.root.resolve())])
+            cmd.append("unenroll")
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                print((res.stderr or res.stdout or "Ngắt kết nối thất bại.").strip(), file=sys.stderr)
+                return res.returncode
+            emit_progress("done", 100, False, "Đã ngắt kết nối khỏi tổ chức.")
+            return 0
 
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

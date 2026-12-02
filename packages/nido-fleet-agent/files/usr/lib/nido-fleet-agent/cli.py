@@ -96,7 +96,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pe = sub.add_parser("enroll", help="Enroll device with NidoOS Fleet Server")
     pe.add_argument("--server", required=True)
-    pe.add_argument("--token", required=True)
+    pe.add_argument("--token", default="", help="Enrollment token (or pass --token-stdin)")
+    pe.add_argument("--token-stdin", action="store_true", help="Read enrollment token safely from stdin")
     pe.add_argument("--group", default="")
     pe.add_argument("--hostname", default=None)
     pe.add_argument("--ca-file", default=None)
@@ -105,6 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     ps = sub.add_parser("sync", help="Sync inventory and policy once")
     ps.add_argument("--no-packages", action="store_true")
 
+    sub.add_parser("unenroll", help="Leave Fleet Server and revert managed policies")
     sub.add_parser("status", help="Show enrollment and compliance status")
 
     pa = sub.add_parser("apply-local", help="Apply a local policy JSON file (root/testing)")
@@ -134,9 +136,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.cmd == "enroll":
+            raw_tok = sys.stdin.readline().strip() if bool(args.token_stdin) else str(args.token or "").strip()
+            if not raw_tok:
+                raise FleetAgentError("Missing enrollment token (pass --token or --token-stdin).")
             out = agent.enroll(
                 server_url=args.server,
-                enroll_token=args.token,
+                enroll_token=raw_tok,
                 group_hint=args.group,
                 hostname=args.hostname,
                 ca_file=args.ca_file,
@@ -146,6 +151,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "sync":
             out = agent.sync_once(apply_packages=not bool(args.no_packages))
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return 0
+        if args.cmd == "unenroll":
+            out = agent.unenroll()
             print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
         if args.cmd == "status":

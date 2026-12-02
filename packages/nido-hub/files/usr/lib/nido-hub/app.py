@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.18"
+NIDO_HUB_VERSION = "0.2.19"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -129,6 +129,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "effective_hub_locks": ("managed_policy", "effective_hub_locks"),
     "is_exam_mode_active": ("managed_policy", "is_exam_mode_active"),
     "is_telemetry_locked_off": ("managed_policy", "is_telemetry_locked_off"),
+    "load_fleet_ui_status": ("managed_policy", "load_fleet_ui_status"),
     "load_managed_policy": ("managed_policy", "load_managed_policy"),
 }
 
@@ -1625,6 +1626,107 @@ class NidoHubBackend:
             daemon=True,
         ).start()
 
+    def get_fleet_status(self, check_services: bool = True) -> dict[str, Any]:
+        return _lazy_attr("load_fleet_ui_status")(
+            managed_policy_path=self._managed_policy_path,
+            check_services=check_services,
+        )
+
+    def _run_fleet_pkg_helper(
+        self,
+        subcmd: list[str],
+        *,
+        stdin_text: str | None = None,
+        timeout: float = 60.0,
+    ) -> tuple[bool, str]:
+        helper = Path("/usr/libexec/nido-hub/nido-pkg-helper")
+        if not helper.is_file():
+            return False, "Không tìm thấy trình hỗ trợ quản trị hệ thống."
+        argv = [str(helper), *subcmd]
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            pkexec_bin = shutil.which("pkexec")
+            if not pkexec_bin:
+                return False, "Cần quyền quản trị viên để thực hiện tác vụ này."
+            argv = [pkexec_bin, *argv]
+        try:
+            proc = subprocess.run(
+                argv,
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "Tác vụ quản trị mất quá nhiều thời gian — vui lòng kiểm tra lại kết nối máy chủ."
+        except Exception as exc:
+            return False, f"Không thể thực thi tác vụ quản trị: {exc}"
+
+        last_done = ""
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("NIDO_PROGRESS:"):
+                parts = line.split(":", 4)
+                if len(parts) == 5 and parts[4].strip():
+                    last_done = parts[4].strip()
+        if proc.returncode == 0:
+            return True, last_done or "Đã hoàn tất tác vụ quản trị."
+        if proc.returncode in (126, 127):
+            return False, "Đã hủy xác thực quyền quản trị."
+        err_msg = (proc.stderr or proc.stdout or "").strip()
+        return False, (err_msg.splitlines()[-1][:180] if err_msg else "Không thể hoàn tất tác vụ quản trị.")
+
+    def enroll_fleet_device(
+        self,
+        server_url: str,
+        enroll_token: str,
+        *,
+        group_hint: str = "",
+        hostname: str = "",
+        ca_file_path: str = "",
+    ) -> tuple[bool, str]:
+        srv = (server_url or "").strip().rstrip("/")
+        tok = (enroll_token or "").strip()
+        grp = (group_hint or "").strip()
+        host = (hostname or "").strip()
+        if not srv.startswith("https://"):
+            return False, "Địa chỉ máy chủ tổ chức bắt buộc phải dùng kết nối an toàn HTTPS."
+        if not tok or any(c.isspace() for c in tok):
+            return False, "Vui lòng nhập mã kích hoạt thiết bị hợp lệ."
+
+        ca_pem = ""
+        ca_clean = (ca_file_path or "").strip()
+        if ca_clean:
+            ca_p = Path(ca_clean)
+            if not ca_p.is_file():
+                return False, "Không tìm thấy tệp chứng chỉ đã chọn."
+            try:
+                raw_bytes = ca_p.read_bytes()
+            except OSError as exc:
+                return False, f"Không đọc được tệp chứng chỉ: {exc}"
+            if len(raw_bytes) > 65536 or b"\x00" in raw_bytes:
+                return False, "Tệp chứng chỉ quá lớn hoặc không đúng định dạng."
+            ca_pem = raw_bytes.decode("utf-8", errors="replace").strip()
+            if "-----BEGIN CERTIFICATE-----" not in ca_pem or "-----END CERTIFICATE-----" not in ca_pem:
+                return False, "Tệp chứng chỉ nội bộ không đúng định dạng PEM."
+
+        payload = json.dumps(
+            {
+                "server": srv,
+                "token": tok,
+                "group": grp,
+                "hostname": host,
+                "caPem": ca_pem,
+            },
+            ensure_ascii=False,
+        )
+        return self._run_fleet_pkg_helper(["fleet-enroll", "--payload-stdin"], stdin_text=payload, timeout=60.0)
+
+    def sync_fleet_now(self) -> tuple[bool, str]:
+        return self._run_fleet_pkg_helper(["fleet-sync"], timeout=45.0)
+
+    def unenroll_fleet_device(self) -> tuple[bool, str]:
+        return self._run_fleet_pkg_helper(["fleet-unenroll"], timeout=45.0)
+
     def is_agent_execution_ready(self) -> tuple[bool, str]:
         if not self.is_ai_enabled():
             return (
@@ -2299,20 +2401,30 @@ def run_gtk_app(
             managed_banner = Adw.Banner()
             if hasattr(managed_banner, "set_use_markup"):
                 managed_banner.set_use_markup(False)
-            if managed_pol_init.get("managed"):
-                org_lbl = str(managed_pol_init.get("orgName") or "Tổ chức / Trường học")
-                grp_lbl = str(managed_pol_init.get("fleetGroup") or "").strip()
-                scope_lbl = f"{org_lbl} ({grp_lbl})" if grp_lbl else org_lbl
-                if _lazy_attr("is_exam_mode_active")(managed_pol_init):
-                    managed_banner.set_title(
-                        f"Chế độ Thi đang bật ({scope_lbl}) — AI, NidoDrop LAN và USB lưu trữ đã bị khóa."
-                    )
-                    managed_banner.add_css_class("error")
+
+            def _refresh_managed_banner() -> None:
+                cur_pol = backend.load_managed_policy()
+                cur_locks = _lazy_attr("effective_hub_locks")(cur_pol)
+                managed_locks_init.clear()
+                managed_locks_init.update(cur_locks)
+                if cur_pol.get("managed"):
+                    org_lbl = str(cur_pol.get("orgName") or "Tổ chức / Trường học")
+                    grp_lbl = str(cur_pol.get("fleetGroup") or "").strip()
+                    scope_lbl = f"{org_lbl} ({grp_lbl})" if grp_lbl else org_lbl
+                    if _lazy_attr("is_exam_mode_active")(cur_pol):
+                        managed_banner.set_title(
+                            f"Chế độ Thi đang bật ({scope_lbl}) — AI, NidoDrop LAN và USB lưu trữ đã bị khóa."
+                        )
+                        managed_banner.add_css_class("error")
+                    else:
+                        managed_banner.remove_css_class("error")
+                        managed_banner.set_title(f"Thiết bị được quản trị bởi {scope_lbl}")
+                    managed_banner.set_revealed(True)
                 else:
-                    managed_banner.set_title(f"Thiết bị được quản trị bởi {scope_lbl}")
-                managed_banner.set_revealed(True)
-            else:
-                managed_banner.set_revealed(False)
+                    managed_banner.remove_css_class("error")
+                    managed_banner.set_revealed(False)
+
+            _refresh_managed_banner()
             toolbar.add_top_bar(managed_banner)
 
             toast_overlay = Adw.ToastOverlay()
@@ -3771,9 +3883,357 @@ def run_gtk_app(
                 privacy_group.add(preview_hb_row)
                 privacy_group.add(feedback_expander)
 
+                # Group: Organization & Lab Fleet Management (visible when nido-fleet-agent installed or managed)
+                fleet_group = _make_group(
+                    title="Quản trị tổ chức và phòng máy",
+                    description="Kết nối máy vào máy chủ trường học hoặc doanh nghiệp để nhận chính sách tự động.",
+                )
+                fleet_init = backend.get_fleet_status(check_services=False)
+
+                fleet_status_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Trạng thái kết nối",
+                    "Chưa kết nối tới máy chủ quản trị.",
+                )
+                fleet_status_suffix = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                fleet_status_suffix.set_valign(Gtk.Align.CENTER)
+                fleet_badge = Gtk.Label(valign=Gtk.Align.CENTER)
+                fleet_badge.add_css_class("nido-status-badge")
+                fleet_sync_btn = Gtk.Button(label="Đồng bộ ngay", valign=Gtk.Align.CENTER)
+                fleet_sync_btn.add_css_class("flat")
+                fleet_status_suffix.append(fleet_badge)
+                fleet_status_suffix.append(fleet_sync_btn)
+                fleet_status_row.add_suffix(fleet_status_suffix)
+                fleet_group.add(fleet_status_row)
+
+                # Horizontal 3-tile policy summary strip (AI / Network+USB / Session Reset)
+                fleet_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                fleet_strip.set_homogeneous(True)
+                fleet_strip.set_margin_top(6)
+                fleet_strip.set_margin_bottom(6)
+                fleet_strip_tiles: dict[str, tuple[Any, Any]] = {}
+                for fk, ftitle in (
+                    ("ai", "Trợ lý AI"),
+                    ("net_usb", "Mạng và USB"),
+                    ("reset", "Làm mới phiên"),
+                ):
+                    ftile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                    ftile.add_css_class("nido-status-tile")
+                    fhdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    ft_lbl = Gtk.Label(label=ftitle, xalign=0.0, hexpand=True)
+                    ft_lbl.set_ellipsize(3)
+                    ft_lbl.add_css_class("nido-status-title")
+                    fb_lbl = Gtk.Label()
+                    fb_lbl.add_css_class("nido-status-badge")
+                    fhdr.append(ft_lbl)
+                    fhdr.append(fb_lbl)
+                    fd_lbl = Gtk.Label(xalign=0.0)
+                    fd_lbl.set_ellipsize(3)
+                    fd_lbl.add_css_class("dim-label")
+                    ftile.append(fhdr)
+                    ftile.append(fd_lbl)
+                    fleet_strip.append(ftile)
+                    fleet_strip_tiles[fk] = (fb_lbl, fd_lbl)
+                fleet_strip_row = Adw.PreferencesRow()
+                fleet_strip_row.set_child(fleet_strip)
+                fleet_group.add(fleet_strip_row)
+
+                fleet_info_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Máy chủ và thiết bị",
+                    "—",
+                )
+                fleet_console_btn = Gtk.Button(label="Mở bảng quản trị", valign=Gtk.Align.CENTER)
+                fleet_console_btn.add_css_class("flat")
+                fleet_console_url_state = [""]
+
+                def _on_open_fleet_console(_b: Gtk.Button) -> None:
+                    target_u = fleet_console_url_state[0]
+                    if target_u.startswith("https://"):
+                        try:
+                            Gio.AppInfo.launch_default_for_uri(target_u, None)
+                        except Exception:
+                            _add_toast(toast_overlay, "Không thể mở trình duyệt cho địa chỉ máy chủ.")
+
+                fleet_console_btn.connect("clicked", _on_open_fleet_console)
+                fleet_info_row.add_suffix(fleet_console_btn)
+                fleet_group.add(fleet_info_row)
+
+                fleet_enroll_expander = _make_plain_row(
+                    Adw.ExpanderRow(),
+                    "Kết nối máy chủ tổ chức",
+                    "Nhập địa chỉ máy chủ và mã kích hoạt do bộ phận IT cung cấp.",
+                )
+                fleet_server_entry = _make_plain_row(Adw.EntryRow(), "Địa chỉ máy chủ (HTTPS)")
+                fleet_token_entry = _make_plain_row(Adw.PasswordEntryRow(), "Mã kích hoạt thiết bị")
+                fleet_group_entry = _make_plain_row(Adw.EntryRow(), "Phòng máy hoặc nhóm (tùy chọn)")
+                fleet_hostname_entry = _make_plain_row(Adw.EntryRow(), "Tên máy hiển thị (tùy chọn)")
+                fleet_ca_entry = _make_plain_row(Adw.EntryRow(), "Chứng chỉ máy chủ nội bộ (tùy chọn)")
+                fleet_ca_pick_btn = Gtk.Button(label="Chọn tệp", valign=Gtk.Align.CENTER)
+                fleet_ca_pick_btn.add_css_class("flat")
+
+                def _on_pick_ca_file(_b: Gtk.Button) -> None:
+                    if hasattr(Gtk, "FileDialog") and hasattr(Gtk.FileDialog, "open"):
+                        fdlg = Gtk.FileDialog(title="Chọn tệp chứng chỉ máy chủ nội bộ")
+
+                        def _on_ca_picked(d: Any, res: Any) -> None:
+                            try:
+                                gf = d.open_finish(res)
+                                if gf and gf.get_path():
+                                    fleet_ca_entry.set_text(gf.get_path())
+                            except Exception:
+                                pass
+
+                        fdlg.open(win, None, _on_ca_picked)
+
+                fleet_ca_pick_btn.connect("clicked", _on_pick_ca_file)
+                fleet_ca_entry.add_suffix(fleet_ca_pick_btn)
+
+                fleet_enroll_act_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Kích hoạt kết nối thiết bị",
+                    "Xác thực quản trị viên một lần để đăng ký máy vào phòng máy.",
+                )
+                fleet_enroll_btn = Gtk.Button(label="Kết nối máy chủ", valign=Gtk.Align.CENTER)
+                fleet_enroll_btn.add_css_class("suggested-action")
+                fleet_enroll_act_row.add_suffix(fleet_enroll_btn)
+
+                for fr in (
+                    fleet_server_entry,
+                    fleet_token_entry,
+                    fleet_group_entry,
+                    fleet_hostname_entry,
+                    fleet_ca_entry,
+                    fleet_enroll_act_row,
+                ):
+                    fleet_enroll_expander.add_row(fr)
+                fleet_group.add(fleet_enroll_expander)
+
+                fleet_admin_expander = _make_plain_row(
+                    Adw.ExpanderRow(),
+                    "Tác vụ quản trị thiết bị",
+                    "Cần mật khẩu quản trị máy để ngắt kết nối khỏi tổ chức.",
+                )
+                fleet_admin_expander.set_expanded(False)
+                fleet_unenroll_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Rời khỏi tổ chức",
+                    "Gỡ bỏ chính sách trường học và đưa máy về chế độ cá nhân độc lập.",
+                )
+                fleet_unenroll_btn = Gtk.Button(label="Ngắt kết nối", valign=Gtk.Align.CENTER)
+                fleet_unenroll_btn.add_css_class("destructive-action")
+                fleet_unenroll_row.add_suffix(fleet_unenroll_btn)
+                fleet_admin_expander.add_row(fleet_unenroll_row)
+                fleet_group.add(fleet_admin_expander)
+
+                def _apply_fleet_status_ui(fst: dict[str, Any]) -> None:
+                    is_inst = bool(fst.get("installed"))
+                    is_enrolled = bool(fst.get("enrolled"))
+                    is_managed = bool(fst.get("managed"))
+                    exam_on = bool(fst.get("examModeActive"))
+                    fleet_group.set_visible(is_inst or is_enrolled or is_managed)
+
+                    org_txt = str(fst.get("orgName") or "Tổ chức").strip()
+                    grp_txt = str(fst.get("fleetGroup") or "").strip()
+                    scope_txt = f"{org_txt} — {grp_txt}" if grp_txt else org_txt
+                    rev_num = int(fst.get("policyRevision") or 0)
+
+                    if exam_on:
+                        _set_badge_state(fleet_badge, "Chế độ Thi", False)
+                        reason = str(fst.get("examReason") or "").strip()
+                        fleet_status_row.set_subtitle(
+                            f"{scope_txt} · {reason}" if reason else f"{scope_txt} · Đang khóa thiết bị phục vụ kỳ thi."
+                        )
+                    elif is_enrolled and is_managed:
+                        _set_badge_state(fleet_badge, "Đang quản trị", True)
+                        fleet_status_row.set_subtitle(
+                            f"{scope_txt} · Đang áp dụng chính sách phiên bản {rev_num}."
+                        )
+                    elif is_enrolled:
+                        _set_badge_state(fleet_badge, "Đã kết nối", True)
+                        fleet_status_row.set_subtitle(
+                            f"{scope_txt} · Đã đăng ký với máy chủ quản trị."
+                        )
+                    else:
+                        _set_badge_state(fleet_badge, "Chưa kết nối", False)
+                        fleet_status_row.set_subtitle(
+                            "Máy đang chạy ở chế độ cá nhân độc lập."
+                        )
+
+                    fleet_sync_btn.set_visible(is_inst and is_enrolled)
+                    fleet_strip_row.set_visible(is_enrolled or is_managed)
+                    fleet_info_row.set_visible(is_enrolled)
+                    fleet_admin_expander.set_visible(is_inst and is_enrolled)
+
+                    if is_enrolled or is_managed:
+                        ai_m = str(fst.get("aiMode") or "user-managed")
+                        ai_b, ai_d = fleet_strip_tiles["ai"]
+                        if exam_on or ai_m == "disabled":
+                            _set_badge_state(ai_b, "Đang tắt", False)
+                            ai_d.set_text("Bị khóa trong Chế độ Thi" if exam_on else "Tắt theo chính sách tổ chức")
+                        elif ai_m == "managed-proxy":
+                            _set_badge_state(ai_b, "Tổ chức", True)
+                            mdl = str(fst.get("aiModel") or "").strip()
+                            brk = "Sẵn sàng" if fst.get("brokerReady") else "Chờ phiên người dùng"
+                            ai_d.set_text(f"{mdl} · {brk}" if mdl else brk)
+                        else:
+                            _set_badge_state(ai_b, "Cá nhân", True)
+                            ai_d.set_text("Người dùng tự quản lý tài khoản AI")
+
+                        nu_b, nu_d = fleet_strip_tiles["net_usb"]
+                        net_p = str(fst.get("networkProfile") or "standard")
+                        usb_m = str(fst.get("usbStorage") or "allow")
+                        usb_labels = {"allow": "USB mở", "read-only": "USB chỉ đọc", "block": "USB khóa"}
+                        net_labels = {"standard": "Chuẩn", "lab": "Phòng máy", "exam": "Phòng thi"}
+                        _set_badge_state(nu_b, net_labels.get(net_p, net_p), net_p != "exam")
+                        nu_d.set_text(f"Mạng {net_labels.get(net_p, net_p)} · {usb_labels.get(usb_m, usb_m)}")
+
+                        rs_b, rs_d = fleet_strip_tiles["reset"]
+                        sr_on = bool(fst.get("sessionResetEnabled"))
+                        sr_users = list(fst.get("sessionResetUsers") or [])
+                        _set_badge_state(rs_b, "Bật" if sr_on else "Đang tắt", sr_on)
+                        rs_d.set_text(
+                            f"Tự làm sạch tài khoản {', '.join(sr_users[:3])}" if sr_on and sr_users else "Không tự đặt lại thư mục"
+                        )
+
+                    srv_u = str(fst.get("serverUrl") or "").strip()
+                    host_lbl = str(fst.get("hostname") or "").strip() or "Thiết bị hiện tại"
+                    svc_lbl = "Dịch vụ nền đang chạy" if fst.get("serviceActive") else "Dịch vụ nền chưa chạy"
+                    fleet_console_url_state[0] = srv_u
+                    fleet_console_btn.set_visible(srv_u.startswith("https://"))
+                    fleet_info_row.set_subtitle(f"{host_lbl} · {srv_u or 'Nội bộ'} · {svc_lbl}")
+
+                    if srv_u and not fleet_server_entry.get_text().strip():
+                        fleet_server_entry.set_text(srv_u)
+                    fleet_enroll_expander.set_visible(is_inst)
+                    fleet_enroll_expander.set_expanded(is_inst and not is_enrolled)
+
+                    _refresh_managed_banner()
+                    locks_now = backend.get_hub_locks()
+                    ai_master_guard[0] = True
+                    ai_master_switch.set_active(backend.is_ai_enabled())
+                    ai_master_guard[0] = False
+                    if locks_now.get("lockAiSettings"):
+                        ai_master_switch.set_sensitive(False)
+                    else:
+                        ai_master_switch.set_sensitive(True)
+                        ai_master_switch.set_subtitle("Dùng chung cho toàn bộ ứng dụng NidoOS.")
+
+                def refresh_fleet_ui() -> None:
+                    def worker() -> None:
+                        fst = backend.get_fleet_status(check_services=True)
+
+                        def apply_ui() -> bool:
+                            _apply_fleet_status_ui(fst)
+                            return False
+
+                        _ui_idle(apply_ui)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                def _on_fleet_enroll_clicked(_b: Gtk.Button) -> None:
+                    srv_txt = fleet_server_entry.get_text().strip()
+                    tok_txt = fleet_token_entry.get_text().strip()
+                    grp_txt = fleet_group_entry.get_text().strip()
+                    host_txt = fleet_hostname_entry.get_text().strip()
+                    ca_txt = fleet_ca_entry.get_text().strip()
+                    _b.set_sensitive(False)
+                    _b.set_label("Đang kết nối...")
+
+                    def worker() -> None:
+                        ok_e, msg_e = backend.enroll_fleet_device(
+                            srv_txt,
+                            tok_txt,
+                            group_hint=grp_txt,
+                            hostname=host_txt,
+                            ca_file_path=ca_txt,
+                        )
+
+                        def finish() -> bool:
+                            _b.set_sensitive(True)
+                            _b.set_label("Kết nối máy chủ")
+                            _add_toast(toast_overlay, msg_e[:160])
+                            if ok_e:
+                                fleet_token_entry.set_text("")
+                                refresh_fleet_ui()
+                                refresh_readiness_ui(persist_agents=False)
+                            return False
+
+                        _ui_idle(finish)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                def _on_fleet_sync_clicked(_b: Gtk.Button) -> None:
+                    _b.set_sensitive(False)
+                    _b.set_label("Đang đồng bộ...")
+
+                    def worker() -> None:
+                        ok_s, msg_s = backend.sync_fleet_now()
+
+                        def finish() -> bool:
+                            _b.set_sensitive(True)
+                            _b.set_label("Đồng bộ ngay")
+                            _add_toast(toast_overlay, msg_s[:160])
+                            if ok_s:
+                                refresh_fleet_ui()
+                                refresh_readiness_ui(persist_agents=False)
+                            return False
+
+                        _ui_idle(finish)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                def _do_fleet_unenroll() -> None:
+                    fleet_unenroll_btn.set_sensitive(False)
+                    fleet_unenroll_btn.set_label("Đang ngắt...")
+
+                    def worker() -> None:
+                        ok_u, msg_u = backend.unenroll_fleet_device()
+
+                        def finish() -> bool:
+                            fleet_unenroll_btn.set_sensitive(True)
+                            fleet_unenroll_btn.set_label("Ngắt kết nối")
+                            _add_toast(toast_overlay, msg_u[:160])
+                            if ok_u:
+                                refresh_fleet_ui()
+                                refresh_readiness_ui(persist_agents=False)
+                            return False
+
+                        _ui_idle(finish)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                def _on_fleet_unenroll_clicked(_b: Gtk.Button) -> None:
+                    if hasattr(Adw, "AlertDialog"):
+                        dlg_u = Adw.AlertDialog(
+                            heading="Ngắt kết nối khỏi tổ chức",
+                            body="Máy sẽ ngừng đồng bộ chính sách trường học và trở về chế độ cá nhân. Bạn cần nhập mật khẩu quản trị máy để xác nhận.",
+                        )
+                        dlg_u.add_response("cancel", "Giữ nguyên")
+                        dlg_u.add_response("confirm", "Ngắt kết nối")
+                        dlg_u.set_response_appearance("confirm", Adw.ResponseAppearance.DESTRUCTIVE)
+                        dlg_u.set_default_response("cancel")
+                        dlg_u.set_close_response("cancel")
+
+                        def _on_u_resp(_d: Any, resp_id: str) -> None:
+                            if resp_id == "confirm":
+                                _do_fleet_unenroll()
+
+                        dlg_u.connect("response", _on_u_resp)
+                        dlg_u.present(win)
+                    else:
+                        _do_fleet_unenroll()
+
+                fleet_enroll_btn.connect("clicked", _on_fleet_enroll_clicked)
+                fleet_sync_btn.connect("clicked", _on_fleet_sync_clicked)
+                fleet_unenroll_btn.connect("clicked", _on_fleet_unenroll_clicked)
+                _apply_fleet_status_ui(fleet_init)
+                ui_hooks["refresh_fleet"] = refresh_fleet_ui
+
                 ai_page.append(ai_control_group)
                 ai_page.append(accounts_group)
                 ai_page.append(privacy_group)
+                ai_page.append(fleet_group)
                 ai_page.append(advanced_system_group)
                 ai_box.append(ai_scroll)
                 page_hosts["settings"].set_child(ai_box)
@@ -4288,6 +4748,8 @@ def run_gtk_app(
                                     op_box.set_visible(False)
                                 _add_toast(toast_overlay, msg_op[:140])
                             reload_catalog_view(search_entry.get_text(), online_search=False)
+                            if ui_hooks.get("refresh_fleet") is not None:
+                                ui_hooks["refresh_fleet"]()
                             if on_done is not None:
                                 on_done()
                             return False
@@ -6527,6 +6989,8 @@ def run_gtk_app(
                     _ensure_apps_built()
                 elif canonical == "settings":
                     _ensure_settings_built()
+                    if ui_hooks.get("refresh_fleet") is not None:
+                        ui_hooks["refresh_fleet"]()
 
             def _cleanup_active_window_tasks() -> None:
                 window_closed[0] = True

@@ -13,6 +13,7 @@ if [ "${1:-}" = "purge" ]; then
     /etc/udev/rules.d/90-nido-usb-policy.rules \
     /etc/apt/apt.conf.d/60-nido-fleet-proxy \
     /run/ubuntu-nido/ai-session.token \
+    /run/ubuntu-nido/fleet-status.json \
     /run/user/*/nido-ai-broker.token
   rm -rf /etc/ubuntu-nido/fleet /var/lib/nido-fleet /var/log/nido-fleet /run/ubuntu-nido/fleet
   if command -v dconf >/dev/null 2>&1 && [ -d /etc/dconf/db/local.d ]; then

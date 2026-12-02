@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -280,3 +282,88 @@ def effective_usb_storage(policy: dict[str, Any]) -> str:
         return "block"
     mode = str(policy.get("usbStorage") or "allow").strip().lower()
     return mode if mode in {"allow", "read-only", "block"} else "allow"
+
+
+def load_fleet_ui_status(
+    *,
+    managed_policy_path: Path | str | None = None,
+    public_status_path: Path | str | None = None,
+    runtime_status_path: Path | str | None = None,
+    fleet_bin: Path | str | None = None,
+    check_services: bool = True,
+) -> dict[str, Any]:
+    """Build unified read-only Fleet status summary for NidoHub GUI (never exposes keys/tokens)."""
+    bin_resolved = str(fleet_bin) if fleet_bin else (shutil.which("nido-fleet") or "/usr/bin/nido-fleet")
+    installed = bool(bin_resolved and Path(bin_resolved).is_file())
+
+    pol = load_managed_policy(managed_policy_path)
+    pub_candidates = [
+        Path(runtime_status_path) if runtime_status_path else Path("/run/ubuntu-nido/fleet-status.json"),
+        Path(public_status_path) if public_status_path else Path("/var/lib/nido-fleet/public-status.json"),
+    ]
+    pub: dict[str, Any] = {}
+    for cand in pub_candidates:
+        if cand.is_file():
+            try:
+                parsed = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    pub = parsed
+                    break
+            except (OSError, ValueError):
+                pass
+
+    managed = bool(pol.get("managed", False))
+    enrolled = bool(pub.get("enrolled") or managed)
+    exam_active = is_exam_mode_active(pol)
+    _ai_forced, ai_mode, ai_cfg = effective_ai_state(pol)
+    locks = effective_hub_locks(pol)
+    net_profile = effective_network_profile(pol)
+    usb_mode = effective_usb_storage(pol)
+
+    service_active = False
+    if check_services and installed and shutil.which("systemctl") and Path("/run/systemd/system").is_dir():
+        try:
+            proc = subprocess.run(
+                ["systemctl", "is-active", "--quiet", "nido-fleet-agent.service"],
+                capture_output=True,
+                timeout=1.5,
+                check=False,
+            )
+            service_active = proc.returncode == 0
+        except Exception:
+            service_active = False
+
+    xdg_rt = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    broker_paths = []
+    if xdg_rt:
+        broker_paths.append(Path(xdg_rt) / "nido-ai-broker.token")
+    if hasattr(os, "getuid"):
+        broker_paths.append(Path(f"/run/user/{os.getuid()}/nido-ai-broker.token"))
+    broker_ready = any(p.is_file() for p in broker_paths)
+
+    sr = pol.get("sessionReset") if isinstance(pol.get("sessionReset"), dict) else {}
+    sr_users = [str(u).strip() for u in (sr.get("users") or []) if str(u).strip()]
+
+    return {
+        "installed": installed,
+        "enrolled": enrolled,
+        "managed": managed,
+        "serviceActive": service_active,
+        "brokerReady": broker_ready,
+        "orgName": str(pol.get("orgName") or pub.get("orgId") or "").strip(),
+        "fleetGroup": str(pol.get("fleetGroup") or pub.get("groupId") or "").strip(),
+        "deviceId": str(pub.get("deviceId") or "").strip(),
+        "hostname": str(pub.get("hostname") or "").strip(),
+        "serverUrl": str(pub.get("serverUrl") or "").strip(),
+        "policyRevision": int(pol.get("policyRevision") or pub.get("policyRevision") or 0),
+        "lastSyncedAt": str(pub.get("lastSyncedAt") or pol.get("updatedAt") or "").strip(),
+        "examModeActive": exam_active,
+        "examReason": str((pol.get("examMode") or {}).get("reason") or "").strip(),
+        "aiMode": ai_mode,
+        "aiModel": str(ai_cfg.get("defaultModel") or "").strip(),
+        "networkProfile": net_profile,
+        "usbStorage": usb_mode,
+        "sessionResetEnabled": bool(sr.get("enabled", False)),
+        "sessionResetUsers": sr_users,
+        "hubLocks": locks,
+    }

@@ -452,7 +452,7 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
             assert not (root_pc1 / "run/user/1000/nido-ai-broker.token").exists()
 
             st_ex_brk, _, _ = http_json(brk_url, "POST", "/v1/chat/completions", {"messages": [{"role": "user", "content": "Hỏi qua broker"}]}, token=user_tok)
-            assert st_ex_brk == 403
+            assert st_ex_brk in (401, 403), f"Expected broker to block (401 revoked or 403 exam_mode), got {st_ex_brk}"
 
             # Offline resilience test -> stop HTTPS server -> cached policy holds -> restart HTTPS server -> unlocks cleanly
             srv.shutdown()
@@ -524,6 +524,34 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
             assert (Path(pxe_res["outDir"]) / "http/hosts/00-11-22-33-44-55/user-data").is_file()
             assert Path(generate_clone_and_cache_bundle(out_dir=tmp / "clone-out")["acngConf"]).is_file()
             assert (Path(generate_identity_bundle(out_dir=tmp / "id-out")["modeBDir"]) / "sssd.conf").is_file()
+
+            # Test public-status.json metadata (zero secrets) & CLI --token-stdin + unenroll
+            pub_st1 = root_pc1 / "var/lib/nido-fleet/public-status.json"
+            assert pub_st1.is_file() and (pub_st1.stat().st_mode & 0o777) == 0o644
+            pub_txt1 = pub_st1.read_text(encoding="utf-8")
+            assert "lab01-pc01" in pub_txt1 and "PRIVATE KEY" not in pub_txt1 and tok_obj["token"] not in pub_txt1
+
+            # Re-enroll PC2 cleanly using CLI `--token-stdin`, then test `unenroll` + helper dry-run
+            pc2_un = subprocess.run(
+                [sys.executable, str(ROOT_DIR / "packages/nido-fleet-agent/files/usr/lib/nido-fleet-agent/cli.py"), "--root", str(root_pc2), "--dry-run", "unenroll"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            assert json.loads(pc2_un.stdout)["unenrolled"] is True
+            assert not (root_pc2 / "etc/ubuntu-nido/fleet/device.json").exists()
+            assert not (root_pc2 / "etc/ubuntu-nido/managed-policy.json").exists()
+            assert not (root_pc2 / "var/lib/nido-fleet/public-status.json").exists()
+
+            pc2_re = subprocess.run(
+                [sys.executable, str(ROOT_DIR / "packages/nido-fleet-agent/files/usr/lib/nido-fleet-agent/cli.py"), "--root", str(root_pc2), "--dry-run", "enroll", "--server", base_url2, "--token-stdin", "--ca-file", ca_crt, "--hostname", "lab01-pc02-stdin"],
+                input=tok_obj["token"] + "\n",
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            assert json.loads(pc2_re.stdout)["ok"] is True
+            assert (root_pc2 / "var/lib/nido-fleet/public-status.json").is_file()
 
             srv2.shutdown()
             srv2.server_close()

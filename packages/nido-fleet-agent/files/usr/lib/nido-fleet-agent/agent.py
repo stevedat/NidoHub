@@ -254,7 +254,90 @@ class FleetAgent:
                 apply_packages=apply_packages,
             )
 
+        self._write_public_status(
+            dev_cfg=dev_cfg,
+            policy_rev=int(apply_res.get("policyRevision") or 0),
+            last_synced_at=dev_cfg["enrolledAt"],
+        )
         return {"ok": True, "device": dev_cfg, "applied": apply_res}
+
+    def _write_public_status(
+        self,
+        *,
+        dev_cfg: dict[str, Any],
+        policy_rev: int = 0,
+        last_synced_at: str = "",
+    ) -> None:
+        """Write strictly non-sensitive enrollment metadata (mode 0644) for unprivileged UI status."""
+        payload = {
+            "schemaVersion": 1,
+            "enrolled": True,
+            "deviceId": str(dev_cfg.get("deviceId") or ""),
+            "hostname": str(dev_cfg.get("hostname") or ""),
+            "serverUrl": str(dev_cfg.get("serverUrl") or ""),
+            "orgId": str(dev_cfg.get("orgId") or ""),
+            "groupId": str(dev_cfg.get("groupId") or ""),
+            "policyRevision": int(policy_rev or 0),
+            "enrolledAt": str(dev_cfg.get("enrolledAt") or ""),
+            "lastSyncedAt": last_synced_at or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+        atomic_write_text(self.state_dir / "public-status.json", text, mode=0o644)
+        atomic_write_text(self.root / "run/ubuntu-nido/fleet-status.json", text, mode=0o644)
+
+    def unenroll(self) -> dict[str, Any]:
+        """Leave Fleet Server cleanly and revert root-managed policies & locks."""
+        self.stop_local_broker()
+        if not self.dry_run and self.root == Path("/") and shutil.which("systemctl") and Path("/run/systemd/system").is_dir():
+            for unit in ("nido-fleet-agent.service", "nido-session-reset.service", "nido-fleet-firstboot.service"):
+                self.applier._run(["systemctl", "disable", "--now", unit])
+
+        files_to_remove = (
+            self.config_dir / "device.json",
+            self.config_dir / "device.key",
+            self.config_dir / "device.pub",
+            self.config_dir / "ca.crt",
+            self.config_dir / "pending-enroll.json",
+            self.root / "etc/ubuntu-nido/managed-policy.json",
+            self.root / "etc/ubuntu-nido/ai-disabled",
+            self.root / "etc/dconf/db/local.d/50-nido-managed",
+            self.root / "etc/dconf/db/local.d/locks/50-nido-managed",
+            self.root / "etc/udev/rules.d/90-nido-usb-policy.rules",
+            self.root / "etc/apt/apt.conf.d/60-nido-fleet-proxy",
+            self.cached_policy_path,
+            self.state_dir / "public-status.json",
+            self.root / "run/ubuntu-nido/fleet-status.json",
+            self.root / "run/ubuntu-nido/ai-session.token",
+            self.root / "run/ubuntu-nido/fleet/ai-session.token",
+            self.root / "run/ubuntu-nido/fleet/broker-ctl.sock",
+        )
+        for p in files_to_remove:
+            try:
+                if p.exists() or p.is_symlink():
+                    p.unlink()
+            except OSError:
+                pass
+
+        run_user_dir = self.root / "run/user"
+        if run_user_dir.is_dir():
+            for brk_tok in run_user_dir.glob("*/nido-ai-broker.token"):
+                try:
+                    brk_tok.unlink()
+                except OSError:
+                    pass
+
+        if shutil.which("dconf"):
+            self.applier._run(["dconf", "update"])
+        if shutil.which("udevadm") and (self.root != Path("/") or (self.root / "run/udev/control").exists()):
+            self.applier._run(["udevadm", "control", "--reload-rules"])
+
+        fw_script = self.root / "usr/libexec/ubuntu-nido/configure-firewall"
+        if not fw_script.exists() and self.root != Path("/"):
+            fw_script = Path("/usr/libexec/ubuntu-nido/configure-firewall")
+        if fw_script.exists() and not self.dry_run:
+            self.applier._run([str(fw_script), "--force", "--profile", "standard"])
+
+        return {"ok": True, "unenrolled": True}
 
     def sync_once(self, apply_packages: bool = True) -> dict[str, Any]:
         """Run one pull sync cycle: send signed inventory, verify/apply policy, run commands."""
@@ -293,12 +376,22 @@ class FleetAgent:
             except FleetAgentError:
                 pass
 
+        synced_ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        pub_rev = int(apply_res.get("policyRevision") or 0)
+        if not pub_rev and self.cached_policy_path.is_file():
+            try:
+                cached = json.loads(self.cached_policy_path.read_text(encoding="utf-8"))
+                pub_rev = int((cached.get("payload") or {}).get("policyRevision") or 0)
+            except Exception:
+                pass
+        self._write_public_status(dev_cfg=dev, policy_rev=pub_rev, last_synced_at=synced_ts)
+
         return {
             "ok": True,
             "deviceId": device_id,
             "applied": apply_res,
             "commandsExecuted": cmd_results,
-            "syncedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "syncedAt": synced_ts,
         }
 
     def _execute_allowlisted_command(self, cmd: dict[str, Any]) -> dict[str, Any]:

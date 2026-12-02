@@ -41,9 +41,12 @@ profile nido-pkg-helper /usr/libexec/nido-hub/nido-pkg-helper {
   /usr/sbin/lpadmin PUx,
   /usr/bin/debconf-set-selections PUx,
   /usr/bin/ubuntu-drivers PUx,
+  /usr/bin/nido-fleet PUx,
 
-  # APT repo configuration written by helper
+  # APT repo & Fleet config written by helper
   /etc/apt/** rw,
+  /etc/ubuntu-nido/fleet/ rw,
+  /etc/ubuntu-nido/fleet/** rw,
   /etc/default/google-chrome rw,
   /etc/default/microsoft-edge rw,
   /var/lib/dpkg/** r,

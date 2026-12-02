@@ -126,6 +126,7 @@ from managed_policy import (  # noqa: E402
     effective_usb_storage,
     is_exam_mode_active,
     is_telemetry_locked_off,
+    load_fleet_ui_status,
     load_managed_policy,
 )
 from printer_probe import (  # noqa: E402
@@ -2069,6 +2070,43 @@ def run_self_test(app_mod: Any) -> int:
         assert effective_hub_locks(pol_exam)["lockAppStore"] is True
         assert m_backend.is_ai_enabled() is False
         assert is_telemetry_locked_off(load_managed_policy(root / "missing-policy.json", ai_disabled_marker=root / "no-marker")) is False
+
+        # 21. Fleet UI status summary & enrollment validation
+        pub_st_file = root / "fleet-public-status.json"
+        pub_st_file.write_text(
+            json.dumps(
+                {
+                    "enrolled": True,
+                    "orgId": "org_1",
+                    "groupId": "grp_1",
+                    "deviceId": "dev_demo",
+                    "hostname": "lab01-pc01",
+                    "serverUrl": "https://fleet.school.local",
+                    "policyRevision": 9,
+                }
+            ),
+            encoding="utf-8",
+        )
+        fake_fleet_bin = root / "nido-fleet-bin"
+        fake_fleet_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_fleet_bin.chmod(0o755)
+        fst_ok = load_fleet_ui_status(
+            managed_policy_path=mpol_file,
+            public_status_path=pub_st_file,
+            runtime_status_path=root / "no-runtime-status.json",
+            fleet_bin=fake_fleet_bin,
+            check_services=False,
+        )
+        assert fst_ok["installed"] is True and fst_ok["enrolled"] is True and fst_ok["examModeActive"] is True
+        assert fst_ok["serverUrl"] == "https://fleet.school.local" and fst_ok["policyRevision"] == 9
+        ok_http, msg_http = m_backend.enroll_fleet_device("http://plain.local", "tok_123")
+        assert ok_http is False and "HTTPS" in msg_http
+        ok_tok, _ = m_backend.enroll_fleet_device("https://fleet.local", "")
+        assert ok_tok is False
+        bad_ca = root / "bad_ca.pem"
+        bad_ca.write_text("not-a-cert", encoding="utf-8")
+        ok_ca, _ = m_backend.enroll_fleet_device("https://fleet.local", "tok_123", ca_file_path=str(bad_ca))
+        assert ok_ca is False
 
     print("nido-hub self-test passed.")
     return 0

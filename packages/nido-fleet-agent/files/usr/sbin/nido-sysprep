@@ -80,6 +80,8 @@ rm -f \
   "${ROOT_CLEAN}/etc/ubuntu-nido/fleet/device.pub" \
   "${ROOT_CLEAN}/etc/ubuntu-nido/fleet/device.json" \
   "${ROOT_CLEAN}/var/lib/nido-fleet/last-verified-policy.json" \
+  "${ROOT_CLEAN}/var/lib/nido-fleet/public-status.json" \
+  "${ROOT_CLEAN}/run/ubuntu-nido/fleet-status.json" \
   "${ROOT_CLEAN}/run/ubuntu-nido/ai-session.token"
 
 log_act "Cleared machine-id, SSH host keys, and fleet device identity under ${ROOT_CLEAN:-/}"

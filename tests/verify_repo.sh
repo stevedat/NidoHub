@@ -131,7 +131,7 @@ expected = [
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
     "nido-desktop-settings_0.2.22_all.deb",
-    "nido-hub_0.2.18_all.deb",
+    "nido-hub_0.2.19_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
     "nido-desktop_0.2.34_all.deb",
@@ -282,7 +282,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.2.18_all.deb":
+        elif fname == "nido-hub_0.2.19_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
@@ -352,7 +352,7 @@ for fname in expected:
             ):
                 assert req_od in names, f"{fname}: missing {req_od}"
 
-fleet_deb = dist / "nido-fleet-agent_0.1.0_all.deb"
+fleet_deb = dist / "nido-fleet-agent_0.1.1_all.deb"
 assert fleet_deb.is_file(), f"Missing optional fleet .deb: {fleet_deb}"
 f_members = parse_ar(fleet_deb.read_bytes())
 f_data_key = next(k for k in f_members if k.startswith("data.tar"))
@@ -373,7 +373,7 @@ with tarfile.open(fileobj=io.BytesIO(f_tar), mode="r:") as ftf:
         "./usr/lib/systemd/system/nido-session-reset.service",
         "./usr/lib/systemd/system/nido-fleet-firstboot.service",
     ):
-        assert req_fl in fnames, f"nido-fleet-agent_0.1.0_all.deb: missing {req_fl}"
+        assert req_fl in fnames, f"nido-fleet-agent_0.1.1_all.deb: missing {req_fl}"
 print(f"Audited all {len(expected)} core .deb archives + optional nido-fleet-agent: valid ar format, zero secrets.")
 PY
 for prerm_script in \
@@ -443,7 +443,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.18+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.19+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -452,9 +452,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.18\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.18"
+assert "Version: 0.2.19\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.19"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.18+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.19+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -485,7 +485,7 @@ for deb_name in (
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
     "nido-desktop-settings_0.2.22_all.deb",
-    "nido-hub_0.2.18_all.deb",
+    "nido-hub_0.2.19_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
 ):
@@ -2038,6 +2038,7 @@ assert "ubuntu('NidoOS')," in biv_txt and '"brandName"' in biv_txt, "build_insta
 assert "skipCodecsAndDrivers" in biv_txt and "model.setInstallCodecs(false)" in biv_txt, "build_installer_vi.sh must skip CodecsAndDriversPage cleanly"
 aa_helper = (root / "packages/nido-hub/files/etc/apparmor.d/nido-pkg-helper").read_text(encoding="utf-8")
 assert "/usr/bin/ubuntu-drivers PUx," in aa_helper, "AppArmor profile for nido-pkg-helper must permit /usr/bin/ubuntu-drivers PUx"
+assert "/usr/bin/nido-fleet PUx," in aa_helper, "AppArmor profile for nido-pkg-helper must permit /usr/bin/nido-fleet PUx"
 dr_res = subprocess.run(
     [sys.executable, str(root / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper"), "--dry-run", "install-hardware-drivers"],
     check=True,
@@ -2045,6 +2046,22 @@ dr_res = subprocess.run(
     text=True,
 )
 assert "Dry-run OK: install-hardware-drivers" in dr_res.stdout, f"Unexpected driver helper dry-run output: {dr_res.stdout}"
+fe_res = subprocess.run(
+    [sys.executable, str(root / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper"), "--dry-run", "fleet-enroll", "--payload-stdin"],
+    input='{"server":"https://fleet.school.local","token":"tok_demo_123"}',
+    check=True,
+    capture_output=True,
+    text=True,
+)
+assert "Dry-run OK: fleet-enroll https://fleet.school.local" in fe_res.stdout, fe_res.stdout
+for _fsub in ("fleet-sync", "fleet-unenroll"):
+    _fres = subprocess.run(
+        [sys.executable, str(root / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper"), "--dry-run", _fsub],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert f"Dry-run OK: {_fsub}" in _fres.stdout, _fres.stdout
 import importlib.machinery, importlib.util
 _helper_path = str(root / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper")
 _loader = importlib.machinery.SourceFileLoader("nido_pkg_helper_test", _helper_path)

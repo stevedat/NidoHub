@@ -8,10 +8,10 @@
   <icon_name>com.nidoholdings.NidoHub</icon_name>
 
   <action id="com.nidoholdings.nidohub.pkg">
-    <description>Manage software packages via NidoHub</description>
-    <description xml:lang="vi">Quản lý cài đặt và cập nhật phần mềm qua NidoHub</description>
-    <message>Authentication is required to install, update, or remove software packages via NidoHub.</message>
-    <message xml:lang="vi">Cần xác thực quản trị để cài đặt, cập nhật hoặc gỡ phần mềm qua NidoHub.</message>
+    <description>Manage software packages and organization enrollment via NidoHub</description>
+    <description xml:lang="vi">Quản lý phần mềm và kết nối thiết bị tổ chức qua NidoHub</description>
+    <message>Authentication is required to manage software packages or organization enrollment via NidoHub.</message>
+    <message xml:lang="vi">Cần xác thực quản trị để quản lý phần mềm hoặc kết nối tổ chức qua NidoHub.</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
