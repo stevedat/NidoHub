@@ -585,6 +585,13 @@ def check_hw_firmware_dmesg(
     return CheckResult("Firmware / Kernel Log", "PASS", "0 missing-firmware or NVMe IRQ timeout errors in kernel log")
 
 
+def _extract_gsk_renderer_from_env(env_text: str) -> str:
+    for ln in (env_text or "").splitlines():
+        if ln.startswith("GSK_RENDERER="):
+            return ln.split("=", 1)[1].strip()
+    return ""
+
+
 def check_hw_graphics_wayland(
     drm_dir: Path = Path("/sys/class/drm"),
     vm_type: str | None = None,
@@ -617,7 +624,14 @@ def check_hw_graphics_wayland(
         vm_val = vt.strip()
     else:
         vm_val = vm_type.strip()
-    gsk_val = os.environ.get("GSK_RENDERER", "") if gsk_renderer is None else gsk_renderer.strip()
+    if gsk_renderer is None:
+        gsk_val = os.environ.get("GSK_RENDERER", "").strip()
+        if not gsk_val and shutil.which("systemctl"):
+            rc_u, out_u, _ = _run(["systemctl", "--user", "show-environment"], timeout=3.0)
+            if rc_u == 0:
+                gsk_val = _extract_gsk_renderer_from_env(out_u)
+    else:
+        gsk_val = gsk_renderer.strip()
     drv_str = ",".join(drivers)
 
     has_hw_gpu = any(d in _HW_GPU_DRIVERS for d in drivers)
@@ -1381,6 +1395,7 @@ def run_self_test() -> int:
         (hw_root / "drm-vm/card0/device/uevent").write_text("DRIVER=vboxvideo\nPCI_ID=80EE:BEEF\n", encoding="utf-8")
         assert check_hw_graphics_wayland(drm_dir=hw_root / "drm-vm", vm_type="oracle", gsk_renderer="cairo").status == "PASS"
         assert check_hw_graphics_wayland(drm_dir=hw_root / "drm-vm", vm_type="oracle", gsk_renderer="").status == "WARN"
+        assert _extract_gsk_renderer_from_env("LANG=vi_VN.UTF-8\nGSK_RENDERER=cairo\n") == "cairo"
 
         assert check_hw_secure_boot_efi(root=hw_root / "no-efi").status == "INFO"
         efi_vars = hw_root / "efi-on/sys/firmware/efi/efivars"

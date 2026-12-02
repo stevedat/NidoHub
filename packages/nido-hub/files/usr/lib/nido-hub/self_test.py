@@ -2291,7 +2291,8 @@ def run_self_test(app_mod: Any) -> int:
         assert prev_desk["ok"] and "Dien | 500" in prev_desk["text"], prev_desk
 
         # POSIX wrapper `nidooffice` strips --title when delegating `create` to NIDOOFFICE_DESKTOP_CLI
-        wrapper_path = Path(app_mod.__file__).resolve().parents[4] / "nidooffice-cli/files/usr/bin/nidooffice"
+        app_parents = Path(app_mod.__file__).resolve().parents
+        wrapper_path = (app_parents[4] / "nidooffice-cli/files/usr/bin/nidooffice") if len(app_parents) > 4 else Path("/nonexistent")
         if wrapper_path.is_file():
             import subprocess as _sub
 
@@ -2304,6 +2305,19 @@ def run_self_test(app_mod: Any) -> int:
                 check=False,
             )
             assert wrap_res.returncode == 0 and (root / "wrap out.xlsx").is_file(), (wrap_res.returncode, wrap_res.stdout, wrap_res.stderr)
+
+        # Ubuntu GNOME actual Vietnamese folder names (`Bản tải về`, `Ảnh`) without user-dirs.dirs
+        vi_ubuntu_home = root / "vi-ubuntu-home"
+        (vi_ubuntu_home / "Bản tải về").mkdir(parents=True)
+        (vi_ubuntu_home / "Ảnh").mkdir(parents=True)
+        (vi_ubuntu_home / "Bản tải về" / "tailieu.pdf").write_bytes(b"PDF")
+        (vi_ubuntu_home / "Ảnh" / "chup-man-hinh.png").write_bytes(b"PNG")
+        u_dl, u_dl_rel = resolve_xdg_user_dir(vi_ubuntu_home, "downloads")
+        assert u_dl == (vi_ubuntu_home / "Bản tải về").resolve() and u_dl_rel == "Bản tải về", (u_dl, u_dl_rel)
+        assert len(search_local_files(vi_ubuntu_home, "man hinh")) == 1
+        for cmd_ban in ("Sắp xếp thư mục Bản tải về", "dọn ban tai ve"):
+            res_ban = try_instant_local_command(cmd_ban, home_dir=vi_ubuntu_home, manage_systemd=False)
+            assert res_ban and res_ban["handled"] and "~/Bản tải về" in res_ban["reply"], (cmd_ban, res_ban)
 
     print("nido-hub self-test passed.")
     return 0

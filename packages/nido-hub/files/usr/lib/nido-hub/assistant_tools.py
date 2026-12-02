@@ -2281,7 +2281,7 @@ def try_instant_local_command(
         return {"handled": True, "reply": up["summary"], "actions": acts, "tier": "local"}
 
     m_org = re.match(
-        r"^(?:dọn\s+dẹp|dọn|sắp\s+xếp)\s+(?:lại\s+)?(?:thư\s+mục\s+)?(downloads?|tải\s+về|tai\s+ve|desktop|màn\s+hình\s+nền|man\s+hinh\s+nen|documents?|tài\s+liệu|tai\s+lieu)\s*$",
+        r"^(?:dọn\s+dẹp|dọn|sắp\s+xếp)\s+(?:lại\s+)?(?:thư\s+mục\s+)?(downloads?|bản\s+tải\s+về|ban\s+tai\s+ve|tải\s+về|tai\s+ve|desktop|màn\s+hình\s+nền|man\s+hinh\s+nen|documents?|tài\s+liệu|tai\s+lieu)\s*$",
         low,
     )
     if m_org:
@@ -2305,7 +2305,7 @@ def try_instant_local_command(
     m_fsearch = re.match(r"^(?:tìm|kiểm\s+tra)\s+(?:tệp|file)\s+(.+)$", s, flags=re.IGNORECASE)
     if m_fsearch and not summarize_words:
         kw = re.sub(
-            r"\b(?:trong\s+(?:downloads?|documents?|desktop|pictures|tải\s+về|tai\s+ve|tài\s+liệu|tai\s+lieu|màn\s+hình\s+nền|man\s+hinh\s+nen|hình\s+ảnh|hinh\s+anh))\b",
+            r"\b(?:trong\s+(?:downloads?|documents?|desktop|pictures|bản\s+tải\s+về|ban\s+tai\s+ve|tải\s+về|tai\s+ve|tài\s+liệu|tai\s+lieu|màn\s+hình\s+nền|man\s+hinh\s+nen|hình\s+ảnh|hinh\s+anh|ảnh|anh))\b",
             "",
             m_fsearch.group(1),
             flags=re.IGNORECASE,

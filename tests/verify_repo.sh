@@ -135,8 +135,8 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.23_all.deb",
-    "nido-hub_0.2.23_all.deb",
+    "nido-desktop-settings_0.2.24_all.deb",
+    "nido-hub_0.2.24_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
     "nido-desktop_0.2.34_all.deb",
@@ -207,7 +207,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.23_all.deb":
+        elif fname == "nido-desktop-settings_0.2.24_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -226,6 +226,7 @@ for fname in expected:
                 "./etc/udev/rules.d/60-nido-io-scheduler.rules",
                 "./etc/udev/rules.d/70-nido-uinput.rules",
                 "./usr/lib/systemd/oomd.conf.d/50-nidoos.conf",
+                "./usr/lib/systemd/journald.conf.d/10-nidoos.conf",
                 "./usr/lib/systemd/system/earlyoom.service.d/10-nidoos.conf",
                 "./usr/lib/systemd/system/user@.service.d/50-nidoos-oomd.conf",
                 "./usr/lib/systemd/zram-generator.conf.d/50-nidoos.conf",
@@ -287,7 +288,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.2.23_all.deb":
+        elif fname == "nido-hub_0.2.24_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
@@ -470,7 +471,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.23+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.24+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -479,9 +480,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.23\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.23"
+assert "Version: 0.2.24\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.24"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.23+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.24+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -511,8 +512,8 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.23_all.deb",
-    "nido-hub_0.2.23_all.deb",
+    "nido-desktop-settings_0.2.24_all.deb",
+    "nido-hub_0.2.24_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
 ):
@@ -2331,7 +2332,10 @@ io_udev = (root / "packages/nido-desktop-settings/files/etc/udev/rules.d/60-nido
 for req_io in ('ENV{DEVTYPE}=="disk"', 'ATTR{queue/scheduler}="none"', 'ATTR{queue/scheduler}="mq-deadline"', 'ATTR{queue/scheduler}="bfq"'):
     assert req_io in io_udev, f"60-nido-io-scheduler.rules missing {req_io}"
 grub_cfg = (root / "packages/nido-desktop-settings/files/etc/default/grub.d/60-nidoos.cfg").read_text(encoding="utf-8")
-assert "nowatchdog" in grub_cfg and "nosmt" not in grub_cfg and "mitigations=off" not in grub_cfg, f"Unexpected grub.d config: {grub_cfg}"
+assert "nowatchdog" in grub_cfg and "nvme_core.default_ps_max_latency_us=0" in grub_cfg and "nosmt" not in grub_cfg and "mitigations=off" not in grub_cfg, f"Unexpected grub.d config: {grub_cfg}"
+assert "snapd-seed-clean-v1" in settings_postinst_txt, "nido-desktop-settings postinst must include snapd-seed-clean-v1 cleanup"
+j_conf = (root / "packages/nido-desktop-settings/files/usr/lib/systemd/journald.conf.d/10-nidoos.conf").read_text(encoding="utf-8")
+assert "SystemMaxUse=50M" in j_conf, "Missing SystemMaxUse=50M in 10-nidoos.conf"
 subprocess.run(["sh", "-n", str(root / "packages/nido-desktop-settings/files/etc/default/grub.d/60-nidoos.cfg")], check=True)
 kdump_guard_path = root / "packages/nido-desktop-settings/files/etc/default/grub.d/zz-nidoos-kdump-guard.cfg"
 kdump_guard_txt = kdump_guard_path.read_text(encoding="utf-8")

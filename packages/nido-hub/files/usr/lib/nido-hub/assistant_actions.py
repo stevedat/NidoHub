@@ -78,6 +78,8 @@ SETTINGS_PANELS: dict[str, tuple[str, str]] = {
 ALLOWED_ORGANIZE_FOLDERS: dict[str, str] = {
     "download": "downloads",
     "downloads": "downloads",
+    "bản tải về": "downloads",
+    "ban tai ve": "downloads",
     "tải về": "downloads",
     "tai ve": "downloads",
     "desktop": "desktop",
@@ -90,16 +92,18 @@ ALLOWED_ORGANIZE_FOLDERS: dict[str, str] = {
 }
 
 _XDG_DIR_SPECS: dict[str, tuple[str, tuple[str, ...], str]] = {
-    "downloads": ("XDG_DOWNLOAD_DIR", ("Tải về", "Downloads"), "Downloads"),
+    "downloads": ("XDG_DOWNLOAD_DIR", ("Bản tải về", "Tải về", "Downloads"), "Downloads"),
     "documents": ("XDG_DOCUMENTS_DIR", ("Tài liệu", "Documents"), "Documents"),
     "desktop": ("XDG_DESKTOP_DIR", ("Màn hình nền", "Desktop"), "Desktop"),
-    "pictures": ("XDG_PICTURES_DIR", ("Hình ảnh", "Pictures"), "Pictures"),
+    "pictures": ("XDG_PICTURES_DIR", ("Ảnh", "Hình ảnh", "Pictures"), "Pictures"),
 }
 
 _XDG_KIND_ALIASES: dict[str, str] = {
     **ALLOWED_ORGANIZE_FOLDERS,
     "picture": "pictures",
     "pictures": "pictures",
+    "ảnh": "pictures",
+    "anh": "pictures",
     "hình ảnh": "pictures",
     "hinh anh": "pictures",
 }

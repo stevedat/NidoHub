@@ -270,13 +270,22 @@ if [ "${1:-}" = "configure" ]; then
   fi
   if [ ! -f /run/casper-md5check.json ] && [ ! -d /snap/ubuntu-desktop-bootstrap ] \
     && [ -f /boot/grub/grub.cfg ] && command -v update-grub >/dev/null 2>&1; then
-    if [ "$_nido_need_grub_update" -eq 1 ] || ! grep -qs 'nowatchdog' /boot/grub/grub.cfg; then
+    _nido_vmware_nvme_missing=0
+    if command -v systemd-detect-virt >/dev/null 2>&1 \
+      && [ "$(systemd-detect-virt --vm 2>/dev/null || true)" = "vmware" ] \
+      && ! grep -qs 'nvme_core.default_ps_max_latency_us=' /boot/grub/grub.cfg; then
+      _nido_vmware_nvme_missing=1
+    fi
+    if [ "$_nido_need_grub_update" -eq 1 ] \
+      || [ "$_nido_vmware_nvme_missing" -eq 1 ] \
+      || ! grep -qs 'nowatchdog' /boot/grub/grub.cfg; then
       update-grub >/dev/null 2>&1 || true
     elif grep -qs 'crashkernel=' /boot/grub/grub.cfg \
       && [ -f /etc/default/kdump-tools ] \
       && grep -Eq '^[[:space:]]*USE_KDUMP=["'\'']?0["'\'']?([[:space:]]|#|$)' /etc/default/kdump-tools; then
       update-grub >/dev/null 2>&1 || true
     fi
+    unset _nido_vmware_nvme_missing
   fi
   if [ -x /usr/libexec/ubuntu-nido/configure-firewall ]; then
     /usr/libexec/ubuntu-nido/configure-firewall --ensure-rules >/dev/null 2>&1 || true
@@ -292,6 +301,18 @@ if [ "${1:-}" = "configure" ]; then
     fi
     mkdir -p /var/lib/ubuntu-nido
     date -u +"%Y-%m-%dT%H:%M:%SZ" > /var/lib/ubuntu-nido/snapd-socket-only-v2 || true
+  fi
+  # One-time cleanup of leftover offline ISO snap seed files (~1.5 GiB) once snapd has seeded.
+  if [ ! -f /run/casper-md5check.json ] && [ ! -d /snap/ubuntu-desktop-bootstrap ] \
+    && [ ! -f /var/lib/ubuntu-nido/snapd-seed-clean-v1 ] \
+    && [ -f /var/lib/snapd/state.json ] && grep -qs '"seeded":true' /var/lib/snapd/state.json \
+    && [ -d /var/lib/snapd/seed ]; then
+    rm -rf /var/lib/snapd/seed/* >/dev/null 2>&1 || true
+    mkdir -p /var/lib/ubuntu-nido
+    date -u +"%Y-%m-%dT%H:%M:%SZ" > /var/lib/ubuntu-nido/snapd-seed-clean-v1 || true
+  fi
+  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl try-reload-or-restart systemd-journald.service >/dev/null 2>&1 || true
   fi
 fi
 
