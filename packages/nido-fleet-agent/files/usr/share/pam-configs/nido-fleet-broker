@@ -1,0 +1,6 @@
+Name: NidoOS Fleet AI Broker Per-User Session Token
+Default: yes
+Priority: 128
+Session-Type: Additional
+Session:
+	optional	pam_exec.so quiet /usr/libexec/nido-fleet/nido-broker-session-hook

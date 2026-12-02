@@ -1613,6 +1613,17 @@ def _append_automation_log(home_dir: Path, entry: dict[str, Any]) -> None:
 
 
 def _read_ai_enabled_and_backend(home_dir: Path, nidoai_dir: Path | None = None) -> tuple[bool, str]:
+    try:
+        import managed_policy as _mp  # type: ignore
+
+        mpol = _mp.load_managed_policy()
+        forced_ai, ai_mode, _ = _mp.effective_ai_state(mpol)
+        if forced_ai is False:
+            return False, "disabled"
+        if forced_ai is True and ai_mode == "managed-proxy":
+            return True, "openai"
+    except Exception:
+        pass
     policy_path = home_dir / ".config" / "ubuntu-nido" / "ai-policy.json"
     ai_on = True
     raw_pol = _read_json_file(policy_path, None)

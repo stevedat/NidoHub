@@ -1,0 +1,13 @@
+Package: nido-fleet-agent
+Version: 0.1.0
+Section: admin
+Priority: optional
+Architecture: all
+Depends: python3, openssl, ca-certificates, openssh-server | openssh-client, ufw
+Recommends: systemd, dconf-cli, udev
+Maintainer: Nido Holdings <support@nido-holdings.com>
+Homepage: https://nido-holdings.com
+Description: NidoOS Fleet & Lab Endpoint Agent (optional)
+ Pull-based endpoint management daemon, signed root-managed policy applier,
+ boot-time student session reset, sysprep clone helper, and Exam Mode enforcer
+ for NidoOS school labs and enterprise deployments.

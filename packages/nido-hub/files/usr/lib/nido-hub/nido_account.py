@@ -879,9 +879,23 @@ class NidoAccountManager:
         ai_policy_path = self.config_dir / "ai-policy.json"
         env_vars = self._read_env_file_only()
         ai_policy_raw = _read_json_dict(ai_policy_path)
+        effective_ai_on = bool(ai_policy_raw.get("aiEnabled", env_vars.get("NIDOAI_ENABLED", "1") != "0"))
+        effective_primary = str(env_vars.get("NIDOAI_PRIMARY_BACKEND") or "gemini")
+        try:
+            import managed_policy as _mp  # type: ignore
+
+            mpol = _mp.load_managed_policy()
+            forced_ai, ai_mode, _ = _mp.effective_ai_state(mpol)
+            if forced_ai is False:
+                effective_ai_on = False
+            elif forced_ai is True and ai_mode == "managed-proxy":
+                effective_ai_on = True
+                effective_primary = "managed-proxy"
+        except Exception:
+            pass
         items["aiPolicy"] = {
-            "aiEnabled": bool(ai_policy_raw.get("aiEnabled", env_vars.get("NIDOAI_ENABLED", "1") != "0")),
-            "primaryBackend": str(env_vars.get("NIDOAI_PRIMARY_BACKEND") or "gemini"),
+            "aiEnabled": effective_ai_on,
+            "primaryBackend": effective_primary,
             "localModel": str(env_vars.get("NIDOAI_LOCAL_MODEL") or ""),
         }
         return items

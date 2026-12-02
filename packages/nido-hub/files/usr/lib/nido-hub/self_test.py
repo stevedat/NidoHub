@@ -119,6 +119,15 @@ from markdown_render import (  # noqa: E402
     parse_markdown_blocks,
     render_markdown_to_plain,
 )
+from managed_policy import (  # noqa: E402
+    effective_ai_state,
+    effective_hub_locks,
+    effective_network_profile,
+    effective_usb_storage,
+    is_exam_mode_active,
+    is_telemetry_locked_off,
+    load_managed_policy,
+)
 from printer_probe import (  # noqa: E402
     UNIVERSAL_ADAPTER_MODELS,
     build_network_printer_spec,
@@ -1999,6 +2008,67 @@ def run_self_test(app_mod: Any) -> int:
             )
             res_chk = _sub.run([sys.executable, "-c", chk_code], capture_output=True, text=True, check=False)
             assert res_chk.returncode == 0, res_chk.stderr or res_chk.stdout
+
+        # 20. Root-managed policy precedence, tamper resistance & Exam Mode hard overrides
+        mpol_file = root / "managed-policy.json"
+        mpol_file.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "managed": True,
+                    "orgName": "THPT Nido Demo",
+                    "fleetGroup": "Lab-01",
+                    "skipOnboarding": True,
+                    "ai": {"mode": "disabled"},
+                    "telemetry": {"mode": "disabled"},
+                    "network": {"profile": "lab"},
+                    "usbStorage": "read-only",
+                    "examMode": {"active": False},
+                }
+            ),
+            encoding="utf-8",
+        )
+        m_backend = NidoHubBackend(
+            home_dir=root / "managed-student",
+            catalog_path=cat_file,
+            managed_policy_path=mpol_file,
+        )
+        # Student tries to enable AI in ~/.config/ubuntu-nido/ai-policy.json + .env.local
+        m_backend.config_dir.mkdir(parents=True, exist_ok=True)
+        m_backend.ai_policy_file.write_text(
+            json.dumps({"schemaVersion": 1, "setupCompleted": False, "aiEnabled": True}),
+            encoding="utf-8",
+        )
+        m_backend._write_env_file({"NIDOAI_ENABLED": "1", "NIDOAI_PRIMARY_BACKEND": "gemini"})
+        assert m_backend.is_ai_enabled() is False, "Managed policy must override user ai-policy.json"
+        assert m_backend.is_onboarding_required() is False, "skipOnboarding must suppress first-login wizard"
+        msg_block = m_backend.set_ai_enabled(True, restart_service=False)
+        assert "tắt" in msg_block.lower() or "khóa" in msg_block.lower()
+        assert m_backend.is_ai_enabled() is False
+        assert m_backend.get_telemetry_status()["managedLockedOff"] is True
+
+        # Exam Mode overrides even managed-proxy AI and read-only USB
+        mpol_file.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "managed": True,
+                    "ai": {"mode": "managed-proxy", "proxyUrl": "https://fleet.local/v1"},
+                    "network": {"profile": "lab"},
+                    "usbStorage": "allow",
+                    "examMode": {"active": True, "reason": "Midterm"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        pol_exam = load_managed_policy(mpol_file, ai_disabled_marker=root / "no-marker")
+        assert is_exam_mode_active(pol_exam) is True
+        assert effective_ai_state(pol_exam)[0] is False
+        assert effective_network_profile(pol_exam) == "exam"
+        assert effective_usb_storage(pol_exam) == "block"
+        assert effective_hub_locks(pol_exam)["lockAppStore"] is True
+        assert m_backend.is_ai_enabled() is False
+        assert is_telemetry_locked_off(load_managed_policy(root / "missing-policy.json", ai_disabled_marker=root / "no-marker")) is False
 
     print("nido-hub self-test passed.")
     return 0

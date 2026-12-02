@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="/"
+ENROLL_SERVER=""
+ENROLL_TOKEN=""
+ENROLL_GROUP=""
+DRY_RUN=0
+FORCE=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --root)
+      ROOT_DIR="${2:-/}"
+      shift 2
+      ;;
+    --enroll-server)
+      ENROLL_SERVER="${2:-}"
+      shift 2
+      ;;
+    --enroll-token)
+      ENROLL_TOKEN="${2:-}"
+      shift 2
+      ;;
+    --group)
+      ENROLL_GROUP="${2:-}"
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --force)
+      FORCE=1
+      shift
+      ;;
+    --help|-h)
+      echo "Usage: nido-sysprep [--root /] [--enroll-server URL --enroll-token TOKEN --group GROUP] [--dry-run] [--force]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "$DRY_RUN" -eq 0 && "$FORCE" -eq 0 && "$ROOT_DIR" == "/" && "$(id -u)" -ne 0 ]]; then
+  echo "nido-sysprep requires root on / (use --force or --root for testing)." >&2
+  exit 1
+fi
+
+ROOT_CLEAN="${ROOT_DIR%/}"
+[ -n "$ROOT_CLEAN" ] || ROOT_CLEAN=""
+
+log_act() {
+  printf '[nido-sysprep] %s\n' "$1"
+}
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  log_act "DRY-RUN target root: ${ROOT_CLEAN:-/}"
+  log_act "Would truncate ${ROOT_CLEAN}/etc/machine-id and remove dbus machine-id"
+  log_act "Would remove ${ROOT_CLEAN}/etc/ssh/ssh_host_* keys"
+  log_act "Would remove ${ROOT_CLEAN}/etc/ubuntu-nido/fleet/device.* and cached policy"
+  if [[ -n "$ENROLL_SERVER" && -n "$ENROLL_TOKEN" ]]; then
+    log_act "Would stage ${ROOT_CLEAN}/etc/ubuntu-nido/fleet/pending-enroll.json -> ${ENROLL_SERVER} (${ENROLL_GROUP:-default})"
+  fi
+  exit 0
+fi
+
+mkdir -p "${ROOT_CLEAN}/etc" "${ROOT_CLEAN}/etc/ubuntu-nido/fleet"
+chmod 0700 "${ROOT_CLEAN}/etc/ubuntu-nido/fleet"
+
+: > "${ROOT_CLEAN}/etc/machine-id"
+chmod 0444 "${ROOT_CLEAN}/etc/machine-id"
+rm -f "${ROOT_CLEAN}/var/lib/dbus/machine-id"
+rm -f "${ROOT_CLEAN}/etc/ssh/ssh_host_"*
+rm -f \
+  "${ROOT_CLEAN}/etc/ubuntu-nido/fleet/device.key" \
+  "${ROOT_CLEAN}/etc/ubuntu-nido/fleet/device.pub" \
+  "${ROOT_CLEAN}/etc/ubuntu-nido/fleet/device.json" \
+  "${ROOT_CLEAN}/var/lib/nido-fleet/last-verified-policy.json" \
+  "${ROOT_CLEAN}/run/ubuntu-nido/ai-session.token"
+
+log_act "Cleared machine-id, SSH host keys, and fleet device identity under ${ROOT_CLEAN:-/}"
+
+if [[ -n "$ENROLL_SERVER" && -n "$ENROLL_TOKEN" ]]; then
+  PENDING_PATH="${ROOT_CLEAN}/etc/ubuntu-nido/fleet/pending-enroll.json"
+  python3 - "$PENDING_PATH" "$ENROLL_SERVER" "$ENROLL_TOKEN" "$ENROLL_GROUP" <<'PY'
+import json, os, sys
+p, srv, tok, grp = sys.argv[1:5]
+with open(p, "w", encoding="utf-8") as fh:
+    json.dump({"serverUrl": srv, "enrollToken": tok, "groupHint": grp}, fh, indent=2)
+os.chmod(p, 0o600)
+PY
+  log_act "Staged auto-enrollment config at ${PENDING_PATH}"
+fi

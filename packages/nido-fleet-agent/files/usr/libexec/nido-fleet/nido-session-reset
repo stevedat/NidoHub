@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Boot-time clean session reset ("Linux Deep-Freeze") for shared NidoOS lab users.
+
+Runs BEFORE gdm.service so no active GNOME/DBus/GVFS/IBus lock files exist inside
+the target home directory. Strictly confined to `<root>/home/<username>`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import pwd
+import re
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+SAFE_USER_RE = re.compile(r"^[a-z][a-z0-9._-]{0,30}$")
+SAFE_PRESERVE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+RESERVED_USERS = frozenset({"root", "daemon", "bin", "sys", "sync", "nobody", "gdm", "admin-lab"})
+
+
+def _copy_tree(src: Path, dst: Path) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        target = dst / item.name
+        if item.is_symlink():
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            os.symlink(os.readlink(item), target)
+        elif item.is_dir():
+            _copy_tree(item, target)
+        else:
+            shutil.copy2(item, target)
+
+
+def _chown_recursive(path: Path, uid: int, gid: int) -> None:
+    if os.geteuid() != 0:
+        return
+    try:
+        os.lchown(path, uid, gid)
+    except OSError:
+        return
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs + files:
+            p = Path(root) / name
+            try:
+                os.lchown(p, uid, gid)
+            except OSError:
+                pass
+
+
+def reset_user_home(
+    *,
+    root_dir: Path,
+    username: str,
+    golden_dir: Path,
+    preserve_dirs: list[str],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    if not SAFE_USER_RE.match(username) or username in RESERVED_USERS:
+        raise ValueError(f"Refusing unsafe session-reset user: {username!r}")
+
+    home_root = (root_dir / "home").resolve()
+    user_home = home_root / username
+    if user_home.is_symlink() or user_home.resolve() != user_home:
+        raise ValueError(f"Refusing symlink/escaped home directory: {user_home}")
+
+    skel_dir = root_dir / "etc/skel"
+    if not golden_dir.exists() or not any(golden_dir.iterdir()):
+        if not dry_run and skel_dir.is_dir():
+            _copy_tree(skel_dir, golden_dir)
+
+    uid = gid = None
+    if root_dir == Path("/"):
+        try:
+            pw = pwd.getpwnam(username)
+            uid, gid = pw.pw_uid, pw.pw_gid
+        except KeyError:
+            pass
+
+    if dry_run:
+        return {
+            "ok": True,
+            "user": username,
+            "dryRun": True,
+            "userHome": str(user_home),
+            "goldenDir": str(golden_dir),
+            "preserveDirs": preserve_dirs,
+        }
+
+    # Back up preserved folders before wiping home
+    safe_preserves = [d for d in preserve_dirs if SAFE_PRESERVE_RE.match(d)]
+    with tempfile.TemporaryDirectory(prefix="nido-reset-keep-") as keep_tmp:
+        keep_root = Path(keep_tmp)
+        kept: list[str] = []
+        if user_home.is_dir():
+            for dname in safe_preserves:
+                src_sub = user_home / dname
+                if src_sub.is_dir() and not src_sub.is_symlink():
+                    shutil.copytree(src_sub, keep_root / dname, symlinks=False)
+                    kept.append(dname)
+            shutil.rmtree(user_home)
+
+        user_home.mkdir(parents=True, exist_ok=True)
+        if golden_dir.is_dir():
+            _copy_tree(golden_dir, user_home)
+        elif skel_dir.is_dir():
+            _copy_tree(skel_dir, user_home)
+
+        for dname in kept:
+            dst_sub = user_home / dname
+            if dst_sub.exists():
+                shutil.rmtree(dst_sub)
+            shutil.copytree(keep_root / dname, dst_sub, symlinks=False)
+
+    if uid is not None and gid is not None:
+        _chown_recursive(user_home, uid, gid)
+
+    return {
+        "ok": True,
+        "user": username,
+        "dryRun": False,
+        "userHome": str(user_home),
+        "preserved": safe_preserves,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Reset shared lab user home directories before GDM login.")
+    parser.add_argument("--root", type=Path, default=Path("/"))
+    parser.add_argument("--golden", type=Path, default=None)
+    parser.add_argument("--users", default="")
+    parser.add_argument("--preserve", default="")
+    parser.add_argument("--force", action="store_true", help="Reset even if managed policy disables sessionReset")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    root = args.root.resolve()
+    pol_file = root / "etc/ubuntu-nido/managed-policy.json"
+    pol_reset: dict[str, Any] = {}
+    if pol_file.is_file():
+        try:
+            raw = json.loads(pol_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("sessionReset"), dict):
+                pol_reset = raw["sessionReset"]
+        except Exception:
+            pol_reset = {}
+
+    enabled = bool(args.force or pol_reset.get("enabled", False) or args.users.strip())
+    if not enabled:
+        return 0
+
+    users = (
+        [u.strip() for u in args.users.split(",") if u.strip()]
+        if args.users.strip()
+        else [str(u).strip() for u in (pol_reset.get("users") or ["hocsinh"]) if str(u).strip()]
+    )
+    preserves = (
+        [p.strip() for p in args.preserve.split(",") if p.strip()]
+        if args.preserve.strip()
+        else [str(p).strip() for p in (pol_reset.get("preserveDirs") or []) if str(p).strip()]
+    )
+    golden_rel = str(pol_reset.get("goldenDir") or "/var/lib/nido-edu/skel-golden").lstrip("/")
+    golden_dir = args.golden or (root / golden_rel)
+
+    log_path = root / "var/log/nido-fleet/session-reset.log"
+    results: list[dict[str, Any]] = []
+    for u in users:
+        res = reset_user_home(
+            root_dir=root,
+            username=u,
+            golden_dir=golden_dir,
+            preserve_dirs=preserves,
+            dry_run=bool(args.dry_run),
+        )
+        results.append(res)
+        if not args.dry_run:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as lf:
+                lf.write(json.dumps(res, ensure_ascii=False) + "\n")
+
+    print(json.dumps({"ok": True, "resets": results}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

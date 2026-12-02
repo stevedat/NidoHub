@@ -1,6 +1,7 @@
 [Unit]
 Description=NidoAI Local AI Gateway Activation Socket
 ConditionPathExists=!/snap/ubuntu-desktop-bootstrap
+ConditionPathExists=!/etc/ubuntu-nido/ai-disabled
 ConditionPathExists=%h/.config/ubuntu-nido/ai-policy.json
 
 [Socket]

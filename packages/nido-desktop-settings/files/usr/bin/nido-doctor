@@ -165,10 +165,70 @@ def _parse_simple_env_file(path: Path) -> dict[str, str]:
     return out
 
 
+def _load_managed_policy_for_doctor(root: Path = Path("/")) -> dict[str, Any]:
+    sys_pol = root / "etc/ubuntu-nido/managed-policy.json"
+    marker = root / "etc/ubuntu-nido/ai-disabled"
+    pol_path: Path | None = None
+    if sys_pol.exists():
+        pol_path = sys_pol
+    elif root == Path("/"):
+        env_p = (os.environ.get("NIDO_TEST_MANAGED_POLICY") or "").strip()
+        if env_p:
+            pol_path = Path(env_p)
+    out: dict[str, Any] = {
+        "managed": False,
+        "markerAiDisabled": marker.exists(),
+        "path": str(pol_path) if pol_path else "",
+    }
+    if pol_path and pol_path.is_file():
+        try:
+            raw = json.loads(pol_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                out.update(raw)
+        except (OSError, ValueError):
+            out["parseError"] = True
+    elif out["markerAiDisabled"]:
+        out["managed"] = True
+        out["ai"] = {"mode": "disabled"}
+    return out
+
+
+def check_managed_policy_compliance(root: Path = Path("/")) -> CheckResult:
+    mpol = _load_managed_policy_for_doctor(root)
+    if mpol.get("parseError"):
+        return CheckResult("Managed Policy", "FAIL", f"malformed policy JSON ({mpol.get('path')})")
+    if not mpol.get("managed"):
+        return CheckResult("Managed Policy", "INFO", "standalone (unmanaged)")
+
+    pol_path = Path(mpol["path"]) if mpol.get("path") else None
+    if pol_path and pol_path.is_file():
+        mode = pol_path.stat().st_mode & 0o777
+        if (mode & 0o022) != 0:
+            return CheckResult(
+                "Managed Policy",
+                "FAIL",
+                f"insecure permissions {oct(mode)} on {pol_path} (group/world writable)",
+            )
+
+    org = str(mpol.get("orgName") or mpol.get("orgId") or "org").strip()
+    grp = str(mpol.get("fleetGroup") or "default").strip()
+    rev = int(mpol.get("policyRevision") or 0)
+    exam = bool((mpol.get("examMode") or {}).get("active", False))
+    ai_mode = "disabled" if (exam or mpol.get("markerAiDisabled")) else str((mpol.get("ai") or {}).get("mode") or "user-managed")
+    net_prof = "exam" if exam else str((mpol.get("network") or {}).get("profile") or "standard")
+    usb = "block" if exam else str(mpol.get("usbStorage") or "allow")
+    return CheckResult(
+        "Managed Policy",
+        "PASS",
+        f"org={org}, group={grp}, rev={rev}, exam={'ON' if exam else 'off'}, ai={ai_mode}, net={net_prof}, usb={usb}",
+    )
+
+
 def check_gateway_and_sso(
     home_dir: Path | None = None,
     xdg_config: Path | None = None,
     nidoai_dir: Path | None = None,
+    root: Path = Path("/"),
 ) -> CheckResult:
     home = home_dir or _resolve_desktop_user_home()
     cfg_root = xdg_config or (
@@ -187,6 +247,14 @@ def check_gateway_and_sso(
     account_file = cfg_dir / "account.json"
     runtime_file = ai_dir / "runtime.json"
     env_vars = _parse_simple_env_file(ai_dir / ".env.local")
+
+    mpol = _load_managed_policy_for_doctor(root)
+    if mpol.get("managed"):
+        exam_on = bool((mpol.get("examMode") or {}).get("active", False))
+        ai_mode = str((mpol.get("ai") or {}).get("mode") or "user-managed").strip().lower()
+        if exam_on or mpol.get("markerAiDisabled") or ai_mode == "disabled":
+            reason = "Exam Mode active" if exam_on else "managed policy"
+            return CheckResult("NidoAI Gateway & SSO", "PASS", f"AI OFF by {reason} (root-enforced)")
 
     ai_enabled: bool | None = None
     if policy_file.is_file():
@@ -1066,8 +1134,9 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
         else:
             results.append(CheckResult("VM GTK4 Renderer", "WARN", f"GSK_RENDERER unset on {vm_type} VM"))
 
-    # 11. Clock / NTP drift, NidoAI Gateway SSO, NidoOffice runtime & root disk space
+    # 11. Clock / NTP drift, Managed Policy, NidoAI Gateway SSO, NidoOffice runtime & root disk space
     results.append(check_clock_ntp(check_http_drift=include_apt_update or check_online))
+    results.append(check_managed_policy_compliance())
     if not is_live:
         results.append(check_gateway_and_sso())
     results.append(check_nidooffice_runtime())
@@ -1322,6 +1391,34 @@ def run_self_test() -> int:
         assert check_hw_storage_schedulers(blk_dir).status == "PASS"
         (blk_dir / "sdb/queue/scheduler").write_text("[mq-deadline] bfq none\n", encoding="utf-8")
         assert check_hw_storage_schedulers(blk_dir).status == "WARN"
+
+        # Managed policy compliance & Exam Mode check
+        mp_root = root / "mp-root"
+        (mp_root / "etc/ubuntu-nido").mkdir(parents=True)
+        assert check_managed_policy_compliance(mp_root).status == "INFO"
+        mp_file = mp_root / "etc/ubuntu-nido/managed-policy.json"
+        mp_file.write_text(
+            json.dumps(
+                {
+                    "managed": True,
+                    "orgName": "School A",
+                    "fleetGroup": "Lab-1",
+                    "policyRevision": 3,
+                    "examMode": {"active": True},
+                    "ai": {"mode": "managed-proxy"},
+                    "network": {"profile": "lab"},
+                    "usbStorage": "allow",
+                }
+            ),
+            encoding="utf-8",
+        )
+        mp_file.chmod(0o666)
+        assert check_managed_policy_compliance(mp_root).status == "FAIL"
+        mp_file.chmod(0o644)
+        mp_pass = check_managed_policy_compliance(mp_root)
+        assert mp_pass.status == "PASS" and "exam=ON" in mp_pass.detail and "ai=disabled" in mp_pass.detail
+        gw_exam = check_gateway_and_sso(home_dir=home_on, xdg_config=home_on / ".config", nidoai_dir=home_on / ".nidoai", root=mp_root)
+        assert gw_exam.status == "PASS" and "Exam Mode" in gw_exam.detail
 
     sample = [
         CheckResult("OS Identity", "PASS", "arch=arm64"),

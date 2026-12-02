@@ -138,7 +138,34 @@ if [ "$(id -u)" -eq 0 ]; then
   [ "$HAS_NO_SANDBOX" -eq 0 ] && EXTRA_ARGS+=(--no-sandbox)
 else
   # Wake NidoAI Gateway on-demand for NidoOS Loopback SSO when AI policy is enabled
-  if command -v systemctl >/dev/null 2>&1; then
+  SYS_MANAGED_DISABLED=0
+  if [ -f /etc/ubuntu-nido/ai-disabled ]; then
+    SYS_MANAGED_DISABLED=1
+  else
+    _mp_file="/etc/ubuntu-nido/managed-policy.json"
+    if [ ! -e "$_mp_file" ] && [ -n "${NIDO_TEST_MANAGED_POLICY:-}" ]; then
+      _mp_file="${NIDO_TEST_MANAGED_POLICY}"
+    fi
+    if [ -f "$_mp_file" ] && command -v python3 >/dev/null 2>&1; then
+      if python3 - "$_mp_file" <<'PY' >/dev/null 2>&1
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+if isinstance(d, dict) and d.get("managed"):
+    exam = bool((d.get("examMode") or {}).get("active", False))
+    ai_m = str((d.get("ai") or {}).get("mode") or "user-managed").lower()
+    if exam or ai_m == "disabled":
+        sys.exit(0)
+sys.exit(1)
+PY
+      then
+        SYS_MANAGED_DISABLED=1
+      fi
+    fi
+  fi
+  if [ "$SYS_MANAGED_DISABLED" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
     NIDO_CFG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/ubuntu-nido"
     NIDO_AI_DIR="${NIDOAI_HOME:-${HOME}/.nidoai}"
     if [ -f "${NIDO_CFG_DIR}/ai-policy.json" ] \

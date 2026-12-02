@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { ensureClientTokenBootstrapped, loadConfig, maskSecret } from './config.js';
+import { ensureClientTokenBootstrapped, loadConfig, loadManagedPolicy, maskSecret } from './config.js';
 import { runDoctor } from './doctor/doctor.js';
 import { startGatewayServer } from './gateway/server.js';
 import { getRuntimeDiscoveryPath, readRuntimeDiscovery, resolveNidoAiStateDir, } from './runtime-discovery.js';
 
-const GATEWAY_VERSION = '0.2.3';
+const GATEWAY_VERSION = '0.2.5';
 let gatewayCrashReported = false;
 function reportGatewayCrash(err) {
     if (gatewayCrashReported)
@@ -65,6 +65,21 @@ function isOffFlag(val) {
     return norm === '0' || norm === 'false' || norm === 'off' || norm === 'no';
 }
 function isAiDisabledByPolicy(stateDir) {
+    if (fs.existsSync('/etc/ubuntu-nido/ai-disabled')) {
+        return true;
+    }
+    const managedPolicy = loadManagedPolicy(process.env);
+    if (managedPolicy.managed) {
+        if (managedPolicy.examModeActive) {
+            return true;
+        }
+        if (managedPolicy.aiMode === 'disabled') {
+            return true;
+        }
+        if (managedPolicy.aiMode === 'managed-proxy') {
+            return false;
+        }
+    }
     if (isOffFlag(process.env.NIDOAI_ENABLED))
         return true;
     const xdgConfig = (process.env.XDG_CONFIG_HOME ?? '').trim() || path.join(os.homedir(), '.config');

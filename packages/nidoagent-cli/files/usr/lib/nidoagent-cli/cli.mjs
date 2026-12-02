@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.4';
+const VERSION = '0.2.5';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -1077,7 +1077,38 @@ async function executeViaOfficialAgentCli(agent, messages, options = {}) {
   throw new Error(`Không hỗ trợ chạy trực tiếp Agent CLI: ${agent.id}`);
 }
 
+function readManagedPolicyForCli() {
+  const markerDisabled = fs.existsSync('/etc/ubuntu-nido/ai-disabled');
+  const sysPath = '/etc/ubuntu-nido/managed-policy.json';
+  const envTest = String(process.env.NIDO_TEST_MANAGED_POLICY ?? '').trim();
+  const targetPath = fs.existsSync(sysPath) ? sysPath : (envTest || sysPath);
+  const out = { managed: markerDisabled, examModeActive: false, aiMode: markerDisabled ? 'disabled' : 'user-managed' };
+  if (!fs.existsSync(targetPath)) return out;
+  try {
+    const raw = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+    if (raw && typeof raw === 'object') {
+      out.managed = Boolean(raw.managed) || markerDisabled;
+      out.examModeActive = Boolean(raw.examMode && typeof raw.examMode === 'object' && raw.examMode.active);
+      const aiObj = raw.ai && typeof raw.ai === 'object' ? raw.ai : {};
+      const m = String(aiObj.mode ?? 'user-managed').trim().toLowerCase();
+      out.aiMode = (out.examModeActive || markerDisabled) ? 'disabled' : m;
+    }
+  } catch {
+    // ignore malformed managed-policy.json
+  }
+  return out;
+}
+
 function isAiEnabledByPolicy() {
+  const mp = readManagedPolicyForCli();
+  if (mp.managed) {
+    if (mp.examModeActive || mp.aiMode === 'disabled') {
+      return false;
+    }
+    if (mp.aiMode === 'managed-proxy') {
+      return true;
+    }
+  }
   const envFlag = String(process.env.NIDOAI_ENABLED ?? '').trim().toLowerCase();
   if (envFlag === '0' || envFlag === 'false' || envFlag === 'off' || envFlag === 'no') {
     return false;

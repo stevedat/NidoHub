@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.17"
+NIDO_HUB_VERSION = "0.2.18"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -124,6 +124,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "confirm_pending_action": ("assistant_actions", "confirm_pending_action"),
     "read_clipboard_text": ("assistant_actions", "read_clipboard_text"),
     "undo_organize_folder": ("assistant_actions", "undo_organize_folder"),
+    # managed_policy
+    "effective_ai_state": ("managed_policy", "effective_ai_state"),
+    "effective_hub_locks": ("managed_policy", "effective_hub_locks"),
+    "is_exam_mode_active": ("managed_policy", "is_exam_mode_active"),
+    "is_telemetry_locked_off": ("managed_policy", "is_telemetry_locked_off"),
+    "load_managed_policy": ("managed_policy", "load_managed_policy"),
 }
 
 
@@ -547,8 +553,10 @@ class NidoHubBackend:
         home_dir: Path | None = None,
         catalog_path: Path | None = None,
         secret_store: Any = None,
+        managed_policy_path: Path | None = None,
     ) -> None:
         self._is_custom_home = home_dir is not None
+        self._managed_policy_path = managed_policy_path
         if home_dir is not None:
             self.home_dir = home_dir
             self.nidoai_dir = home_dir / ".nidoai"
@@ -620,37 +628,71 @@ class NidoHubBackend:
     def ai_policy_file(self) -> Path:
         return self.config_dir / "ai-policy.json"
 
+    def load_managed_policy(self) -> dict[str, Any]:
+        return _lazy_attr("load_managed_policy")(self._managed_policy_path)
+
+    def get_hub_locks(self) -> dict[str, bool]:
+        return _lazy_attr("effective_hub_locks")(self.load_managed_policy())
+
     def load_ai_policy(self) -> dict[str, Any]:
+        mpol = self.load_managed_policy()
+        forced_ai, ai_mode, _ = _lazy_attr("effective_ai_state")(mpol)
+        exam_active = _lazy_attr("is_exam_mode_active")(mpol)
+
+        base: dict[str, Any]
         if self.ai_policy_file.is_file():
             try:
                 raw = json.loads(self.ai_policy_file.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
-                    return {
+                    base = {
                         "schemaVersion": 1,
                         "setupCompleted": bool(raw.get("setupCompleted", False)),
                         "aiEnabled": bool(raw.get("aiEnabled", True)),
                         "signedInProviders": list(raw.get("signedInProviders") or []),
                         "updatedAt": str(raw.get("updatedAt") or ""),
                     }
+                else:
+                    base = {}
             except (OSError, ValueError):
-                pass
+                base = {}
+        else:
+            base = {}
 
-        env = self.load_env_file_only()
-        flag = env.get("NIDOAI_ENABLED", "").strip().lower()
-        ai_enabled = flag not in {"0", "false", "off", "no"}
-        return {
-            "schemaVersion": 1,
-            "setupCompleted": self.welcome_done_file.is_file(),
-            "aiEnabled": ai_enabled,
-            "signedInProviders": [],
-            "updatedAt": "",
-        }
+        if not base:
+            env = self.load_env_file_only()
+            flag = env.get("NIDOAI_ENABLED", "").strip().lower()
+            ai_enabled = flag not in {"0", "false", "off", "no"}
+            base = {
+                "schemaVersion": 1,
+                "setupCompleted": self.welcome_done_file.is_file(),
+                "aiEnabled": ai_enabled,
+                "signedInProviders": [],
+                "updatedAt": "",
+            }
+
+        if mpol.get("managed"):
+            if mpol.get("skipOnboarding"):
+                base["setupCompleted"] = True
+            if forced_ai is not None:
+                base["aiEnabled"] = bool(forced_ai)
+            if exam_active:
+                base["aiEnabled"] = False
+            base["managed"] = True
+            base["managedLocked"] = forced_ai is not None or exam_active
+            base["managedAiMode"] = ai_mode
+            base["examModeActive"] = exam_active
+            base["orgName"] = str(mpol.get("orgName") or "")
+            base["fleetGroup"] = str(mpol.get("fleetGroup") or "")
+        return base
 
     def is_ai_enabled(self) -> bool:
         return bool(self.load_ai_policy().get("aiEnabled", True))
 
     def is_onboarding_required(self) -> bool:
-        return not bool(self.load_ai_policy().get("setupCompleted", False))
+        pol = self.load_ai_policy()
+        if pol.get("managed") and self.load_managed_policy().get("skipOnboarding"):
+            return False
+        return not bool(pol.get("setupCompleted", False))
 
     def _write_ai_policy(
         self,
@@ -782,6 +824,14 @@ class NidoHubBackend:
         mark_completed: bool = False,
         signed_in_providers: list[str] | None = None,
     ) -> str:
+        mpol = self.load_managed_policy()
+        forced_ai, _ai_mode, _ = _lazy_attr("effective_ai_state")(mpol)
+        if _lazy_attr("is_exam_mode_active")(mpol) and enabled:
+            return "Chế độ Thi đang bật — quản trị viên đã khóa Trợ lý AI."
+        if forced_ai is False and enabled:
+            return "Chính sách tổ chức/trường học đang tắt Trợ lý AI trên máy này."
+        if self.get_hub_locks().get("lockAiSettings") and forced_ai is not None and bool(enabled) != bool(forced_ai):
+            return "Cấu hình Trợ lý AI đang được quản trị bởi tổ chức."
         cur = self.load_ai_policy()
         env = self.load_env_file_only()
         if enabled and len(env.get("NIDOAI_CLIENT_TOKEN", "")) < 16:
@@ -962,6 +1012,8 @@ class NidoHubBackend:
     ) -> str:
         if primary_backend not in {"nido", "gemini", "openai", "anthropic", "local"}:
             raise ValueError(f"Invalid backend: {primary_backend}")
+        if self.get_hub_locks().get("lockAiSettings"):
+            return "Cấu hình AI đang được quản trị viên khóa theo chính sách tổ chức."
 
         self.config_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1460,14 +1512,19 @@ class NidoHubBackend:
             return False, "", str(exc)
 
     def get_telemetry_status(self) -> dict[str, Any]:
+        mpol = self.load_managed_policy()
+        tel_locked = _lazy_attr("is_telemetry_locked_off")(mpol) or _lazy_attr("is_exam_mode_active")(mpol)
         default_status: dict[str, Any] = {
-            "consentAsked": False,
+            "consentAsked": bool(tel_locked),
             "activeStatsEnabled": False,
             "crashReportsEnabled": False,
             "liveSession": False,
             "envOptedOut": False,
+            "managedLockedOff": bool(tel_locked),
             "lastHeartbeatDay": "",
         }
+        if tel_locked:
+            return default_status
         ok, out, _ = self._run_telemetry(["status", "--json"], timeout=5.0)
         if not ok or not out:
             return default_status
@@ -1486,6 +1543,9 @@ class NidoHubBackend:
         crash_reports: bool | None = None,
         consent_asked: bool = True,
     ) -> tuple[bool, dict[str, Any]]:
+        mpol = self.load_managed_policy()
+        if _lazy_attr("is_telemetry_locked_off")(mpol) or _lazy_attr("is_exam_mode_active")(mpol):
+            return False, self.get_telemetry_status()
         args = ["set", "--json", "--consent-asked", "true" if consent_asked else "false"]
         if active_stats is not None:
             args.extend(["--active-stats", "on" if active_stats else "off"])
@@ -2234,6 +2294,27 @@ def run_gtk_app(
             header.set_title_widget(switcher)
             toolbar.add_top_bar(header)
 
+            managed_pol_init = backend.load_managed_policy()
+            managed_locks_init = _lazy_attr("effective_hub_locks")(managed_pol_init)
+            managed_banner = Adw.Banner()
+            if hasattr(managed_banner, "set_use_markup"):
+                managed_banner.set_use_markup(False)
+            if managed_pol_init.get("managed"):
+                org_lbl = str(managed_pol_init.get("orgName") or "Tổ chức / Trường học")
+                grp_lbl = str(managed_pol_init.get("fleetGroup") or "").strip()
+                scope_lbl = f"{org_lbl} ({grp_lbl})" if grp_lbl else org_lbl
+                if _lazy_attr("is_exam_mode_active")(managed_pol_init):
+                    managed_banner.set_title(
+                        f"Chế độ Thi đang bật ({scope_lbl}) — AI, NidoDrop LAN và USB lưu trữ đã bị khóa."
+                    )
+                    managed_banner.add_css_class("error")
+                else:
+                    managed_banner.set_title(f"Thiết bị được quản trị bởi {scope_lbl}")
+                managed_banner.set_revealed(True)
+            else:
+                managed_banner.set_revealed(False)
+            toolbar.add_top_bar(managed_banner)
+
             toast_overlay = Adw.ToastOverlay()
             toast_overlay.set_child(stack)
             toolbar.set_content(toast_overlay)
@@ -2628,6 +2709,14 @@ def run_gtk_app(
                     "Dùng chung cho toàn bộ ứng dụng NidoOS.",
                 )
                 ai_master_switch.set_active(ai_enabled_init)
+                if managed_locks_init.get("lockAiSettings"):
+                    ai_master_switch.set_sensitive(False)
+                    if _lazy_attr("is_exam_mode_active")(managed_pol_init):
+                        ai_master_switch.set_subtitle("Chế độ Thi đang bật — AI bị khóa bởi quản trị viên.")
+                    elif managed_pol_init.get("ai", {}).get("mode") == "managed-proxy":
+                        ai_master_switch.set_subtitle("Đang sử dụng AI Proxy tập trung của tổ chức.")
+                    else:
+                        ai_master_switch.set_subtitle("Đã khóa bởi chính sách tổ chức.")
                 ai_control_group.add(ai_master_switch)
 
                 init_routing = _lazy_attr("describe_ai_routing_state")(
@@ -3063,6 +3152,11 @@ def run_gtk_app(
 
                 save_btn.connect("clicked", on_save_clicked)
                 check_btn.connect("clicked", on_check_clicked)
+                if managed_locks_init.get("lockAiSettings"):
+                    save_btn.set_sensitive(False)
+                    for _row_w in (gemini_row, openai_row, anthropic_row, ollama_row, local_model_row, prov_row):
+                        _row_w.set_sensitive(False)
+                    apikey_expander.set_sensitive(False)
                 advanced_system_group.add(apikey_expander)
 
                 # Collapsed Local Offline AI (Ollama) Expander
@@ -3513,6 +3607,13 @@ def run_gtk_app(
 
                 privacy_stats_switch.connect("notify::active", _on_privacy_switch_changed)
                 privacy_crash_switch.connect("notify::active", _on_privacy_switch_changed)
+                if managed_locks_init.get("lockTelemetry"):
+                    privacy_guard[0] = True
+                    privacy_stats_switch.set_active(False)
+                    privacy_crash_switch.set_active(False)
+                    privacy_stats_switch.set_sensitive(False)
+                    privacy_crash_switch.set_sensitive(False)
+                    privacy_guard[0] = False
 
                 preview_hb_row = _make_plain_row(
                     Adw.ActionRow(),
@@ -3679,6 +3780,12 @@ def run_gtk_app(
 
                 def on_master_ai_toggled(sw: Any, _pspec: Any) -> None:
                     if ai_master_guard[0]:
+                        return
+                    if backend.get_hub_locks().get("lockAiSettings"):
+                        ai_master_guard[0] = True
+                        sw.set_active(backend.is_ai_enabled())
+                        ai_master_guard[0] = False
+                        _add_toast(toast_overlay, "Cấu hình AI đang bị khóa theo chính sách tổ chức.")
                         return
                     want_on = bool(sw.get_active())
 
@@ -3947,6 +4054,8 @@ def run_gtk_app(
                 )
                 sys_update_btn = Gtk.Button(label="Cập nhật tất cả")
                 sys_update_btn.add_css_class("suggested-action")
+                if managed_locks_init.get("lockAppStore"):
+                    sys_update_btn.set_sensitive(False)
                 apps_ctrl.append(search_entry)
                 apps_ctrl.append(cat_dropdown)
                 apps_ctrl.append(refresh_updates_btn)
@@ -4120,6 +4229,9 @@ def run_gtk_app(
                     fn: Any,
                     on_done: Any = None,
                 ) -> None:
+                    if backend.get_hub_locks().get("lockAppStore"):
+                        _add_toast(toast_overlay, "Cài đặt và gỡ ứng dụng đã bị quản trị viên khóa.")
+                        return
                     if active_op["handle"] is not None:
                         _add_toast(toast_overlay, "Đang có tác vụ cài đặt/cập nhật khác chạy.")
                         return
@@ -4269,6 +4381,8 @@ def run_gtk_app(
                     if not is_inst:
                         act_btn = Gtk.Button(label="Cài đặt", valign=Gtk.Align.CENTER)
                         act_btn.add_css_class("suggested-action")
+                        if managed_locks_init.get("lockAppStore"):
+                            act_btn.set_sensitive(False)
                         act_btn.connect(
                             "clicked",
                             lambda _b, target=item: start_store_operation(
@@ -4303,6 +4417,8 @@ def run_gtk_app(
 
                     if is_inst and not is_prot:
                         rem_btn = Gtk.Button(label="Gỡ", valign=Gtk.Align.CENTER)
+                        if managed_locks_init.get("lockAppStore"):
+                            rem_btn.set_sensitive(False)
                         rem_btn.connect(
                             "clicked",
                             lambda _b, target=item: start_store_operation(
@@ -5679,6 +5795,10 @@ def run_gtk_app(
                         log_b.connect("clicked", lambda _b, rid=str(rule["id"]), ttl=str(rule.get("title") or ""): _open_logs_dialog(rid, ttl))
 
                         sw = Gtk.Switch(active=bool(rule.get("enabled", False)), valign=Gtk.Align.CENTER)
+                        if managed_locks_init.get("lockAutomations"):
+                            sw.set_active(False)
+                            sw.set_sensitive(False)
+                            run_now_b.set_sensitive(False)
 
                         def _on_toggle_rule(_s: Any, _p: Any, rid: str = str(rule["id"])) -> None:
                             _lazy_attr("toggle_automation")(backend.home_dir, rid, bool(_s.get_active()))
@@ -5849,6 +5969,8 @@ def run_gtk_app(
 
                 add_rem_btn.connect("clicked", _open_new_reminder_dialog)
                 add_auto_btn.connect("clicked", _open_new_automation_dialog)
+                if managed_locks_init.get("lockAutomations"):
+                    add_auto_btn.set_sensitive(False)
 
                 def _on_submode_toggled(*_a: Any) -> None:
                     is_auto = bool(btn_mode_auto.get_active())

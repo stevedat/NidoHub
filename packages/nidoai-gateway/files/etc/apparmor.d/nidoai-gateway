@@ -50,6 +50,8 @@ profile nidoai-gateway /usr/libexec/nidoai/gateway-daemon {
   /usr/lib/nodejs/** r,
   /usr/share/glib-2.0/** r,
   /etc/ubuntu-nido/** r,
+  /run/ubuntu-nido/* r,
+  deny /run/ubuntu-nido/fleet/** rwx,
   /etc/nido-release r,
   /etc/os-release r,
   /usr/lib/os-release r,

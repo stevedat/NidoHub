@@ -1,0 +1,7 @@
+fleet.school.local {
+	# Replace `tls internal` with ACME or internal CA cert/key paths in production
+	tls internal
+	reverse_proxy nido-fleet-server:18443 {
+		header_up X-Real-IP {remote_host}
+	}
+}

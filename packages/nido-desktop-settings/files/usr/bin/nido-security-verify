@@ -290,6 +290,23 @@ def audit_runtime_hardening(
                 if leaked_keys:
                     warnings.append(f"plaintext keys in .env.local while keyring available: {','.join(leaked_keys)}")
 
+    mp_path = root / "etc/ubuntu-nido/managed-policy.json"
+    if mp_path.is_file():
+        st_mp = mp_path.stat().st_mode & 0o777
+        if (st_mp & 0o022) != 0:
+            failures.append(f"managed-policy.json permissions {oct(st_mp)} writable by non-root (must be 0644/0600)")
+        else:
+            details.append("managed_policy=0644")
+
+    for tok_rel in ("run/ubuntu-nido/ai-session.token", "run/ubuntu-nido/fleet/ai-session.token"):
+        tok_path = root / tok_rel
+        if tok_path.is_file():
+            st_tok = tok_path.stat().st_mode & 0o777
+            if (st_tok & 0o077) != 0:
+                failures.append(f"{tok_rel} permissions {oct(st_tok)} too open (must be 0600)")
+            else:
+                details.append("fleet_ai_token=0600")
+
     status = "FAIL" if failures else ("WARN" if warnings else "PASS")
     return {
         "ok": len(failures) == 0,
@@ -397,6 +414,24 @@ def run_self_test() -> int:
         bad_ai.chmod(0o700)
         aud_ok = audit_runtime_hardening(root=root, home_dir=root / "home", nidoai_dir=bad_ai)
         assert aud_ok["ok"] is True, aud_ok
+
+        # Managed policy root permissions check
+        mp_file = root / "etc/ubuntu-nido/managed-policy.json"
+        mp_file.parent.mkdir(parents=True, exist_ok=True)
+        mp_file.write_text('{"managed": true}\n', encoding="utf-8")
+        mp_file.chmod(0o666)
+        assert audit_runtime_hardening(root=root, home_dir=root / "home", nidoai_dir=bad_ai)["ok"] is False
+        mp_file.chmod(0o644)
+        assert audit_runtime_hardening(root=root, home_dir=root / "home", nidoai_dir=bad_ai)["ok"] is True
+
+        # Fleet AI session token 0600 check (0644 must FAIL)
+        ftok = root / "run/ubuntu-nido/fleet/ai-session.token"
+        ftok.parent.mkdir(parents=True, exist_ok=True)
+        ftok.write_text("secret-device-token\n", encoding="utf-8")
+        ftok.chmod(0o644)
+        assert audit_runtime_hardening(root=root, home_dir=root / "home", nidoai_dir=bad_ai)["ok"] is False
+        ftok.chmod(0o600)
+        assert audit_runtime_hardening(root=root, home_dir=root / "home", nidoai_dir=bad_ai)["ok"] is True
 
     print("nido-security-verify self-test passed.")
     return 0

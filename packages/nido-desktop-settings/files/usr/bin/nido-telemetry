@@ -105,7 +105,34 @@ def get_cache_path() -> Path:
     return base / "nidoos" / "sent-crashes.json"
 
 
+def _resolve_managed_policy_file() -> Path:
+    sys_path = Path("/etc/ubuntu-nido/managed-policy.json")
+    if sys_path.exists():
+        return sys_path
+    override = (os.environ.get("NIDO_TEST_MANAGED_POLICY") or "").strip()
+    if override:
+        return Path(override)
+    return sys_path
+
+
+def is_managed_telemetry_disabled() -> bool:
+    p = _resolve_managed_policy_file()
+    if not p.is_file():
+        return False
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(raw, dict) or not raw.get("managed"):
+        return False
+    exam = bool((raw.get("examMode") or {}).get("active", False))
+    tel_mode = str((raw.get("telemetry") or {}).get("mode") or "user-managed").strip().lower()
+    return exam or tel_mode == "disabled"
+
+
 def is_env_opted_out() -> bool:
+    if is_managed_telemetry_disabled():
+        return True
     for key in ("NIDO_NO_TELEMETRY", "DO_NOT_TRACK"):
         if (os.environ.get(key) or "").strip().lower() in _OFF_TRUE_VALUES:
             return True
@@ -350,15 +377,17 @@ def _http_post_json(url: str, payload: dict[str, Any], timeout: float = 8.0) -> 
 
 
 def _status_dict(cfg: dict[str, Any]) -> dict[str, Any]:
+    managed_off = is_managed_telemetry_disabled()
     return {
         "schemaVersion": 1,
-        "consentAsked": bool(cfg.get("consentAsked", False)),
-        "activeStatsEnabled": bool(cfg.get("activeStatsEnabled", False)),
-        "crashReportsEnabled": bool(cfg.get("crashReportsEnabled", False)),
+        "consentAsked": bool(cfg.get("consentAsked", False)) or managed_off,
+        "activeStatsEnabled": False if managed_off else bool(cfg.get("activeStatsEnabled", False)),
+        "crashReportsEnabled": False if managed_off else bool(cfg.get("crashReportsEnabled", False)),
         "rollingMonth": str(cfg.get("rollingMonth") or utc_month_str()),
         "lastHeartbeatDay": str(cfg.get("lastHeartbeatDay") or ""),
         "liveSession": is_live_session(),
         "envOptedOut": is_env_opted_out(),
+        "managedLockedOff": managed_off,
         "configPath": str(get_config_path()),
         "endpoint": get_endpoint(),
     }
@@ -450,6 +479,8 @@ def cmd_status(as_json: bool) -> int:
 
 
 def cmd_set(args: argparse.Namespace) -> int:
+    if is_managed_telemetry_disabled():
+        return cmd_status(bool(args.json))
     cfg = load_config(persist_rotation=True)
     if args.active_stats is not None:
         cfg["activeStatsEnabled"] = _parse_bool_flag(args.active_stats)
@@ -791,6 +822,17 @@ def run_self_test() -> int:
             assert "leaked.user@example.com" not in fb_payload["diagnostics"]
             assert "192.168.88.10" not in fb_payload["diagnostics"]
             assert "192.168.1.99" not in fb_payload["message"]
+
+            # 8. Managed policy locks telemetry OFF regardless of user opt-in
+            mp_file = td_path / "managed-policy.json"
+            mp_file.write_text(
+                json.dumps({"managed": True, "telemetry": {"mode": "disabled"}}),
+                encoding="utf-8",
+            )
+            os.environ["NIDO_TEST_MANAGED_POLICY"] = str(mp_file)
+            assert is_managed_telemetry_disabled() is True
+            assert cmd_send_heartbeat(force=True, as_json=False) == 0
+            assert len(received) == 3, "Managed telemetry=disabled must suppress uploads"
     finally:
         os.environ.clear()
         os.environ.update(old_env)

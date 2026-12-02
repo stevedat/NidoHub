@@ -1,0 +1,14 @@
+[Unit]
+Description=NidoOS Fleet Zero-Touch Firstboot Identity & Enrollment
+After=network-online.target systemd-machine-id-commit.service
+Wants=network-online.target
+ConditionPathExists=/etc/ubuntu-nido/fleet/pending-enroll.json
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'set -e; [ -s /etc/machine-id ] || systemd-machine-id-setup; ls /etc/ssh/ssh_host_* >/dev/null 2>&1 || dpkg-reconfigure -f noninteractive openssh-server >/dev/null 2>&1 || ssh-keygen -A; SRV=$(python3 -c "import json; print(json.load(open(\"/etc/ubuntu-nido/fleet/pending-enroll.json\"))[\"serverUrl\"])"); TOK=$(python3 -c "import json; print(json.load(open(\"/etc/ubuntu-nido/fleet/pending-enroll.json\"))[\"enrollToken\"])"); GRP=$(python3 -c "import json; print(json.load(open(\"/etc/ubuntu-nido/fleet/pending-enroll.json\")).get(\"groupHint\",\"\"))"); nido-fleet enroll --server "$SRV" --token "$TOK" --group "$GRP" --apply-packages && rm -f /etc/ubuntu-nido/fleet/pending-enroll.json && systemctl enable --now nido-fleet-agent.service'
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

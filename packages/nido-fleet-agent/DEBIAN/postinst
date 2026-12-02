@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+if [ "${1:-}" = "configure" ]; then
+  mkdir -p /etc/ubuntu-nido/fleet /var/lib/nido-fleet /var/log/nido-fleet /var/lib/nido-edu/skel-golden /run/ubuntu-nido
+  chmod 0755 /etc/ubuntu-nido /var/lib/nido-fleet /var/log/nido-fleet /var/lib/nido-edu /var/lib/nido-edu/skel-golden /run/ubuntu-nido
+  chmod 0700 /etc/ubuntu-nido/fleet
+
+  if command -v pam-auth-update >/dev/null 2>&1 && [ -f /usr/share/pam-configs/nido-fleet-broker ]; then
+    DEBIAN_FRONTEND=noninteractive pam-auth-update --package >/dev/null 2>&1 || true
+  fi
+
+  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ -f /etc/ubuntu-nido/fleet/device.json ]; then
+      systemctl enable --now nido-fleet-agent.service >/dev/null 2>&1 || true
+    fi
+    if [ -f /etc/ubuntu-nido/fleet/pending-enroll.json ]; then
+      systemctl enable nido-fleet-firstboot.service >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
+exit 0

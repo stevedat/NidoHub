@@ -106,6 +106,40 @@ fix_live_installer_shortcuts() {
 
 POLICY_FILE="${CONFIG_DIR}/ai-policy.json"
 
+# System root-managed policy (Fail-Closed: real /etc/ubuntu-nido/managed-policy.json
+# always overrides NIDO_TEST_MANAGED_POLICY env var)
+SYS_MANAGED_POLICY="/etc/ubuntu-nido/managed-policy.json"
+if [[ ! -e "$SYS_MANAGED_POLICY" && -n "${NIDO_TEST_MANAGED_POLICY:-}" ]]; then
+  SYS_MANAGED_POLICY="${NIDO_TEST_MANAGED_POLICY}"
+fi
+
+MANAGED_SKIP_ONBOARDING=0
+MANAGED_AI_OFF=0
+if [[ -f /etc/ubuntu-nido/ai-disabled ]]; then
+  MANAGED_AI_OFF=1
+fi
+if [[ -f "$SYS_MANAGED_POLICY" ]] && command -v python3 >/dev/null 2>&1; then
+  _mp_flags="$(
+    python3 - "$SYS_MANAGED_POLICY" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    d = {}
+if isinstance(d, dict) and d.get("managed"):
+    exam = bool((d.get("examMode") or {}).get("active", False))
+    ai_mode = str((d.get("ai") or {}).get("mode") or "user-managed").lower()
+    skip = bool(d.get("skipOnboarding", False)) or exam or ai_mode in {"disabled", "managed-proxy"}
+    ai_off = exam or (ai_mode == "disabled")
+    print(f"{1 if skip else 0}|{1 if ai_off else 0}")
+PY
+  )"
+  if [[ -n "$_mp_flags" ]]; then
+    MANAGED_SKIP_ONBOARDING="${_mp_flags%%|*}"
+    MANAGED_AI_OFF="${_mp_flags#*|}"
+  fi
+fi
+
 # Live ISO: fix installer shortcuts and exit (NidoHub onboarding is deferred to installed system)
 if is_live_session; then
   fix_live_installer_shortcuts
@@ -117,7 +151,7 @@ fi
 # Sync NidoAgent skills in background (once, on first login)
 SKILLS_SRC="${NIDO_SKILLS_SRC:-/usr/share/ubuntu-nido/skills}"
 SKILLS_STAMP="${CONFIG_DIR}/skills-synced.stamp"
-if command -v nidoagent >/dev/null 2>&1 \
+if [[ "$MANAGED_AI_OFF" -eq 0 ]] && command -v nidoagent >/dev/null 2>&1 \
   && ! grep -q '"aiEnabled"[[:space:]]*:[[:space:]]*false' "$POLICY_FILE" 2>/dev/null; then
   if [[ ! -f "$SKILLS_STAMP" ]] || { [[ -d "$SKILLS_SRC" ]] && [[ "$SKILLS_SRC" -nt "$SKILLS_STAMP" ]]; }; then
     (
@@ -132,6 +166,10 @@ if command -v nidoagent >/dev/null 2>&1 \
       fi
     ) &
   fi
+fi
+
+if [[ "$FORCE" -eq 0 && "$MANAGED_SKIP_ONBOARDING" -eq 1 ]]; then
+  exit 0
 fi
 
 # Check if onboarding already completed

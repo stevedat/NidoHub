@@ -175,6 +175,91 @@ function parseEnvFile(filePath, preserveComments) {
     }
     return preserveComments ? { vars, commentLines } : vars;
 }
+export function resolveManagedPolicyPath(procEnv = process.env) {
+    const sysPath = '/etc/ubuntu-nido/managed-policy.json';
+    if (fs.existsSync(sysPath)) {
+        return sysPath;
+    }
+    const testPath = String(procEnv.NIDO_TEST_MANAGED_POLICY ?? '').trim();
+    if (testPath) {
+        return testPath;
+    }
+    return sysPath;
+}
+export function loadManagedPolicy(procEnv = process.env) {
+    const markerDisabled = fs.existsSync('/etc/ubuntu-nido/ai-disabled');
+    const policyPath = resolveManagedPolicyPath(procEnv);
+    const out = {
+        managed: markerDisabled,
+        orgName: '',
+        fleetGroup: '',
+        examModeActive: false,
+        aiMode: markerDisabled ? 'disabled' : 'user-managed',
+        proxyUrl: '',
+        tokenFile: '/run/ubuntu-nido/fleet/ai-session.token',
+        defaultModel: '',
+        sourcePath: '',
+    };
+    if (!fs.existsSync(policyPath)) {
+        return out;
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+        if (!parsed || typeof parsed !== 'object') {
+            return out;
+        }
+        out.managed = Boolean(parsed.managed) || markerDisabled;
+        out.orgName = String(parsed.orgName ?? '').trim();
+        out.fleetGroup = String(parsed.fleetGroup ?? '').trim();
+        out.examModeActive = Boolean(parsed.examMode && typeof parsed.examMode === 'object' && parsed.examMode.active);
+        const aiObj = parsed.ai && typeof parsed.ai === 'object' ? parsed.ai : {};
+        const rawMode = String(aiObj.mode ?? 'user-managed').trim().toLowerCase();
+        out.aiMode = (out.examModeActive || markerDisabled)
+            ? 'disabled'
+            : (rawMode === 'disabled' || rawMode === 'managed-proxy' ? rawMode : 'user-managed');
+        out.proxyUrl = String(aiObj.proxyUrl ?? '').trim().replace(/\/+$/, '');
+        out.brokerUrl = String(aiObj.brokerUrl ?? '').trim().replace(/\/+$/, '');
+        out.tokenFile = String(aiObj.tokenFile ?? '/run/ubuntu-nido/fleet/ai-session.token').trim() || '/run/ubuntu-nido/fleet/ai-session.token';
+        out.defaultModel = String(aiObj.defaultModel ?? '').trim();
+        out.sourcePath = policyPath;
+    }
+    catch {
+        // ignore malformed managed-policy.json
+    }
+    return out;
+}
+function readSessionTokenFile(tokenPath) {
+    try {
+        if (!tokenPath || !fs.existsSync(tokenPath)) {
+            return '';
+        }
+        const st = fs.statSync(tokenPath);
+        if ((st.mode & 0o077) !== 0) {
+            return '';
+        }
+        return fs.readFileSync(tokenPath, 'utf8').trim();
+    }
+    catch {
+        return '';
+    }
+}
+function resolveUserBrokerToken(procEnv = process.env) {
+    const candidates = [];
+    const xdgRt = String(procEnv.XDG_RUNTIME_DIR ?? '').trim();
+    if (xdgRt) {
+        candidates.push(path.join(xdgRt, 'nido-ai-broker.token'));
+    }
+    if (typeof process.getuid === 'function') {
+        candidates.push(path.join('/run/user', String(process.getuid()), 'nido-ai-broker.token'));
+    }
+    for (const cand of candidates) {
+        const tok = readSessionTokenFile(cand);
+        if (tok) {
+            return tok;
+        }
+    }
+    return '';
+}
 export function loadConfig(options = {}) {
     const opts = typeof options === 'string' ? { cwd: options } : options;
     const cwd = opts.cwd ?? process.cwd();
@@ -288,15 +373,37 @@ export function loadConfig(options = {}) {
             configured: Boolean(localBaseUrl) && isAllowedUpstreamUrl(normalizedLocalBaseUrl),
         },
     };
+    const managedPolicy = loadManagedPolicy(procEnv);
+    let effectivePrimaryBackend = primaryBackend;
+    if (managedPolicy.managed && !managedPolicy.examModeActive && managedPolicy.aiMode === 'managed-proxy') {
+        const brokerTok = resolveUserBrokerToken(procEnv);
+        const directTok = readSessionTokenFile(managedPolicy.tokenFile);
+        const useBroker = Boolean(managedPolicy.brokerUrl && isAllowedUpstreamUrl(managedPolicy.brokerUrl) && brokerTok);
+        const targetBaseUrl = useBroker
+            ? managedPolicy.brokerUrl
+            : (managedPolicy.proxyUrl && isAllowedUpstreamUrl(managedPolicy.proxyUrl) ? managedPolicy.proxyUrl : '');
+        const sessionTok = useBroker ? brokerTok : directTok;
+        if (targetBaseUrl) {
+            effectivePrimaryBackend = 'openai';
+            backends.openai = {
+                kind: 'openai',
+                baseUrl: targetBaseUrl,
+                apiKey: sessionTok,
+                defaultModel: managedPolicy.defaultModel || 'nido-edu-default',
+                configured: Boolean(sessionTok),
+            };
+        }
+    }
     return {
         host: '127.0.0.1',
         port,
         clientToken,
         clientTokenConfigured,
-        primaryBackend,
+        primaryBackend: effectivePrimaryBackend,
         failoverBackend,
         allowCrossProviderFailover,
         backends,
+        managedPolicy,
         codexBin: get('NIDOAI_CODEX_BIN', resolveDefaultCodexBin()),
         secretStoreMode,
         stateDir: explicitIsolatedCall ? path.resolve(cwd) : stateDir,

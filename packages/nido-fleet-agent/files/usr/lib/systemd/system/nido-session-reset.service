@@ -1,0 +1,15 @@
+[Unit]
+Description=NidoOS Lab Clean Student Session Reset (Before Display Manager)
+DefaultDependencies=no
+After=local-fs.target
+Before=gdm.service display-manager.service
+ConditionPathExists=/etc/ubuntu-nido/managed-policy.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nido-fleet/nido-session-reset
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

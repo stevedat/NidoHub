@@ -1,0 +1,42 @@
+services:
+  nido-fleet-server:
+    build:
+      context: ../../..
+      dockerfile: fleet/server/deploy/Dockerfile
+    container_name: nido-fleet-server
+    restart: unless-stopped
+    environment:
+      NIDO_FLEET_DATA_DIR: /var/lib/nido-fleet-server
+      NIDO_ORG_AI_UPSTREAM_URL: ${NIDO_ORG_AI_UPSTREAM_URL:-}
+      NIDO_ORG_AI_UPSTREAM_KEY: ${NIDO_ORG_AI_UPSTREAM_KEY:-}
+    volumes:
+      - fleet_data:/var/lib/nido-fleet-server
+    ports:
+      - "127.0.0.1:18443:18443"
+
+  apt-cacher-ng:
+    image: sameersbn/apt-cacher-ng:latest
+    container_name: nido-apt-cache
+    restart: unless-stopped
+    volumes:
+      - apt_cache:/var/cache/apt-cacher-ng
+    ports:
+      - "3142:3142"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: nido-fleet-proxy
+    restart: unless-stopped
+    depends_on:
+      - nido-fleet-server
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+
+volumes:
+  fleet_data:
+  apt_cache:
+  caddy_data:

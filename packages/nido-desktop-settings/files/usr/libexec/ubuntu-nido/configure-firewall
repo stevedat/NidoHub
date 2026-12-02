@@ -5,23 +5,131 @@ DRY_RUN=0
 FORCE=0
 ENSURE_RULES=0
 SELF_TEST=0
+APPLY_MANAGED=0
+PROFILE="standard"
+ALLOW_SSH_FROM=()
+EXAM_ALLOW_TCP=()
+EXAM_ALLOW_UDP=()
 
-for arg in "$@"; do
-  case "$arg" in
-    --dry-run) DRY_RUN=1 ;;
-    --force) FORCE=1 ;;
-    --ensure-rules) ENSURE_RULES=1 ;;
-    --self-test) SELF_TEST=1 ;;
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --force)
+      FORCE=1
+      shift
+      ;;
+    --ensure-rules)
+      ENSURE_RULES=1
+      shift
+      ;;
+    --apply-managed-policy)
+      APPLY_MANAGED=1
+      shift
+      ;;
+    --profile)
+      PROFILE="${2:-standard}"
+      shift 2
+      ;;
+    --allow-ssh-from)
+      ALLOW_SSH_FROM+=("${2:-}")
+      shift 2
+      ;;
+    --exam-allow-tcp)
+      EXAM_ALLOW_TCP+=("${2:-}")
+      shift 2
+      ;;
+    --exam-allow-udp)
+      EXAM_ALLOW_UDP+=("${2:-}")
+      shift 2
+      ;;
+    --self-test)
+      SELF_TEST=1
+      shift
+      ;;
     --help|-h)
-      echo "Usage: configure-firewall [--dry-run] [--force] [--ensure-rules] [--self-test]"
+      echo "Usage: configure-firewall [--dry-run] [--force] [--ensure-rules] [--profile standard|lab|exam] [--allow-ssh-from <cidr>] [--exam-allow-tcp <ip:port>] [--exam-allow-udp <ip:port>] [--apply-managed-policy] [--self-test]"
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg" >&2
+      echo "Unknown option: $1" >&2
       exit 2
       ;;
   esac
 done
+
+case "$PROFILE" in
+  standard|lab|exam) ;;
+  *)
+    echo "Invalid firewall profile: $PROFILE" >&2
+    exit 2
+    ;;
+esac
+
+if [[ "$APPLY_MANAGED" -eq 1 ]]; then
+  SYS_POL="/etc/ubuntu-nido/managed-policy.json"
+  if [[ ! -e "$SYS_POL" && -n "${NIDO_TEST_MANAGED_POLICY:-}" ]]; then
+    SYS_POL="${NIDO_TEST_MANAGED_POLICY}"
+  fi
+  if [[ -f "$SYS_POL" ]] && command -v python3 >/dev/null 2>&1; then
+    _pol_lines="$(
+      python3 - "$SYS_POL" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    d = {}
+if not isinstance(d, dict):
+    sys.exit(0)
+exam = bool((d.get("examMode") or {}).get("active", False))
+net = d.get("network") if isinstance(d.get("network"), dict) else {}
+prof = "exam" if exam else str(net.get("profile") or "standard").strip().lower()
+if prof not in {"standard", "lab", "exam"}:
+    prof = "standard"
+print(f"profile\t{prof}")
+for cidr in (net.get("allowSshFrom") or []):
+    s = str(cidr).strip()
+    if s:
+        print(f"ssh\t{s}")
+for item in (net.get("examAllowTcp") or []):
+    s = str(item).strip()
+    if s:
+        print(f"tcp\t{s}")
+for item in (net.get("examAllowUdp") or []):
+    s = str(item).strip()
+    if s:
+        print(f"udp\t{s}")
+PY
+    )"
+    if [[ -n "$_pol_lines" ]]; then
+      while IFS=$'\t' read -r kind val; do
+        case "$kind" in
+          profile) PROFILE="$val" ;;
+          ssh) ALLOW_SSH_FROM+=("$val") ;;
+          tcp) EXAM_ALLOW_TCP+=("$val") ;;
+          udp) EXAM_ALLOW_UDP+=("$val") ;;
+        esac
+      done <<< "$_pol_lines"
+    fi
+    FORCE=1
+  fi
+fi
+
+validate_cidr() {
+  local c="$1"
+  [[ "$c" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]]
+}
+
+validate_target_port() {
+  local spec="$1"
+  local host="${spec%:*}"
+  local port="${spec##*:}"
+  [[ "$spec" == *:* ]] || return 1
+  validate_cidr "$host" || return 1
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1 && port <= 65535 ))
+}
 
 run_self_test() {
   local out
@@ -37,6 +145,7 @@ run_self_test() {
     echo "ERROR: NidoDrop/NidoKVM/NidoCast rules must be restricted to RFC1918/link-local LAN subnets" >&2
     exit 1
   fi
+
   local ensure_out
   ensure_out="$("$0" --dry-run --ensure-rules)"
   grep -Fq "192.168.0.0/16 to any port 54322 proto tcp" <<< "$ensure_out"
@@ -45,16 +154,46 @@ run_self_test() {
     echo "ERROR: --ensure-rules must not re-run default policy or force-enable" >&2
     exit 1
   fi
+
+  local lab_out
+  lab_out="$("$0" --dry-run --profile lab --allow-ssh-from 192.168.10.50/32)"
+  grep -Fq "ufw default deny incoming" <<< "$lab_out"
+  grep -Fq "ufw default allow outgoing" <<< "$lab_out"
+  grep -Fq "192.168.10.50/32 to any port 22 proto tcp" <<< "$lab_out"
+  grep -Fq "delete allow in from 192.168.0.0/16 to any port 54321" <<< "$lab_out"
+  if grep -Eq "^ufw allow in .*54321" <<< "$lab_out"; then
+    echo "ERROR: lab profile must NOT allow NidoDrop 54321" >&2
+    exit 1
+  fi
+
+  local exam_out
+  exam_out="$("$0" --dry-run --profile exam --allow-ssh-from 10.10.0.10/32 --exam-allow-tcp 10.20.0.5/32:443 --exam-allow-udp 10.20.0.2/32:53)"
+  grep -Fq "ufw default deny outgoing" <<< "$exam_out"
+  grep -Fq "allow out to any port 53 proto udp" <<< "$exam_out"
+  grep -Fq "allow out to 10.20.0.5/32 port 443 proto tcp" <<< "$exam_out"
+  grep -Fq "10.10.0.10/32 to any port 22 proto tcp" <<< "$exam_out"
+
+  local tmp_pol
+  tmp_pol="$(mktemp)"
+  cat > "$tmp_pol" <<'JSON'
+{"managed":true,"examMode":{"active":true},"network":{"profile":"lab","allowSshFrom":["172.16.1.10/32"],"examAllowTcp":["172.16.1.20/32:8443"]}}
+JSON
+  local pol_out
+  pol_out="$(NIDO_TEST_MANAGED_POLICY="$tmp_pol" "$0" --dry-run --apply-managed-policy)"
+  rm -f "$tmp_pol"
+  grep -Fq "ufw default deny outgoing" <<< "$pol_out"
+  grep -Fq "172.16.1.20/32 port 8443 proto tcp" <<< "$pol_out"
+
   echo "configure-firewall self-test passed."
   exit 0
 }
 
-if [ "$SELF_TEST" -eq 1 ]; then
+if [[ "$SELF_TEST" -eq 1 ]]; then
   run_self_test
 fi
 
 run_ufw() {
-  if [ "$DRY_RUN" -eq 1 ]; then
+  if [[ "$DRY_RUN" -eq 1 ]]; then
     printf 'ufw'
     printf ' %q' "$@"
     printf '\n'
@@ -63,14 +202,24 @@ run_ufw() {
   ufw "$@" >/dev/null
 }
 
-if [ "$DRY_RUN" -eq 0 ]; then
-  if [ -f /run/casper-md5check.json ] || [ -f /cdrom/.disk/info ] || grep -qw 'boot=casper' /proc/cmdline 2>/dev/null; then
+run_ufw_ignore() {
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'ufw'
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  ufw "$@" >/dev/null 2>&1 || true
+}
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  if [[ -f /run/casper-md5check.json ]] || [[ -f /cdrom/.disk/info ]] || grep -qw 'boot=casper' /proc/cmdline 2>/dev/null; then
     exit 0
   fi
   if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -r >/dev/null 2>&1; then
     exit 0
   fi
-  if [ "$(id -u)" -ne 0 ]; then
+  if [[ "$(id -u)" -ne 0 ]]; then
     echo "configure-firewall requires root privileges." >&2
     exit 1
   fi
@@ -78,33 +227,79 @@ if [ "$DRY_RUN" -eq 0 ]; then
     echo "[NidoOS] ufw not installed; skipping firewall setup." >&2
     exit 0
   fi
-  if [ "$ENSURE_RULES" -eq 1 ]; then
+  if [[ "$ENSURE_RULES" -eq 1 ]]; then
     if ! ufw status 2>/dev/null | grep -q '^Status: active'; then
       exit 0
     fi
-  elif [ "$FORCE" -eq 0 ] && ufw status 2>/dev/null | grep -q '^Status: active'; then
+  elif [[ "$FORCE" -eq 0 ]] && ufw status 2>/dev/null | grep -q '^Status: active'; then
     exit 0
   fi
 fi
 
-if [ "$ENSURE_RULES" -eq 0 ]; then
-  run_ufw default deny incoming
-  run_ufw default allow outgoing
+# When managed policy requests standard profile cleanly during --apply-managed-policy
+if [[ "$FORCE" -eq 1 && "$ENSURE_RULES" -eq 0 && ( "$PROFILE" == "lab" || "$PROFILE" == "exam" ) ]]; then
+  run_ufw_ignore --force reset
 fi
-run_ufw allow in proto udp to 224.0.0.251 port 5353 comment 'NidoOS mDNS'
-run_ufw allow in proto udp to ff02::fb port 5353 comment 'NidoOS mDNS IPv6'
-run_ufw allow in from 10.0.0.0/8 to any port 54321 proto tcp comment 'NidoDrop LAN'
-run_ufw allow in from 172.16.0.0/12 to any port 54321 proto tcp comment 'NidoDrop LAN'
-run_ufw allow in from 192.168.0.0/16 to any port 54321 proto tcp comment 'NidoDrop LAN'
-run_ufw allow in from fe80::/10 to any port 54321 proto tcp comment 'NidoDrop LAN IPv6'
-run_ufw allow in from 10.0.0.0/8 to any port 54322 proto tcp comment 'NidoKVM LAN'
-run_ufw allow in from 172.16.0.0/12 to any port 54322 proto tcp comment 'NidoKVM LAN'
-run_ufw allow in from 192.168.0.0/16 to any port 54322 proto tcp comment 'NidoKVM LAN'
-run_ufw allow in from fe80::/10 to any port 54322 proto tcp comment 'NidoKVM LAN IPv6'
-run_ufw allow in from 10.0.0.0/8 to any port 54323 proto udp comment 'NidoCast WebRTC LAN'
-run_ufw allow in from 172.16.0.0/12 to any port 54323 proto udp comment 'NidoCast WebRTC LAN'
-run_ufw allow in from 192.168.0.0/16 to any port 54323 proto udp comment 'NidoCast WebRTC LAN'
-run_ufw allow in from fe80::/10 to any port 54323 proto udp comment 'NidoCast WebRTC LAN IPv6'
-if [ "$ENSURE_RULES" -eq 0 ]; then
+
+if [[ "$PROFILE" == "standard" ]]; then
+  if [[ "$ENSURE_RULES" -eq 0 ]]; then
+    run_ufw default deny incoming
+    run_ufw default allow outgoing
+  fi
+  run_ufw allow in proto udp to 224.0.0.251 port 5353 comment 'NidoOS mDNS'
+  run_ufw allow in proto udp to ff02::fb port 5353 comment 'NidoOS mDNS IPv6'
+  for net4 in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    run_ufw allow in from "$net4" to any port 54321 proto tcp comment 'NidoDrop LAN'
+    run_ufw allow in from "$net4" to any port 54322 proto tcp comment 'NidoKVM LAN'
+    run_ufw allow in from "$net4" to any port 54323 proto udp comment 'NidoCast WebRTC LAN'
+  done
+  run_ufw allow in from fe80::/10 to any port 54321 proto tcp comment 'NidoDrop LAN IPv6'
+  run_ufw allow in from fe80::/10 to any port 54322 proto tcp comment 'NidoKVM LAN IPv6'
+  run_ufw allow in from fe80::/10 to any port 54323 proto udp comment 'NidoCast WebRTC LAN IPv6'
+else
+  # Lab & Exam profiles lock down peer-to-peer NidoDrop / NidoKVM / NidoCast
+  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fe80::/10; do
+    run_ufw_ignore delete allow in from "$net" to any port 54321 proto tcp
+    run_ufw_ignore delete allow in from "$net" to any port 54322 proto tcp
+    run_ufw_ignore delete allow in from "$net" to any port 54323 proto udp
+  done
+  run_ufw default deny incoming
+  if [[ "$PROFILE" == "exam" ]]; then
+    run_ufw default deny outgoing
+    run_ufw allow out to any port 53 proto udp comment 'NidoOS Exam DNS'
+    run_ufw allow out to any port 53 proto tcp comment 'NidoOS Exam DNS TCP'
+    run_ufw allow out to any port 67 proto udp comment 'NidoOS Exam DHCP'
+    run_ufw allow out to any port 123 proto udp comment 'NidoOS Exam NTP'
+    for spec in ${EXAM_ALLOW_TCP[@]+"${EXAM_ALLOW_TCP[@]}"}; do
+      [[ -n "$spec" ]] || continue
+      if validate_target_port "$spec"; then
+        run_ufw allow out to "${spec%:*}" port "${spec##*:}" proto tcp comment 'NidoOS Exam Allowlist TCP'
+      else
+        echo "WARNING: skipping invalid exam TCP target: $spec" >&2
+      fi
+    done
+    for spec in ${EXAM_ALLOW_UDP[@]+"${EXAM_ALLOW_UDP[@]}"}; do
+      [[ -n "$spec" ]] || continue
+      if validate_target_port "$spec"; then
+        run_ufw allow out to "${spec%:*}" port "${spec##*:}" proto udp comment 'NidoOS Exam Allowlist UDP'
+      else
+        echo "WARNING: skipping invalid exam UDP target: $spec" >&2
+      fi
+    done
+  else
+    run_ufw default allow outgoing
+  fi
+fi
+
+for cidr in ${ALLOW_SSH_FROM[@]+"${ALLOW_SSH_FROM[@]}"}; do
+  [[ -n "$cidr" ]] || continue
+  if validate_cidr "$cidr"; then
+    run_ufw allow in from "$cidr" to any port 22 proto tcp comment 'NidoOS Fleet Admin SSH'
+  else
+    echo "WARNING: skipping invalid SSH CIDR: $cidr" >&2
+  fi
+done
+
+if [[ "$ENSURE_RULES" -eq 0 ]]; then
   run_ufw --force enable
 fi

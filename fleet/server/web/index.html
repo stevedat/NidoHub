@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NidoOS Fleet — Quản trị Phòng máy & Đội máy</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --surface: #111a2e;
+      --surface-2: #17233b;
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --teal: #0d9488;
+      --teal-hi: #14b8a6;
+      --danger: #dc2626;
+      --warn: #d97706;
+      --ok: #10b981;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .container { max-width: 1220px; margin: 0 auto; padding: 20px 24px 48px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .kpi-lbl { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 26px; font-weight: 700; margin-top: 4px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .tab-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .tab-btn.active { background: var(--teal); color: #fff; border-color: var(--teal); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 16px;
+    }
+    .card h2, .card h3 { margin: 0 0 10px; font-size: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .btn-primary { background: var(--teal); border-color: var(--teal); color: #fff; }
+    .btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+    .btn-warn { background: var(--warn); border-color: var(--warn); color: #fff; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    input, select, textarea {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    textarea { width: 100%; min-height: 110px; font-family: ui-monospace, SFMono-Regular, monospace; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; }
+    .pill {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .pill-ok { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+    .pill-err { background: rgba(220, 38, 38, 0.18); color: #fca5a5; }
+    .pill-warn { background: rgba(217, 119, 6, 0.18); color: #fcd34d; }
+    .pill-muted { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
+    .hidden { display: none !important; }
+    .login-box { max-width: 400px; margin: 72px auto; }
+    .teacher-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .status-msg { font-size: 13px; color: var(--teal-hi); margin-left: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
+        <rect x="2" y="2" width="24" height="24" rx="7" fill="#0D9488"/>
+        <path d="M9 19V9l10 10V9" stroke="#FFFFFF" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>NidoOS Fleet Console</span>
+    </div>
+    <div class="row">
+      <span id="userBadge" class="pill pill-muted hidden"></span>
+      <button id="logoutBtn" class="btn hidden" onclick="doLogout()">Đăng xuất</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="loginView" class="card login-box">
+      <h2>Đăng nhập Quản trị NidoOS</h2>
+      <p style="color:var(--muted);font-size:13px;margin-top:0">Hỗ trợ On-Premise tại trường học &amp; Multi-Tenant tập trung.</p>
+      <div style="display:grid;gap:10px">
+        <input id="loginUser" placeholder="Tên đăng nhập (vd: admin)" autocomplete="username" />
+        <input id="loginPass" type="password" placeholder="Mật khẩu" autocomplete="current-password" />
+        <button class="btn btn-primary" onclick="doLogin()">Đăng nhập</button>
+        <div id="loginErr" style="color:#fca5a5;font-size:13px"></div>
+      </div>
+    </section>
+
+    <section id="appView" class="hidden">
+      <div class="kpi-grid">
+        <div class="kpi"><div class="kpi-lbl">Tổng máy trạm</div><div id="kpiTotal" class="kpi-val">0</div></div>
+        <div class="kpi"><div class="kpi-lbl">Đang hoạt động (Compliance OK)</div><div id="kpiOk" class="kpi-val" style="color:var(--ok)">0</div></div>
+        <div class="kpi"><div class="kpi-lbl">Phòng đang Chế độ Thi</div><div id="kpiExam" class="kpi-val" style="color:#fcd34d">0</div></div>
+        <div class="kpi"><div class="kpi-lbl">Nhóm / Phòng máy</div><div id="kpiGroups" class="kpi-val">0</div></div>
+      </div>
+
+      <div id="teacherBar" class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <div class="row">
+            <strong>Phòng máy điều khiển:</strong>
+            <select id="groupSelect" onchange="onGroupChange()"></select>
+            <span id="groupBadge" class="pill pill-muted"></span>
+          </div>
+          <span id="actionStatus" class="status-msg"></span>
+        </div>
+        <div class="teacher-actions">
+          <button id="btnExamOn" class="btn btn-danger" onclick="setExamMode(true)">Bật Chế độ Thi (Khóa AI/USB/LAN)</button>
+          <button id="btnExamOff" class="btn btn-primary" onclick="setExamMode(false)">Tắt Chế độ Thi</button>
+          <button class="btn" onclick="toggleGroupAi(false)">Tắt AI phòng máy</button>
+          <button class="btn" onclick="toggleGroupAi(true)">Bật AI Proxy Tổ chức</button>
+          <button class="btn btn-warn" onclick="groupAction('session_reset_now')">Reset phiên học sinh</button>
+          <button class="btn" onclick="groupAction('reboot')">Khởi động lại cả phòng</button>
+        </div>
+      </div>
+
+      <div id="adminTabs" class="tabs hidden">
+        <button class="tab-btn active" onclick="showTab('devices', this)">Phòng máy &amp; Thiết bị</button>
+        <button class="tab-btn" onclick="showTab('policy', this)">Chính sách &amp; Bảo mật</button>
+        <button class="tab-btn" onclick="showTab('rollouts', this)">Cập nhật theo vòng</button>
+        <button class="tab-btn" onclick="showTab('deploy', this)">Triển khai hàng loạt</button>
+        <button class="tab-btn" onclick="showTab('roster', this)">Cấp phát User CSV/LDIF</button>
+        <button class="tab-btn" onclick="showTab('audit', this)">AI &amp; Nhật ký Audit</button>
+      </div>
+
+      <div id="tab-devices" class="card">
+        <h3>Danh sách thiết bị trong nhóm</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Tên máy</th><th>Hệ điều hành</th><th>RAM trống</th><th>Ổ trống</th>
+              <th>Policy Rev</th><th>Trạng thái</th><th>Lần đồng bộ cuối</th>
+            </tr>
+          </thead>
+          <tbody id="devicesBody"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-policy" class="card hidden">
+        <h3>Chính sách cấp hệ thống (root-enforced JSON)</h3>
+        <textarea id="policyEditor"></textarea>
+        <div class="row" style="margin-top:10px">
+          <button class="btn btn-primary" onclick="savePolicy()">Lưu &amp; Ký Ed25519</button>
+          <button class="btn" onclick="issueToken()">Tạo Enrollment Token mới</button>
+          <span id="tokenOut" class="status-msg"></span>
+        </div>
+      </div>
+
+      <div id="tab-rollouts" class="card hidden">
+        <h3>Phát hành phần mềm theo vòng (Canary -&gt; Lab -&gt; Toàn trường)</h3>
+        <div class="row" style="margin-bottom:12px">
+          <input id="rolloutName" placeholder="Tên đợt cập nhật" value="Cập nhật học kỳ mới" />
+          <input id="rolloutPkgs" placeholder="Danh sách gói APT (cách bởi dấu phẩy)" value="nido-hub,nidooffice-cli" />
+          <button class="btn btn-primary" onclick="createRollout()">Bắt đầu Canary</button>
+        </div>
+        <div id="rolloutList"></div>
+      </div>
+
+      <div id="tab-deploy" class="card hidden">
+        <h3>Sinh cấu hình cài đặt tự động (USB Autoinstall / iPXE)</h3>
+        <div class="row" style="margin-bottom:10px">
+          <input id="depHost" placeholder="Hostname mẫu" value="lab01-pc01" />
+          <input id="depSsh" placeholder="SSH public key admin-lab" style="min-width:260px" />
+          <input id="depToken" placeholder="Enroll Token" />
+          <button class="btn btn-primary" onclick="genAutoinstall()">Tạo autoinstall.yaml</button>
+        </div>
+        <textarea id="deployOut" placeholder="Kết quả YAML sẽ hiện ở đây..."></textarea>
+      </div>
+
+      <div id="tab-roster" class="card hidden">
+        <h3>Nhập danh sách tài khoản hàng loạt (CSV -&gt; SQLite / RFC 2849 LDIF)</h3>
+        <textarea id="csvInput">username,full_name,role,class_group,quota_mb,action
+hs01,Nguyen Van An,student,10A1,2048,create
+gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
+        <div class="row" style="margin-top:10px">
+          <button class="btn btn-primary" onclick="importCsv()">Xác thực &amp; Nhập CSV</button>
+          <button class="btn" onclick="exportLdif()">Xuất file LDIF (AD/FreeIPA)</button>
+        </div>
+        <pre id="ldifOut" style="white-space:pre-wrap;font-size:12px;color:#cbd5e1;margin-top:10px"></pre>
+      </div>
+
+      <div id="tab-audit" class="card hidden">
+        <h3>Nhật ký kiểm toán &amp; Sử dụng AI tập trung</h3>
+        <pre id="auditOut" style="white-space:pre-wrap;font-size:12px;color:#cbd5e1"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentUser = null;
+    let groups = [];
+    let selectedGroupId = "";
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, { credentials: "same-origin", headers: { "Content-Type": "application/json", ...(opts.headers || {}) }, ...opts });
+      const txt = await res.text();
+      let data = {};
+      try { data = JSON.parse(txt); } catch { data = { raw: txt }; }
+      if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+      return data;
+    }
+
+    function setMsg(txt) { document.getElementById("actionStatus").textContent = txt; }
+
+    async function boot() {
+      try {
+        const me = await api("/api/v1/auth/me");
+        currentUser = me.user;
+        await enterApp();
+      } catch {
+        document.getElementById("loginView").classList.remove("hidden");
+        document.getElementById("appView").classList.add("hidden");
+      }
+    }
+
+    async function doLogin() {
+      document.getElementById("loginErr").textContent = "";
+      try {
+        const res = await api("/api/v1/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("loginUser").value,
+            password: document.getElementById("loginPass").value,
+          }),
+        });
+        currentUser = res.user;
+        await enterApp();
+      } catch (e) {
+        document.getElementById("loginErr").textContent = "Đăng nhập thất bại: " + e.message;
+      }
+    }
+
+    async function doLogout() {
+      await api("/api/v1/auth/logout", { method: "POST" });
+      location.reload();
+    }
+
+    async function enterApp() {
+      document.getElementById("loginView").classList.add("hidden");
+      document.getElementById("appView").classList.remove("hidden");
+      document.getElementById("logoutBtn").classList.remove("hidden");
+      const badge = document.getElementById("userBadge");
+      badge.classList.remove("hidden");
+      badge.textContent = currentUser.displayName + " (" + currentUser.role + ")";
+      if (currentUser.role === "it_admin" || currentUser.role === "super_admin") {
+        document.getElementById("adminTabs").classList.remove("hidden");
+      }
+      await refreshAll();
+    }
+
+    async function refreshAll() {
+      const [gRes, dRes] = await Promise.all([api("/api/v1/groups"), api("/api/v1/devices")]);
+      groups = gRes.groups || [];
+      const sel = document.getElementById("groupSelect");
+      sel.innerHTML = "";
+      groups.forEach((g) => {
+        const opt = document.createElement("option");
+        opt.value = g.id;
+        opt.textContent = g.name + " (" + g.slug + ")";
+        sel.appendChild(opt);
+      });
+      if (!selectedGroupId && groups.length) selectedGroupId = groups[0].id;
+      if (selectedGroupId) sel.value = selectedGroupId;
+
+      const allDevs = dRes.devices || [];
+      document.getElementById("kpiTotal").textContent = allDevs.length;
+      document.getElementById("kpiOk").textContent = allDevs.filter((d) => d.complianceOk).length;
+      document.getElementById("kpiExam").textContent = groups.filter((g) => g.examModeActive).length;
+      document.getElementById("kpiGroups").textContent = groups.length;
+      await renderGroupDetails(allDevs);
+    }
+
+    async function onGroupChange() {
+      selectedGroupId = document.getElementById("groupSelect").value;
+      await refreshAll();
+    }
+
+    async function renderGroupDetails(allDevs) {
+      const grp = groups.find((g) => g.id === selectedGroupId) || groups[0];
+      const badge = document.getElementById("groupBadge");
+      if (grp) {
+        badge.textContent = grp.examModeActive ? "CHẾ ĐỘ THI ĐANG BẬT" : ("AI: " + ((grp.policy.ai || {}).mode || "disabled"));
+        badge.className = "pill " + (grp.examModeActive ? "pill-err" : "pill-ok");
+        document.getElementById("policyEditor").value = JSON.stringify(grp.policy, null, 2);
+      }
+      const rows = allDevs.filter((d) => !selectedGroupId || d.group_id === selectedGroupId);
+      const tb = document.getElementById("devicesBody");
+      tb.innerHTML = "";
+      rows.forEach((d) => {
+        const tr = document.createElement("tr");
+        const stPill = d.complianceOk ? '<span class="pill pill-ok">Đạt chuẩn</span>' : '<span class="pill pill-err">Lệch chuẩn</span>';
+        const exPill = d.examModeApplied ? ' <span class="pill pill-warn">Thi</span>' : "";
+        tr.innerHTML = `<td><strong>${d.hostname}</strong></td><td>${d.os_version || d.arch}</td><td>${d.ram_available_mb} MB</td><td>${d.disk_free_gb} GB</td><td>r${d.policy_revision_applied}</td><td>${stPill}${exPill}</td><td>${(d.last_seen_at || "").slice(0, 19)}</td>`;
+        tb.appendChild(tr);
+      });
+    }
+
+    function showTab(name, btn) {
+      ["devices", "policy", "rollouts", "deploy", "roster", "audit"].forEach((t) => {
+        document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
+      });
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      if (name === "rollouts") loadRollouts();
+      if (name === "audit") loadAudit();
+    }
+
+    async function setExamMode(active) {
+      const r = await api(`/api/v1/groups/${selectedGroupId}/exam-mode`, { method: "POST", body: JSON.stringify({ active }) });
+      setMsg((active ? "Đã BẬT" : "Đã TẮT") + " Chế độ Thi (rev " + r.revision + ")");
+      await refreshAll();
+    }
+
+    async function toggleGroupAi(enabled) {
+      const r = await api(`/api/v1/groups/${selectedGroupId}/ai-toggle`, { method: "POST", body: JSON.stringify({ mode: enabled ? "managed-proxy" : "disabled" }) });
+      setMsg("Cập nhật AI: " + r.aiMode + " (rev " + r.revision + ")");
+      await refreshAll();
+    }
+
+    async function groupAction(kind) {
+      const r = await api(`/api/v1/groups/${selectedGroupId}/action`, { method: "POST", body: JSON.stringify({ kind }) });
+      setMsg(`Đã xếp hàng lệnh ${kind} cho ${r.queued} máy.`);
+    }
+
+    async function savePolicy() {
+      const pol = JSON.parse(document.getElementById("policyEditor").value);
+      const r = await api(`/api/v1/groups/${selectedGroupId}/policy`, { method: "PUT", body: JSON.stringify({ policy: pol }) });
+      setMsg("Đã lưu & ký policy rev " + r.revision);
+      await refreshAll();
+    }
+
+    async function issueToken() {
+      const r = await api("/api/v1/enrollment-tokens", { method: "POST", body: JSON.stringify({ groupId: selectedGroupId, label: "console" }) });
+      document.getElementById("tokenOut").textContent = "Token: " + r.token;
+      document.getElementById("depToken").value = r.token;
+    }
+
+    async function loadRollouts() {
+      const r = await api("/api/v1/rollouts");
+      document.getElementById("rolloutList").innerHTML = (r.rollouts || []).map((x) =>
+        `<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)">
+          <span><strong>${x.name}</strong> — Ring: <span class="pill pill-warn">${x.current_ring}</span> (${x.status})</span>
+          <button class="btn" onclick="advanceRollout('${x.id}')">Đẩy sang vòng tiếp</button>
+        </div>`
+      ).join("") || "Chưa có đợt phát hành nào.";
+    }
+
+    async function createRollout() {
+      const pkgs = document.getElementById("rolloutPkgs").value.split(",").map((s) => s.trim()).filter(Boolean);
+      await api("/api/v1/rollouts", { method: "POST", body: JSON.stringify({ groupId: selectedGroupId, name: document.getElementById("rolloutName").value, packages: pkgs }) });
+      await loadRollouts();
+    }
+
+    async function advanceRollout(id) {
+      try {
+        await api(`/api/v1/rollouts/${id}/advance`, { method: "POST", body: JSON.stringify({}) });
+      } catch (e) { setMsg(e.message); }
+      await loadRollouts();
+    }
+
+    async function genAutoinstall() {
+      const grp = groups.find((g) => g.id === selectedGroupId) || {};
+      const r = await api("/api/v1/deploy/autoinstall", {
+        method: "POST",
+        body: JSON.stringify({
+          hostname: document.getElementById("depHost").value,
+          sshPubkey: document.getElementById("depSsh").value,
+          serverUrl: location.origin,
+          enrollToken: document.getElementById("depToken").value,
+          groupSlug: grp.slug || "lab-01",
+        }),
+      });
+      document.getElementById("deployOut").value = r.yaml;
+    }
+
+    async function importCsv() {
+      const r = await api("/api/v1/roster/import-csv", { method: "POST", body: JSON.stringify({ csvText: document.getElementById("csvInput").value }) });
+      document.getElementById("ldifOut").textContent = "Đã nhập hợp lệ " + r.imported + " tài khoản.";
+    }
+
+    async function exportLdif() {
+      const res = await fetch("/api/v1/roster/export-ldif", { credentials: "same-origin" });
+      document.getElementById("ldifOut").textContent = await res.text();
+    }
+
+    async function loadAudit() {
+      const [a, u] = await Promise.all([api("/api/v1/audit-logs"), api("/api/v1/ai/usage")]);
+      document.getElementById("auditOut").textContent = JSON.stringify({ auditLogs: a.auditLogs.slice(0, 20), aiUsage: u.usage.slice(0, 20) }, null, 2);
+    }
+
+    boot();
+  </script>
+</body>
+</html>

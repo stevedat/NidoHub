@@ -1,0 +1,18 @@
+[Unit]
+Description=NidoOS Fleet Endpoint Agent (Pull Management & Compliance)
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+ConditionPathExists=/etc/ubuntu-nido/fleet/device.json
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nido-fleet daemon --interval 30
+Restart=always
+RestartSec=10
+NoNewPrivileges=no
+UMask=0022
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

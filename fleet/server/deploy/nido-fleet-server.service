@@ -1,0 +1,20 @@
+[Unit]
+Description=NidoOS Fleet & Lab Control Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nido-fleet
+Group=nido-fleet
+StateDirectory=nido-fleet-server
+Environment=NIDO_FLEET_DATA_DIR=/var/lib/nido-fleet-server
+ExecStart=/usr/bin/python3 /opt/nido-fleet/fleet/server/server.py serve --host 127.0.0.1 --port 18443
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nido-fleet-server
+
+[Install]
+WantedBy=multi-user.target
