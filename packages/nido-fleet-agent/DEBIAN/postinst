@@ -19,6 +19,13 @@ if [ "${1:-}" = "configure" ]; then
       systemctl enable nido-fleet-firstboot.service >/dev/null 2>&1 || true
     fi
   fi
+
+  if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/share/applications ]; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
 fi
 
 exit 0

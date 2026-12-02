@@ -2107,6 +2107,11 @@ def run_self_test(app_mod: Any) -> int:
         bad_ca.write_text("not-a-cert", encoding="utf-8")
         ok_ca, _ = m_backend.enroll_fleet_device("https://fleet.local", "tok_123", ca_file_path=str(bad_ca))
         assert ok_ca is False
+        parsed_fl = app_mod.parse_hub_argv(["--page", "fleet"])
+        assert parsed_fl.page == "fleet"
+        assert app_mod.resolve_page_name("fleet") == "settings"
+        assert app_mod.wants_fleet_focus("fleet") is True
+        assert app_mod.wants_fleet_focus("settings") is False
 
     print("nido-hub self-test passed.")
     return 0

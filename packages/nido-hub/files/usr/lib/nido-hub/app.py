@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.19"
+NIDO_HUB_VERSION = "0.2.20"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -170,6 +170,7 @@ PAGE_ALIASES: dict[str, str] = {
     "apps": "apps",
     "printers": "apps",
     "settings": "settings",
+    "fleet": "settings",
     "welcome": "settings",
 }
 
@@ -177,6 +178,11 @@ PAGE_ALIASES: dict[str, str] = {
 def resolve_page_name(raw: str | None) -> str:
     """Resolve canonical or legacy --page identifiers to the 3-tab NidoHub layout."""
     return PAGE_ALIASES.get(str(raw or "").strip().lower(), "assistant")
+
+
+def wants_fleet_focus(raw: str | None) -> bool:
+    """Return True when CLI requested focusing/expanding the Fleet management section."""
+    return str(raw or "").strip().lower() == "fleet"
 
 
 def probe_hardware_drivers(
@@ -2059,7 +2065,7 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="NidoHub Desktop")
     parser.add_argument(
         "--page",
-        choices=("assistant", "apps", "settings", "agent", "welcome", "printers"),
+        choices=("assistant", "apps", "settings", "fleet", "agent", "welcome", "printers"),
         default="assistant",
         help="Initial NidoHub tab to open (legacy aliases agent/welcome/printers still supported)",
     )
@@ -2232,6 +2238,7 @@ def run_gtk_app(
     onboarding_mode: bool = False,
     first_login_launch: bool = False,
     cli_argv: list[str] | None = None,
+    focus_fleet: bool = False,
 ) -> int:
     import gi  # type: ignore
 
@@ -2330,6 +2337,7 @@ def run_gtk_app(
                 package_file,
                 onboarding_mode,
                 first_login_launch,
+                focus_fleet,
             )
 
         def do_command_line(self, command_line: Any) -> int:
@@ -2348,7 +2356,8 @@ def run_gtk_app(
                 req_ob = bool(
                     pkg is None and (parsed.onboarding or (parsed.first_login and backend.is_onboarding_required()))
                 )
-                self._reopen_handler(req_page, pkg, req_ob)
+                req_focus_fleet = bool(pkg is None and wants_fleet_focus(parsed.page))
+                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet)
                 self._win.present()
                 return 0
             self.do_activate()
@@ -2358,7 +2367,7 @@ def run_gtk_app(
             if self._win is not None:
                 self._win.present()
                 return
-            req_init_page, req_pkg_file, req_ob_mode, req_first_login = self._initial_req
+            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet = self._initial_req
             _install_css()
             Gtk.Window.set_default_icon_name("com.nidoholdings.NidoHub")
             win = Adw.ApplicationWindow(application=self)
@@ -2401,6 +2410,9 @@ def run_gtk_app(
             managed_banner = Adw.Banner()
             if hasattr(managed_banner, "set_use_markup"):
                 managed_banner.set_use_markup(False)
+            if hasattr(managed_banner, "set_button_label"):
+                managed_banner.set_button_label("Quản trị")
+                managed_banner.connect("button-clicked", lambda _b: open_fleet_management())
 
             def _refresh_managed_banner() -> None:
                 cur_pol = backend.load_managed_policy()
@@ -2475,6 +2487,14 @@ def run_gtk_app(
             ui_hooks: dict[str, Any] = {}
             assistant_tab_state: dict[str, bool | None] = {"ai_on": None, "agent_ready": None}
             readiness_in_flight = [False]
+
+            def open_fleet_management() -> None:
+                onboarding_active[0] = False
+                root_stack.set_visible_child_name("main")
+                _ensure_page_built("settings")
+                stack.set_visible_child_name("settings")
+                if ui_hooks.get("focus_fleet") is not None:
+                    ui_hooks["focus_fleet"]()
 
             def _stop_ob_poll() -> None:
                 if ob_poll_source_id[0]:
@@ -3889,6 +3909,7 @@ def run_gtk_app(
                     description="Kết nối máy vào máy chủ trường học hoặc doanh nghiệp để nhận chính sách tự động.",
                 )
                 fleet_init = backend.get_fleet_status(check_services=False)
+                fleet_last_state: dict[str, Any] = dict(fleet_init)
 
                 fleet_status_row = _make_plain_row(
                     Adw.ActionRow(),
@@ -4027,6 +4048,8 @@ def run_gtk_app(
                 fleet_group.add(fleet_admin_expander)
 
                 def _apply_fleet_status_ui(fst: dict[str, Any]) -> None:
+                    fleet_last_state.clear()
+                    fleet_last_state.update(fst)
                     is_inst = bool(fst.get("installed"))
                     is_enrolled = bool(fst.get("enrolled"))
                     is_managed = bool(fst.get("managed"))
@@ -4229,6 +4252,42 @@ def run_gtk_app(
                 fleet_unenroll_btn.connect("clicked", _on_fleet_unenroll_clicked)
                 _apply_fleet_status_ui(fleet_init)
                 ui_hooks["refresh_fleet"] = refresh_fleet_ui
+
+                def focus_fleet_section() -> None:
+                    refresh_fleet_ui()
+                    if not fleet_last_state.get("enrolled"):
+                        fleet_enroll_expander.set_expanded(True)
+
+                    def _scroll_fleet() -> bool:
+                        if window_closed[0]:
+                            return False
+                        scrolled = False
+                        try:
+                            vp = ai_scroll.get_child()
+                            if vp is not None and hasattr(vp, "scroll_to"):
+                                vp.scroll_to(fleet_group, None)
+                                scrolled = True
+                        except Exception:
+                            pass
+                        if not scrolled:
+                            try:
+                                vadj = ai_scroll.get_vadjustment()
+                                if vadj is not None:
+                                    vadj.set_value(max(0.0, vadj.get_upper() - vadj.get_page_size()))
+                            except Exception:
+                                pass
+                        try:
+                            target_widget = (
+                                fleet_status_row if fleet_last_state.get("enrolled") else fleet_server_entry
+                            )
+                            target_widget.grab_focus()
+                        except Exception:
+                            pass
+                        return False
+
+                    GLib.timeout_add(90, _scroll_fleet)
+
+                ui_hooks["focus_fleet"] = focus_fleet_section
 
                 ai_page.append(ai_control_group)
                 ai_page.append(accounts_group)
@@ -4876,6 +4935,13 @@ def run_gtk_app(
                         status_pill.add_css_class("nido-status-badge")
                         status_pill.add_css_class("nido-badge-ok" if upd_checked else "nido-badge-muted")
                         btn_box_row.append(status_pill)
+
+                    if is_inst and item.get("id") == "nido-fleet-agent":
+                        open_fleet_btn = Gtk.Button(label="Mở", valign=Gtk.Align.CENTER)
+                        if not has_update:
+                            open_fleet_btn.add_css_class("suggested-action")
+                        open_fleet_btn.connect("clicked", lambda _b: open_fleet_management())
+                        btn_box_row.append(open_fleet_btn)
 
                     if is_inst and not is_prot:
                         rem_btn = Gtk.Button(label="Gỡ", valign=Gtk.Align.CENTER)
@@ -7086,7 +7152,12 @@ def run_gtk_app(
                     )
                 return True
 
-            def _handle_reopen(req_page: str, req_pkg: Path | None, req_ob: bool) -> None:
+            def _handle_reopen(
+                req_page: str,
+                req_pkg: Path | None,
+                req_ob: bool,
+                req_focus_fleet_flag: bool = False,
+            ) -> None:
                 if req_ob:
                     _enter_onboarding_view()
                     return
@@ -7098,6 +7169,8 @@ def run_gtk_app(
                         built_pages.discard("apps")
                 _ensure_page_built(req_page)
                 stack.set_visible_child_name(req_page)
+                if req_focus_fleet_flag and ui_hooks.get("focus_fleet") is not None:
+                    ui_hooks["focus_fleet"]()
 
             self._reopen_handler = _handle_reopen
             win.connect("close-request", on_window_close_request)
@@ -7113,6 +7186,8 @@ def run_gtk_app(
                     refresh_readiness_ui(persist_agents=False, ensure_gateway=False)
                 else:
                     _ensure_page_built(target_initial_page)
+                    if req_focus_fleet and ui_hooks.get("focus_fleet") is not None:
+                        ui_hooks["focus_fleet"]()
                 return False
 
             GLib.idle_add(_populate_initial_view)
@@ -7248,6 +7323,7 @@ def main() -> int:
 
     opened_pkg = _resolve_opened_package_path(args.package_file)
     start_page = "apps" if opened_pkg is not None else resolve_page_name(args.page)
+    focus_fleet = bool(opened_pkg is None and wants_fleet_focus(args.page))
     open_onboarding = bool(
         opened_pkg is None and (args.onboarding or (args.first_login and backend.is_onboarding_required()))
     )
@@ -7258,6 +7334,7 @@ def main() -> int:
         onboarding_mode=open_onboarding,
         first_login_launch=bool(args.first_login),
         cli_argv=sys.argv,
+        focus_fleet=focus_fleet,
     )
 
 

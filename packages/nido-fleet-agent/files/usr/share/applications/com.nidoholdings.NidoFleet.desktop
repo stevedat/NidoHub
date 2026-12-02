@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=NidoOS Fleet
+Name[vi]=Quản trị phòng máy NidoOS
+Comment=Connect and manage this device with NidoOS Fleet Server
+Comment[vi]=Kết nối máy chủ tổ chức, đồng bộ chính sách và chế độ phòng thi
+Exec=/usr/bin/nido-hub --page fleet
+Icon=com.nidoholdings.NidoFleet
+StartupWMClass=com.nidoholdings.NidoHub
+Terminal=false
+Categories=System;Settings;
+StartupNotify=false
+Keywords=Fleet;Lab;School;MDM;Device;Policy;Exam;Phong may;Quan tri;To chuc;Nido;

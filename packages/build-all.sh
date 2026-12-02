@@ -9,6 +9,7 @@ NIDOHUB_STAGE_DIR="${SCRIPT_DIR}/nido-hub/stage"
 NIDOAGENT_STAGE_DIR="${SCRIPT_DIR}/nidoagent-cli/stage"
 NIDOOFFICE_CLI_STAGE_DIR="${SCRIPT_DIR}/nidooffice-cli/stage"
 SETTINGS_STAGE_DIR="${SCRIPT_DIR}/nido-desktop-settings/stage"
+FLEET_STAGE_DIR="${SCRIPT_DIR}/nido-fleet-agent/stage"
 NIDOAI_SRC_DIR="${NIDOAI_SRC_DIR:-}"
 VIELOTUS_BIN_DIR="${VIELOTUS_BIN_DIR:-}"
 NIDOBOX_BIN_DIR="${NIDOBOX_BIN_DIR:-}"
@@ -19,7 +20,7 @@ APT_GPG_KEY="${APT_GPG_KEY:-AC980631CB8BA9D2602A0990528AF2083F61DC2F}"
 DEB_BUILDER="${ROOT_DIR}/scripts/build_deb_portable.py"
 
 rm -f "${DIST_DIR}"/*.deb
-rm -rf "$STAGE_DIR" "$NIDOHUB_STAGE_DIR" "$NIDOAGENT_STAGE_DIR" "$NIDOOFFICE_CLI_STAGE_DIR" "$SETTINGS_STAGE_DIR"
+rm -rf "$STAGE_DIR" "$NIDOHUB_STAGE_DIR" "$NIDOAGENT_STAGE_DIR" "$NIDOOFFICE_CLI_STAGE_DIR" "$SETTINGS_STAGE_DIR" "$FLEET_STAGE_DIR"
 mkdir -p "$DIST_DIR" "${STAGE_DIR}/usr/lib/nidoai" "${NIDOHUB_STAGE_DIR}/usr/share/icons/hicolor" \
   "${NIDOHUB_STAGE_DIR}/usr/lib/nido-hub" \
   "${NIDOAGENT_STAGE_DIR}/usr/lib/nidoagent-cli" \
@@ -28,11 +29,13 @@ mkdir -p "$DIST_DIR" "${STAGE_DIR}/usr/lib/nidoai" "${NIDOHUB_STAGE_DIR}/usr/sha
   "${SETTINGS_STAGE_DIR}/usr/share/pixmaps" \
   "${SETTINGS_STAGE_DIR}/usr/share/icons/hicolor" \
   "${SETTINGS_STAGE_DIR}/usr/share/desktop-provision" \
-  "${SETTINGS_STAGE_DIR}/usr/local/share/applications"
+  "${SETTINGS_STAGE_DIR}/usr/local/share/applications" \
+  "${FLEET_STAGE_DIR}/usr/share/icons/hicolor"
 python3 "${ROOT_DIR}/branding/generate-assets.py"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --hub-icon-dir "${NIDOHUB_STAGE_DIR}/usr/share/icons/hicolor"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --desktop-provision-dir "${SETTINGS_STAGE_DIR}/usr/share/desktop-provision"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --desktop-icon-dir "${SETTINGS_STAGE_DIR}/usr/share/icons/hicolor"
+python3 "${ROOT_DIR}/branding/generate-assets.py" --fleet-icon-dir "${FLEET_STAGE_DIR}/usr/share/icons/hicolor"
 cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper.png" \
   "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper.png"
 cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/nidoos-logo.png" \
@@ -211,7 +214,7 @@ python3 "$DEB_BUILDER" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.2.19${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.2.20${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
@@ -234,9 +237,10 @@ python3 "$DEB_BUILDER" \
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \
+  --extra-files "$FLEET_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-fleet-agent_0.1.1${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-fleet-agent_0.1.2${DEB_VERSION_SUFFIX}_all.deb"
 
 if [[ -n "$VIELOTUS_BIN_DIR" && -d "$VIELOTUS_BIN_DIR" ]]; then
   mkdir -p "${SCRIPT_DIR}/vendor"

@@ -76,6 +76,32 @@ NIDOBOX_SYMBOLIC_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1
 </svg>
 """
 
+NIDOFLEET_LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="fleetBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0B1120" />
+    </linearGradient>
+    <linearGradient id="fleetTeal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2DD4BF" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="fleetAmber" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#fleetBg)" stroke="#334155" stroke-width="4" />
+  <path d="M128 48 L194 74 V124 C194 166 166 196 128 212 C90 196 62 166 62 124 V74 Z" fill="#0F172A" fill-opacity="0.88" stroke="url(#fleetTeal)" stroke-width="10" stroke-linejoin="round" />
+  <line x1="128" y1="96" x2="94" y2="152" stroke="#34D399" stroke-width="10" stroke-linecap="round" />
+  <line x1="128" y1="96" x2="162" y2="152" stroke="#E2E8F0" stroke-width="10" stroke-linecap="round" />
+  <line x1="94" y1="152" x2="162" y2="152" stroke="#14B8A6" stroke-width="8" stroke-linecap="round" stroke-opacity="0.8" />
+  <circle cx="128" cy="96" r="16" fill="url(#fleetAmber)" />
+  <circle cx="94" cy="152" r="13" fill="#34D399" />
+  <circle cx="162" cy="152" r="13" fill="#E2E8F0" />
+</svg>
+"""
+
 
 def _nidoos_wordmark_svg(dark: bool) -> str:
     """Pure-geometry NidoOS crest + vector path wordmark (zero <text> tags for flutter_svg)."""
@@ -460,13 +486,10 @@ def draw_nido_emblem(
     draw_disc(buf, width, height, cx + dx, cy - dy, 6.2 * scale, gold, 1.0)
 
 
-def render_nidoos_badge_rgba(size: int) -> bytearray:
-    """Render a transparent RGBA32 rounded squircle NidoOS crest icon."""
+def _apply_squircle_badge_rgba(rgb: bytearray, size: int) -> bytearray:
+    """Apply rounded-squircle RGBA32 alpha mask and slate rim highlight to a square canvas."""
     w = h = size
-    rgb = make_gradient_canvas(w, h, (30, 41, 59), (11, 17, 32))
     scale = size / 256.0
-    draw_nido_emblem(rgb, w, h, w * 0.5, h * 0.5, scale * 1.38, with_badge=False)
-
     cx, cy = (w - 1) * 0.5, (h - 1) * 0.5
     half_box = 114.0 * scale
     corner_r = 27.0 * scale
@@ -491,6 +514,38 @@ def render_nidoos_badge_rgba(size: int) -> bytearray:
             rgba[oi + 2] = b_val
             rgba[oi + 3] = int(cov * 255)
     return rgba
+
+
+def render_nidoos_badge_rgba(size: int) -> bytearray:
+    """Render a transparent RGBA32 rounded squircle NidoOS crest icon."""
+    w = h = size
+    rgb = make_gradient_canvas(w, h, (30, 41, 59), (11, 17, 32))
+    scale = size / 256.0
+    draw_nido_emblem(rgb, w, h, w * 0.5, h * 0.5, scale * 1.38, with_badge=False)
+    return _apply_squircle_badge_rgba(rgb, size)
+
+
+def render_nidofleet_badge_rgba(size: int) -> bytearray:
+    """Render a transparent RGBA32 rounded squircle NidoOS Fleet shield & mesh nodes icon."""
+    w = h = size
+    rgb = make_gradient_canvas(w, h, (30, 41, 59), (11, 17, 32))
+    scale = size / 256.0
+    cx = w * 0.5
+    draw_rounded_box(
+        rgb, w, h, cx, h * 0.505, 68.0 * scale, 74.0 * scale, 26.0 * scale,
+        fill_color=(15, 23, 42), fill_opacity=0.88,
+        stroke_color=(20, 184, 166), stroke_width=8.5 * scale, stroke_opacity=0.98,
+    )
+    top = (cx, 96.0 * scale)
+    left = (94.0 * scale, 152.0 * scale)
+    right = (162.0 * scale, 152.0 * scale)
+    draw_capsule(rgb, w, h, top[0], top[1], left[0], left[1], 5.0 * scale, (16, 185, 129), (52, 211, 153), 1.0)
+    draw_capsule(rgb, w, h, top[0], top[1], right[0], right[1], 5.0 * scale, (226, 232, 240), (203, 213, 225), 1.0)
+    draw_capsule(rgb, w, h, left[0], left[1], right[0], right[1], 4.0 * scale, (20, 184, 166), (20, 184, 166), 0.85)
+    draw_disc(rgb, w, h, top[0], top[1], 16.0 * scale, (251, 191, 36), 1.0)
+    draw_disc(rgb, w, h, left[0], left[1], 13.0 * scale, (52, 211, 153), 1.0)
+    draw_disc(rgb, w, h, right[0], right[1], 13.0 * scale, (226, 232, 240), 1.0)
+    return _apply_squircle_badge_rgba(rgb, size)
 
 
 def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
@@ -573,6 +628,16 @@ def generate_desktop_icons(hicolor_dir: Path) -> list[Path]:
     return generated
 
 
+def generate_fleet_icons(hicolor_dir: Path) -> list[Path]:
+    """Generate scalable SVG and 256x256 RGBA PNG launcher icons for NidoOS Fleet."""
+    svg_path = hicolor_dir / "scalable" / "apps" / "com.nidoholdings.NidoFleet.svg"
+    png_path = hicolor_dir / "256x256" / "apps" / "com.nidoholdings.NidoFleet.png"
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    svg_path.write_text(NIDOFLEET_LOGO_SVG, encoding="utf-8")
+    write_rgba_png(png_path, 256, 256, render_nidofleet_badge_rgba(256))
+    return [svg_path, png_path]
+
+
 def generate_desktop_provision_assets(provision_dir: Path) -> list[Path]:
     """Generate white-label SVG logos & localized HTML slides for ubuntu-desktop-bootstrap."""
     generated: list[Path] = []
@@ -627,6 +692,12 @@ def main() -> None:
         help="Optional hicolor icon theme root to write NidoOS desktop top-bar icons into.",
     )
     parser.add_argument(
+        "--fleet-icon-dir",
+        type=Path,
+        default=None,
+        help="Optional hicolor icon theme root to write NidoOS Fleet launcher icons into.",
+    )
+    parser.add_argument(
         "--desktop-provision-dir",
         type=Path,
         default=None,
@@ -638,6 +709,8 @@ def main() -> None:
         files = generate_hub_icons(args.hub_icon_dir)
     elif args.desktop_icon_dir is not None:
         files = generate_desktop_icons(args.desktop_icon_dir)
+    elif args.fleet_icon_dir is not None:
+        files = generate_fleet_icons(args.fleet_icon_dir)
     elif args.desktop_provision_dir is not None:
         files = generate_desktop_provision_assets(args.desktop_provision_dir)
     else:
