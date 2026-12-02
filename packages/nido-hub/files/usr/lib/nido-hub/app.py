@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.21"
+NIDO_HUB_VERSION = "0.2.22"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -93,6 +93,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "cancel_reminder": ("assistant_tools", "cancel_reminder"),
     "create_chat_session": ("assistant_tools", "create_chat_session"),
     "create_office_document": ("assistant_tools", "create_office_document"),
+    "default_ocr_watch_path": ("assistant_tools", "default_ocr_watch_path"),
     "delete_automation": ("assistant_tools", "delete_automation"),
     "delete_chat_session": ("assistant_tools", "delete_chat_session"),
     "evaluate_math_expression": ("assistant_tools", "evaluate_math_expression"),
@@ -123,6 +124,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "cancel_pending_action": ("assistant_actions", "cancel_pending_action"),
     "confirm_pending_action": ("assistant_actions", "confirm_pending_action"),
     "read_clipboard_text": ("assistant_actions", "read_clipboard_text"),
+    "resolve_xdg_user_dir": ("assistant_actions", "resolve_xdg_user_dir"),
     "undo_organize_folder": ("assistant_actions", "undo_organize_folder"),
     # managed_policy
     "effective_ai_state": ("managed_policy", "effective_ai_state"),
@@ -2066,7 +2068,72 @@ class NidoHubBackend:
         }
 
 
-ALLOWED_SETTINGS_PANELS = frozenset({"online-accounts", "users", "printers", "system", "about"})
+ALLOWED_SETTINGS_PANELS = frozenset(
+    {
+        "wifi",
+        "network",
+        "bluetooth",
+        "sound",
+        "display",
+        "power",
+        "printers",
+        "online-accounts",
+        "users",
+        "system",
+        "about",
+    }
+)
+
+_SHORT_STATUS_PREFIXES = (
+    "thư mục ",
+    "không tìm thấy",
+    "không thể ",
+    "chưa tìm thấy",
+    "chỉ hỗ trợ",
+    "đã bật ",
+    "đã tắt ",
+    "đã mở ",
+    "đã khóa ",
+    "đã chuẩn bị lệnh",
+    "đã giải phóng",
+    "đã dừng ",
+    "hệ thống đã cập nhật mới nhất",
+    "lỗi:",
+)
+
+
+def should_show_office_export_buttons(text: str, ok: bool = True, tier: str = "ai") -> bool:
+    """Only show Word/Excel export buttons on substantive replies, never on short errors or one-line statuses."""
+    if not ok:
+        return False
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    plain = _lazy_attr("render_markdown_to_plain")(raw).strip()
+    if not plain:
+        return False
+    non_empty_lines = [ln for ln in plain.splitlines() if ln.strip()]
+    if "|" in raw and "---" in raw:
+        return True
+    if len(plain) < 120 and len(non_empty_lines) <= 1:
+        return False
+    low = plain.lower()
+    if any(low.startswith(p) for p in _SHORT_STATUS_PREFIXES) and len(non_empty_lines) < 4:
+        return False
+    return True
+
+
+def build_assistant_starters(home_dir: Path | None = None) -> tuple[tuple[str, str], ...]:
+    """Return 6 balanced, zero-prerequisite Vietnamese starter suggestions aligned with XDG user dirs."""
+    _, dl_rel = _lazy_attr("resolve_xdg_user_dir")(home_dir, "downloads")
+    return (
+        ("Kiểm tra RAM & dung lượng máy", "Máy đang tốn RAM ở đâu?"),
+        (f"Sắp xếp thư mục {dl_rel} (xem trước)", f"Sắp xếp thư mục {dl_rel}"),
+        ("Kiểm tra cập nhật hệ thống", "Kiểm tra cập nhật hệ thống"),
+        ("Kiểm tra sức khỏe NidoOS", "Kiểm tra sức khỏe hệ thống"),
+        ("Xem lịch & nhắc việc hôm nay", "Xem lịch hôm nay"),
+        ("Tạo bảng Excel chi tiêu tháng này", "Tạo file Excel bảng quản lý chi tiêu tháng này gồm 5 hạng mục mẫu và mở NidoOffice"),
+    )
 
 
 def _spawn_detached(argv: list[str]) -> bool:
@@ -5917,7 +5984,15 @@ def run_gtk_app(
                     _add_toast(toast_overlay, "Đã dán nội dung từ Clipboard.")
 
                 paste_cb_btn.connect("clicked", _on_paste_cb)
-                hint_lbl = Gtk.Label(label="Enter gửi · Shift+Enter xuống dòng", xalign=0.0, hexpand=True)
+                hint_full = "Gợi ý: Nhắc tôi họp lúc 15:00 · Tìm tệp báo cáo · Ghi chú: ... · Đính kèm ảnh để OCR  (Enter gửi · Shift+Enter xuống dòng)"
+                hint_lbl = Gtk.Label(
+                    label=hint_full,
+                    xalign=0.0,
+                    hexpand=True,
+                )
+                if hasattr(hint_lbl, "set_ellipsize"):
+                    hint_lbl.set_ellipsize(3)
+                hint_lbl.set_tooltip_text(hint_full)
                 hint_lbl.add_css_class("dim-label")
                 hint_lbl.add_css_class("caption")
                 stop_chat_btn = Gtk.Button(label="Dừng")
@@ -6076,7 +6151,8 @@ def run_gtk_app(
                                 def _dn() -> bool:
                                     ob.set_visible(False)
                                     nb.set_visible(False)
-                                    sl.set_text(str(res_c.get("message") or "Đã xử lý."))
+                                    plain_msg = _lazy_attr("render_markdown_to_plain")(str(res_c.get("message") or "Đã xử lý.")).strip()
+                                    sl.set_text(plain_msg)
                                     sl.set_visible(True)
                                     if res_c.get("openTab"):
                                         tab_id = str(res_c["openTab"])
@@ -6093,15 +6169,16 @@ def run_gtk_app(
 
                                             def _apply_undo() -> bool:
                                                 ub_ref.set_visible(False)
-                                                sl2.set_text(str(ur.get("message") or "Đã hoàn tác."))
-                                                _add_toast(toast_overlay, str(ur.get("message") or ""))
+                                                undo_plain = _lazy_attr("render_markdown_to_plain")(str(ur.get("message") or "Đã hoàn tác.")).strip()
+                                                sl2.set_text(undo_plain)
+                                                _add_toast(toast_overlay, undo_plain)
                                                 return False
 
                                             _ui_idle(_apply_undo)
 
                                         undo_b.connect("clicked", _on_undo)
                                         br.append(undo_b)
-                                    _add_toast(toast_overlay, str(res_c.get("message") or ""))
+                                    _add_toast(toast_overlay, plain_msg)
                                     return False
 
                                 _ui_idle(_dn)
@@ -6239,6 +6316,9 @@ def run_gtk_app(
 
                     word_b.connect("clicked", _on_export, "docx")
                     excel_b.connect("clicked", _on_export, "xlsx")
+                    can_export = should_show_office_export_buttons(text)
+                    word_b.set_visible(can_export)
+                    excel_b.set_visible(can_export)
 
                     footer.append(copy_b)
                     footer.append(word_b)
@@ -6253,6 +6333,8 @@ def run_gtk_app(
                         "buffer": tbuf,
                         "action_slot": act_slot,
                         "footer": footer,
+                        "word_btn": word_b,
+                        "excel_btn": excel_b,
                         "text_ref": text_ref,
                     }
 
@@ -6273,7 +6355,7 @@ def run_gtk_app(
                         ttl = Gtk.Label(label="Bạn muốn làm gì hôm nay?")
                         ttl.add_css_class("title-2")
                         sub = Gtk.Label(
-                            label="Trò chuyện cùng AI, tạo Word/Excel trong NidoOffice, tính nhanh, xem lịch hoặc hẹn nhắc việc.",
+                            label="Trò chuyện cùng AI, tạo Word/Excel trong NidoOffice, kiểm tra hệ thống, sắp xếp tệp, xem lịch hoặc đặt nhắc việc.",
                             wrap=True,
                         )
                         sub.add_css_class("dim-label")
@@ -6289,12 +6371,7 @@ def run_gtk_app(
                         starters_grid.set_selection_mode(Gtk.SelectionMode.NONE)
                         starters_grid.set_halign(Gtk.Align.CENTER)
 
-                        starters = (
-                            ("Tạo bảng Excel chi tiêu tháng này", "Tạo file Excel bảng quản lý chi tiêu tháng này gồm 5 hạng mục mẫu và mở NidoOffice"),
-                            ("Kiểm tra RAM & tài nguyên máy", "Máy đang tốn RAM ở đâu?"),
-                            ("Dọn thư mục Downloads (xem trước)", "Dọn thư mục Downloads"),
-                            ("Xem lịch hôm nay", "Xem lịch hôm nay"),
-                        )
+                        starters = build_assistant_starters(backend.home_dir)
                         for s_title, s_prompt in starters:
                             sb = Gtk.Button(label=s_title)
                             sb.add_css_class("nido-starter-card")
@@ -6403,6 +6480,13 @@ def run_gtk_app(
                             _lazy_attr("render_markdown_to_gtk_buffer")(ai_ui["buffer"], final_reply)
                             _clear_container(ai_ui["action_slot"])
                             _append_action_cards(ai_ui["action_slot"], actions)
+                            can_export = should_show_office_export_buttons(
+                                final_reply,
+                                ok=bool(res.get("ok", True)),
+                                tier=str(res.get("tier") or "ai"),
+                            )
+                            ai_ui["word_btn"].set_visible(can_export)
+                            ai_ui["excel_btn"].set_visible(can_export)
                             ai_ui["footer"].set_visible(bool(final_reply))
 
                             _lazy_attr("append_chat_message")(
@@ -6616,7 +6700,7 @@ def run_gtk_app(
                         elif ttype == "weekly":
                             sched_lbl = f"Hằng tuần ({rule.get('triggerWeekday', 'Fri')}) · {rule.get('triggerTime', '17:00')}"
                         elif ttype == "folder":
-                            sched_lbl = f"Theo dõi thư mục · {rule.get('watchPath', '~/Documents/NidoAutoOCR')}"
+                            sched_lbl = f"Theo dõi thư mục · {rule.get('watchPath') or _lazy_attr('default_ocr_watch_path')(backend.home_dir)}"
                         else:
                             sched_lbl = "Chạy thủ công"
                         desc = str(rule.get("description") or "").strip()
@@ -6769,8 +6853,9 @@ def run_gtk_app(
                     time_e = _make_plain_row(Adw.EntryRow(), "Giờ chạy (HH:MM)")
                     time_e.set_text("08:30")
                     time_e.set_visible(False)
+                    default_ocr_dir = _lazy_attr("default_ocr_watch_path")(backend.home_dir)
                     watch_e = _make_plain_row(Adw.EntryRow(), "Thư mục theo dõi")
-                    watch_e.set_text("~/Documents/NidoAutoOCR")
+                    watch_e.set_text(default_ocr_dir)
                     watch_e.set_visible(False)
                     prompt_e = _make_plain_row(Adw.EntryRow(), "Yêu cầu xử lý cho AI")
                     outs = [("notify", "Thông báo màn hình"), ("note", "Lưu ghi chú (.md)"), ("docx", "Xuất Word (.docx)"), ("xlsx", "Xuất Excel (.xlsx)")]
@@ -6802,7 +6887,7 @@ def run_gtk_app(
                                 "title": name_e.get_text().strip() or "Quy trình mới",
                                 "triggerType": tk,
                                 "triggerTime": time_e.get_text().strip() or "08:30",
-                                "watchPath": watch_e.get_text().strip() or "~/Documents/NidoAutoOCR",
+                                "watchPath": watch_e.get_text().strip() or default_ocr_dir,
                                 "prompt": prompt_e.get_text().strip() or name_e.get_text().strip(),
                                 "outputMode": ok_fmt,
                                 "enabled": True,

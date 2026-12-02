@@ -695,12 +695,29 @@ def add_calendar_event(
     return {"ok": True, "path": str(cal_path), "uid": uid}
 
 
+def default_ocr_watch_path(home_dir: Path | None = None) -> str:
+    """Return localized default folder watch path (e.g. `~/Tài liệu/NidoAutoOCR` or `~/Documents/NidoAutoOCR`)."""
+    import assistant_actions as _act
+
+    home = home_dir or Path.home()
+    docs_dir, _ = _act.resolve_xdg_user_dir(home, "documents")
+    return _act.format_home_rel(docs_dir / "NidoAutoOCR", home)
+
+
 def notes_dir_for_home(home_dir: Path | None = None) -> Path:
-    return (home_dir or Path.home()) / "Documents" / "NidoNotes"
+    import assistant_actions as _act
+
+    home = home_dir or Path.home()
+    docs_dir, _ = _act.resolve_xdg_user_dir(home, "documents")
+    preferred = docs_dir / "NidoNotes"
+    legacy = home / "Documents" / "NidoNotes"
+    if legacy.is_dir() and not preferred.is_dir():
+        return legacy
+    return preferred
 
 
 def create_note(home_dir: Path | None, title: str, content: str = "") -> dict[str, Any]:
-    """Save a Markdown note into ~/Documents/NidoNotes/."""
+    """Save a Markdown note into localized `~/Tài liệu/NidoNotes/` or `~/Documents/NidoNotes/`."""
     ndir = notes_dir_for_home(home_dir)
     ndir.mkdir(parents=True, exist_ok=True)
     clean_title = (title or "").strip() or "Ghi chú nhanh"
@@ -811,8 +828,10 @@ def create_office_document(
     if fmt not in {"docx", "xlsx"}:
         return {"ok": False, "path": "", "error": f"Định dạng tài liệu không hỗ trợ: {doc_type}"}
 
+    import assistant_actions as _act
+
     home = home_dir or Path.home()
-    docs_dir = home / "Documents"
+    docs_dir, _ = _act.resolve_xdg_user_dir(home, "documents")
     docs_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     base_name = _slugify(filename or title or f"tai-lieu-nidohub-{stamp}", default=f"tai-lieu-{stamp}")
@@ -1128,11 +1147,30 @@ def _systemd_user_dir(home_dir: Path | None = None) -> Path:
     return (home_dir or Path.home()) / ".config" / "systemd" / "user"
 
 
-def _default_automations_payload() -> dict[str, Any]:
+def _localized_builtin_templates(home_dir: Path | None = None) -> list[dict[str, Any]]:
+    import assistant_actions as _act
+
+    home = home_dir or Path.home()
+    docs_dir, _ = _act.resolve_xdg_user_dir(home, "documents")
+    docs_rel = _act.format_home_rel(docs_dir, home)
+    ocr_rel = f"{docs_rel}/NidoAutoOCR"
+    items: list[dict[str, Any]] = []
+    for tpl in BUILTIN_AUTOMATION_TEMPLATES:
+        copy = dict(tpl)
+        if copy.get("id") == "auto-ocr-folder":
+            copy["watchPath"] = ocr_rel
+            copy["description"] = f"Khi có ảnh hoặc PDF mới trong {ocr_rel}, trích xuất văn bản ra tệp ghi chú."
+        elif copy.get("id") == "weekly-docs-digest":
+            copy["watchPath"] = docs_rel
+        items.append(copy)
+    return items
+
+
+def _default_automations_payload(home_dir: Path | None = None) -> dict[str, Any]:
     return {
         "schemaVersion": 1,
         "reminders": [],
-        "automations": [dict(t) for t in BUILTIN_AUTOMATION_TEMPLATES],
+        "automations": _localized_builtin_templates(home_dir),
     }
 
 
@@ -1140,12 +1178,12 @@ def load_automations_store(home_dir: Path | None = None) -> dict[str, Any]:
     path = _automations_file(home_dir)
     raw = _read_json_file(path, None)
     if not isinstance(raw, dict):
-        return _default_automations_payload()
+        return _default_automations_payload(home_dir)
     reminders = list(raw.get("reminders") or [])
     autos_raw = list(raw.get("automations") or [])
     existing_ids = {str(a.get("id") or "") for a in autos_raw if isinstance(a, dict)}
     merged_autos = [dict(a) for a in autos_raw if isinstance(a, dict)]
-    for tpl in BUILTIN_AUTOMATION_TEMPLATES:
+    for tpl in _localized_builtin_templates(home_dir):
         if tpl["id"] not in existing_ids:
             merged_autos.append(dict(tpl))
     return {
@@ -1299,7 +1337,7 @@ def _sync_automation_units(home_dir: Path, rule: dict[str, Any], manage_systemd:
             (udir / path_name).unlink(missing_ok=True)
         unit_target = tmr_name
     else:
-        raw_watch = str(rule.get("watchPath") or "~/Documents/NidoAutoOCR").strip()
+        raw_watch = str(rule.get("watchPath") or default_ocr_watch_path(home_dir)).strip()
         if raw_watch.startswith("~/"):
             watch_dir = home_dir / raw_watch[2:]
         elif raw_watch == "~":
@@ -1716,7 +1754,9 @@ def run_automation_by_id(
             _send_desktop_notification(rule.get("title", "Tóm tắt buổi sáng"), summary[:220], notify_runner=notify_runner)
 
         elif action_kind == "ocr_folder":
-            raw_watch = str(rule.get("watchPath") or "~/Documents/NidoAutoOCR").strip()
+            import assistant_actions as _act
+
+            raw_watch = str(rule.get("watchPath") or default_ocr_watch_path(home)).strip()
             watch_dir = (home / raw_watch[2:]) if raw_watch.startswith("~/") else Path(raw_watch)
             watch_dir.mkdir(parents=True, exist_ok=True)
             seen_file = watch_dir / ".seen.json"
@@ -1749,11 +1789,14 @@ def run_automation_by_id(
                         summary = txt_f or f"Không đọc được {fpath.name}."
                 _write_json_file(seen_file, sorted(seen_set), mode=0o600)
                 if processed:
-                    summary = f"Đã OCR {len(processed)} tệp ({', '.join(processed)}) vào ~/Documents/NidoNotes."
+                    notes_rel = _act.format_home_rel(notes_dir_for_home(home), home)
+                    summary = f"Đã OCR {len(processed)} tệp ({', '.join(processed)}) vào {notes_rel}."
                     _send_desktop_notification(rule.get("title", "Tự OCR tài liệu"), summary, notify_runner=notify_runner)
 
         elif action_kind == "folder_digest":
-            docs_dir = home / "Documents"
+            import assistant_actions as _act
+
+            docs_dir, _ = _act.resolve_xdg_user_dir(home, "documents")
             docs_dir.mkdir(parents=True, exist_ok=True)
             cutoff = datetime.datetime.now().timestamp() - 7 * 86400
             recent_files = [
@@ -2001,10 +2044,13 @@ def try_instant_local_command(
         flags=re.IGNORECASE,
     )
     if m_note_search:
+        import assistant_actions as _act
+
         q = (m_note_search.group(1) or "").strip()
         found = search_notes(home, q) if q else list_notes(home, limit=8)
         if not found:
-            return {"handled": True, "reply": "Chưa tìm thấy ghi chú nào trong `~/Documents/NidoNotes`.", "actions": [], "tier": "local"}
+            notes_rel = _act.format_home_rel(notes_dir_for_home(home), home)
+            return {"handled": True, "reply": f"Chưa tìm thấy ghi chú nào trong `{notes_rel}`.", "actions": [], "tier": "local"}
         lines = [f"**Tìm thấy {len(found)} ghi chú:**"]
         actions: list[dict[str, Any]] = []
         for item in found[:6]:
@@ -2076,7 +2122,8 @@ def try_instant_local_command(
         return {"handled": True, "reply": ul["reply"], "actions": [], "tier": "local"}
 
     if re.search(r"(?:\bkiểm\s+tra\s+sức\s+khỏe\b|\bnido-doctor\b|\bchẩn\s+đoán\s+hệ\s+thống\b)", low):
-        doc_r = _act.run_nido_doctor_audit(runner=action_runner)
+        hw_only = bool(re.search(r"(?:--hw-audit|\bphần\s+cứng\b|\bhardware\b|\bgpu\b|\bdriver\b)", low))
+        doc_r = _act.run_nido_doctor_audit(runner=action_runner, hw_only=hw_only)
         return {"handled": True, "reply": doc_r["reply"], "actions": [], "tier": "local"}
 
     if re.search(r"(?:\b(?:chế\s+độ|giao\s+diện|nền)\s+tối\b|\bdark\s+mode\b)", low):
@@ -2185,7 +2232,7 @@ def try_instant_local_command(
         return {"handled": True, "reply": up["summary"], "actions": acts, "tier": "local"}
 
     m_org = re.match(
-        r"^(?:dọn\s+dẹp|dọn|sắp\s+xếp)\s+(?:lại\s+)?(?:thư\s+mục\s+)?(downloads|tải\s+về|desktop|màn\s+hình\s+nền|documents|tài\s+liệu)\s*$",
+        r"^(?:dọn\s+dẹp|dọn|sắp\s+xếp)\s+(?:lại\s+)?(?:thư\s+mục\s+)?(downloads?|tải\s+về|tai\s+ve|desktop|màn\s+hình\s+nền|man\s+hinh\s+nen|documents?|tài\s+liệu|tai\s+lieu)\s*$",
         low,
     )
     if m_org:
@@ -2208,10 +2255,20 @@ def try_instant_local_command(
     # 9. On-demand Local File Search (pure search without AI summarize/analyze request)
     m_fsearch = re.match(r"^(?:tìm|kiểm\s+tra)\s+(?:tệp|file)\s+(.+)$", s, flags=re.IGNORECASE)
     if m_fsearch and not summarize_words:
-        kw = re.sub(r"\b(?:trong\s+(?:downloads|documents|desktop|pictures|tải\s+về|tài\s+liệu))\b", "", m_fsearch.group(1), flags=re.IGNORECASE).strip()
+        kw = re.sub(
+            r"\b(?:trong\s+(?:downloads?|documents?|desktop|pictures|tải\s+về|tai\s+ve|tài\s+liệu|tai\s+lieu|màn\s+hình\s+nền|man\s+hinh\s+nen|hình\s+ảnh|hinh\s+anh))\b",
+            "",
+            m_fsearch.group(1),
+            flags=re.IGNORECASE,
+        ).strip()
         hits = _act.search_local_files(home, kw, limit=8)
         if not hits:
-            return {"handled": True, "reply": f"Không tìm thấy tệp nào khớp `{kw}` trong Documents, Downloads, Desktop hoặc Pictures.", "actions": [], "tier": "local"}
+            return {
+                "handled": True,
+                "reply": f"Không tìm thấy tệp nào khớp `{kw}` trong các thư mục cá nhân (Tài liệu, Tải về, Màn hình nền, Hình ảnh).",
+                "actions": [],
+                "tier": "local",
+            }
         lines = [f"**Tìm thấy {len(hits)} tệp khớp `{kw}`:**"]
         acts = []
         for idx, h in enumerate(hits):

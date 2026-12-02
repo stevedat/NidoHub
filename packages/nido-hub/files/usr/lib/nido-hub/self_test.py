@@ -60,6 +60,7 @@ from app_store import (  # noqa: E402
     summarize_update_buckets,
 )
 from assistant_actions import (  # noqa: E402
+    SETTINGS_PANELS,
     ActionExecResult,
     cancel_pending_action,
     check_system_updates_preview,
@@ -77,6 +78,8 @@ from assistant_actions import (  # noqa: E402
     plan_organize_folder,
     read_clipboard_text,
     resolve_path_within_home,
+    resolve_xdg_user_dir,
+    run_nido_doctor_audit,
     save_email_draft,
     search_emails,
     search_local_files,
@@ -93,6 +96,7 @@ from assistant_tools import (  # noqa: E402
     cancel_reminder,
     create_chat_session,
     create_note,
+    default_ocr_watch_path,
     evaluate_math_expression,
     fetch_public_webpage_text,
     fire_reminder_by_id,
@@ -101,6 +105,7 @@ from assistant_tools import (  # noqa: E402
     list_reminders,
     load_automation_logs,
     load_chat_sessions,
+    notes_dir_for_home,
     parse_and_execute_ai_actions,
     parse_reminder_datetime,
     prepare_assistant_context,
@@ -2152,6 +2157,85 @@ def run_self_test(app_mod: Any) -> int:
         assert app_mod.resolve_page_name("fleet") == "settings"
         assert app_mod.wants_fleet_focus("fleet") is True
         assert app_mod.wants_fleet_focus("settings") is False
+
+        # 21. Localized Vietnamese XDG dirs, starter cards, export gating & nido-doctor routing
+        vi_home = root / "vi-home"
+        (vi_home / ".config").mkdir(parents=True)
+        (vi_home / "Tải về").mkdir()
+        (vi_home / "Tài liệu").mkdir()
+        (vi_home / "Màn hình nền").mkdir()
+        (vi_home / "Hình ảnh").mkdir()
+        (vi_home / ".config/user-dirs.dirs").write_text(
+            'XDG_DOWNLOAD_DIR="$HOME/Tải về"\n'
+            'XDG_DOCUMENTS_DIR="$HOME/Tài liệu"\n'
+            'XDG_DESKTOP_DIR="$HOME/Màn hình nền"\n'
+            'XDG_PICTURES_DIR="$HOME/Hình ảnh"\n'
+            'XDG_TEMPLATES_DIR="$HOME"\n',
+            encoding="utf-8",
+        )
+        esc_dl = vi_home / "escape-dl"
+        esc_dl.symlink_to("/tmp")
+        (vi_home / ".config/user-dirs.dirs").write_text(
+            (vi_home / ".config/user-dirs.dirs").read_text(encoding="utf-8")
+            + 'XDG_PUBLICSHARE_DIR="$HOME/escape-dl"\n',
+            encoding="utf-8",
+        )
+        res_dl_p, res_dl_rel = resolve_xdg_user_dir(vi_home, "downloads")
+        res_doc_p, res_doc_rel = resolve_xdg_user_dir(vi_home, "documents")
+        assert res_dl_p == (vi_home / "Tải về").resolve() and res_dl_rel == "Tải về", (res_dl_p, res_dl_rel)
+        assert res_doc_p == (vi_home / "Tài liệu").resolve() and res_doc_rel == "Tài liệu", (res_doc_p, res_doc_rel)
+        assert notes_dir_for_home(vi_home) == (vi_home / "Tài liệu" / "NidoNotes").resolve()
+        assert default_ocr_watch_path(vi_home) == "~/Tài liệu/NidoAutoOCR"
+
+        (vi_home / "Tài liệu" / "Hợp đồng thuê.md").write_text("# Hợp đồng\nNội dung hợp đồng mẫu.", encoding="utf-8")
+        (vi_home / "Tải về" / "anh-bien-ban.png").write_bytes(b"PNG")
+        (vi_home / "Tải về" / "bao-cao.pdf").write_bytes(b"PDF")
+        vi_hits = search_local_files(vi_home, "hop dong")
+        assert len(vi_hits) == 1 and vi_hits[0]["rel"].startswith("Tài liệu/"), vi_hits
+
+        for org_cmd in ("Dọn thư mục Downloads", "Sắp xếp thư mục Tải về", "dọn tai ve"):
+            t_vi_org = try_instant_local_command(org_cmd, home_dir=vi_home, manage_systemd=False)
+            assert t_vi_org and t_vi_org["handled"] and t_vi_org["actions"], (org_cmd, t_vi_org)
+            assert "~/Tải về" in t_vi_org["reply"] and t_vi_org["actions"][0]["kind"] == "pending_confirm", t_vi_org
+
+        conf_vi = confirm_pending_action(vi_home, t_vi_org["actions"][0]["token"])
+        assert conf_vi["ok"] and conf_vi["movedCount"] == 2, conf_vi
+        assert (vi_home / "Tải về" / "Hình ảnh" / "anh-bien-ban.png").is_file()
+        undo_vi = undo_organize_folder(vi_home, conf_vi["undoId"])
+        assert undo_vi["ok"] and undo_vi["restoredCount"] == 2 and (vi_home / "Tải về" / "anh-bien-ban.png").is_file()
+
+        starters_vi = app_mod.build_assistant_starters(vi_home)
+        assert len(starters_vi) == 6
+        assert starters_vi[1] == ("Sắp xếp thư mục Tải về (xem trước)", "Sắp xếp thư mục Tải về"), starters_vi[1]
+        for s_title, s_prompt in starters_vi[:5]:
+            r_loc = try_instant_local_command(
+                s_prompt,
+                home_dir=vi_home,
+                action_runner=_rec_runner,
+                manage_systemd=False,
+                ollama_ps_fn=lambda: {"ollama": {"loadedModels": []}},
+            )
+            assert r_loc and r_loc.get("handled"), f"Starter failed local routing: {s_title} -> {r_loc}"
+
+        assert app_mod.should_show_office_export_buttons("Thư mục `~/Downloads` chưa tồn tại.", ok=True, tier="local") is False
+        assert app_mod.should_show_office_export_buttons("Đã bật **Không làm phiền**.", ok=True, tier="local") is False
+        assert app_mod.should_show_office_export_buttons("Long error trace " * 15, ok=False, tier="ai") is False
+        assert app_mod.should_show_office_export_buttons("| Cột | Giá trị |\n| --- | --- |\n| A | 1 |", ok=True, tier="ai") is True
+        assert app_mod.should_show_office_export_buttons("Báo cáo chi tiết:\n- Mục 1: chi phí vận hành\n- Mục 2: nhân sự\n- Mục 3: tổng kết quý 4 đầy đủ số liệu", ok=True, tier="ai") is True
+
+        expected_panel_ids = {v[1] for v in SETTINGS_PANELS.values()}
+        assert expected_panel_ids.issubset(app_mod.ALLOWED_SETTINGS_PANELS), expected_panel_ids - app_mod.ALLOWED_SETTINGS_PANELS
+
+        doc_cmds: list[list[str]] = []
+
+        def _doc_runner(cmd: list[str], _in: str | None = None, _t: float = 10.0) -> ActionExecResult:
+            doc_cmds.append(list(cmd))
+            return ActionExecResult(0, "\x1b[32m[PASS]\x1b[0m OS Identity\n", "")
+
+        d_full = run_nido_doctor_audit(runner=_doc_runner)
+        assert d_full["ok"] and doc_cmds[-1] == ["nido-doctor"] and "\x1b[" not in d_full["reply"]
+        d_hw = run_nido_doctor_audit(runner=_doc_runner, hw_only=True)
+        assert d_hw["ok"] and doc_cmds[-1] == ["nido-doctor", "--hw-audit"]
 
     print("nido-hub self-test passed.")
     return 0

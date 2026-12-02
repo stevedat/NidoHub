@@ -75,15 +75,33 @@ SETTINGS_PANELS: dict[str, tuple[str, str]] = {
     "about": ("Giới thiệu", "about"),
 }
 
-ALLOWED_ORGANIZE_FOLDERS: dict[str, tuple[str, str]] = {
-    "downloads": ("Downloads", "Downloads"),
-    "tải về": ("Downloads", "Downloads"),
-    "tai ve": ("Downloads", "Downloads"),
-    "desktop": ("Desktop", "Desktop"),
-    "màn hình nền": ("Desktop", "Desktop"),
-    "documents": ("Documents", "Documents"),
-    "tài liệu": ("Documents", "Documents"),
-    "tai lieu": ("Documents", "Documents"),
+ALLOWED_ORGANIZE_FOLDERS: dict[str, str] = {
+    "download": "downloads",
+    "downloads": "downloads",
+    "tải về": "downloads",
+    "tai ve": "downloads",
+    "desktop": "desktop",
+    "màn hình nền": "desktop",
+    "man hinh nen": "desktop",
+    "document": "documents",
+    "documents": "documents",
+    "tài liệu": "documents",
+    "tai lieu": "documents",
+}
+
+_XDG_DIR_SPECS: dict[str, tuple[str, tuple[str, ...], str]] = {
+    "downloads": ("XDG_DOWNLOAD_DIR", ("Tải về", "Downloads"), "Downloads"),
+    "documents": ("XDG_DOCUMENTS_DIR", ("Tài liệu", "Documents"), "Documents"),
+    "desktop": ("XDG_DESKTOP_DIR", ("Màn hình nền", "Desktop"), "Desktop"),
+    "pictures": ("XDG_PICTURES_DIR", ("Hình ảnh", "Pictures"), "Pictures"),
+}
+
+_XDG_KIND_ALIASES: dict[str, str] = {
+    **ALLOWED_ORGANIZE_FOLDERS,
+    "picture": "pictures",
+    "pictures": "pictures",
+    "hình ảnh": "pictures",
+    "hinh anh": "pictures",
 }
 
 _ORGANIZE_CATEGORIES: tuple[tuple[str, frozenset[str]], ...] = (
@@ -201,6 +219,135 @@ def resolve_path_within_home(raw_path: str | Path, home_dir: Path | None = None)
     if not resolved.is_relative_to(home):
         return False, None, f"Từ chối truy cập đường dẫn ngoài thư mục cá nhân ($HOME): {raw_str}"
     return True, resolved, ""
+
+
+def format_home_rel(path: str | Path, home_dir: Path | None = None) -> str:
+    """Format path inside $HOME as `~/...` for clear Vietnamese UI/chat output."""
+    home = (home_dir or Path.home()).resolve()
+    try:
+        rel = Path(path).resolve().relative_to(home)
+        return "~" if str(rel) == "." else f"~/{rel.as_posix()}"
+    except (OSError, ValueError):
+        return str(path)
+
+
+def _parse_user_dirs_config(home_dir: Path | None = None) -> dict[str, Path]:
+    """Read ~/.config/user-dirs.dirs safely, strictly confining targets to subdirectories inside $HOME."""
+    home = (home_dir or Path.home()).resolve()
+    cfg = home / ".config" / "user-dirs.dirs"
+    if not cfg.is_file():
+        return {}
+    try:
+        raw_lines = cfg.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+
+    result: dict[str, Path] = {}
+    for line in raw_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = re.match(r'^(XDG_[A-Z0-9_]+_DIR)\s*=\s*(.+)$', stripped)
+        if not m:
+            continue
+        xdg_key = m.group(1)
+        val = m.group(2).strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1].strip()
+        if not val or val in {"$HOME", "${HOME}", "$HOME/", "${HOME}/"}:
+            continue
+        if val.startswith("$HOME/"):
+            cand = home / val[6:]
+        elif val.startswith("${HOME}/"):
+            cand = home / val[8:]
+        elif val.startswith("~/"):
+            cand = home / val[2:]
+        else:
+            p = Path(val)
+            cand = p if p.is_absolute() else (home / p)
+        if cand.is_symlink():
+            continue
+        try:
+            resolved = cand.resolve()
+        except OSError:
+            continue
+        if resolved == home or not resolved.is_relative_to(home):
+            continue
+        result[xdg_key] = resolved
+    return result
+
+
+def resolve_xdg_user_dir(home_dir: Path | None = None, kind: str = "documents") -> tuple[Path, str]:
+    """Resolve localized/English XDG user directory inside $HOME (`Tải về`/`Downloads`, `Tài liệu`/`Documents`, ...)."""
+    home = (home_dir or Path.home()).resolve()
+    key = re.sub(r"\s+", " ", (kind or "documents").strip().lower())
+    canon = _XDG_KIND_ALIASES.get(key)
+    if canon is None:
+        canon = "documents"
+    xdg_key, candidates, default_rel = _XDG_DIR_SPECS[canon]
+    configured = _parse_user_dirs_config(home).get(xdg_key)
+
+    def _safe_dir(p: Path | None) -> Path | None:
+        if p is None or p.is_symlink() or not p.is_dir():
+            return None
+        try:
+            rp = p.resolve()
+        except OSError:
+            return None
+        if rp == home or not rp.is_relative_to(home):
+            return None
+        return rp
+
+    picked = _safe_dir(configured)
+    if picked is None:
+        for rel_cand in candidates:
+            picked = _safe_dir(home / rel_cand)
+            if picked is not None:
+                break
+    if picked is None:
+        picked = configured if configured is not None else (home / default_rel)
+
+    try:
+        rel_display = picked.relative_to(home).as_posix()
+    except ValueError:
+        rel_display = default_rel
+    return picked, rel_display
+
+
+def resolve_all_user_scan_dirs(home_dir: Path | None = None, roots: list[str] | None = None) -> list[Path]:
+    """Collect existing localized and English user directories under $HOME for local search."""
+    home = (home_dir or Path.home()).resolve()
+    configured_map = _parse_user_dirs_config(home)
+    if roots:
+        kinds: list[str] = []
+        for r in roots:
+            ck = _XDG_KIND_ALIASES.get(re.sub(r"\s+", " ", (r or "").strip().lower()))
+            if ck and ck not in kinds:
+                kinds.append(ck)
+    else:
+        kinds = ["documents", "downloads", "desktop", "pictures"]
+
+    scan_dirs: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add_if_valid(p: Path | None) -> None:
+        if p is None or p.is_symlink() or not p.is_dir():
+            return
+        try:
+            rp = p.resolve()
+        except OSError:
+            return
+        if rp == home or not rp.is_relative_to(home) or rp in seen:
+            return
+        seen.add(rp)
+        scan_dirs.append(rp)
+
+    for k in kinds:
+        xdg_key, candidates, _ = _XDG_DIR_SPECS[k]
+        _add_if_valid(configured_map.get(xdg_key))
+        for rel_cand in candidates:
+            _add_if_valid(home / rel_cand)
+    return scan_dirs
 
 
 def _unique_dest_path(target: Path) -> Path:
@@ -607,16 +754,19 @@ def unload_ollama_now(unload_fn: Callable[[], tuple[bool, list[str], str]] | Non
         return {"ok": False, "unloaded": [], "reply": f"Không giải phóng được RAM Ollama: {exc}", "actions": []}
 
 
-def run_nido_doctor_audit(runner: Callable[..., ActionExecResult] | None = None) -> dict[str, Any]:
+def run_nido_doctor_audit(runner: Callable[..., ActionExecResult] | None = None, hw_only: bool = False) -> dict[str, Any]:
     run = runner or _default_runner
     doc_bin = shutil.which("nido-doctor") if runner is None else "nido-doctor"
     if not doc_bin:
         return {"ok": False, "reply": "Chưa tìm thấy công cụ `nido-doctor` trên máy."}
-    res = run([doc_bin, "--hw-audit"], None, 15.0)
-    out = (res.stdout or res.stderr or "").strip()
+    cmd = [doc_bin, "--hw-audit"] if hw_only else [doc_bin]
+    res = run(cmd, None, 20.0)
+    raw_out = (res.stdout or res.stderr or "").strip()
+    out = re.sub(r"\x1b\[[0-9;]*m", "", raw_out)
     if not out:
         return {"ok": res.returncode == 0, "reply": "Đã chạy kiểm tra sức khỏe hệ thống."}
-    return {"ok": res.returncode == 0, "reply": f"**Kết quả kiểm tra hệ thống (`nido-doctor`):**\n```\n{out[:3500]}\n```", "actions": []}
+    title = "Kiểm tra phần cứng (`nido-doctor --hw-audit`)" if hw_only else "Kết quả kiểm tra sức khỏe NidoOS (`nido-doctor`)"
+    return {"ok": res.returncode == 0, "reply": f"**{title}:**\n```\n{out[:3500]}\n```", "actions": []}
 
 
 def open_known_app(target: str, runner: Callable[..., ActionExecResult] | None = None) -> dict[str, Any]:
@@ -692,7 +842,7 @@ def nidobox_ocr_to_office(
     if not nb:
         return {"ok": False, "path": "", "reply": "Chưa tìm thấy `nidobox` để OCR sang Office."}
 
-    docs_dir = home / "Documents"
+    docs_dir, _ = resolve_xdg_user_dir(home, "documents")
     docs_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out_path = _unique_dest_path(docs_dir / f"OCR-{safe_src.stem[:36]}-{stamp}.{fmt}")
@@ -1021,13 +1171,7 @@ def search_local_files(
 ) -> list[dict[str, Any]]:
     """Fast on-demand local file search across user folders (0 MB idle indexer RAM)."""
     home = (home_dir or Path.home()).resolve()
-    allowed_roots = ("Documents", "Downloads", "Desktop", "Pictures")
-    scan_dirs: list[Path] = []
-    for r in roots or list(allowed_roots):
-        if r in allowed_roots:
-            d = home / r
-            if d.is_dir():
-                scan_dirs.append(d)
+    scan_dirs = resolve_all_user_scan_dirs(home, roots)
 
     folded_q = _fold_vi(query.strip())
     tokens = [t for t in folded_q.split() if len(t) >= 2] if folded_q else []
@@ -1174,11 +1318,11 @@ def plan_organize_folder(home_dir: Path | None, folder_name: str = "Downloads") 
     """Dry-run plan organizing top-level non-hidden regular files into typed subfolders."""
     home = (home_dir or Path.home()).resolve()
     key = re.sub(r"\s+", " ", (folder_name or "Downloads").strip().lower())
-    entry = ALLOWED_ORGANIZE_FOLDERS.get(key)
-    if entry is None:
-        return {"ok": False, "moves": [], "summary": f"Chỉ hỗ trợ sắp xếp thư mục Downloads, Desktop hoặc Documents."}
-    rel_name, display_name = entry
-    target_dir = (home / rel_name).resolve()
+    canon_kind = ALLOWED_ORGANIZE_FOLDERS.get(key)
+    if canon_kind is None:
+        return {"ok": False, "moves": [], "summary": "Chỉ hỗ trợ sắp xếp thư mục Tải về (Downloads), Màn hình nền (Desktop) hoặc Tài liệu (Documents)."}
+    target_dir, rel_name = resolve_xdg_user_dir(home, canon_kind)
+    target_dir = target_dir.resolve()
     if not target_dir.is_relative_to(home) or not target_dir.is_dir():
         return {"ok": False, "moves": [], "summary": f"Thư mục `~/{rel_name}` chưa tồn tại."}
 
@@ -1201,14 +1345,14 @@ def plan_organize_folder(home_dir: Path | None, folder_name: str = "Downloads") 
         counts_by_cat[cat] = counts_by_cat.get(cat, 0) + 1
 
     if not moves:
-        return {"ok": True, "folder": display_name, "targetDir": str(target_dir), "moves": [], "summary": f"Thư mục **`~/{rel_name}`** đã gọn gàng, không có tệp lẻ cần sắp xếp."}
+        return {"ok": True, "folder": rel_name, "targetDir": str(target_dir), "moves": [], "summary": f"Thư mục **`~/{rel_name}`** đã gọn gàng, không có tệp lẻ cần sắp xếp."}
 
     lines = [f"**Xem trước sắp xếp `~/{rel_name}` ({len(moves)} tệp, không xóa tệp):**"]
     for cat, cnt in sorted(counts_by_cat.items()):
         lines.append(f"- `{cat}/`: {cnt} tệp")
     return {
         "ok": True,
-        "folder": display_name,
+        "folder": rel_name,
         "targetDir": str(target_dir),
         "moves": moves,
         "summary": "\n".join(lines),
