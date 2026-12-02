@@ -136,6 +136,14 @@
       "description": "Mạng riêng ảo VPN nội bộ kết nối an toàn giữa các thiết bị chỉ với một chạm."
     },
     {
+      "id": "nido-fleet-agent",
+      "name": "NidoOS Fleet Agent (Phòng máy)",
+      "category": "system",
+      "source": "ubuntu-apt",
+      "packages": ["nido-fleet-agent"],
+      "description": "Tùy chọn cho IT trường học và doanh nghiệp: kết nối máy vào NidoOS Fleet Server để quản lý chính sách, chế độ thi và làm mới phiên học sinh."
+    },
+    {
       "id": "docker-ce",
       "name": "Docker Engine & Compose",
       "category": "dev",

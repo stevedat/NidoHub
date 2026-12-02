@@ -130,7 +130,7 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.21_all.deb",
+    "nido-desktop-settings_0.2.22_all.deb",
     "nido-hub_0.2.18_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
@@ -202,7 +202,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.21_all.deb":
+        elif fname == "nido-desktop-settings_0.2.22_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -484,7 +484,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.21_all.deb",
+    "nido-desktop-settings_0.2.22_all.deb",
     "nido-hub_0.2.18_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
@@ -2006,7 +2006,7 @@ amd64_ids = {it["id"] for it in NidoAppStore(real_cat, real_vendors, host_arch="
 for x86_only in ("google-chrome", "microsoft-edge", "zoom-flatpak", "spotify-flatpak"):
     assert x86_only not in arm64_ids, f"{x86_only} must not be displayed on arm64/aarch64"
     assert x86_only in amd64_ids, f"{x86_only} should remain available on amd64"
-for arm64_ok in ("core", "office-cli", "sen-viet", "nidobox", "firefox-deb", "docker-ce", "telegram-flatpak", "zalo-web", "teams-web", "rustdesk-flatpak", "tailscale"):
+for arm64_ok in ("core", "office-cli", "sen-viet", "nidobox", "firefox-deb", "docker-ce", "telegram-flatpak", "zalo-web", "teams-web", "rustdesk-flatpak", "tailscale", "nido-fleet-agent"):
     assert arm64_ok in arm64_ids, f"{arm64_ok} should be displayed on arm64"
     assert arm64_ok in amd64_ids, f"{arm64_ok} should be displayed on amd64"
 for removed_app in ("brave-browser", "vscode", "dev-essentials", "vlc", "gimp", "obs-studio", "gnome-tweaks", "discord-flatpak", "blender-flatpak"):
