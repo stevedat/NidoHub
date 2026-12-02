@@ -96,6 +96,7 @@ from assistant_tools import (  # noqa: E402
     cancel_reminder,
     create_chat_session,
     create_note,
+    create_office_document,
     default_ocr_watch_path,
     evaluate_math_expression,
     fetch_public_webpage_text,
@@ -1789,11 +1790,14 @@ def run_self_test(app_mod: Any) -> int:
             "import json, sys\n"
             "from pathlib import Path\n"
             "args = sys.argv[1:]\n"
+            "if any(a == '--title' or a.startswith('--title=') for a in args):\n"
+            "    print(json.dumps({'status': 'error', 'command': 'create', 'code': 1, 'error': 'unknown_option', 'message': 'unknown option for create: --title'}))\n"
+            "    sys.exit(1)\n"
             "out_p = Path(args[args.index('--out') + 1])\n"
             "_data = sys.stdin.read()\n"
             "out_p.parent.mkdir(parents=True, exist_ok=True)\n"
             "out_p.write_text(_data, encoding='utf-8')\n"
-            "print(json.dumps({'ok': True, 'path': str(out_p)}))\n",
+            "print(json.dumps({'status': 'ok', 'command': 'create', 'output_path': str(out_p)}))\n",
             encoding="utf-8",
         )
         stub_office.chmod(0o755)
@@ -2236,6 +2240,70 @@ def run_self_test(app_mod: Any) -> int:
         assert d_full["ok"] and doc_cmds[-1] == ["nido-doctor"] and "\x1b[" not in d_full["reply"]
         d_hw = run_nido_doctor_audit(runner=_doc_runner, hw_only=True)
         assert d_hw["ok"] and doc_cmds[-1] == ["nido-doctor", "--hw-audit"]
+
+        # 22. Small-model malformed action JSON recovery, Desktop CLI error/read schema & wrapper --title strip
+        malformed_gemma = (
+            '{"action": "create_excel", "type": "xlsx", "title": "Quản lý Chi tiêu Tháng", "open": true, '
+            '"content": "Dữ liệu bảng dưới dạng Markdown chuẩn:\\n\\n| Cột A | Cột B |\\n|---|---|\\n'
+            '| Hoạt động | Chi tiêu |\\n| Gốc | 1000000 |\\n| Ăn uống | 300000 |\\n\\n```nido-action\\n``` '
+        )
+        clean_rec, rec_cards = parse_and_execute_ai_actions(
+            malformed_gemma,
+            "Tạo file Excel bảng quản lý chi tiêu tháng này",
+            home_dir=vi_home,
+            nidooffice_bin=str(stub_office),
+            manage_systemd=False,
+        )
+        assert '"action"' not in clean_rec and "create_excel" not in clean_rec and "nido-action" not in clean_rec, clean_rec
+        assert "| Hoạt động | Chi tiêu |" in clean_rec and "| Ăn uống | 300000 |" in clean_rec, clean_rec
+        assert "Dữ liệu bảng dưới dạng Markdown chuẩn" not in clean_rec, clean_rec
+        assert len(rec_cards) == 1 and rec_cards[0]["kind"] == "office_doc", rec_cards
+        rec_path = Path(rec_cards[0]["path"])
+        assert rec_path.is_file() and rec_path.parent == (vi_home / "Tải về" / ".." / "Tài liệu").resolve(), rec_path
+
+        # Normal JSON tutorial code block without "action" must NOT be stripped
+        tut_reply = "Ví dụ JSON:\n```json\n{\"name\": \"NidoOS\", \"version\": 2}\n```"
+        clean_tut, tut_cards = parse_and_execute_ai_actions(tut_reply, "Giải thích JSON", home_dir=vi_home)
+        assert '"name": "NidoOS"' in clean_tut and tut_cards == [], (clean_tut, tut_cards)
+
+        # Fail error parsing for nidooffice JSON stderr/stdout
+        err_office = root / "err-nidooffice.py"
+        err_office.write_text(
+            '#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps({"status": "error", "message": "unknown option for create: --bad"}))\nsys.exit(1)\n',
+            encoding="utf-8",
+        )
+        err_office.chmod(0o755)
+        bad_doc = create_office_document(vi_home, "xlsx", "| A | B |\n|---|---|\n| 1 | 2 |", nidooffice_bin=str(err_office))
+        assert not bad_doc["ok"] and "unknown option for create: --bad" in bad_doc["error"] and "{" not in bad_doc["error"], bad_doc
+
+        # Desktop CLI read --json (`detail.text`) support in extract_local_file_preview
+        sample_xlsx = vi_home / "Tài liệu" / "so-chi-tieu.xlsx"
+        sample_xlsx.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+        def _desktop_read_runner(cmd: list[str], _in: str | None = None, _t: float = 10.0) -> ActionExecResult:
+            return ActionExecResult(
+                0,
+                json.dumps({"status": "ok", "command": "read", "detail": {"path": str(sample_xlsx), "kind": "xlsx", "text": "| Muc | Gia |\n|---|---|\n| Dien | 500 |"}}),
+                "",
+            )
+
+        prev_desk = extract_local_file_preview(vi_home, sample_xlsx, runner=_desktop_read_runner)
+        assert prev_desk["ok"] and "Dien | 500" in prev_desk["text"], prev_desk
+
+        # POSIX wrapper `nidooffice` strips --title when delegating `create` to NIDOOFFICE_DESKTOP_CLI
+        wrapper_path = Path(app_mod.__file__).resolve().parents[4] / "nidooffice-cli/files/usr/bin/nidooffice"
+        if wrapper_path.is_file():
+            import subprocess as _sub
+
+            wrap_res = _sub.run(
+                ["sh", str(wrapper_path), "create", "--type", "xlsx", "--title", "Ten co khoang trang", "--out", str(root / "wrap out.xlsx"), "--from", "-", "--json"],
+                input="| A | B |\n|---|---|\n| 1 | 2 |\n",
+                env={**os.environ, "NIDOOFFICE_DESKTOP_CLI": str(stub_office), "NIDOOFFICE_FORCE_PYTHON": "0"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert wrap_res.returncode == 0 and (root / "wrap out.xlsx").is_file(), (wrap_res.returncode, wrap_res.stdout, wrap_res.stderr)
 
     print("nido-hub self-test passed.")
     return 0

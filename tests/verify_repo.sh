@@ -135,9 +135,9 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.22_all.deb",
-    "nido-hub_0.2.22_all.deb",
-    "nidooffice-cli_0.2.2_all.deb",
+    "nido-desktop-settings_0.2.23_all.deb",
+    "nido-hub_0.2.23_all.deb",
+    "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
     "nido-desktop_0.2.34_all.deb",
 ]
@@ -207,7 +207,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.22_all.deb":
+        elif fname == "nido-desktop-settings_0.2.23_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -287,7 +287,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.2.22_all.deb":
+        elif fname == "nido-hub_0.2.23_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
@@ -470,7 +470,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.22+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.23+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -479,9 +479,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.22\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.22"
+assert "Version: 0.2.23\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.23"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.22+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.23+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -511,9 +511,9 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.22_all.deb",
-    "nido-hub_0.2.22_all.deb",
-    "nidooffice-cli_0.2.2_all.deb",
+    "nido-desktop-settings_0.2.23_all.deb",
+    "nido-hub_0.2.23_all.deb",
+    "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
 ):
     raw = (dist / deb_name).read_bytes()

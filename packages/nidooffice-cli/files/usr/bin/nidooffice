@@ -25,6 +25,27 @@ LEGACY_CLI_ENTRY="/usr/lib/nidooffice-cli/genoffice.cjs"
 
 if [ "${NIDOOFFICE_FORCE_PYTHON:-0}" != "1" ]; then
   if [ -x "$DESKTOP_CLI" ] && [ "$DESKTOP_CLI" != "$0" ]; then
+    if [ "${1:-}" = "create" ]; then
+      _rem=$#
+      while [ "$_rem" -gt 0 ]; do
+        _cur="$1"
+        shift
+        _rem=$((_rem - 1))
+        case "$_cur" in
+          --title)
+            if [ "$_rem" -gt 0 ]; then
+              shift
+              _rem=$((_rem - 1))
+            fi
+            ;;
+          --title=*)
+            ;;
+          *)
+            set -- "$@" "$_cur"
+            ;;
+        esac
+      done
+    fi
     exec "$DESKTOP_CLI" "$@"
   fi
   if [ -f "$CLI_ENTRY" ] && command -v node >/dev/null 2>&1; then

@@ -50,8 +50,8 @@ Prefer `--json` when parsing programmatically.
 From stdin (UTF-8 Markdown for `.docx`, Markdown pipe tables or CSV for `.xlsx`):
 
 ```bash
-nidooffice create --type docx --out /path/to/report.docx --title "Bao cao" --from - --json <<'EOF'
-# Tieu de
+nidooffice create --type docx --out /path/to/report.docx --from - --json <<'EOF'
+# Bao cao
 
 Noi dung tieng Viet day du dau.
 

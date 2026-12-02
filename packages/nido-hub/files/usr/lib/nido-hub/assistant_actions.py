@@ -1250,7 +1250,9 @@ def extract_local_file_preview(
             if res.returncode == 0:
                 try:
                     data = json.loads(res.stdout or "{}")
-                    return {"ok": True, "path": str(safe_p), "text": str(data.get("text") or "")[:max_chars], "error": ""}
+                    detail = data.get("detail") if isinstance(data.get("detail"), dict) else {}
+                    txt_out = str(data.get("text") or detail.get("text") or "")
+                    return {"ok": True, "path": str(safe_p), "text": txt_out[:max_chars], "error": ""}
                 except ValueError:
                     return {"ok": True, "path": str(safe_p), "text": res.stdout[:max_chars], "error": ""}
 

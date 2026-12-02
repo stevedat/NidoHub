@@ -814,6 +814,50 @@ def open_web_url(url: str) -> tuple[bool, str]:
     return ok, (f"Đã mở {clean} trong trình duyệt." if ok else "Không thể khởi chạy trình duyệt.")
 
 
+def _parse_nidooffice_error(res_stdout: str, res_stderr: str, returncode: int) -> str:
+    """Extract concise human-readable error message from nidooffice JSON or stderr/stdout."""
+    for raw_stream in (res_stderr, res_stdout):
+        s = (raw_stream or "").strip()
+        if not s:
+            continue
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                msg = str(obj.get("message") or obj.get("error") or "").strip()
+                if msg:
+                    return msg[:220]
+        except ValueError:
+            pass
+    raw_fallback = (res_stderr or res_stdout or f"mã lỗi {returncode}").strip()
+    return raw_fallback[:220]
+
+
+def _clean_office_export_content(content: str) -> str:
+    """Strip stray nido-action/code wrappers and prompt boilerplate from Office export body."""
+    raw = (content or "").strip()
+    if not raw:
+        return ""
+    if re.search(r'^\s*\{\s*"action"\s*:', raw):
+        cleaned_txt, recovered = _extract_action_blocks_and_clean_text(raw)
+        picked = ""
+        for item in recovered:
+            c = str(item.get("content") or item.get("body") or "").strip()
+            if c:
+                picked = c
+                break
+        raw = (picked or cleaned_txt or raw).strip()
+    raw = re.sub(r"```nido-action\b[^\n]*", "", raw, flags=re.IGNORECASE)
+    if raw.count("```") % 2 == 1:
+        raw = re.sub(r"\n?```\s*$", "", raw)
+    raw = re.sub(
+        r"^(?:Dữ liệu bảng dưới dạng Markdown chuẩn|Dưới đây là bảng(?: dữ liệu)? dưới dạng Markdown)\s*:?\s*\n+",
+        "",
+        raw.strip(),
+        flags=re.IGNORECASE,
+    )
+    return raw.strip()
+
+
 def create_office_document(
     home_dir: Path | None,
     doc_type: str,
@@ -858,10 +902,14 @@ def create_office_document(
         "-",
         "--json",
     ]
-    if title.strip():
-        cmd.extend(["--title", title.strip()[:80]])
 
-    body = (content or "").strip() or (f"# {title or 'Tài liệu mới'}\n\nĐược tạo bởi Trợ lý NidoHub.")
+    clean_title = (title or "").strip()[:80]
+    body = _clean_office_export_content(content)
+    if not body:
+        body = f"# {clean_title or 'Tài liệu mới'}\n\nĐược tạo bởi Trợ lý NidoHub."
+    elif fmt == "docx" and clean_title and not re.match(r"^#\s+", body):
+        body = f"# {clean_title}\n\n{body}"
+
     try:
         res = subprocess.run(
             cmd,
@@ -875,16 +923,17 @@ def create_office_document(
         return {"ok": False, "path": "", "error": f"Lỗi khi gọi nidooffice: {exc}"}
 
     if res.returncode != 0 or not out_path.is_file():
-        err = (res.stderr or res.stdout or f"mã lỗi {res.returncode}").strip()
-        return {"ok": False, "path": "", "error": f"Không tạo được tệp .{fmt}: {err[:220]}"}
+        err_msg = _parse_nidooffice_error(res.stdout or "", res.stderr or "", res.returncode)
+        return {"ok": False, "path": "", "error": f"Không tạo được tệp .{fmt}: {err_msg}"}
 
     opened = open_in_nidooffice(out_path) if open_app else False
     return {
         "ok": True,
         "type": fmt,
         "path": str(out_path),
+        "relPath": _act.format_home_rel(out_path, home),
         "filename": out_path.name,
-        "title": title.strip() or out_path.stem,
+        "title": clean_title or out_path.stem,
         "opened": opened,
         "error": "",
     }
@@ -2371,9 +2420,9 @@ def build_assistant_turn_prompt(
     """Assemble bounded multi-turn context and structured nido-action contract for NidoAgent."""
     system_rules = (
         "Hướng dẫn hệ thống NidoHub:\n"
-        "- Trả lời bằng tiếng Việt rõ ràng, chính xác, trình bày Markdown gọn gàng.\n"
-        "- Khi người dùng yêu cầu hành động trên máy, thêm tối đa 1-2 khối ```nido-action ở cuối phản hồi:\n"
-        '  * Tạo Word/Excel: `{"action": "create_office", "type": "docx|xlsx", "title": "...", "open": true, "content": "Markdown hoặc bảng | Cột | Giá trị |"}`\n'
+        "- Trả lời trực tiếp bằng tiếng Việt rõ ràng, trình bày Markdown hoặc bảng pipe (| Hạng mục | Số tiền | Ghi chú |) gọn gàng. Tuyệt đối KHÔNG bọc toàn bộ câu trả lời trong JSON.\n"
+        "- Khi người dùng yêu cầu hành động trên máy, thêm 1 khối ```nido-action ở cuối phản hồi:\n"
+        '  * Tạo Word/Excel: `{"action": "create_office", "type": "docx|xlsx", "title": "Tiêu đề ngắn", "open": true}` (viết nội dung hoặc bảng Markdown trực tiếp ở phần trả lời phía trên, không nhồi bảng vào JSON)\n'
         '  * Lưu ghi chú: `{"action": "create_note", "title": "...", "content": "..."}`\n'
         '  * Đặt nhắc việc: `{"action": "create_reminder", "title": "...", "when": "YYYY-MM-DD HH:MM hoặc sau 30 phút"}`\n'
         '  * Lưu thư Nháp (an toàn): `{"action": "save_email_draft", "to": "a@b.com", "subject": "...", "body": "..."}`\n'
@@ -2384,7 +2433,7 @@ def build_assistant_turn_prompt(
         '  * Sắp xếp thư mục (cần xác nhận): `{"action": "propose_organize_folder", "folder": "Downloads|Desktop|Documents"}`\n'
         '  * Chỉnh hệ thống: `{"action": "system_control", "target": "theme|dnd|night_light|audio|brightness|power_profile|wifi|bluetooth|open_app|unload_ollama", "value": "..."}`\n'
         '  * Mở trang web: `{"action": "open_url", "url": "https://..."}`\n'
-        "- Khi tạo Excel (.xlsx), dữ liệu bảng phải dùng cú pháp bảng Markdown chuẩn (| Cột A | Cột B |)."
+        "- Khi tạo Excel (.xlsx), dữ liệu bảng phải dùng cú pháp bảng Markdown chuẩn (| Hạng mục | Số tiền | Ghi chú |)."
     )
     parts = [system_rules]
     turns = [
@@ -2414,6 +2463,123 @@ def build_assistant_turn_prompt(
 
 
 _ACTION_FENCE_RE = re.compile(r"```nido-action\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*\n(\{.*?\})\s*\n?```", re.DOTALL | re.IGNORECASE)
+
+_OFFICE_ACTION_ALIASES: dict[str, str] = {
+    "create_excel": "xlsx",
+    "create_xlsx": "xlsx",
+    "export_excel": "xlsx",
+    "export_xlsx": "xlsx",
+    "create_word": "docx",
+    "create_docx": "docx",
+    "export_word": "docx",
+    "export_docx": "docx",
+    "create_document": "",
+    "create_file": "",
+    "export_office": "",
+}
+
+
+def _unescape_json_fragment(text: str) -> str:
+    return (
+        text.replace("\\n", "\n")
+        .replace("\\r", "")
+        .replace("\\t", "\t")
+        .replace('\\"', '"')
+        .replace("\\\\", "\\")
+    )
+
+
+def _try_recover_action_json(blob: str) -> dict[str, Any] | None:
+    """Parse strict/lenient or unclosed small-model action JSON containing `action`."""
+    cand = re.sub(r"```(?:nido-action)?\s*$", "", (blob or "").strip(), flags=re.IGNORECASE).strip()
+    if not cand or '"action"' not in cand:
+        return None
+    for suffix in ("", "}", '"}', '"\n}'):
+        attempt = cand + suffix
+        for strict_mode in (True, False):
+            try:
+                obj = json.loads(attempt, strict=strict_mode)
+                if isinstance(obj, dict) and str(obj.get("action") or "").strip():
+                    return obj
+            except ValueError:
+                pass
+
+    m_act = re.search(r'"action"\s*:\s*"([^"]+)"', cand)
+    if not m_act:
+        return None
+    recovered: dict[str, Any] = {"action": m_act.group(1).strip()}
+    for key in ("type", "title", "folder", "url", "target", "value", "when", "to", "subject", "path", "format", "op", "expression"):
+        m_k = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*)"', cand)
+        if m_k:
+            recovered[key] = _unescape_json_fragment(m_k.group(1))
+    m_open = re.search(r'"open"\s*:\s*(true|false)', cand, flags=re.IGNORECASE)
+    if m_open:
+        recovered["open"] = m_open.group(1).lower() == "true"
+    for large_key in ("content", "body"):
+        m_l = re.search(rf'"{large_key}"\s*:\s*"(.*)', cand, flags=re.DOTALL)
+        if m_l:
+            val_raw = re.sub(r'(?:```(?:nido-action)?\s*|["}\s])*$', "", m_l.group(1), flags=re.IGNORECASE)
+            val_raw = re.sub(r"\n?```\s*$", "", val_raw)
+            recovered[large_key] = _unescape_json_fragment(val_raw).strip()
+    return recovered
+
+
+def _extract_action_blocks_and_clean_text(raw_reply: str) -> tuple[str, list[dict[str, Any]]]:
+    """Extract ```nido-action, ```json action blocks, or unclosed JSON action blobs safely."""
+    raw = raw_reply or ""
+    parsed_payloads: list[dict[str, Any]] = []
+    spans_to_strip: list[tuple[int, int]] = []
+
+    for m in _ACTION_FENCE_RE.finditer(raw):
+        spans_to_strip.append((m.start(), m.end()))
+        obj = _try_recover_action_json(m.group(1))
+        if obj is not None:
+            parsed_payloads.append(obj)
+
+    for m in _JSON_FENCE_RE.finditer(raw):
+        if any(s <= m.start() and m.end() <= e for s, e in spans_to_strip):
+            continue
+        obj = _try_recover_action_json(m.group(1))
+        if obj is not None:
+            spans_to_strip.append((m.start(), m.end()))
+            parsed_payloads.append(obj)
+
+    if spans_to_strip:
+        spans_to_strip.sort()
+        chunks: list[str] = []
+        cursor = 0
+        for s, e in spans_to_strip:
+            if s > cursor:
+                chunks.append(raw[cursor:s])
+            cursor = max(cursor, e)
+        if cursor < len(raw):
+            chunks.append(raw[cursor:])
+        clean_text = "".join(chunks)
+    else:
+        clean_text = raw
+
+    if not parsed_payloads:
+        m_raw = re.search(r'\{\s*"action"\s*:', clean_text)
+        if m_raw:
+            tail = clean_text[m_raw.start():]
+            obj = None
+            span_len = len(tail)
+            try:
+                dec_obj, dec_end = json.JSONDecoder().raw_decode(tail)
+                if isinstance(dec_obj, dict) and str(dec_obj.get("action") or "").strip():
+                    obj = dec_obj
+                    span_len = dec_end
+            except ValueError:
+                obj = _try_recover_action_json(tail)
+            if obj is not None:
+                parsed_payloads.append(obj)
+                clean_text = (clean_text[: m_raw.start()] + clean_text[m_raw.start() + span_len :]).strip()
+
+    clean_text = re.sub(r"```nido-action\b[^\n]*", "", clean_text, flags=re.IGNORECASE).strip()
+    if clean_text.count("```") % 2 == 1:
+        clean_text = re.sub(r"\n?```\s*$", "", clean_text).strip()
+    return clean_text, parsed_payloads
 
 
 def parse_and_execute_ai_actions(
@@ -2427,33 +2593,32 @@ def parse_and_execute_ai_actions(
     action_runner: Any = None,
     manage_systemd: bool = True,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Strip ```nido-action blocks from AI prose, execute allowlisted tools, and apply small-model Office fallback."""
+    """Strip ```nido-action / recovered action JSON blocks, run tools, and apply small-model fallback."""
     home = home_dir or Path.home()
     actions: list[dict[str, Any]] = []
-    parsed_payloads: list[dict[str, Any]] = []
-
-    for m in _ACTION_FENCE_RE.finditer(raw_reply or ""):
-        block = m.group(1).strip()
-        try:
-            obj = json.loads(block)
-            if isinstance(obj, dict):
-                parsed_payloads.append(obj)
-        except ValueError:
-            continue
-
-    clean_text = _ACTION_FENCE_RE.sub("", raw_reply or "").strip()
+    office_attempted = False
+    clean_text, parsed_payloads = _extract_action_blocks_and_clean_text(raw_reply or "")
 
     for obj in parsed_payloads[:MAX_ACTION_CARDS]:
         act = str(obj.get("action") or "").strip().lower()
+        implied_fmt = _OFFICE_ACTION_ALIASES.get(act)
+        if implied_fmt is not None:
+            act = "create_office"
         if act == "create_office":
-            fmt = str(obj.get("type") or "docx").strip().lower().lstrip(".")
+            office_attempted = True
+            raw_fmt = str(obj.get("type") or implied_fmt or "docx").strip().lower().lstrip(".")
+            fmt = raw_fmt if raw_fmt in {"docx", "xlsx"} else (implied_fmt or "docx")
             title = str(obj.get("title") or "Tai lieu NidoHub").strip()
-            content = str(obj.get("content") or clean_text).strip() or clean_text
+            raw_content = str(obj.get("content") or "").strip()
+            cleaned_inner = _clean_office_export_content(raw_content) if raw_content else ""
+            if not clean_text and cleaned_inner:
+                clean_text = cleaned_inner
+            doc_body = (clean_text if (not cleaned_inner or len(clean_text) >= len(cleaned_inner)) else cleaned_inner) or cleaned_inner
             should_open = bool(obj.get("open", True))
             res = create_office_document(
                 home,
                 fmt,
-                content,
+                doc_body,
                 title=title,
                 open_app=should_open,
                 nidooffice_bin=nidooffice_bin,
@@ -2468,6 +2633,14 @@ def parse_and_execute_ai_actions(
                         "type": res["type"],
                     }
                 )
+                if res["filename"] not in clean_text:
+                    rel_disp = res.get("relPath") or res["filename"]
+                    open_note = " và mở trong **NidoOffice**." if res.get("opened") else "."
+                    done_msg = f"Đã tạo tệp **`{res['filename']}`** (`{rel_disp}`){open_note}"
+                    clean_text = f"{clean_text}\n\n{done_msg}".strip() if clean_text else done_msg
+            else:
+                err_msg = str(res.get("error") or f"Không tạo được tệp .{fmt}.")
+                clean_text = f"{clean_text}\n\n⚠️ _{err_msg}_".strip() if clean_text else f"⚠️ {err_msg}"
         elif act == "create_note":
             title = str(obj.get("title") or "Ghi chú").strip()
             content = str(obj.get("content") or clean_text).strip()
@@ -2621,7 +2794,7 @@ def parse_and_execute_ai_actions(
 
     # Deterministic small-model fallback: if the user clearly asked to create/export a Word or Excel file
     # and the model returned Markdown prose/table without a ```nido-action block, materialize the file directly.
-    if not actions and clean_text:
+    if not actions and not office_attempted and clean_text:
         u_low = (user_message or "").lower()
         wants_create = bool(
             re.search(r"\b(?:tạo|xuất|viết|lập|soạn|chuyển\s+thành|create|export|generate)\b", u_low)
@@ -2650,6 +2823,13 @@ def parse_and_execute_ai_actions(
                         "type": res["type"],
                     }
                 )
+                if res["filename"] not in clean_text:
+                    rel_disp = res.get("relPath") or res["filename"]
+                    open_note = " và mở trong **NidoOffice**." if res.get("opened") else "."
+                    clean_text = f"{clean_text}\n\nĐã tạo tệp **`{res['filename']}`** (`{rel_disp}`){open_note}".strip()
+            else:
+                err_msg = str(res.get("error") or f"Không tạo được tệp .{fmt}.")
+                clean_text = f"{clean_text}\n\n⚠️ _{err_msg}_".strip()
 
     return clean_text, actions
 

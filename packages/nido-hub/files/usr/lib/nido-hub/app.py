@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.22"
+NIDO_HUB_VERSION = "0.2.23"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -2062,7 +2062,7 @@ class NidoHubBackend:
         )
         return {
             "ok": True,
-            "reply": clean_reply or raw_reply,
+            "reply": clean_reply if (clean_reply or actions) else raw_reply,
             "actions": actions,
             "tier": "ai",
         }
@@ -6441,7 +6441,12 @@ def run_gtk_app(
                         if now_t - stream_state["last_paint"] < 0.06:
                             return
                         stream_state["last_paint"] = now_t
-                        preview = "".join(stream_state["parts"])
+                        raw_prev = "".join(stream_state["parts"])
+                        if raw_prev.lstrip().startswith('{"action"'):
+                            preview = "Đang xử lý nội dung và tạo tài liệu..."
+                        else:
+                            idx_act = raw_prev.lower().find("```nido-action")
+                            preview = (raw_prev[:idx_act].strip() or "Đang hoàn tất thao tác...") if idx_act != -1 else raw_prev
 
                         def _paint() -> bool:
                             ai_ui["buffer"].set_text(preview)
