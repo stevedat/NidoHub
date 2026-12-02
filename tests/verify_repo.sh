@@ -130,7 +130,7 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.20_all.deb",
+    "nido-desktop-settings_0.2.21_all.deb",
     "nido-hub_0.2.18_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
@@ -202,7 +202,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.20_all.deb":
+        elif fname == "nido-desktop-settings_0.2.21_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -484,7 +484,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.20_all.deb",
+    "nido-desktop-settings_0.2.21_all.deb",
     "nido-hub_0.2.18_all.deb",
     "nidooffice-cli_0.2.2_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",

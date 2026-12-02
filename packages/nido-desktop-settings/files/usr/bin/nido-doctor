@@ -1049,11 +1049,17 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
         from app_store import NidoAppStore  # type: ignore
 
         st = NidoAppStore(Path("/etc/nido-hub/catalog.json"))
-        vis = {x["id"] for x in st.load_catalog_entries(include_arch_probe=False)}
-        raw = {x["id"] for x in st.load_catalog_entries(include_arch_probe=False, hide_unsupported=False)}
+        vis_entries = st.load_catalog_entries(include_arch_probe=False)
+        raw_entries = st.load_catalog_entries(include_arch_probe=False, hide_unsupported=False)
+        vis = {x["id"] for x in vis_entries}
+        raw = {x["id"] for x in raw_entries}
         hidden = sorted(raw - vis)
-        if st.host_arch == "arm64":
-            catalog_ok = {"discord-flatpak", "spotify-flatpak", "blender-flatpak"} <= set(hidden)
+        expected_hidden = {
+            x["id"]
+            for x in raw_entries
+            if x.get("arches") and st.host_arch not in x["arches"] and not x.get("installed")
+        }
+        catalog_ok = len(vis) > 0 and expected_hidden <= set(hidden) and not (expected_hidden & vis)
         catalog_note = f"visible={len(vis)}/{len(raw)}, hidden={hidden}"
     except Exception as exc:
         catalog_ok = False
