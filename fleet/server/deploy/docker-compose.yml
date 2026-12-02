@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     environment:
       NIDO_FLEET_DATA_DIR: /var/lib/nido-fleet-server
+      # Caddy terminates TLS inside the private Compose network; standalone Dockerfile remains fail-closed
+      NIDO_FLEET_BEHIND_TLS_PROXY: "1"
       NIDO_ORG_AI_UPSTREAM_URL: ${NIDO_ORG_AI_UPSTREAM_URL:-}
       NIDO_ORG_AI_UPSTREAM_KEY: ${NIDO_ORG_AI_UPSTREAM_KEY:-}
     volumes:

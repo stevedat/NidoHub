@@ -89,6 +89,47 @@ def _chat_completion_to_sse(payload: dict[str, Any]) -> bytes:
     return "".join(lines).encode("utf-8")
 
 
+def is_loopback_host(host: str) -> bool:
+    """Return True if host binds exclusively to loopback ('localhost', 127.0.0.0/8, ::1)."""
+    raw = str(host or "").strip().strip("[]").lower()
+    if raw == "localhost":
+        return True
+    if not raw:
+        return False
+    try:
+        return bool(ipaddress.ip_address(raw).is_loopback)
+    except ValueError:
+        return False
+
+
+def validate_serve_tls_config(
+    host: str,
+    tls_cert: Path | None,
+    tls_key: Path | None,
+    *,
+    behind_tls_proxy: bool = False,
+    allow_insecure_http: bool = False,
+) -> tuple[bool, str | None]:
+    """Enforce fail-closed TLS policy: no partial cert pairs and no non-loopback plaintext HTTP."""
+    if bool(tls_cert) != bool(tls_key):
+        return (False, "Both --tls-cert and --tls-key must be provided together.")
+    if tls_cert is not None and tls_key is not None:
+        if not Path(tls_cert).is_file():
+            return (False, f"TLS certificate file not found: {tls_cert}")
+        if not Path(tls_key).is_file():
+            return (False, f"TLS private key file not found: {tls_key}")
+        return (True, None)
+    if is_loopback_host(host) or behind_tls_proxy or allow_insecure_http:
+        return (False, None)
+    return (
+        False,
+        f"Refusing plaintext HTTP bind on non-loopback host '{host}'. "
+        "Pass --tls-cert and --tls-key (run 'init-ca' first), "
+        "--behind-tls-proxy (or NIDO_FLEET_BEHIND_TLS_PROXY=1 behind Caddy/Nginx TLS), "
+        "or --allow-insecure-http (dev only).",
+    )
+
+
 class FleetApp:
     """Core business logic and HTTP routing for NidoOS Fleet Server."""
 
@@ -98,6 +139,7 @@ class FleetApp:
         *,
         allow_insecure_cookie: bool = False,
         tls_enabled: bool = False,
+        behind_tls_proxy: bool = False,
         ca_cert_path: Path | None = None,
         public_url: str = "",
     ) -> None:
@@ -110,6 +152,7 @@ class FleetApp:
         self.web_index_path = _THIS_DIR / "web" / "index.html"
         self.allow_insecure_cookie = bool(allow_insecure_cookie)
         self.tls_enabled = bool(tls_enabled)
+        self.behind_tls_proxy = bool(behind_tls_proxy)
         self.ca_cert_path = Path(ca_cert_path) if ca_cert_path else None
         self.public_url = str(public_url or "").strip().rstrip("/")
 
@@ -293,7 +336,9 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Cache-Control", "no-store")
-            if app.tls_enabled or str(self.headers.get("X-Forwarded-Proto") or "").lower() == "https":
+            if app.tls_enabled or (
+                app.behind_tls_proxy and str(self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+            ):
                 self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
             if extra_headers:
                 for k, v in extra_headers.items():
@@ -329,7 +374,9 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Cache-Control", "no-cache")
-            if app.tls_enabled or str(self.headers.get("X-Forwarded-Proto") or "").lower() == "https":
+            if app.tls_enabled or (
+                app.behind_tls_proxy and str(self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+            ):
                 self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
             self.end_headers()
             self.wfile.write(sse_bytes)
@@ -1297,6 +1344,13 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--tls-key", type=Path, default=None, help="TLS server private key PEM")
     ps.add_argument("--ca-cert", type=Path, default=None, help="Internal CA certificate PEM to serve via /api/v1/ca.crt and quickConfig")
     ps.add_argument("--public-url", default=os.environ.get("NIDO_FLEET_PUBLIC_URL", ""), help="Public HTTPS base URL for client invite configs")
+    ps.add_argument(
+        "--behind-tls-proxy",
+        action="store_true",
+        default=os.environ.get("NIDO_FLEET_BEHIND_TLS_PROXY", "").strip().lower() in ("1", "true", "yes"),
+        help="Allow non-loopback HTTP only behind a trusted local/container TLS proxy (Caddy/Nginx)",
+    )
+    ps.add_argument("--allow-insecure-http", action="store_true", help="Dev only: allow plaintext HTTP on non-loopback interfaces")
     ps.add_argument("--allow-insecure-cookie", action="store_true", help="Dev only: omit Secure attribute on session cookies")
     return p
 
@@ -1309,7 +1363,21 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": True, **res}, indent=2))
         return 0
 
-    tls_enabled = bool(getattr(args, "tls_cert", None) and getattr(args, "tls_key", None))
+    behind_tls_proxy = bool(getattr(args, "behind_tls_proxy", False))
+    if args.cmd == "serve":
+        tls_enabled, tls_err = validate_serve_tls_config(
+            args.host,
+            args.tls_cert,
+            args.tls_key,
+            behind_tls_proxy=behind_tls_proxy,
+            allow_insecure_http=bool(args.allow_insecure_http),
+        )
+        if tls_err is not None:
+            print(f"ERROR: {tls_err}", file=sys.stderr)
+            return 2
+    else:
+        tls_enabled = bool(getattr(args, "tls_cert", None) and getattr(args, "tls_key", None))
+
     ca_arg = getattr(args, "ca_cert", None)
     if ca_arg is None and os.environ.get("NIDO_FLEET_CA_CERT"):
         ca_arg = Path(os.environ["NIDO_FLEET_CA_CERT"])
@@ -1321,6 +1389,7 @@ def main(argv: list[str] | None = None) -> int:
         args.data_dir,
         allow_insecure_cookie=bool(getattr(args, "allow_insecure_cookie", False)),
         tls_enabled=tls_enabled,
+        behind_tls_proxy=behind_tls_proxy,
         ca_cert_path=ca_arg,
         public_url=str(getattr(args, "public_url", "") or ""),
     )

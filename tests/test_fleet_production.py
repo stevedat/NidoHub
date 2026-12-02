@@ -33,7 +33,14 @@ from nido_deploy_gen import (  # noqa: E402
     generate_pxe_bundle,
 )
 from nido_user_provision import render_ldif, render_local_batch_script, validate_and_parse_csv  # noqa: E402
-from server import FleetApp, ThreadedFleetServer, _build_handler_cls, init_ca_and_tls  # noqa: E402
+from server import (  # noqa: E402
+    FleetApp,
+    ThreadedFleetServer,
+    _build_handler_cls,
+    init_ca_and_tls,
+    is_loopback_host,
+    validate_serve_tls_config,
+)
 
 
 def http_json(
@@ -166,6 +173,44 @@ def run_suite_1_core_tamper_and_permissions() -> None:
         # Firewall self-test
         fw = ROOT_DIR / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall"
         assert "passed" in subprocess.run(["bash", str(fw), "--self-test"], capture_output=True, text=True, check=True).stdout
+
+        # Server non-loopback TLS fail-closed guard (unit + CLI subprocess)
+        for lo in ("127.0.0.1", "127.0.1.1", "::1", "[::1]", "localhost"):
+            assert is_loopback_host(lo) is True, f"Expected loopback for {lo}"
+        for non_lo in ("0.0.0.0", "::", "192.168.1.5", "", "fleet.school.local"):
+            assert is_loopback_host(non_lo) is False, f"Expected non-loopback for {non_lo}"
+
+        dummy_crt = tmp / "only.crt"
+        dummy_key = tmp / "only.key"
+        dummy_crt.write_text("crt", encoding="utf-8")
+        dummy_key.write_text("key", encoding="utf-8")
+
+        assert validate_serve_tls_config("127.0.0.1", dummy_crt, None)[1] is not None
+        assert validate_serve_tls_config("127.0.0.1", None, dummy_key)[1] is not None
+        assert validate_serve_tls_config("0.0.0.0", tmp / "missing.crt", dummy_key)[1] is not None
+        assert validate_serve_tls_config("0.0.0.0", None, None)[1] is not None
+        assert validate_serve_tls_config("127.0.0.1", None, None) == (False, None)
+        assert validate_serve_tls_config("::1", None, None) == (False, None)
+        assert validate_serve_tls_config("0.0.0.0", None, None, behind_tls_proxy=True) == (False, None)
+        assert validate_serve_tls_config("0.0.0.0", None, None, allow_insecure_http=True) == (False, None)
+        assert validate_serve_tls_config("0.0.0.0", dummy_crt, dummy_key) == (True, None)
+
+        srv_script = str(ROOT_DIR / "fleet/server/server.py")
+        cli_nonlo = subprocess.run(
+            [sys.executable, srv_script, "--data-dir", str(tmp / "cli-srv"), "serve", "--host", "0.0.0.0", "--port", "0"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert cli_nonlo.returncode == 2 and "Refusing plaintext HTTP bind" in cli_nonlo.stderr, cli_nonlo.stderr
+
+        cli_partial = subprocess.run(
+            [sys.executable, srv_script, "--data-dir", str(tmp / "cli-srv"), "serve", "--host", "127.0.0.1", "--tls-cert", str(dummy_crt)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert cli_partial.returncode == 2 and "--tls-cert and --tls-key" in cli_partial.stderr, cli_partial.stderr
 
     print("   [PASS] Suite 1")
 
