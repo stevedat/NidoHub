@@ -52,7 +52,7 @@ SOURCE_LABELS = {
 
 CATEGORY_LABELS = {
     "all": "Tất cả",
-    "nido": "Ứng dụng hệ thống",
+    "nido": "Hệ thống NidoOS",
     "browser": "Trình duyệt",
     "dev": "Lập trình",
     "media": "Đồ họa & Media",
@@ -86,7 +86,12 @@ def classify_apt_update_origin(pkg_name: str, origin: str) -> str:
     """Classify an APT upgrade origin string into nido / ubuntu-security / ubuntu-system / apps."""
     o = origin.strip().lower()
     pkg = pkg_name.strip().lower()
-    if o.startswith(("ubuntu-nido:", "nidoos:")) or "ubuntu-nido-apt" in o or pkg in NIDO_CORE_PACKAGE_NAMES:
+    if (
+        o.startswith(("ubuntu-nido:", "nidoos:"))
+        or "apt.nido-holdings.com" in o
+        or "ubuntu-nido-apt" in o
+        or pkg in NIDO_CORE_PACKAGE_NAMES
+    ):
         return "nido"
     if (o.startswith(("ubuntu:", "ubuntuesm")) or "ubuntu" in o) and ("-security" in o or "/security" in o):
         return "ubuntu-security"
@@ -257,7 +262,7 @@ def has_populated_apt_lists(
     if source == "ubuntu-apt":
         return any("_universe_" in name for name in pkg_files)
     if source == "nido-apt":
-        return any("ubuntu-nido" in name for name in pkg_files)
+        return any(("apt.nido-holdings.com" in name or "ubuntu-nido" in name) for name in pkg_files)
     return True
 
 

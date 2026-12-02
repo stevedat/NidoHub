@@ -10,12 +10,47 @@ import io
 import lzma
 import shutil
 import subprocess
+import sys
 import tarfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SUITES = ("resolute", "noble")
 ARCHES = ("amd64", "arm64")
+DEFAULT_VALID_DAYS = 90
+DEFAULT_WARN_SIZE_MB = 23.0
+DEFAULT_MAX_SIZE_MB = 24.5
+PAGES_PER_FILE_LIMIT_BYTES = 25 * 1024 * 1024
+
+
+def check_deb_size_limits(
+    deb_paths: list[Path],
+    warn_size_mb: float = DEFAULT_WARN_SIZE_MB,
+    max_size_mb: float = DEFAULT_MAX_SIZE_MB,
+) -> list[str]:
+    """Warn or fail early when a .deb approaches the 25 MiB static hosting per-file cap."""
+    warnings: list[str] = []
+    warn_bytes = int(warn_size_mb * 1024 * 1024) if warn_size_mb > 0 else 0
+    max_bytes = int(max_size_mb * 1024 * 1024) if max_size_mb > 0 else 0
+
+    for p in deb_paths:
+        size = p.stat().st_size
+        mib = size / (1024 * 1024)
+        headroom_mib = (PAGES_PER_FILE_LIMIT_BYTES - size) / (1024 * 1024)
+        if max_bytes > 0 and size > max_bytes:
+            raise ValueError(
+                f"Package {p.name} is {mib:.2f} MiB ({size} bytes), exceeding max-size limit "
+                f"{max_size_mb:.2f} MiB (25 MiB static Pages per-file cap). "
+                "Move /pool/* to object storage or reduce package size."
+            )
+        if warn_bytes > 0 and size >= warn_bytes:
+            msg = (
+                f"[WARN] {p.name} is {mib:.2f} MiB ({size} bytes) — only {headroom_mib:.2f} MiB "
+                "headroom left before the 25.00 MiB static Pages limit; plan /pool/* migration to R2."
+            )
+            print(msg, file=sys.stderr)
+            warnings.append(msg)
+    return warnings
 
 
 def _parse_ar_members(deb_bytes: bytes) -> dict[str, bytes]:
@@ -107,6 +142,10 @@ def build_apt_repo(
     vendor_dir: Path | None = None,
     native_dir: Path | None = None,
     native_suites: tuple[str, ...] = ("resolute",),
+    valid_days: int = DEFAULT_VALID_DAYS,
+    warn_size_mb: float = DEFAULT_WARN_SIZE_MB,
+    max_size_mb: float = DEFAULT_MAX_SIZE_MB,
+    write_headers: bool = True,
 ) -> None:
     deb_files = sorted(dist_dir.glob("*.deb"))
     if vendor_dir is not None and vendor_dir.is_dir():
@@ -117,6 +156,12 @@ def build_apt_repo(
     native_files: list[Path] = []
     if native_dir is not None and native_dir.is_dir():
         native_files = sorted(native_dir.glob("*.deb"))
+
+    check_deb_size_limits(
+        deb_files + native_files,
+        warn_size_mb=warn_size_mb,
+        max_size_mb=max_size_mb,
+    )
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -149,7 +194,13 @@ def build_apt_repo(
             for arch in target_arches:
                 entries_by_suite_arch[(suite, arch)][(pkg_name, pkg_ver)] = (3, stanza)
 
-    now_rfc2822 = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    now_dt = datetime.now(timezone.utc)
+    now_rfc2822 = now_dt.strftime("%a, %d %b %Y %H:%M:%S +0000")
+    valid_until_rfc2822 = (
+        (now_dt + timedelta(days=valid_days)).strftime("%a, %d %b %Y %H:%M:%S +0000")
+        if valid_days > 0
+        else None
+    )
 
     for suite in SUITES:
         suite_dir = out_dir / "dists" / suite
@@ -181,11 +232,17 @@ def build_apt_repo(
             f"Suite: {suite}",
             f"Codename: {suite}",
             f"Date: {now_rfc2822}",
-            f"Architectures: {' '.join(ARCHES)}",
-            "Components: main",
-            "Description: Ubuntu-Nido APT repository",
-            "MD5Sum:",
         ]
+        if valid_until_rfc2822:
+            lines.append(f"Valid-Until: {valid_until_rfc2822}")
+        lines.extend(
+            [
+                f"Architectures: {' '.join(ARCHES)}",
+                "Components: main",
+                "Description: Ubuntu-Nido APT repository",
+                "MD5Sum:",
+            ]
+        )
         for rel, size, md5, _, _ in release_entries:
             lines.append(f" {md5} {size:>16} {rel}")
         lines.append("SHA1:")
@@ -197,6 +254,21 @@ def build_apt_repo(
 
         (suite_dir / "Release").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    if write_headers:
+        headers_txt = (
+            "/*\n"
+            "  Strict-Transport-Security: max-age=31536000; includeSubDomains\n"
+            "  X-Content-Type-Options: nosniff\n"
+            "  Referrer-Policy: strict-origin-when-cross-origin\n\n"
+            "/dists/*\n"
+            "  Cache-Control: public, max-age=60, must-revalidate\n\n"
+            "/ubuntu-nido.asc\n"
+            "  Cache-Control: public, max-age=3600, must-revalidate\n\n"
+            "/pool/*\n"
+            "  Cache-Control: public, max-age=31536000, immutable\n"
+        )
+        (out_dir / "_headers").write_text(headers_txt, encoding="utf-8")
+
     total_pkgs = len(deb_files) + len(native_files)
     print(f"Generated static APT repository in {out_dir} ({total_pkgs} package(s))")
 
@@ -207,12 +279,18 @@ def main() -> None:
     parser.add_argument("--vendor-dir", type=Path, default=Path("packages/vendor"))
     parser.add_argument("--native-dir", type=Path, default=None, help="Optional Stage 2 native .deb directory (applied to resolute)")
     parser.add_argument("--out-dir", type=Path, default=Path("apt-repo"))
+    parser.add_argument("--valid-days", type=int, default=DEFAULT_VALID_DAYS, help="Valid-Until lifetime in days (0 disables)")
+    parser.add_argument("--warn-size-mb", type=float, default=DEFAULT_WARN_SIZE_MB, help="Warn when a .deb reaches this MiB size")
+    parser.add_argument("--max-size-mb", type=float, default=DEFAULT_MAX_SIZE_MB, help="Fail when a .deb exceeds this MiB size (0 disables)")
     args = parser.parse_args()
     build_apt_repo(
         args.dist_dir.resolve(),
         args.out_dir.resolve(),
         args.vendor_dir.resolve(),
         native_dir=args.native_dir.resolve() if args.native_dir else None,
+        valid_days=args.valid_days,
+        warn_size_mb=args.warn_size_mb,
+        max_size_mb=args.max_size_mb,
     )
 
 

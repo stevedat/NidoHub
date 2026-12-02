@@ -13,6 +13,7 @@ import platform
 import pwd
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -31,19 +32,36 @@ class CheckResult:
     detail: str
 
 
-def _run(cmd: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
+def _run(cmd: list[str], timeout: float = 15.0, env: dict[str, str] | None = None) -> tuple[int, str, str]:
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
-            check=False,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
+            start_new_session=True,
+            env=env,
         )
-        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
     except FileNotFoundError:
         return 127, "", f"command not found: {cmd[0]}"
+    except OSError as exc:
+        return 126, "", str(exc)
+
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode or 0, (out or "").strip(), (err or "").strip()
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.communicate(timeout=2.0)
+        except Exception:
+            pass
         return 124, "", f"timeout after {timeout}s"
 
 
@@ -97,7 +115,7 @@ def parse_http_clock_drift(
 
 def check_clock_ntp(
     check_http_drift: bool = False,
-    http_url: str = "https://ubuntu-nido-apt.pages.dev/dists/resolute/InRelease",
+    http_url: str = "https://apt.nido-holdings.com/dists/resolute/InRelease",
 ) -> CheckResult:
     ntp_on = ""
     ntp_synced = ""
@@ -955,7 +973,11 @@ def check_security_hardening(root: Path = Path("/"), home_dir: Path | None = Non
     return CheckResult("Security Hardening", "PASS", ", ".join(notes) or "baseline ok")
 
 
-def collect_checks(include_apt_update: bool = False, check_online: bool = False) -> tuple[list[CheckResult], dict[str, str]]:
+def collect_checks(
+    include_apt_update: bool = False,
+    check_online: bool = False,
+    skip_self_tests: bool = False,
+) -> tuple[list[CheckResult], dict[str, str]]:
     results: list[CheckResult] = []
     summary: dict[str, str] = {}
     is_live = detect_live_session()
@@ -1055,7 +1077,24 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
 
     # 6. NidoHub & Arch Filtering
     self_test_mod = Path("/usr/lib/nido-hub/self_test.py")
-    rc_st, _, err_st = _run(["nido-hub", "--self-test"], timeout=30.0)
+    do_skip = (
+        skip_self_tests
+        or os.environ.get("NIDO_DOCTOR_SKIP_SELFTEST") == "1"
+        or os.environ.get("NIDO_DOCTOR_ACTIVE") == "1"
+        or os.environ.get("NIDO_HUB_SELF_TEST") == "1"
+    )
+    if do_skip:
+        rc_st, err_st = 0, ""
+        st_label = "skipped"
+    else:
+        st_env = {
+            **os.environ,
+            "NIDO_DOCTOR_ACTIVE": "1",
+            "NIDO_DOCTOR_SKIP_SELFTEST": "1",
+            "NIDO_HUB_SELF_TEST": "1",
+        }
+        rc_st, _, err_st = _run(["nido-hub", "--self-test"], timeout=30.0, env=st_env)
+        st_label = "ok" if rc_st == 0 else f"rc={rc_st}"
     catalog_note = ""
     catalog_ok = True
     try:
@@ -1079,7 +1118,7 @@ def collect_checks(include_apt_update: bool = False, check_online: bool = False)
         catalog_ok = False
         catalog_note = f"catalog error: {exc}"
     hub_ok = self_test_mod.is_file() and rc_st == 0 and catalog_ok
-    hub_detail = f"self-test={'ok' if rc_st == 0 else f'rc={rc_st}'}, {catalog_note}"
+    hub_detail = f"self-test={st_label}, {catalog_note}"
     if rc_st != 0 and err_st:
         hub_detail += f" ({err_st.splitlines()[-1]})"
     results.append(CheckResult("NidoHub & Arch Filter", "PASS" if hub_ok else "FAIL", hub_detail))
@@ -1453,6 +1492,7 @@ def run_self_test() -> int:
         format_report([CheckResult("X", "FAIL", "broken")], {}, as_json=True)
     )
     assert fail_payload["ok"] is False and fail_payload["counts"]["fail"] == 1
+    assert _run([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.3)[0] == 124
     print("nido-doctor self-test passed.")
     return 0
 
@@ -1463,6 +1503,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--apt", action="store_true", help="Also run live apt-get update & HTTP clock drift checks (requires sudo).")
     parser.add_argument("--online", action="store_true", help="Also probe HTTP clock drift against NidoOS APT endpoint.")
     parser.add_argument("--hw-audit", action="store_true", help="Run anonymized hardware, firmware, GPU/Wayland, and Ubuntu 26.04 compatibility audit.")
+    parser.add_argument("--skip-self-tests", action="store_true", help="Skip nested nido-hub --self-test subprocess execution.")
     parser.add_argument("--self-test", action="store_true", help="Run offline unit self-test and exit.")
     args = parser.parse_args(argv)
 
@@ -1473,7 +1514,11 @@ def main(argv: list[str] | None = None) -> int:
         results, summary = collect_hw_audit()
         print(format_report(results, summary, as_json=args.json, title="=== NidoOS Hardware & Compatibility Audit ==="))
     else:
-        results, summary = collect_checks(include_apt_update=args.apt, check_online=args.online)
+        results, summary = collect_checks(
+            include_apt_update=args.apt,
+            check_online=args.online,
+            skip_self_tests=args.skip_self_tests,
+        )
         print(format_report(results, summary, as_json=args.json))
     return 1 if any(r.status == "FAIL" for r in results) else 0
 

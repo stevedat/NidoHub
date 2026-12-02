@@ -135,8 +135,8 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.24_all.deb",
-    "nido-hub_0.2.24_all.deb",
+    "nido-desktop-settings_0.2.28_all.deb",
+    "nido-hub_0.2.31_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
     "nido-desktop_0.2.34_all.deb",
@@ -207,7 +207,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.24_all.deb":
+        elif fname == "nido-desktop-settings_0.2.28_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -276,6 +276,21 @@ for fname in expected:
             uinput_rule = tf.extractfile("./etc/udev/rules.d/70-nido-uinput.rules").read().decode("utf-8")
             uinput_active = "\n".join(ln for ln in uinput_rule.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
             assert 'TAG+="uaccess"' in uinput_active and "0666" not in uinput_active, f"{fname}: uinput rule must use uaccess (not 0666)"
+            office_skill_txt = tf.extractfile("./usr/share/ubuntu-nido/skills/ubuntu-nido-office/SKILL.md").read().decode("utf-8")
+            for req_tok in (
+                "name: ubuntu-nido-office",
+                "nidooffice guide",
+                "docs apply",
+                "sheet apply",
+                "create --type pptx --spec",
+                "slides apply",
+                "slides audit",
+                "create --type pdf",
+                "nidooffice convert",
+                "nidooffice render",
+                "NIDOOFFICE_FORCE_PYTHON=1",
+            ):
+                assert req_tok in office_skill_txt, f"{fname}: ubuntu-nido-office/SKILL.md missing '{req_tok}'"
             ufw_app = tf.extractfile("./etc/ufw/applications.d/nidoos").read().decode("utf-8")
             assert "[NidoKVM]" in ufw_app and "54322/tcp" in ufw_app, f"{fname}: ufw profile missing NidoKVM 54322/tcp"
             assert "[NidoCast]" in ufw_app and "54323/udp" in ufw_app, f"{fname}: ufw profile missing NidoCast 54323/udp"
@@ -288,7 +303,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.2.24_all.deb":
+        elif fname == "nido-hub_0.2.31_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
@@ -298,6 +313,7 @@ for fname in expected:
                 "./usr/lib/nido-hub/nido_account.py",
                 "./usr/lib/nido-hub/app_store.py",
                 "./usr/lib/nido-hub/markdown_render.py",
+                "./usr/lib/nido-hub/office_formatter.py",
                 "./usr/lib/nido-hub/printer_probe.py",
                 "./usr/lib/nido-hub/self_test.py",
                 "./usr/libexec/nido-hub/nido-pkg-helper",
@@ -463,15 +479,37 @@ for suite in ("resolute", "noble"):
             assert _ver_tuple(v_ver) >= min_ver, f"Expected {v_pkg} >= {min_str} in {suite}/{arch}, got {v_ver!r}"
         digest = hashlib.sha256(pkg_gz.read_bytes()).hexdigest()
         assert digest in rel_text, f"SHA256 mismatch for {pkg_gz} in Release"
-print("Verified static APT repo Release & Packages.gz checksums for resolute & noble (amd64/arm64).")
+    assert "Valid-Until:" in rel_text, f"Missing Valid-Until in {rel_file}"
+
+headers_file = repo / "_headers"
+assert headers_file.is_file(), f"Missing static cache/security headers file: {headers_file}"
+headers_txt = headers_file.read_text(encoding="utf-8")
+for req_hdr in ("Strict-Transport-Security", "/dists/*", "/pool/*"):
+    assert req_hdr in headers_txt, f"Missing {req_hdr!r} in _headers"
+print("Verified static APT repo Release, Valid-Until, _headers & Packages.gz checksums for resolute & noble (amd64/arm64).")
 PY
+
+python3 "${ROOT_DIR}/scripts/check_apt_expiry.py" --self-test
+python3 "${ROOT_DIR}/scripts/check_apt_expiry.py" --local-dir "${ROOT_DIR}/apt-repo" --warn-days 21 --fail-on-warn
+
+SIZE_GUARD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nidohub-sizeguard.XXXXXX")"
+if python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
+  --dist-dir "${ROOT_DIR}/packages/dist" \
+  --out-dir "${SIZE_GUARD_DIR}/apt" \
+  --max-size-mb 0.01 >"${SIZE_GUARD_DIR}/out.log" 2>&1; then
+  rm -rf "${SIZE_GUARD_DIR}"
+  echo "ERROR: Expected build_apt_repo.py --max-size-mb 0.01 to fail!" >&2
+  exit 1
+fi
+grep -q "exceeding max-size limit" "${SIZE_GUARD_DIR}/out.log"
+rm -rf "${SIZE_GUARD_DIR}"
 
 DEV_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nidohub-devver.XXXXXX")"
 python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.24+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.31+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -480,15 +518,17 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.24\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.24"
+assert "Version: 0.2.31\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.31"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.24+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.31+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
 pass "Static APT repository generated and verified"
 
 echo "=== 5. Live Loopback Smoke Test (nidoai serve <-> nidoagent status) ==="
+export NO_PROXY="${NO_PROXY:+${NO_PROXY},}127.0.0.1,localhost,::1"
+export no_proxy="${no_proxy:+${no_proxy},}127.0.0.1,localhost,::1"
 SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/nidohub-smoke.XXXXXX")"
 GW_PID=""
 cleanup_smoke() {
@@ -512,8 +552,8 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.5_all.deb",
     "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.24_all.deb",
-    "nido-hub_0.2.24_all.deb",
+    "nido-desktop-settings_0.2.28_all.deb",
+    "nido-hub_0.2.31_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-4_all.deb",
 ):

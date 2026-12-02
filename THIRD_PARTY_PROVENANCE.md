@@ -8,7 +8,7 @@ This ledger records every upstream base system, first-party external package, bu
 | --- | --- | --- | --- | --- |
 | Ubuntu Desktop LTS | `26.04` (`resolute`) / `24.04` (`noble`) | `https://ubuntu.com` | Mixed OSI | Official Ubuntu archive GPG keys (`archive.ubuntu.com`, `ports.ubuntu.com`, `security.ubuntu.com`; optional `mirror.bizflycloud.vn` on `amd64` only) |
 | Sen Việt (`vielotus`) | `>= 2.0.8` | `https://github.com/stevedat/VieLotus-IM` | MIT | GPG-signed NidoOS APT repo + release SHA-256 check (`0150-vielotus-im.hook.chroot`) |
-| NidoBox (`nidobox`) | `>= 1.4.7` | `https://ubuntu-nido-apt.pages.dev` | NidoOS First-Party | GPG-signed NidoOS APT repo (`0160-nidobox.hook.chroot`) |
+| NidoBox (`nidobox`) | `>= 1.4.7` | `https://apt.nido-holdings.com` | NidoOS First-Party | GPG-signed NidoOS APT repo (`0160-nidobox.hook.chroot`) |
 | NidoOffice Desktop | `0.13.1` (tracks latest release) | `https://github.com/stevedat/nidooffice-releases` | NidoOS First-Party | Release `SHA256SUMS.txt` verification in `install-runtime.sh` (`0170-nidooffice-desktop.hook.chroot`) |
 
 ## 2. Bundled Upstream Tools, Fonts & Artwork

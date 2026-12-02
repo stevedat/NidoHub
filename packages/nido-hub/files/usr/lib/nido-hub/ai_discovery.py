@@ -722,6 +722,33 @@ def live_verify_backend(
     }
 
 
+_AGENT_FRIENDLY_LABELS: dict[str, str] = {
+    "agy": "Google / Gemini",
+    "codex": "ChatGPT",
+    "claude": "Claude",
+}
+
+
+def format_agent_names(agent_states: list[dict[str, Any]]) -> list[str]:
+    """Return human-readable provider names for signed-in CLI agents."""
+    names: list[str] = []
+    for entry in agent_states or []:
+        if not isinstance(entry, dict) or not entry.get("signedIn"):
+            continue
+        pid = str(entry.get("id") or "").strip().lower()
+        if not pid:
+            continue
+        label = _AGENT_FRIENDLY_LABELS.get(pid, pid.upper())
+        if label not in names:
+            names.append(label)
+    return names
+
+
+def _short_summary(text: str, limit: int = 32) -> str:
+    s = (text or "").strip()
+    return s if len(s) <= limit else s[: limit - 1].rstrip() + "…"
+
+
 def compute_capability_matrix(
     gateway_health: dict[str, Any] | None,
     local_info: dict[str, Any],
@@ -775,99 +802,120 @@ def compute_capability_matrix(
 
     signed_agents = [a for a in agent_states if a.get("signedIn")]
     installed_agents = [a for a in agent_states if a.get("installed")]
+    friendly_agents = format_agent_names(agent_states)
+    office_agent_names = ", ".join(friendly_agents)
 
     # 1. NidoBox OCR & Vision
     if vision_ready:
         eff_kind = gw_kind if (gw_kind in ("gemini", "openai", "anthropic") or (gw_kind == "local" and not secondary_vision_kind)) else secondary_vision_kind
         eff_model = gw_model if eff_kind == gw_kind else secondary_vision_model
         eff_label = "Ollama" if eff_kind == "local" else eff_kind.upper()
+        ocr_summary = _short_summary(f"{eff_label} · {eff_model}" if eff_model else eff_label, 28)
         ocr_detail = (
-            f"Sẵn sàng qua {eff_label} ({eff_model or 'auto'}) — OCR AI giữ bảng, Dịch Anh–Việt & xuất NidoOffice."
+            f"Sẵn sàng qua {eff_label} ({eff_model or 'auto'}) — nhận diện ảnh giữ bảng, dịch Anh–Việt và xuất NidoOffice."
         )
     elif gw_ready and gw_kind == "local":
+        ocr_summary = "Cần mô hình hỗ trợ ảnh"
         ocr_detail = (
-            "Đang tắt — Ollama hiện chỉ có model văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b để bật OCR AI."
+            "Đang tắt — Ollama hiện chỉ có mô hình văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b trong mục Nâng cao để bật."
         )
     elif gw_kind == "nido" and (nido_ai_ready or gw_ready):
+        ocr_summary = "Cần thêm Gemini hoặc Ollama ảnh"
         ocr_detail = (
-            "Dịch Anh–Việt & xuất NidoOffice sẵn sàng qua Tài khoản Nido; thêm khóa Gemini miễn phí hoặc Ollama Vision để dùng thêm OCR AI giữ bảng."
+            "Dịch Anh–Việt và xuất NidoOffice đã sẵn sàng qua Tài khoản Nido; thêm khóa Gemini miễn phí hoặc Ollama hỗ trợ ảnh để nhận diện chữ."
         )
     elif gw_kind == "local" and local_info.get("ollama", {}).get("running") and not local_info.get("hasReadyLocalModel"):
-        ocr_detail = "Đang tắt — Ollama đang chạy nhưng có 0 model. Hãy tải gemma3:4b để bật OCR AI."
+        ocr_summary = "Chưa tải mô hình ảnh"
+        ocr_detail = "Đang tắt — Ollama đang chạy nhưng chưa có mô hình nào. Hãy tải gemma3:4b trong mục Nâng cao."
     else:
-        ocr_detail = "Đang tắt (mặc định an toàn) — OCR AI cần khóa API ở Cài đặt nâng cao hoặc model Vision Ollama."
+        ocr_summary = "Chưa bật nhận diện ảnh"
+        ocr_detail = "Đang tắt — cần thêm khóa API ở mục Nâng cao hoặc tải mô hình hỗ trợ ảnh Ollama."
 
     # 2. NidoOffice AI (supports Nido Account, NidoAI Gateway, and native Agent CLIs)
-    office_agent_names = ", ".join(str(a.get("id", "")).upper() for a in signed_agents)
     office_ready = gw_ready or nido_ai_ready or bool(signed_agents)
     if gw_ready and gw_kind == "nido":
         acct_email = str(nido_acct.get("email") or "").strip()
         credits_part = f" · còn {nido_remaining}/{nido_total} lượt" if nido_total > 0 else ""
+        office_summary = "Tài khoản Nido"
         office_detail = (
             f"Ưu tiên Tài khoản Nido ({acct_email or 'Pro'}{credits_part})"
-            + (f" · song song {office_agent_names}." if signed_agents else ".")
+            + (f" · song song {office_agent_names}." if friendly_agents else ".")
         )
     elif gw_ready:
         gw_label = "Ollama" if gw_kind == "local" else gw_kind.upper()
+        office_summary = _short_summary(f"{gw_label} · {gw_model}" if gw_model else gw_label, 28)
         office_detail = f"Ưu tiên {gw_label} ({gw_model or 'auto'})" + (
-            f" · song song {office_agent_names}." if signed_agents else "."
+            f" · song song {office_agent_names}." if friendly_agents else "."
         )
     elif nido_ai_ready:
         credits_part = f" (còn {nido_remaining}/{nido_total} lượt)" if nido_total > 0 else ""
+        office_summary = "Tài khoản Nido"
         office_detail = f"Sẵn sàng qua Tài khoản Nido {nido_acct.get('planName', 'Pro')}{credits_part}."
-    elif signed_agents:
+    elif friendly_agents:
+        office_summary = _short_summary(friendly_agents[0], 28)
         office_detail = (
             f"Sẵn sàng qua tài khoản {office_agent_names} — chọn trực tiếp trong NidoOffice."
         )
     elif nido_signed_in and not nido_pro:
+        office_summary = "Cần nâng cấp hoặc kết nối AI"
         office_detail = (
             "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc thêm tài khoản/khóa AI."
         )
     elif gw_kind == "local" and local_info.get("ollama", {}).get("running") and not local_info.get("hasReadyLocalModel"):
-        office_detail = "Chưa sẵn sàng — Ollama có 0 model. Bấm tải model cục bộ ở Cài đặt nâng cao."
+        office_summary = "Chưa tải mô hình Ollama"
+        office_detail = "Chưa sẵn sàng — Ollama có 0 mô hình. Bấm tải mô hình cục bộ ở mục Nâng cao."
     else:
-        office_detail = "Chưa bật — NidoOffice soạn thảo & ký số vẫn dùng bình thường; đăng nhập Tài khoản Nido hoặc Google/Codex khi cần trợ lý AI."
+        office_summary = "Chưa kết nối tài khoản"
+        office_detail = "Chưa bật — NidoOffice soạn thảo và ký số vẫn dùng bình thường; đăng nhập Tài khoản Nido hoặc Google / Gemini khi cần trợ lý AI."
 
     # 3. NidoAgent & Coding Agents
     agent_ready = bool(signed_agents) or gw_ready or nido_ai_ready
     if nido_ai_ready or (gw_ready and gw_kind == "nido"):
-        extra = f" · song song {', '.join(str(a.get('id', '')).upper() for a in signed_agents)}" if signed_agents else ""
+        extra = f" · song song {office_agent_names}" if friendly_agents else ""
         credits_part = f" · còn {nido_remaining} lượt" if nido_total > 0 else ""
+        agent_summary = "Tài khoản Nido"
         agent_detail = f"Ưu tiên Tài khoản Nido ({nido_acct.get('email') or 'Pro'}{credits_part}){extra}."
-    elif signed_agents:
-        names = ", ".join(str(a.get("id", "")).upper() for a in signed_agents)
+    elif friendly_agents:
         gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
-        agent_detail = f"Ưu tiên tài khoản {names}" + (
+        agent_summary = _short_summary(friendly_agents[0], 28)
+        agent_detail = f"Ưu tiên tài khoản {office_agent_names}" + (
             f" · kèm {gw_label} ngoại tuyến." if (gw_ready and gw_kind == "local") else (f" · kèm {gw_label}." if gw_ready else ".")
         )
     elif gw_ready:
         gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
-        agent_detail = f"Sẵn sàng qua {gw_label}. Có thể đăng nhập thêm Tài khoản Nido hoặc Google/ChatGPT/Claude."
+        agent_summary = _short_summary(f"Ollama · {gw_model}" if gw_kind == "local" and gw_model else ("Ollama" if gw_kind == "local" else gw_kind.upper()), 28)
+        agent_detail = f"Sẵn sàng qua {gw_label}. Có thể đăng nhập thêm Tài khoản Nido hoặc Google / Gemini, ChatGPT, Claude."
     elif nido_signed_in and not nido_pro:
-        agent_detail = "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc đăng nhập thêm Google/ChatGPT/Claude."
+        agent_summary = "Cần nâng cấp hoặc kết nối AI"
+        agent_detail = "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc đăng nhập thêm Google / Gemini, ChatGPT, Claude."
     elif installed_agents:
-        names = ", ".join(str(a.get("id", "")) for a in installed_agents)
-        agent_detail = f"Đã cài công cụ ({names}) nhưng chưa đăng nhập trình duyệt."
+        inst_names = ", ".join(_AGENT_FRIENDLY_LABELS.get(str(a.get("id", "")).lower(), str(a.get("id", ""))) for a in installed_agents)
+        agent_summary = "Chờ đăng nhập tài khoản"
+        agent_detail = f"Đã cài công cụ ({inst_names}) nhưng chưa đăng nhập trình duyệt."
     else:
-        agent_detail = "Chưa thiết lập — Đăng nhập Tài khoản Nido, Google Antigravity, hoặc nhập khóa Gemini miễn phí."
+        agent_summary = "Chưa kết nối tài khoản"
+        agent_detail = "Chưa thiết lập — Đăng nhập Tài khoản Nido, Google / Gemini, hoặc nhập khóa Gemini miễn phí."
 
     return {
         "nidobox_ocr": {
-            "title": "NidoBox OCR & Vision",
+            "title": "Nhận diện ảnh",
             "ready": vision_ready,
             "badge": "Sẵn sàng" if vision_ready else "Đang tắt",
+            "summary": ocr_summary,
             "detail": ocr_detail,
         },
         "nidooffice_ai": {
-            "title": "NidoOffice AI (Soạn thảo & Tóm tắt)",
+            "title": "NidoOffice",
             "ready": office_ready,
             "badge": "Sẵn sàng" if office_ready else "Chưa bật",
+            "summary": office_summary,
             "detail": office_detail,
         },
         "nidoagent": {
-            "title": "NidoAgent & Trợ lý tác vụ",
+            "title": "NidoAgent",
             "ready": agent_ready,
             "badge": "Sẵn sàng" if agent_ready else "Chưa bật",
+            "summary": agent_summary,
             "detail": agent_detail,
         },
     }
@@ -947,11 +995,7 @@ def describe_ai_routing_state(
     env_map = env_keys if isinstance(env_keys, dict) else {}
     nido_acct = nido_account if isinstance(nido_account, dict) else {}
     nido_pro = bool(nido_acct.get("signedIn") and nido_acct.get("isPro"))
-    signed_agents = [
-        str(a.get("id", "")).upper()
-        for a in (agent_states or [])
-        if isinstance(a, dict) and a.get("signedIn") and a.get("id")
-    ]
+    signed_agents = format_agent_names(agent_states)
     installed_local = [str(m) for m in (local_info.get("installedModels") or []) if m]
     vision_local = [str(m) for m in (local_info.get("visionModels") or []) if m]
     clean_local_model = (local_model or "").strip()
@@ -983,10 +1027,11 @@ def describe_ai_routing_state(
         active_m = clean_local_model or suggested_local or "Ollama"
         if signed_agents:
             subtitle = (
-                f"Đang ưu tiên Ollama ({active_m}) cho NidoBox & ứng dụng; "
+                f"Đang ưu tiên Ollama ({active_m}); "
                 f"tài khoản {', '.join(signed_agents)} vẫn sẵn sàng song song."
             )
-            action_label = f"Về {', '.join(signed_agents[:2])}"
+            primary_agent = signed_agents[0]
+            action_label = f"Về {primary_agent}" if len(signed_agents) == 1 and len(primary_agent) <= 16 else "Về tài khoản AI"
         elif cloud_label:
             subtitle = f"Đang ưu tiên Ollama ({active_m}) chạy ngoại tuyến trên máy."
             action_label = f"Về {cloud_label}" if len(cloud_label) <= 18 else "Về AI đám mây"

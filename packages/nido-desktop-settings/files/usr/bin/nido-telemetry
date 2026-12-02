@@ -20,6 +20,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -406,16 +407,37 @@ def collect_redacted_diagnostics() -> str:
     doc_bin = (os.environ.get("NIDO_DOCTOR_BIN") or "/usr/bin/nido-doctor").strip()
     chunks: list[str] = []
     if doc_bin and Path(doc_bin).is_file() and os.access(doc_bin, os.X_OK):
+        doc_env = {
+            **os.environ,
+            "NIDO_DOCTOR_SKIP_SELFTEST": "1",
+            "NIDO_DOCTOR_ACTIVE": "1",
+        }
         try:
-            proc = subprocess.run(
-                [doc_bin],
-                capture_output=True,
+            proc = subprocess.Popen(
+                [doc_bin, "--skip-self-tests"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=12,
-                check=False,
+                start_new_session=True,
+                env=doc_env,
             )
-            out = (proc.stdout or "").strip()
-            err = (proc.stderr or "").strip()
+            try:
+                stdout_txt, stderr_txt = proc.communicate(timeout=12)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                try:
+                    proc.communicate(timeout=2.0)
+                except Exception:
+                    pass
+                raise
+            out = (stdout_txt or "").strip()
+            err = (stderr_txt or "").strip()
             if out:
                 chunks.append(out)
             if err:

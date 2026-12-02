@@ -1,0 +1,25 @@
+name: Check APT Metadata Expiry
+
+on:
+  schedule:
+    # Monday and Thursday at 01:00 UTC (08:00 Asia/Ho_Chi_Minh)
+    - cron: "0 1 * * 1,4"
+  workflow_dispatch:
+
+jobs:
+  check-apt-expiry:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify live APT InRelease GPG signature and Valid-Until lifetime
+        run: |
+          python3 scripts/check_apt_expiry.py \
+            --url https://apt.nido-holdings.com \
+            --url https://ubuntu-nido-apt.pages.dev \
+            --keyring packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc \
+            --verify-gpg \
+            --warn-days 21 \
+            --min-days 7 \
+            --fail-on-warn

@@ -18,11 +18,33 @@ _INLINE_TOKEN_RE = re.compile(
     r"|~~(?=\S)(?P<strike>.+?)(?<=\S)~~"
 )
 
+_RICH_INLINE_TOKEN_RE = re.compile(
+    r"`(?P<code>[^`\n]+)`"
+    r"|\[(?P<link_label>[^\]\n]+)\]\((?P<link_url>https?://[^)\s]+)\)"
+    r"|(?P<bare_url>https?://[^\s<>)\"'\]]*[^\s<>)\"'\].,;:!?])"
+    r"|(?<!\$)\$(?=\S)(?P<math>[^$\n]+?)(?<=\S)\$(?!\$)"
+    r"|\*\*\*(?=\S)(?P<bold_italic>.+?)(?<=\S)\*\*\*"
+    r"|\*\*(?=\S)(?P<bold>.+?)(?<=\S)\*\*"
+    r"|(?<!\w)__(?=\S)(?P<bold_u>.+?)(?<=\S)__(?!\w)"
+    r"|(?<!\*)\*(?=\S)(?!\*)(?P<italic>[^*\n]+?)(?<=\S)\*(?!\*)"
+    r"|~~(?=\S)(?P<strike>.+?)(?<=\S)~~"
+)
+_MATH_TOKEN_CHECK_RE = re.compile(r"[A-Za-z\\^_=]")
+_CURRENCY_FAKE_MATH_RE = re.compile(r"^[\d.,]+\s*(?:usd|k|m|b|tr)?$", re.IGNORECASE)
+
 _HEADING_RE = re.compile(r"^(#{1,4})\s+(.*)$")
 _BULLET_RE = re.compile(r"^([ \t]*)[*\-+]\s+(.*)$")
 _ORDERED_RE = re.compile(r"^([ \t]*)(\d+[.)])\s+(.*)$")
 _HR_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 _PIPE_SEP_RE = re.compile(r"^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*$")
+_PLACEHOLDER_HDR_RE = re.compile(
+    r"^(?:cột|cot|column|col|header|tiêu\s*đề)\s*[a-z0-9]+$",
+    re.IGNORECASE,
+)
+_NUM_CELL_RE = re.compile(
+    r"^(?:-?[\d.,]+(?:\s*(?:₫|đ|vnđ|vnd|usd|%))?|\$[\d.,]+)$",
+    re.IGNORECASE,
+)
 
 _BULLET_GLYPHS = ("•", "◦", "▪")
 
@@ -57,6 +79,57 @@ def parse_inline_spans(text: str) -> list[tuple[str, str]]:
         pos = end
     if pos < len(text):
         spans.append(("text", text[pos:]))
+    return spans
+
+
+def _is_valid_inline_math(expr: str) -> bool:
+    s = (expr or "").strip()
+    if not s or expr != s:
+        return False
+    if _CURRENCY_FAKE_MATH_RE.match(s):
+        return False
+    return bool(_MATH_TOKEN_CHECK_RE.search(s))
+
+
+def parse_inline_rich_spans(text: str) -> list[tuple[str, str, str]]:
+    """Tokenize Markdown inline markup into (kind, display_text, meta) spans preserving URLs & math."""
+    if not text:
+        return []
+    spans: list[tuple[str, str, str]] = []
+    pos = 0
+    for match in _RICH_INLINE_TOKEN_RE.finditer(text):
+        start, end = match.span()
+        if start > pos:
+            spans.append(("text", text[pos:start], ""))
+        if match.group("code") is not None:
+            spans.append(("code", match.group("code"), ""))
+        elif match.group("link_label") is not None:
+            spans.append(("link", match.group("link_label"), match.group("link_url")))
+        elif match.group("bare_url") is not None:
+            url = match.group("bare_url")
+            spans.append(("link", url, url))
+        elif match.group("math") is not None:
+            expr = match.group("math")
+            if _is_valid_inline_math(expr):
+                spans.append(("math", expr, expr))
+            else:
+                spans.append(("text", match.group(0), ""))
+        elif match.group("bold_italic") is not None:
+            spans.append(("bold_italic", _strip_nested_code(match.group("bold_italic")), ""))
+        elif match.group("bold") is not None or match.group("bold_u") is not None:
+            inner = match.group("bold") if match.group("bold") is not None else match.group("bold_u")
+            if "`" in inner:
+                for sub_kind, sub_txt, sub_meta in parse_inline_rich_spans(inner):
+                    spans.append((sub_kind if sub_kind in {"code", "link", "math"} else "bold", sub_txt, sub_meta))
+            else:
+                spans.append(("bold", inner, ""))
+        elif match.group("italic") is not None:
+            spans.append(("italic", match.group("italic"), ""))
+        elif match.group("strike") is not None:
+            spans.append(("strike", match.group("strike"), ""))
+        pos = end
+    if pos < len(text):
+        spans.append(("text", text[pos:], ""))
     return spans
 
 
@@ -130,6 +203,17 @@ def parse_markdown_blocks(text: str) -> list[dict[str, Any]]:
                 if not _PIPE_SEP_RE.match(cur):
                     rows.append(_parse_pipe_cells(cur))
                 i += 1
+            if len(rows) >= 3:
+                first_plain = ["".join(s for _, s in parse_inline_spans(c)).strip() for c in rows[0]]
+                non_empty_first = [c for c in first_plain if c]
+                second_plain = ["".join(s for _, s in parse_inline_spans(c)).strip() for c in rows[1]]
+                if (
+                    non_empty_first
+                    and all(_PLACEHOLDER_HDR_RE.match(c) for c in non_empty_first)
+                    and any(second_plain)
+                    and not any(_NUM_CELL_RE.match(c) for c in second_plain if c)
+                ):
+                    rows = rows[1:]
             if rows:
                 blocks.append({"type": "table", "rows": rows})
             continue
@@ -137,11 +221,13 @@ def parse_markdown_blocks(text: str) -> list[dict[str, Any]]:
         h_match = _HEADING_RE.match(stripped)
         if h_match:
             level = min(len(h_match.group(1)), 3)
+            raw_h = h_match.group(2).strip()
             blocks.append(
                 {
                     "type": "heading",
                     "level": level,
-                    "spans": parse_inline_spans(h_match.group(2).strip()),
+                    "raw": raw_h,
+                    "spans": parse_inline_spans(raw_h),
                 }
             )
             i += 1
@@ -149,19 +235,21 @@ def parse_markdown_blocks(text: str) -> list[dict[str, Any]]:
 
         if stripped.startswith(">"):
             quote_text = stripped.lstrip(">").strip()
-            blocks.append({"type": "quote", "spans": parse_inline_spans(quote_text)})
+            blocks.append({"type": "quote", "raw": quote_text, "spans": parse_inline_spans(quote_text)})
             i += 1
             continue
 
         b_match = _BULLET_RE.match(raw)
         if b_match:
             lvl = _indent_level(b_match.group(1))
+            raw_b = b_match.group(2).strip()
             blocks.append(
                 {
                     "type": "bullet",
                     "level": lvl,
                     "glyph": _BULLET_GLYPHS[min(lvl, len(_BULLET_GLYPHS) - 1)],
-                    "spans": parse_inline_spans(b_match.group(2).strip()),
+                    "raw": raw_b,
+                    "spans": parse_inline_spans(raw_b),
                 }
             )
             i += 1
@@ -170,18 +258,41 @@ def parse_markdown_blocks(text: str) -> list[dict[str, Any]]:
         o_match = _ORDERED_RE.match(raw)
         if o_match:
             lvl = _indent_level(o_match.group(1))
+            raw_o = o_match.group(3).strip()
             blocks.append(
                 {
                     "type": "ordered",
                     "level": lvl,
                     "marker": o_match.group(2),
-                    "spans": parse_inline_spans(o_match.group(3).strip()),
+                    "raw": raw_o,
+                    "spans": parse_inline_spans(raw_o),
                 }
             )
             i += 1
             continue
 
-        blocks.append({"type": "paragraph", "spans": parse_inline_spans(raw.rstrip())})
+        m_indent = re.match(r"^([ \t]+)(.+)$", raw.rstrip())
+        if (
+            m_indent
+            and (m_indent.group(1).startswith("\t") or len(m_indent.group(1).replace("\t", "  ")) >= 2)
+            and blocks
+            and blocks[-1]["type"] in {"bullet", "ordered", "sub_line"}
+        ):
+            lvl = _indent_level(m_indent.group(1))
+            raw_s = m_indent.group(2).strip()
+            blocks.append(
+                {
+                    "type": "sub_line",
+                    "level": lvl,
+                    "raw": raw_s,
+                    "spans": parse_inline_spans(raw_s),
+                }
+            )
+            i += 1
+            continue
+
+        raw_p = raw.rstrip()
+        blocks.append({"type": "paragraph", "raw": raw_p, "spans": parse_inline_spans(raw_p)})
         i += 1
 
     if in_code and code_lines:
@@ -190,6 +301,42 @@ def parse_markdown_blocks(text: str) -> list[dict[str, Any]]:
     while blocks and blocks[-1]["type"] == "blank":
         blocks.pop()
     return blocks
+
+
+def _format_table_display(rows: list[list[str]]) -> tuple[list[str], str]:
+    """Compute aligned table lines (header + rows) and separator line with right-aligned numeric cols."""
+    clean_rows = [
+        ["".join(s for _, s in parse_inline_spans(c)).strip() for c in row]
+        for row in rows
+    ]
+    col_count = max((len(r) for r in clean_rows), default=1)
+    widths = [
+        max((len(r[col]) for r in clean_rows if col < len(r)), default=0)
+        for col in range(col_count)
+    ]
+    numeric_cols: set[int] = set()
+    if len(clean_rows) > 1:
+        for col in range(col_count):
+            vals = [
+                r[col]
+                for r in clean_rows[1:]
+                if col < len(r) and r[col] and r[col] not in {"—", "–", "-"}
+            ]
+            if vals and sum(1 for v in vals if _NUM_CELL_RE.match(v)) / len(vals) >= 0.6:
+                numeric_cols.add(col)
+
+    formatted_lines: list[str] = []
+    for r_idx, row in enumerate(clean_rows):
+        cells: list[str] = []
+        for c in range(col_count):
+            cell_txt = row[c] if c < len(row) else ""
+            if r_idx > 0 and c in numeric_cols:
+                cells.append(cell_txt.rjust(widths[c]))
+            else:
+                cells.append(cell_txt.ljust(widths[c]))
+        formatted_lines.append(" " + " │ ".join(cells).rstrip() + " ")
+    sep_line = " " + "─┼─".join("─" * max(w, 3) for w in widths) + " "
+    return formatted_lines, sep_line
 
 
 def render_markdown_to_plain(text: str) -> str:
@@ -213,23 +360,15 @@ def render_markdown_to_plain(text: str) -> str:
         elif btype == "ordered":
             pad = "  " * blk["level"]
             out_lines.append(f"{pad}{blk['marker']} " + "".join(s for _, s in blk["spans"]))
+        elif btype == "sub_line":
+            pad = "  " * blk["level"]
+            out_lines.append(f"{pad}" + "".join(s for _, s in blk["spans"]))
         elif btype == "table":
-            clean_rows = [
-                ["".join(s for _, s in parse_inline_spans(c)) for c in row]
-                for row in blk["rows"]
-            ]
-            widths = [
-                max((len(r[col]) for r in clean_rows if col < len(r)), default=0)
-                for col in range(max(len(r) for r in clean_rows))
-            ]
-            for r_idx, row in enumerate(clean_rows):
-                padded = [
-                    (row[c] if c < len(row) else "").ljust(widths[c])
-                    for c in range(len(widths))
-                ]
-                out_lines.append("  " + " │ ".join(padded).rstrip())
-                if r_idx == 0 and len(clean_rows) > 1:
-                    out_lines.append("  " + "─┼─".join("─" * max(w, 3) for w in widths))
+            formatted_lines, sep_line = _format_table_display(blk["rows"])
+            for r_idx, ln in enumerate(formatted_lines):
+                out_lines.append(ln.rstrip())
+                if r_idx == 0 and len(formatted_lines) > 1:
+                    out_lines.append(sep_line.rstrip())
         else:
             out_lines.append("".join(s for _, s in blk["spans"]))
     return "\n".join(out_lines)
@@ -260,8 +399,36 @@ def _ensure_gtk_tags(buf: Any) -> dict[str, Any]:
         "indent_1": {"left_margin": 24, "indent": -12},
         "indent_2": {"left_margin": 42, "indent": -12},
         "indent_3": {"left_margin": 60, "indent": -12},
-        "table_hdr": {"weight": Pango.Weight.BOLD, "family": "monospace", "scale": 0.94},
-        "table_row": {"family": "monospace", "scale": 0.94},
+        "table_hdr": {
+            "weight": Pango.Weight.BOLD,
+            "family": "monospace",
+            "scale": 0.93,
+            "paragraph_background": "rgba(15,118,110,0.20)",
+            "left_margin": 8,
+            "pixels_above_lines": 4,
+            "pixels_below_lines": 3,
+        },
+        "table_row": {
+            "family": "monospace",
+            "scale": 0.93,
+            "left_margin": 8,
+            "pixels_above_lines": 2,
+            "pixels_below_lines": 2,
+        },
+        "table_row_alt": {
+            "family": "monospace",
+            "scale": 0.93,
+            "paragraph_background": "rgba(128,128,128,0.09)",
+            "left_margin": 8,
+            "pixels_above_lines": 2,
+            "pixels_below_lines": 2,
+        },
+        "table_sep": {
+            "family": "monospace",
+            "scale": 0.88,
+            "foreground": "#0f766e",
+            "left_margin": 8,
+        },
     }
     tags: dict[str, Any] = {}
     for name, props in specs.items():
@@ -315,31 +482,22 @@ def render_markdown_to_gtk_buffer(buf: Any, text: str) -> None:
             itag = tags[f"indent_{min(blk['level'], 3)}"]
             buf.insert_with_tags(buf.get_end_iter(), f"{blk['marker']} ", itag)
             insert_spans(blk["spans"], [itag])
+        elif btype == "sub_line":
+            itag = tags[f"indent_{min(blk['level'], 3)}"]
+            insert_spans(blk["spans"], [itag])
         elif btype == "table":
-            clean_rows = [
-                ["".join(s for _, s in parse_inline_spans(c)) for c in row]
-                for row in blk["rows"]
-            ]
-            widths = [
-                max((len(r[col]) for r in clean_rows if col < len(r)), default=0)
-                for col in range(max(len(r) for r in clean_rows))
-            ]
-            for r_idx, row in enumerate(clean_rows):
+            formatted_lines, sep_line = _format_table_display(blk["rows"])
+            for r_idx, line_txt in enumerate(formatted_lines):
                 if r_idx > 0:
                     buf.insert(buf.get_end_iter(), "\n")
-                padded = [
-                    (row[c] if c < len(row) else "").ljust(widths[c])
-                    for c in range(len(widths))
-                ]
-                line_txt = " │ ".join(padded).rstrip()
-                buf.insert_with_tags(
-                    buf.get_end_iter(),
-                    line_txt,
-                    tags["table_hdr"] if r_idx == 0 else tags["table_row"],
+                row_tag = (
+                    tags["table_hdr"]
+                    if r_idx == 0
+                    else (tags["table_row_alt"] if r_idx % 2 == 0 else tags["table_row"])
                 )
-                if r_idx == 0 and len(clean_rows) > 1:
+                buf.insert_with_tags(buf.get_end_iter(), line_txt, row_tag)
+                if r_idx == 0 and len(formatted_lines) > 1:
                     buf.insert(buf.get_end_iter(), "\n")
-                    sep_txt = "─┼─".join("─" * max(w, 3) for w in widths)
-                    buf.insert_with_tags(buf.get_end_iter(), sep_txt, tags["table_row"])
+                    buf.insert_with_tags(buf.get_end_iter(), sep_line, tags["table_sep"])
         else:
             insert_spans(blk["spans"], [])

@@ -89,6 +89,7 @@ from assistant_actions import (  # noqa: E402
     stage_pending_action,
     undo_organize_folder,
 )
+import office_formatter  # noqa: E402
 from assistant_tools import (  # noqa: E402
     add_calendar_event,
     append_chat_message,
@@ -101,17 +102,20 @@ from assistant_tools import (  # noqa: E402
     evaluate_math_expression,
     fetch_public_webpage_text,
     fire_reminder_by_id,
+    is_math_prompt,
     list_automations,
     list_notes,
     list_reminders,
     load_automation_logs,
     load_chat_sessions,
     notes_dir_for_home,
+    open_in_nidooffice,
     parse_and_execute_ai_actions,
     parse_reminder_datetime,
     prepare_assistant_context,
     query_calendar_events,
     run_automation_by_id,
+    sanitize_assistant_display_text,
     save_automation,
     schedule_reminder,
     search_notes,
@@ -147,6 +151,24 @@ from printer_probe import (  # noqa: E402
 
 
 def run_self_test(app_mod: Any) -> int:
+    with tempfile.TemporaryDirectory(prefix="nidohub-selftest-") as tmp:
+        prev_self_env = {
+            k: os.environ.get(k)
+            for k in ("NIDO_HUB_SELF_TEST", "NIDO_DOCTOR_SKIP_SELFTEST")
+        }
+        os.environ["NIDO_HUB_SELF_TEST"] = "1"
+        os.environ["NIDO_DOCTOR_SKIP_SELFTEST"] = "1"
+        try:
+            return _run_self_test_inner(app_mod, Path(tmp))
+        finally:
+            for k, v in prev_self_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
+def _run_self_test_inner(app_mod: Any, root: Path) -> int:
     ALLOWED_SETTINGS_PANELS = app_mod.ALLOWED_SETTINGS_PANELS
     NIDO_HUB_CSS = app_mod.NIDO_HUB_CSS
     PROVIDERS = app_mod.PROVIDERS
@@ -155,8 +177,7 @@ def run_self_test(app_mod: Any) -> int:
     escape_markup = app_mod.escape_markup
     evaluate_ai_onboarding_gate = app_mod.evaluate_ai_onboarding_gate
 
-    with tempfile.TemporaryDirectory(prefix="nidohub-selftest-") as tmp:
-        root = Path(tmp)
+    if True:
         cat_file = root / "catalog.json"
         cat_file.write_text(
             json.dumps(
@@ -474,6 +495,15 @@ def run_self_test(app_mod: Any) -> int:
         )
         assert has_populated_apt_lists("ubuntu-apt", pop_lists) is True
         assert has_populated_apt_lists("nido-apt", pop_lists) is True
+        pop_lists_custom = root / "populated-apt-lists-custom"
+        pop_lists_custom.mkdir()
+        (pop_lists_custom / "apt.nido-holdings.com_dists_resolute_main_binary-arm64_Packages").write_text(
+            "Package: nido-hub\n", encoding="utf-8"
+        )
+        assert has_populated_apt_lists("nido-apt", pop_lists_custom) is True
+        from app_store import classify_apt_update_origin
+
+        assert classify_apt_update_origin("custom-pkg", "Ubuntu-Nido resolute/main [apt.nido-holdings.com]") == "nido"
         store_unsynced = NidoAppStore(
             catalog_path=cat_v2,
             vendors_path=vendors_test,
@@ -737,13 +767,13 @@ def run_self_test(app_mod: Any) -> int:
         assert probed_ps["ollama"]["loadedModels"] == ["gemma3:4b"]
         assert probed_ps["ollama"]["loadedRamMib"] > 2000
 
-        # Verify describe_ai_routing_state + capability details for AGY + Ollama coexistence
+        # Verify describe_ai_routing_state + capability details for Google/Gemini + Ollama coexistence
         agy_only_agents = [{"id": "agy", "installed": True, "signedIn": True}]
         rt_local_agy = describe_ai_routing_state(
             "local", "gemma3:4b", probed_ps, agy_only_agents, nido_account={"signedIn": False}
         )
         assert rt_local_agy["mode"] == "local" and rt_local_agy["actionKind"] == "deactivate_local"
-        assert "AGY" in rt_local_agy["subtitle"] and "AGY" in rt_local_agy["actionLabel"], rt_local_agy
+        assert "Google / Gemini" in rt_local_agy["subtitle"] and "Google / Gemini" in rt_local_agy["actionLabel"], rt_local_agy
         rt_cli_standby = describe_ai_routing_state(
             "gemini", "gemma3:4b", probed_ps, agy_only_agents, nido_account={"signedIn": False}, env_keys={}
         )
@@ -757,9 +787,31 @@ def run_self_test(app_mod: Any) -> int:
         assert caps_dual_ol_agy["nidobox_ocr"]["ready"] is True
         assert "Ollama" in caps_dual_ol_agy["nidobox_ocr"]["detail"]
         assert "LOCAL" not in caps_dual_ol_agy["nidobox_ocr"]["detail"]
-        assert "Ollama" in caps_dual_ol_agy["nidooffice_ai"]["detail"] and "AGY" in caps_dual_ol_agy["nidooffice_ai"]["detail"]
+        assert "Ollama" in caps_dual_ol_agy["nidooffice_ai"]["detail"] and "Google / Gemini" in caps_dual_ol_agy["nidooffice_ai"]["detail"]
+        for ck_check in ("nidobox_ocr", "nidooffice_ai", "nidoagent"):
+            c_entry = caps_dual_ol_agy[ck_check]
+            assert 0 < len(c_entry.get("summary", "")) <= 42, c_entry
+            assert "AGY" not in c_entry.get("summary", "") and "AGY" not in c_entry.get("detail", ""), c_entry
 
-        # Verify deactivate_local_model restores AGY cleanly (no API key) while preserving NIDOAI_LOCAL_MODEL
+        # Verify compact AI pill + concrete detail + Vietnamese weekday helper
+        pill_off, lvl_off = backend.get_assistant_source_pill(ai_on=False)
+        assert pill_off == "AI đang tắt" and lvl_off == "muted", (pill_off, lvl_off)
+        fresh_pill_home = backend.home_dir.parent / "fresh-pill-home"
+        fresh_pill_home.mkdir()
+        fresh_pill_backend = NidoHubBackend(
+            home_dir=fresh_pill_home,
+            secret_store=NidoSecretStore(platform="linux", env={"NIDO_SECRET_STORE": "file"}),
+        )
+        pill_warn, lvl_warn = fresh_pill_backend.get_assistant_source_pill(ai_on=True, agent_states=[], nido_acct={"signedIn": False})
+        assert pill_warn == "Chưa bật AI" and lvl_warn == "warn", (pill_warn, lvl_warn)
+        pill_ok, lvl_ok = fresh_pill_backend.get_assistant_source_pill(ai_on=True, agent_states=agy_only_agents, nido_acct={"signedIn": False})
+        assert pill_ok == "AI sẵn sàng" and lvl_ok == "ok", (pill_ok, lvl_ok)
+        detail_ok = fresh_pill_backend.get_assistant_source_detail(ai_on=True, agent_states=agy_only_agents, nido_acct={"signedIn": False})
+        assert detail_ok == "Google / Gemini", detail_ok
+        assert app_mod.format_weekday_vi("Fri") == "Thứ 6"
+        assert app_mod.format_weekday_vi("Sun") == "Chủ nhật"
+
+        # Verify deactivate_local_model restores Google/Gemini cleanly (no API key) while preserving NIDOAI_LOCAL_MODEL
         agy_deact_home = backend.home_dir.parent / "agy-deact-home"
         agy_deact_home.mkdir()
         agy_deact_backend = NidoHubBackend(
@@ -783,7 +835,7 @@ def run_self_test(app_mod: Any) -> int:
             unload_fn=_fake_unload,
             agent_states=agy_only_agents,
         )
-        assert ok_deact and unload_called[0] and "AGY" in msg_deact, (ok_deact, msg_deact)
+        assert ok_deact and unload_called[0] and "Google / Gemini" in msg_deact, (ok_deact, msg_deact)
         env_after_deact = agy_deact_backend.load_env_file_only()
         assert env_after_deact.get("NIDOAI_PRIMARY_BACKEND") != "local"
         assert "NIDOAI_LOCAL_BASE_URL" not in env_after_deact
@@ -1603,10 +1655,18 @@ def run_self_test(app_mod: Any) -> int:
             threading.Thread(target=tel_srv.serve_forever, daemon=True).start()
             old_tel_env = {
                 k: os.environ.get(k)
-                for k in ("NIDO_TELEMETRY_BIN", "NIDO_TELEMETRY_ENDPOINT", "NIDO_TELEMETRY_FORCE_LIVE")
+                for k in ("NIDO_TELEMETRY_BIN", "NIDO_TELEMETRY_ENDPOINT", "NIDO_TELEMETRY_FORCE_LIVE", "NIDO_DOCTOR_BIN")
             }
             try:
+                fake_doctor = root / "fake-nido-doctor.py"
+                fake_doctor.write_text(
+                    "#!/usr/bin/env python3\n"
+                    "print('NidoOS Fake Doctor: Home=/home/testuser Host=192.168.1.10 PASS')\n",
+                    encoding="utf-8",
+                )
+                fake_doctor.chmod(0o755)
                 os.environ["NIDO_TELEMETRY_BIN"] = str(tel_script)
+                os.environ["NIDO_DOCTOR_BIN"] = str(fake_doctor)
                 os.environ["NIDO_TELEMETRY_ENDPOINT"] = f"http://127.0.0.1:{tel_port}"
                 os.environ["NIDO_TELEMETRY_FORCE_LIVE"] = "0"
                 tel_home = root / "tel_home"
@@ -2255,7 +2315,7 @@ def run_self_test(app_mod: Any) -> int:
             manage_systemd=False,
         )
         assert '"action"' not in clean_rec and "create_excel" not in clean_rec and "nido-action" not in clean_rec, clean_rec
-        assert "| Hoạt động | Chi tiêu |" in clean_rec and "| Ăn uống | 300000 |" in clean_rec, clean_rec
+        assert "| Hoạt động | Chi tiêu |" in clean_rec and "| Ăn uống | 300.000 ₫ |" in clean_rec, clean_rec
         assert "Dữ liệu bảng dưới dạng Markdown chuẩn" not in clean_rec, clean_rec
         assert len(rec_cards) == 1 and rec_cards[0]["kind"] == "office_doc", rec_cards
         rec_path = Path(rec_cards[0]["path"])
@@ -2318,6 +2378,448 @@ def run_self_test(app_mod: Any) -> int:
         for cmd_ban in ("Sắp xếp thư mục Bản tải về", "dọn ban tai ve"):
             res_ban = try_instant_local_command(cmd_ban, home_dir=vi_ubuntu_home, manage_systemd=False)
             assert res_ban and res_ban["handled"] and "~/Bản tải về" in res_ban["reply"], (cmd_ban, res_ban)
+
+        # 23. Office formatting, fenced ```markdown + unclosed JSON unwrapping, and rich/legacy CLI compatibility
+        rich_capture_dir = root / "rich-capture"
+        rich_capture_dir.mkdir(parents=True, exist_ok=True)
+        rich_stub = root / "rich-nidooffice.py"
+        rich_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "cap_dir = Path(os.environ['NIDO_RICH_CAP_DIR'])\n"
+            "args = sys.argv[1:]\n"
+            "if args[:1] == ['capabilities']:\n"
+            "    print(json.dumps({'status': 'ok', 'command': 'capabilities', 'detail': {'app': {'available': True}}}))\n"
+            "    sys.exit(0)\n"
+            "if args[:1] == ['create']:\n"
+            "    fmt = args[args.index('--type') + 1]\n"
+            "    in_flag = '--spec' if '--spec' in args else '--from'\n"
+            "    from_p = Path(args[args.index(in_flag) + 1])\n"
+            "    out_p = Path(args[args.index('--out') + 1])\n"
+            "    (cap_dir / f'create_{fmt}_ext.txt').write_text(from_p.suffix, encoding='utf-8')\n"
+            "    (cap_dir / f'create_{fmt}_flag.txt').write_text(in_flag, encoding='utf-8')\n"
+            "    (cap_dir / f'create_{fmt}_in.bin').write_bytes(from_p.read_bytes())\n"
+            "    if from_p.suffix in {'.json', '.html', '.txt', '.md'}:\n"
+            "        (cap_dir / f'create_{fmt}_in.txt').write_text(from_p.read_text(encoding='utf-8'), encoding='utf-8')\n"
+            "    out_p.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    out_p.write_bytes(b'%PDF-1.4rich' if fmt == 'pdf' else b'PK\\x03\\x04rich')\n"
+            "    print(json.dumps({'status': 'ok', 'command': 'create', 'output_path': str(out_p)}))\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['sheet', 'apply']:\n"
+            "    ops_p = Path(args[args.index('--ops') + 1])\n"
+            "    (cap_dir / 'sheet_ops.json').write_text(ops_p.read_text(encoding='utf-8'), encoding='utf-8')\n"
+            "    print(json.dumps({'status': 'ok', 'command': 'sheet_apply'}))\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['slides', 'apply']:\n"
+            "    ops_p = Path(args[args.index('--ops') + 1])\n"
+            "    new_ops = json.loads(ops_p.read_text(encoding='utf-8'))\n"
+            "    ops_log = cap_dir / 'slides_ops.json'\n"
+            "    prev = json.loads(ops_log.read_text(encoding='utf-8')) if ops_log.is_file() else []\n"
+            "    prev.extend(new_ops)\n"
+            "    ops_log.write_text(json.dumps(prev, ensure_ascii=False), encoding='utf-8')\n"
+            "    print(json.dumps({'status': 'ok', 'command': 'slides_apply'}))\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['slides', 'read']:\n"
+            "    ops_log = cap_dir / 'slides_ops.json'\n"
+            "    logged = json.loads(ops_log.read_text(encoding='utf-8')) if ops_log.is_file() else []\n"
+            "    slides_meta = []\n"
+            "    for op in logged:\n"
+            "        if op.get('op') == 'addTable':\n"
+            "            s_idx = int((op.get('target') or {}).get('slide') or 0)\n"
+            "            slides_meta.append({'index': s_idx, 'elements': [{'id': f'tbl-{s_idx}', 'type': 'table'}]})\n"
+            "    print(json.dumps({'status': 'ok', 'command': 'slides_read', 'detail': {'slides': len(slides_meta), 'pages': slides_meta}}))\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['docs', 'read']:\n"
+            "    items = [\n"
+            "        {'index': 0, 'type': 'heading', 'level': 1},\n"
+            "        {'index': 1, 'type': 'heading', 'level': 2},\n"
+            "        {'index': 2, 'type': 'paragraph'},\n"
+            "        {'index': 3, 'type': 'listitem'},\n"
+            "        {'index': 4, 'type': 'table', 'table': {'rows': 4, 'cols': 2}},\n"
+            "    ]\n"
+            "    print(json.dumps({'status': 'ok', 'command': 'docs_read', 'detail': {'items': items}}))\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['docs', 'apply']:\n"
+            "    ops_p = Path(args[args.index('--ops') + 1])\n"
+            "    (cap_dir / 'doc_ops.json').write_text(ops_p.read_text(encoding='utf-8'), encoding='utf-8')\n"
+            "    print(json.dumps({'status': 'ok', 'command': 'docs_apply'}))\n"
+            "    sys.exit(0)\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        rich_stub.chmod(0o755)
+        os.environ["NIDO_RICH_CAP_DIR"] = str(rich_capture_dir)
+
+        raw_fenced_gemma = (
+            "```markdown\n"
+            '{"action": "create_excel", "type": "xlsx", "title": "Quản lý Chi tiêu Tháng", "open": true, '
+            '"content": "Dữ liệu bảng dưới dạng Markdown chuẩn:\\n\\n| Cột A | Cột B |\\n|---|---|\\n'
+            '| Hoạt động | Chi tiêu |\\n| Gốc | 1000000 |\\n| Dịch vụ | 500000 |\\n'
+            '| Ăn uống | 300000 |\\n| Khác | 200000 |\\n\\n```nido-action\\n``` '
+        )
+        clean_fg, fg_cards = parse_and_execute_ai_actions(
+            raw_fenced_gemma,
+            "Tạo file Excel bảng quản lý chi tiêu tháng này",
+            home_dir=vi_home,
+            nidooffice_bin=str(rich_stub),
+            manage_systemd=False,
+        )
+        assert '"action"' not in clean_fg and "```markdown" not in clean_fg and "nido-action" not in clean_fg, clean_fg
+        assert "| Hoạt động | Chi tiêu |" in clean_fg and "Cột A" not in clean_fg, clean_fg
+        assert len(fg_cards) == 1 and Path(fg_cards[0]["path"]).is_file(), fg_cards
+
+        direct_xlsx = create_office_document(
+            vi_home,
+            "xlsx",
+            raw_fenced_gemma,
+            title="NidoHub XLSX",
+            nidooffice_bin=str(rich_stub),
+        )
+        assert direct_xlsx["ok"] and direct_xlsx["formatted"] is True, direct_xlsx
+        assert direct_xlsx["filename"].startswith("quan-ly-chi-tieu-thang") and direct_xlsx["filename"].endswith(".xlsx"), direct_xlsx
+        assert (rich_capture_dir / "create_xlsx_ext.txt").read_text(encoding="utf-8") == ".json"
+        sheet_payload = json.loads((rich_capture_dir / "create_xlsx_in.txt").read_text(encoding="utf-8"))
+        s_rows = sheet_payload["sheets"][0]["rows"]
+        assert s_rows[0] == ["Quản lý Chi tiêu Tháng", ""], s_rows
+        assert s_rows[1] == ["Hoạt động", "Chi tiêu"], s_rows
+        assert s_rows[2] == ["Gốc", 1000000] and s_rows[5] == ["Khác", 200000], s_rows
+        assert s_rows[6] == ["Tổng cộng", "=SUM(B3:B6)"], s_rows
+
+        sheet_ops = json.loads((rich_capture_dir / "sheet_ops.json").read_text(encoding="utf-8"))
+        op_names = [o["op"] for o in sheet_ops]
+        assert "merge_cells" in op_names and "set_col_width" in op_names and "set_freeze" in op_names and "set_page_setup" in op_names, op_names
+        assert any(o.get("op") == "merge_cells" and o.get("range") == "A1:B1" for o in sheet_ops), sheet_ops
+        assert any(o.get("op") == "format_range" and (o.get("format") or {}).get("fillColor") == "#0F766E" for o in sheet_ops), sheet_ops
+        assert any(o.get("op") == "format_range" and (o.get("format") or {}).get("fillColor") == "#CCFBF1" for o in sheet_ops), sheet_ops
+        assert any(o.get("op") == "format_range" and (o.get("format") or {}).get("numberFormat") == '#,##0" ₫"' for o in sheet_ops), sheet_ops
+
+        # Numeric coercion edge cases
+        assert office_formatter.coerce_cell_value("1.500.000 đ", "Số tiền") == (1500000, "currency_vnd")
+        assert office_formatter.coerce_cell_value("12,5%", "Tỷ lệ") == (0.125, "percent")
+        assert office_formatter.coerce_cell_value("$1,250.50", "Giá") == (1250.5, "currency_usd")
+        assert office_formatter.coerce_cell_value("0912345678", "SĐT") == ("0912345678", "text")
+        assert office_formatter.coerce_cell_value("2026-12-02", "Ngày") == ("2026-12-02", "text")
+        assert office_formatter.coerce_cell_value("1", "STT") == (1, "stt")
+        stt_struct = office_formatter.parse_xlsx_structure(
+            "| STT | Hạng mục | Chi phí |\n|---|---|---|\n| 1 | A | 100 |\n| 2 | B | 200 |",
+            title="Kiểm thử STT",
+        )
+        assert stt_struct["all_rows"][-1] == ["Tổng cộng", "", "=SUM(C3:C4)"], stt_struct["all_rows"]
+
+        # Rich DOCX export & style ops verification
+        rich_md = (
+            "# Báo cáo Chi tiêu\n\n"
+            "## Tổng quan\n\n"
+            "Đoạn **đậm**, *nghiêng* và `<tag>&amp;`.\n\n"
+            "- Mục một\n- Mục hai\n\n"
+            "1. Bước 1\n2. Bước 2\n\n"
+            "| Cột A | Cột B |\n|---|---|\n| Khoản | Số tiền |\n| Điện | 500000 |\n| Nước | 200000 |\n\n"
+            "```bash\necho ok\n```\n"
+        )
+        direct_docx = create_office_document(vi_home, "docx", rich_md, title="", nidooffice_bin=str(rich_stub))
+        assert direct_docx["ok"] and direct_docx["formatted"] is True, direct_docx
+        assert (rich_capture_dir / "create_docx_ext.txt").read_text(encoding="utf-8") == ".html"
+        html_out = (rich_capture_dir / "create_docx_in.txt").read_text(encoding="utf-8")
+        assert "<html" not in html_out and "<body" not in html_out, html_out
+        assert "&lt;tag&gt;&amp;amp;" in html_out, html_out
+        assert "<table><thead><tr><th>Khoản</th><th>Số tiền</th></tr></thead>" in html_out, html_out
+        assert "<ul><li>Mục một</li><li>Mục hai</li></ul>" in html_out, html_out
+        assert "<ol><li>Bước 1</li><li>Bước 2</li></ol>" in html_out, html_out
+        doc_ops = json.loads((rich_capture_dir / "doc_ops.json").read_text(encoding="utf-8"))
+        assert any(o.get("op") == "set_page_setup" and o.get("paper") == "A4" for o in doc_ops), doc_ops
+        assert any(o.get("op") == "setFont" and o.get("fontFamily") == "Be Vietnam Pro" for o in doc_ops), doc_ops
+        assert any(o.get("op") == "setTableCellFormat" and o.get("fill") == "#CCFBF1" for o in doc_ops), doc_ops
+        assert any(o.get("op") == "setTableCellFormat" and o.get("fill") == "#F8FAFC" for o in doc_ops), doc_ops
+        assert any(o.get("op") == "set_header_footer" and o.get("text") == "Trang {PAGE} / {NUMPAGES}" for o in doc_ops), doc_ops
+        assert not any((o.get("target") or {}).get("headingLevel") == 3 for o in doc_ops), doc_ops
+
+        # Legacy stdin-only stub compatibility (zero raw wrappers, zero placeholder headers, formatted=False)
+        legacy_xlsx = create_office_document(vi_home, "xlsx", raw_fenced_gemma, title="", nidooffice_bin=str(stub_office))
+        assert legacy_xlsx["ok"] and legacy_xlsx["formatted"] is False, legacy_xlsx
+        legacy_written = Path(legacy_xlsx["path"]).read_text(encoding="utf-8")
+        assert "```markdown" not in legacy_written and '"action"' not in legacy_written and "Cột A" not in legacy_written, legacy_written
+        assert "| Hoạt động | Chi tiêu |" in legacy_written and "| Gốc | 1000000 |" in legacy_written, legacy_written
+
+        # 24. Chat + Office end-to-end normalization (repeated Key: Value bullet cards, docx|xlsx override, prompt clarity & markdown_render alignment)
+        session_f9_raw = (
+            "Dưới đây là 5 bảng mẫu cho việc quản lý chi tiêu tháng nay:\n\n"
+            "* **TệTốnNăng:** \n"
+            "    Hạng mục: Chi tiêu\n"
+            "    Số tiền: 100000\n"
+            "    Ghi chú: Mua sắm\n\n"
+            "* **ĂnUống:** \n"
+            "    Hạng mục: Chi tiêu\n"
+            "    Số tiền: 50000\n"
+            "    Ghi chú: Ăn uống\n\n"
+            "* **ĐiUtiao:** \n"
+            "    Hạng mục: Chi tiêu\n"
+            "    Số tiền: 20000\n"
+            "    Ghi chú: Đi ăn\n\n"
+            "* **MuaSắm:** \n"
+            "    Hạng mục: Chi tiêu\n"
+            "    Số tiền: 30000\n"
+            "    Ghi chú: \\n\n"
+            "* **ĐiUtiao:** \n"
+            "    Hạng mục: Chi tiêu\n"
+            "    Số tiền: 20000\n"
+            "    Ghi chú: Đi ăn\n\n"
+            'Tương tự, bạn có thể chia sẻ thêm thông tin chi tiết về mỗi mục nếu cần! (Ví dụ: chi tiết mục "Mua Sắm")\n\n'
+            "```nido-action\n"
+            '{"action": "create_office", "type": "docx|xlsx", "title": "Tiêu đề ngắn", "open": true}\n'
+            "```"
+        )
+        user_excel_req = "Tạo file Excel bảng quản lý chi tiêu tháng này gồm 5 hạng mục mẫu và mở NidoOffice"
+        clean_f9, f9_cards = parse_and_execute_ai_actions(
+            session_f9_raw,
+            user_excel_req,
+            home_dir=vi_home,
+            nidooffice_bin=str(rich_stub),
+            manage_systemd=False,
+        )
+        assert len(f9_cards) == 1 and f9_cards[0]["type"] == "xlsx", f9_cards
+        assert "| Danh mục | Số tiền | Ghi chú |" in clean_f9 and "100.000 ₫" in clean_f9 and "\\n" not in clean_f9, clean_f9
+        f9_sheet = json.loads((rich_capture_dir / "create_xlsx_in.txt").read_text(encoding="utf-8"))
+        f9_rows = f9_sheet["sheets"][0]["rows"]
+        assert f9_rows[0] == ["Bảng quản lý chi tiêu tháng này", "", ""], f9_rows
+        assert f9_rows[1] == ["Danh mục", "Số tiền", "Ghi chú"], f9_rows
+        assert f9_rows[2] == ["TệTốnNăng", 100000, "Mua sắm"], f9_rows
+        assert f9_rows[-1] == ["Tổng cộng", "=SUM(B3:B7)", ""], f9_rows
+        f9_ops = json.loads((rich_capture_dir / "sheet_ops.json").read_text(encoding="utf-8"))
+        assert any(o.get("op") == "format_range" and (o.get("format") or {}).get("indent") == 1 for o in f9_ops), f9_ops
+
+        # Exporting .docx from saved bubble strips status footer, outro, and pivots records into styled table
+        f9_saved_bubble = clean_f9 + "\n\nĐã tạo tệp **`bang-quan-ly.xlsx`** (`~/Tài liệu/bang-quan-ly.xlsx`) và mở trong **NidoOffice**."
+        f9_docx = create_office_document(
+            vi_home,
+            "docx",
+            f9_saved_bubble,
+            title="",
+            fallback_title=office_formatter.extract_topic_from_user_prompt(user_excel_req),
+            nidooffice_bin=str(rich_stub),
+        )
+        assert f9_docx["ok"] and f9_docx["formatted"] is True, f9_docx
+        f9_html = (rich_capture_dir / "create_docx_in.txt").read_text(encoding="utf-8")
+        assert "<table><thead><tr><th>Danh mục</th><th>Số tiền</th><th>Ghi chú</th></tr></thead>" in f9_html, f9_html
+        assert "Đã tạo tệp" not in f9_html and "Tương tự, bạn có thể" not in f9_html and "\\n" not in f9_html, f9_html
+        f9_doc_ops = json.loads((rich_capture_dir / "doc_ops.json").read_text(encoding="utf-8"))
+        assert any(o.get("op") == "setFont" and "blockIndexes" in (o.get("target") or {}) for o in f9_doc_ops), f9_doc_ops
+
+        # Prompt topic extractor, display sanitizer & focused non-ambiguous system prompts
+        assert office_formatter.extract_topic_from_user_prompt(user_excel_req) == "Bảng quản lý chi tiêu tháng này"
+        san_e4 = sanitize_assistant_display_text(raw_fenced_gemma)
+        assert '"action"' not in san_e4 and "```markdown" not in san_e4 and "| Hoạt động | Chi tiêu |" in san_e4, san_e4
+        san_tut = sanitize_assistant_display_text(tut_reply)
+        assert '"name": "NidoOS"' in san_tut and "```json" in san_tut, san_tut
+        p_excel = build_assistant_turn_prompt(user_excel_req)
+        p_general = build_assistant_turn_prompt("Xin chào, bạn làm được gì?")
+        assert "docx|xlsx" not in p_excel and "docx|xlsx" not in p_general, (p_excel, p_general)
+
+        # markdown_render placeholder header strip, sub_line indentation, and right-aligned numbers
+        plain_tbl = render_markdown_to_plain("| Cột A | Cột B |\n|---|---|\n| Hạng mục | Số tiền |\n| Điện | 500.000 ₫ |\n| Nước | 50.000 ₫ |")
+        assert "Cột A" not in plain_tbl and "500.000 ₫" in plain_tbl and "  50.000 ₫" in plain_tbl, plain_tbl
+        sub_blocks = parse_markdown_blocks("* **Mục A:**\n    Chi tiết: 123")
+        assert [b["type"] for b in sub_blocks] == ["bullet", "sub_line"], sub_blocks
+        assert render_markdown_to_plain("* **Mục A:**\n    Chi tiết: 123") == "• Mục A:\n    Chi tiết: 123"
+
+        # Live gemma3:1b dangling ```markdown + ```nido-action regression
+        live_gemma_dangling = (
+            "```markdown\n"
+            "| Danh mục | Số tiền | Ghi chú |\n"
+            "|---|---|---|\n"
+            "| **Ăn uống** | 300000 | Chi tiêu hàng ngày |\n"
+            "| **Đi lại** | 500000 | Xăng xe |\n"
+            "```nido-action\n"
+            '{"action": "create_office", "type": "xlsx", "title": "Quản lý Chi Tiết Ngân Sách Tháng", "open": true}\n'
+            "```"
+        )
+        clean_lg, lg_cards = parse_and_execute_ai_actions(
+            live_gemma_dangling,
+            user_excel_req,
+            home_dir=vi_home,
+            nidooffice_bin=str(rich_stub),
+            manage_systemd=False,
+        )
+        assert "```markdown" not in clean_lg and len(lg_cards) == 1, (clean_lg, lg_cards)
+        lg_blocks = parse_markdown_blocks(clean_lg)
+        assert lg_blocks and lg_blocks[0]["type"] == "table", lg_blocks
+        assert "300.000 ₫" in clean_lg and "500.000 ₫" in clean_lg, clean_lg
+        lg_sheet = json.loads((rich_capture_dir / "create_xlsx_in.txt").read_text(encoding="utf-8"))
+        assert lg_sheet["sheets"][0]["rows"][2] == ["Ăn uống", 300000, "Chi tiêu hàng ngày"], lg_sheet
+        assert lg_sheet["sheets"][0]["rows"][-1] == ["Tổng cộng", "=SUM(B3:B4)", ""], lg_sheet
+
+        # Live gemma3:1b closed ```markdown block followed by bare 'nido-action' line
+        live_gemma_bare_marker = (
+            "```markdown\n"
+            "| Danh mục | Số tiền | Ghi chú |\n"
+            "|---|---|---|\n"
+            "| Nhà ở | 150000 | Trung tâm |\n"
+            "```\n\n"
+            "nido-action\n"
+            '{"action": "create_office", "type": "xlsx", "title": "Chi tiêu Tháng", "open": true}\n'
+            "```"
+        )
+        clean_bm, bm_cards = parse_and_execute_ai_actions(
+            live_gemma_bare_marker,
+            user_excel_req,
+            home_dir=vi_home,
+            nidooffice_bin=str(rich_stub),
+            manage_systemd=False,
+        )
+        assert "```" not in clean_bm and "nido-action" not in clean_bm and len(bm_cards) == 1, (clean_bm, bm_cards)
+        assert [b["type"] for b in parse_markdown_blocks(clean_bm)] == ["table", "blank", "paragraph"], parse_markdown_blocks(clean_bm)
+
+        # 25. Full 4-format Office support (multi-sheet XLSX+charts/filter, rich DOCX links/math/hr/widths/landscape, PPTX native deck+tables, PDF, AI routing)
+        # 25a. Multi-sheet XLSX + AutoFilter + Chart
+        multi_xlsx_md = (
+            "# Báo cáo Tài chính Quý 1\n\n"
+            "## Doanh thu theo tháng\n\n"
+            "| Tháng | Doanh thu | Chi phí |\n|---|---|---|\n"
+            "| Tháng 1 | 120000000 | 80000000 |\n"
+            "| Tháng 2 | 150000000 | 90000000 |\n"
+            "| Tháng 3 | 180000000 | 95000000 |\n\n"
+            "## Phân bổ phòng ban\n\n"
+            "| Phòng ban | Ngân sách |\n|---|---|\n"
+            "| Kỹ thuật | 40000000 |\n| Kinh doanh | 30000000 |\n"
+        )
+        res_multi_xlsx = create_office_document(vi_home, "xlsx", multi_xlsx_md, title="", nidooffice_bin=str(rich_stub))
+        assert res_multi_xlsx["ok"] and res_multi_xlsx["formatted"] is True, res_multi_xlsx
+        multi_payload = json.loads((rich_capture_dir / "create_xlsx_in.txt").read_text(encoding="utf-8"))
+        assert len(multi_payload["sheets"]) == 2, multi_payload
+        assert multi_payload["sheets"][0]["rows"][-1] == ["Tổng cộng", "=SUM(B3:B5)", "=SUM(C3:C5)"], multi_payload
+        multi_sheet_ops = json.loads((rich_capture_dir / "sheet_ops.json").read_text(encoding="utf-8"))
+        assert any(o.get("op") == "set_filter" for o in multi_sheet_ops), multi_sheet_ops
+        assert any(o.get("op") == "add_chart" and o.get("chartType") == "line" for o in multi_sheet_ops), multi_sheet_ops
+        assert any(o.get("op") == "add_chart" and o.get("chartType") == "pie" for o in multi_sheet_ops), multi_sheet_ops
+
+        # 25b. Rich DOCX: hyperlinks, safe LaTeX math (vs currency prices), horizontal rule, proportional widths, auto-landscape
+        rich_docx_md = (
+            "# Tài liệu Kỹ thuật & Chi phí\n\n"
+            "Xem [Tài liệu NidoOS](https://nidoos.vn) hoặc https://github.com/nidohub. Giá từ $100 đến $200.\n\n"
+            "Công thức $E = mc^2$ và:\n\n$$\n\\sum_{i=1}^n x_i\n$$\n\n"
+            "---\n\n"
+            "| Mã | Hạng mục | T1 | T2 | T3 | Tổng cộng |\n|---|---|---|---|---|---|\n"
+            "| A1 | Máy chủ | 1000000 | 1200000 | 1300000 | 3500000 |\n"
+            "| A2 | Băng thông | 300000 | 350000 | 400000 | 1050000 |\n"
+        )
+        res_rich_docx = create_office_document(vi_home, "docx", rich_docx_md, title="", nidooffice_bin=str(rich_stub))
+        assert res_rich_docx["ok"] and res_rich_docx["formatted"] is True, res_rich_docx
+        docx_html = (rich_capture_dir / "create_docx_in.txt").read_text(encoding="utf-8")
+        assert '<a href="https://nidoos.vn">Tài liệu NidoOS</a>' in docx_html, docx_html
+        assert '<a href="https://github.com/nidohub">https://github.com/nidohub</a>' in docx_html, docx_html
+        assert "<formula>E = mc^2</formula>" in docx_html, docx_html
+        assert "$100 đến $200" in docx_html and "<formula>100" not in docx_html, docx_html
+        assert "<formula>\\sum_{i=1}^n x_i</formula>" in docx_html, docx_html
+        assert "<p>\u00a0</p>" in docx_html, docx_html
+        assert "Tổng cộng" in docx_html, docx_html
+        hr_ops = office_formatter.build_docx_style_ops(
+            [{"index": 0, "type": "paragraph", "text": "\u00a0"}, {"index": 1, "type": "paragraph", "text": " "}],
+            doc_meta={"table_meta": [], "landscape": False},
+        )
+        hr_borders = [o for o in hr_ops if o.get("op") == "setParagraphFormat" and o.get("borders") == "b"]
+        assert len(hr_borders) == 2, hr_ops
+        docx_ops = json.loads((rich_capture_dir / "doc_ops.json").read_text(encoding="utf-8"))
+        assert any(o.get("op") == "set_page_setup" and o.get("orientation") == "landscape" for o in docx_ops), docx_ops
+        docx_meta_6 = office_formatter.prepare_docx_payload(rich_docx_md, title="")
+        ops_6 = office_formatter.build_docx_style_ops(
+            [{"index": 0, "type": "table", "table": {"rows": 4, "cols": 6}}],
+            doc_meta=docx_meta_6,
+        )
+        assert any(o.get("op") == "setTableCellFormat" and str(o.get("width") or "").endswith("cm") for o in ops_6), ops_6
+
+        # 25c. PowerPoint (.pptx): --spec deck + native addTable/setTableStyle/setTableCell + closing slide
+        slides_log = rich_capture_dir / "slides_ops.json"
+        if slides_log.is_file():
+            slides_log.unlink()
+        pptx_md = (
+            "# Kế hoạch Ra mắt NidoOS\n\n"
+            "Tổng quan lộ trình triển khai hệ sinh thái AI Việt Nam.\n\n"
+            "- Mục tiêu 1: Tốc độ 45%\n"
+            "- Mục tiêu 2: Tài nguyên 120 MB\n"
+            "- Mục tiêu 3: Độ phủ 98%\n\n"
+            "> Tối ưu hóa trải nghiệm bản địa trên mọi thiết bị.\n\n"
+            "---\n\n"
+            "## Số liệu So sánh\n\n"
+            "| Thành phần | Phiên bản cũ | Phiên bản mới |\n|---|---|---|\n"
+            "| Khởi động | 12 giây | 4 giây |\n| RAM | 650 MB | 280 MB |\n\n"
+            "```bash\nnidobox status --json\n```\n"
+        )
+        res_pptx = create_office_document(vi_home, "pptx", pptx_md, title="", nidooffice_bin=str(rich_stub))
+        assert res_pptx["ok"] and res_pptx["filename"].endswith(".pptx"), res_pptx
+        assert (rich_capture_dir / "create_pptx_flag.txt").read_text(encoding="utf-8") == "--spec"
+        pptx_spec = json.loads((rich_capture_dir / "create_pptx_in.txt").read_text(encoding="utf-8"))
+        pages = pptx_spec.get("pages") or []
+        assert len(pages) >= 4, pptx_spec
+        assert pages[0]["type"] == "cover" and pages[-1]["type"] == "closing", (pages[0], pages[-1])
+        slides_ops = json.loads(slides_log.read_text(encoding="utf-8"))
+        assert any(o.get("op") == "addTable" for o in slides_ops), slides_ops
+        assert any(o.get("op") == "setTableStyle" for o in slides_ops), slides_ops
+        assert any(o.get("op") == "setTableCell" for o in slides_ops), slides_ops
+
+        # 25d. Rich PDF export (--type pdf --from <rich.docx>) + legacy refusal
+        res_pdf = create_office_document(vi_home, "pdf", rich_docx_md, title="Báo cáo Kỹ thuật", nidooffice_bin=str(rich_stub))
+        assert res_pdf["ok"] and res_pdf["filename"].endswith(".pdf"), res_pdf
+        assert (rich_capture_dir / "create_pdf_ext.txt").read_text(encoding="utf-8") == ".docx"
+        assert (rich_capture_dir / "create_pdf_flag.txt").read_text(encoding="utf-8") == "--from"
+        legacy_pdf = create_office_document(vi_home, "pdf", rich_docx_md, title="Legacy PDF", nidooffice_bin=str(stub_office))
+        assert not legacy_pdf["ok"] and "NidoOffice" in legacy_pdf["error"], legacy_pdf
+
+        # 25e. Prompt routing, explicit format override, and small-model fallback for pptx & pdf
+        pptx_prompt = build_assistant_turn_prompt("Tạo file PowerPoint giới thiệu NidoOS")
+        pdf_prompt = build_assistant_turn_prompt("Xuất báo cáo PDF về bảo mật hệ thống")
+        assert '"type": "pptx"' in pptx_prompt and '"type": "pdf"' not in pptx_prompt, pptx_prompt
+        assert '"type": "pdf"' in pdf_prompt and '"type": "pptx"' not in pdf_prompt, pdf_prompt
+        assert office_formatter.extract_topic_from_user_prompt("Tạo file PowerPoint giới thiệu NidoOS")
+        assert office_formatter.extract_topic_from_user_prompt("Xuất báo cáo PDF về bảo mật hệ thống")
+        _, pptx_cards = parse_and_execute_ai_actions(
+            "# Giới thiệu NidoOS\n\n- Nhanh\n- Nhẹ\n\n| Hạng mục | Điểm |\n|---|---|\n| AI | 95 |",
+            "Tạo slide PowerPoint giới thiệu NidoOS",
+            home_dir=vi_home,
+            nidooffice_bin=str(rich_stub),
+            manage_systemd=False,
+        )
+        _, pdf_cards = parse_and_execute_ai_actions(
+            '```nido-action\n{"action": "create_word", "type": "docx", "title": "Bảo mật", "open": true, "content": "# Bảo mật\\n\\nNội dung chi tiết."}\n```',
+            "Xuất báo cáo PDF về bảo mật",
+            home_dir=vi_home,
+            nidooffice_bin=str(rich_stub),
+            manage_systemd=False,
+        )
+        assert pptx_cards and pptx_cards[0]["type"] == "pptx", pptx_cards
+        assert pdf_cards and pdf_cards[0]["type"] == "pdf", pdf_cards
+
+        # 26. ASCII multiplication instant math, intent-gated prompting, and role-echo stripping
+        res_5x6 = try_instant_local_command("5x6=", home_dir=vi_home, manage_systemd=False)
+        res_12x8 = try_instant_local_command("12 x 8", home_dir=vi_home, manage_systemd=False)
+        res_grp = try_instant_local_command("(2+3)x4", home_dir=vi_home, manage_systemd=False)
+        assert res_5x6 and res_5x6["handled"] and res_5x6["tier"] == "local" and "**30**" in res_5x6["reply"], res_5x6
+        assert "`5x6` = **30**" in res_5x6["reply"] and "5x6==" not in res_5x6["reply"], res_5x6
+        assert res_12x8 and res_12x8["handled"] and "**96**" in res_12x8["reply"], res_12x8
+        assert res_grp and res_grp["handled"] and "**20**" in res_grp["reply"], res_grp
+        assert is_math_prompt("0x10") is False and is_math_prompt("file xlsx") is False
+
+        qa_prompt = build_assistant_turn_prompt("Thủ đô của Pháp là gì?")
+        hi_prompt = build_assistant_turn_prompt("Xin chào, bạn làm được gì?")
+        for bare_p in (qa_prompt, hi_prompt):
+            for leaked in ("nido-action", "create_office", "create_reminder", "save_email_draft", "nidobox_ocr_to_office"):
+                assert leaked not in bare_p, (leaked, bare_p)
+
+        rem_prompt = build_assistant_turn_prompt("Nhắc tôi họp lúc 15:00")
+        assert "create_reminder" in rem_prompt and "save_email_draft" not in rem_prompt and "nidobox_ocr_to_office" not in rem_prompt, rem_prompt
+        mail_prompt = build_assistant_turn_prompt("Viết email nháp gửi khách hàng")
+        assert "save_email_draft" in mail_prompt and "create_reminder" not in mail_prompt, mail_prompt
+        sys_prompt = build_assistant_turn_prompt("Chỉnh độ sáng màn hình 60%")
+        assert "system_control" in sys_prompt and "create_office" not in sys_prompt, sys_prompt
+
+        echo_clean, _ = parse_and_execute_ai_actions(
+            "Trợ lý: Kết quả là 30.",
+            "Năm cộng hai lăm bằng mấy?",
+            home_dir=vi_home,
+            manage_systemd=False,
+        )
+        assert echo_clean == "Kết quả là 30.", echo_clean
+        assert sanitize_assistant_display_text("Assistant: Hello") == "Hello"
+        assert open_in_nidooffice(vi_home / "test.xlsx") is False
 
     print("nido-hub self-test passed.")
     return 0

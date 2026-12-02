@@ -1,10 +1,13 @@
-.PHONY: help assets packages ime-bridge apt-repo dev-apt dev-apt-deploy release-apt release-apt-deploy release-apt-native release-apt-native-deploy check security-audit native-packages native-packages-amd64 native-packages-arm64 iso iso-arm64 iso-arm64-fast docker-iso clean
+.PHONY: help assets packages ime-bridge apt-repo dev-apt dev-apt-deploy release-apt release-apt-deploy release-apt-native release-apt-native-deploy apt-check-expiry apt-renew-metadata check security-audit native-packages native-packages-amd64 native-packages-arm64 iso iso-arm64 iso-arm64-fast docker-iso clean
 
 UBUNTU_VERSION     ?= 26.04
 NIDO_VERSION       ?= 0.2.1
 DEB_VERSION_SUFFIX ?= +dev$(shell date -u +%Y%m%d%H%M)
 APT_GPG_KEY        ?= AC980631CB8BA9D2602A0990528AF2083F61DC2F
 APT_PAGES_PROJECT  ?= ubuntu-nido-apt
+APT_VALID_DAYS     ?= 90
+APT_PRIMARY_URL    ?= https://apt.nido-holdings.com
+APT_FALLBACK_URL   ?= https://ubuntu-nido-apt.pages.dev
 
 help:
 	@echo "NidoOS (NidoHub) Build & Verification Targets"
@@ -23,6 +26,8 @@ help:
 	@echo "  make native-packages-amd64  Build Stage 2 native Cython/SEA packages for amd64 (requires Docker)"
 	@echo "  make native-packages-arm64  Build Stage 2 native Cython/SEA packages for arm64 (requires Docker)"
 	@echo "  make release-apt-native-deploy  Build Stage 1+2 native APT repo (resolute=native, noble=all) & deploy"
+	@echo "  make apt-check-expiry   Verify live APT GPG signatures & Valid-Until lifetime across both domains"
+	@echo "  make apt-renew-metadata Re-sign & deploy APT metadata with fresh Valid-Until (+$(APT_VALID_DAYS)d) & verify"
 	@echo "  make iso            Build NidoOS amd64 ISO (Linux host/root)"
 	@echo "  make iso-arm64      Build NidoOS arm64 ISO (Linux host/root)"
 	@echo "  make iso-arm64-fast Build NidoOS arm64 ISO locally (FAST_ISO=1 + ext4 workspace/cache)"
@@ -39,12 +44,12 @@ ime-bridge:
 	APT_GPG_KEY="$(APT_GPG_KEY)" bash scripts/build_ime_bridge.sh --arch all --out-dir packages/vendor
 
 apt-repo: packages
-	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --out-dir apt-repo
+	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
 
 dev-apt:
 	@test -n "$(DEB_VERSION_SUFFIX)" || { echo "DEB_VERSION_SUFFIX must be non-empty"; exit 1; }
 	DEB_VERSION_SUFFIX="$(DEB_VERSION_SUFFIX)" bash packages/build-all.sh
-	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --out-dir apt-repo
+	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
 	cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
 	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1; then \
 		for suite in resolute noble; do \
@@ -62,7 +67,7 @@ dev-apt-deploy: dev-apt
 
 release-apt:
 	DEB_VERSION_SUFFIX="" bash packages/build-all.sh
-	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --out-dir apt-repo
+	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
 	cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
 	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1; then \
 		for suite in resolute noble; do \
@@ -99,10 +104,10 @@ native-packages-arm64:
 
 release-apt-native:
 	DEB_VERSION_SUFFIX="" bash packages/build-all.sh
-	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.5_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.5_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.24_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.24_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.5_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.5_amd64.deb ]; then \
+	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.5_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.5_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.31_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.31_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.5_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.5_amd64.deb ]; then \
 		APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
 	fi
-	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --out-dir apt-repo
+	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
 	cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
 	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1; then \
 		for suite in resolute noble; do \
@@ -117,6 +122,12 @@ release-apt-native:
 
 release-apt-native-deploy: release-apt-native
 	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+
+apt-check-expiry:
+	python3 scripts/check_apt_expiry.py --url "$(APT_PRIMARY_URL)" --url "$(APT_FALLBACK_URL)" --keyring packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc --verify-gpg --warn-days 21 --min-days 7
+
+apt-renew-metadata: release-apt-native-deploy
+	$(MAKE) apt-check-expiry
 
 iso: assets packages
 	cd iso-builder && sudo TARGET_ARCH=amd64 UBUNTU_VERSION=$(UBUNTU_VERSION) NIDO_VERSION=$(NIDO_VERSION) ./build.sh

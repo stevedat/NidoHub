@@ -47,10 +47,10 @@ jobs:
           test -x /usr/bin/nidooffice-desktop
           test -x /opt/NidoOffice/genoffice
           sudo apt-get update
-          apt-cache policy vielotus | grep -q "ubuntu-nido-apt"
-          apt-cache policy nidobox | grep -q "ubuntu-nido-apt"
-          apt-cache policy nidooffice-desktop | grep -q "ubuntu-nido-apt"
-          apt-cache policy nido-desktop | grep -q "ubuntu-nido-apt"
+          apt-cache policy vielotus | grep -qE "apt\.nido-holdings\.com|ubuntu-nido-apt"
+          apt-cache policy nidobox | grep -qE "apt\.nido-holdings\.com|ubuntu-nido-apt"
+          apt-cache policy nidooffice-desktop | grep -qE "apt\.nido-holdings\.com|ubuntu-nido-apt"
+          apt-cache policy nido-desktop | grep -qE "apt\.nido-holdings\.com|ubuntu-nido-apt"
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./packages/vendor/nido-ime-bridge_*_amd64.deb ./packages/dist/nido-desktop_*_all.deb
           /usr/lib/ibus/nido-ibus-vielotus --self-test
           dpkg --compare-versions "$(dpkg-query -W -f='${Version}' nidobox)" ge "1.5.0"

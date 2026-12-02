@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "distro": "NidoOS",
   "release": "0.2.1",
-  "aptRepo": "https://ubuntu-nido-apt.pages.dev",
+  "aptRepo": "https://apt.nido-holdings.com",
   "editions": [
     {
       "id": "core",
@@ -13,29 +13,29 @@
       "protected": true,
       "status": "available",
       "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings"],
-      "description": "Gói tổng hợp Nido Minimal Desktop (NidoAI Gateway, NidoAgent, Geary Mail, Himalaya CLI và Trung tâm NidoHub)."
+      "description": "Bộ nền tảng NidoOS gồm Trợ lý AI, ứng dụng thư và Trung tâm NidoHub."
     },
     {
       "id": "office-cli",
-      "name": "NidoOffice (Bộ Văn phòng AI & CLI)",
+      "name": "NidoOffice",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["nidooffice-cli", "nidooffice-desktop"],
-      "description": "Bộ ứng dụng văn phòng mặc định cho Word (.docx), Excel (.xlsx), Slide (.pptx), PDF & Markdown."
+      "description": "Bộ ứng dụng văn phòng mặc định cho tài liệu Word, bảng tính Excel, trình chiếu và PDF."
     },
     {
       "id": "sen-viet",
-      "name": "Bàn phím SenBoard (8 ngôn ngữ — IBus)",
+      "name": "Bàn phím SenBoard",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["vielotus", "nido-ime-bridge"],
-      "description": "Bàn phím đa ngôn ngữ SenBoard (Tiếng Việt Telex/VNI + 7 ngôn ngữ Latin toàn cầu, hoàn tác 1 phím, không gạch chân) tích hợp trực tiếp qua GNOME IBus."
+      "description": "Bộ gõ đa ngôn ngữ (Tiếng Việt Telex/VNI và 7 ngôn ngữ Latin, hoàn tác 1 phím, không gạch chân)."
     },
     {
       "id": "nidobox",
@@ -46,7 +46,7 @@
       "protected": true,
       "status": "available",
       "packages": ["nidobox"],
-      "description": "NidoDrop LAN QR, Chụp & OCR (ngoại tuyến & AI giữ bảng), dịch & xuất NidoOffice, đổi ảnh đa luồng, giải nén giữ dấu & mở khoá ổ NTFS."
+      "description": "Chia sẻ tệp qua mã QR, chụp và nhận diện chữ trên ảnh, đổi cỡ ảnh, giải nén giữ dấu và mở ổ đĩa ngoài."
     }
   ],
   "apps": [

@@ -101,7 +101,7 @@ BUILTIN_AUTOMATION_TEMPLATES: tuple[dict[str, Any], ...] = (
     {
         "id": "morning-brief",
         "title": "Tóm tắt lịch & thư mỗi sáng",
-        "description": "Đọc lịch GNOME hôm nay cùng tiêu đề thư mới lúc 08:00 và gửi thông báo.",
+        "description": "Đọc lịch hôm nay cùng tiêu đề thư mới lúc 08:00 và gửi thông báo.",
         "triggerType": "daily",
         "triggerTime": "08:00",
         "triggerWeekday": "Mon",
@@ -115,7 +115,7 @@ BUILTIN_AUTOMATION_TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "auto-ocr-folder",
-        "title": "Tự đọc chữ (OCR) ảnh mới vào thư mục",
+        "title": "Tự nhận diện chữ từ ảnh mới",
         "description": "Khi có ảnh hoặc PDF mới trong ~/Documents/NidoAutoOCR, trích xuất văn bản ra tệp ghi chú.",
         "triggerType": "folder",
         "triggerTime": "09:00",
@@ -178,7 +178,8 @@ def _write_json_file(path: Path, payload: Any, mode: int = 0o600) -> None:
 
 
 def _slugify(text: str, default: str = "tai-lieu") -> str:
-    norm = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii")
+    src = (text or "").replace("đ", "d").replace("Đ", "D")
+    norm = unicodedata.normalize("NFKD", src).encode("ascii", "ignore").decode("ascii")
     cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", norm.lower()).strip("-")
     return (cleaned[:48] or default).strip("-") or default
 
@@ -239,6 +240,11 @@ def _preprocess_math_text(raw: str) -> str:
     )
     expr = re.sub(r"\s*(?:=|bằng\s+bao\s+nhiêu\??|là\s+bao\s+nhiêu\??|\?+)\s*$", "", expr, flags=re.IGNORECASE)
     expr = expr.replace("×", "*").replace("⋅", "*").replace("÷", "/").replace("−", "-").replace("^", "**")
+    expr = re.sub(
+        r"\b0[xX][0-9a-fA-F]+\b|((?<=[\d)])\s*[xX]\s*(?=[\d(]))",
+        lambda m: m.group(0) if m.group(1) is None else "*",
+        expr,
+    )
 
     # Convert Vietnamese grouped thousands (e.g. 2.400.000, 15.000) before comma->dot decimal normalization.
     expr = re.sub(r"(?<![\d.])(\d{1,3}(?:\.\d{3})+)(?![\d.,])", lambda m: m.group(1).replace(".", ""), expr)
@@ -391,7 +397,8 @@ def evaluate_math_expression(raw: str) -> dict[str, Any]:
         else:
             display = res.quantize(Decimal("0.000001")).normalize()
         formatted = _format_decimal(display)
-        reply = f"**Kết quả tính nhanh:** `{text}` = **{formatted}**"
+        disp_expr = re.sub(r"\s*[=?]+\s*$", "", text).strip() or text
+        reply = f"**Kết quả tính nhanh:** `{disp_expr}` = **{formatted}**"
         return {
             "ok": True,
             "expression": expr,
@@ -420,7 +427,11 @@ def is_math_prompt(text: str) -> bool:
     if re.search(r"[a-zA-ZÀ-ỹ]{12,}", re.sub(r"^(?:tính\s+nhanh|tính\s+giúp|tính|kết\s+quả|bằng\s+bao\s+nhiêu|calc|calculate)\s*[:=]?\s*", "", s, flags=re.IGNORECASE)):
         return False
     has_digit = bool(re.search(r"\d", s))
-    has_op = bool(re.search(r"[+\-*/÷×^%=]", s) or re.search(r"\b(?:của|of)\b", s, re.IGNORECASE))
+    has_op = bool(
+        re.search(r"[+\-*/÷×^%=]", s)
+        or (not re.search(r"\b0[xX][0-9a-fA-F]+\b", s) and re.search(r"(?<=[\d)])\s*[xX]\s*(?=[\d(])", s))
+        or re.search(r"\b(?:của|of)\b", s, re.IGNORECASE)
+    )
     if not (has_digit and has_op):
         return False
     return bool(evaluate_math_expression(s).get("ok"))
@@ -784,6 +795,8 @@ def search_notes(home_dir: Path | None, query: str, limit: int = 10) -> list[dic
 
 def open_in_nidooffice(file_path: str | Path) -> bool:
     """Open a document in NidoOffice Desktop (falling back to xdg-open)."""
+    if os.environ.get("NIDO_HUB_SELF_TEST") == "1" or os.environ.get("NIDO_TEST_NO_GUI_OPEN") == "1":
+        return False
     p = str(file_path)
     app_bin = shutil.which("nidooffice-desktop") or shutil.which("xdg-open") or shutil.which("open")
     if not app_bin:
@@ -792,6 +805,8 @@ def open_in_nidooffice(file_path: str | Path) -> bool:
 
 
 def open_path_in_files(path: str | Path) -> bool:
+    if os.environ.get("NIDO_HUB_SELF_TEST") == "1" or os.environ.get("NIDO_TEST_NO_GUI_OPEN") == "1":
+        return False
     p = Path(path)
     target = str(p.parent if p.is_file() else p)
     opener = shutil.which("xdg-open") or shutil.which("open")
@@ -832,30 +847,114 @@ def _parse_nidooffice_error(res_stdout: str, res_stderr: str, returncode: int) -
     return raw_fallback[:220]
 
 
-def _clean_office_export_content(content: str) -> str:
-    """Strip stray nido-action/code wrappers and prompt boilerplate from Office export body."""
+def _extract_office_export_payload(content: str, title: str = "") -> tuple[str, str]:
+    """Unwrap action/markdown wrappers and recover clean export body + embedded title."""
+    import office_formatter as _ofmt
+
     raw = (content or "").strip()
     if not raw:
-        return ""
-    if re.search(r'^\s*\{\s*"action"\s*:', raw):
+        return "", ""
+
+    recovered_title = ""
+    if re.search(r'\{\s*"action"\s*:', raw):
         cleaned_txt, recovered = _extract_action_blocks_and_clean_text(raw)
-        picked = ""
+        picked_content = ""
         for item in recovered:
+            if not recovered_title:
+                t_cand = str(item.get("title") or "").strip()
+                if t_cand:
+                    recovered_title = t_cand
             c = str(item.get("content") or item.get("body") or "").strip()
-            if c:
-                picked = c
-                break
-        raw = (picked or cleaned_txt or raw).strip()
-    raw = re.sub(r"```nido-action\b[^\n]*", "", raw, flags=re.IGNORECASE)
-    if raw.count("```") % 2 == 1:
-        raw = re.sub(r"\n?```\s*$", "", raw)
-    raw = re.sub(
-        r"^(?:Dữ liệu bảng dưới dạng Markdown chuẩn|Dưới đây là bảng(?: dữ liệu)? dưới dạng Markdown)\s*:?\s*\n+",
-        "",
-        raw.strip(),
-        flags=re.IGNORECASE,
+            if c and not picked_content:
+                picked_content = c
+        raw = (picked_content or cleaned_txt or raw).strip()
+
+    cleaned_body = _ofmt.clean_markdown_table_boilerplate(raw)
+    return cleaned_body, recovered_title
+
+
+def _clean_office_export_content(content: str) -> str:
+    """Strip stray nido-action/code wrappers and prompt boilerplate from Office export body."""
+    body, _ = _extract_office_export_payload(content)
+    return body
+
+
+def _strip_role_echo_prefix(text: str) -> str:
+    return re.sub(r"^(?:Trợ\s+lý|Assistant)\s*:\s*", "", (text or "").lstrip(), flags=re.IGNORECASE).strip()
+
+
+def sanitize_assistant_display_text(text: str) -> str:
+    """Clean legacy raw action JSON wrappers and format repeated records as tables for UI display."""
+    import office_formatter as _ofmt
+
+    raw = _strip_role_echo_prefix(text)
+    if not raw:
+        return ""
+    if re.search(r'\{\s*"action"\s*:', raw):
+        cleaned_txt, recovered = _extract_action_blocks_and_clean_text(raw)
+        if not cleaned_txt:
+            for item in recovered:
+                cand = str(item.get("content") or item.get("body") or "").strip()
+                if cand:
+                    cleaned_txt = _ofmt.clean_markdown_table_boilerplate(cand)
+                    break
+        raw = cleaned_txt or raw
+    return _ofmt.normalize_assistant_markdown(raw, convert_records=True)
+
+
+def _build_rich_docx(
+    office_bin: str,
+    body: str,
+    clean_title: str,
+    target_docx: Path,
+    tmp_dir: Path,
+) -> tuple[bool, bool, str]:
+    """Create and format a styled .docx file using NidoOffice Desktop CLI."""
+    import office_formatter as _ofmt
+
+    doc_payload = _ofmt.prepare_docx_payload(body, title=clean_title)
+    in_path = tmp_dir / "doc.html"
+    in_path.write_text(doc_payload["html"], encoding="utf-8")
+    res = subprocess.run(
+        [office_bin, "create", "--type", "docx", "--out", str(target_docx), "--from", str(in_path), "--json"],
+        capture_output=True,
+        text=True,
+        timeout=30.0,
+        check=False,
     )
-    return raw.strip()
+    if res.returncode != 0 or not target_docx.is_file():
+        err_msg = _parse_nidooffice_error(res.stdout or "", res.stderr or "", res.returncode)
+        return False, False, f"Không tạo được tệp .docx: {err_msg}"
+
+    read_res = subprocess.run(
+        [office_bin, "docs", "read", str(target_docx), "--json"],
+        capture_output=True,
+        text=True,
+        timeout=20.0,
+        check=False,
+    )
+    doc_items: list[dict[str, Any]] = []
+    if read_res.returncode == 0 and (read_res.stdout or "").strip():
+        try:
+            read_obj = json.loads(read_res.stdout)
+            if isinstance(read_obj, dict):
+                detail = read_obj.get("detail") or {}
+                items = detail.get("items") or []
+                if isinstance(items, list):
+                    doc_items = [it for it in items if isinstance(it, dict)]
+        except ValueError:
+            doc_items = []
+    ops = _ofmt.build_docx_style_ops(doc_items, doc_meta=doc_payload)
+    ops_path = tmp_dir / "doc_ops.json"
+    ops_path.write_text(json.dumps(ops, ensure_ascii=False), encoding="utf-8")
+    apply_res = subprocess.run(
+        [office_bin, "docs", "apply", str(target_docx), "--ops", str(ops_path), "--force", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=30.0,
+        check=False,
+    )
+    return True, apply_res.returncode == 0, ""
 
 
 def create_office_document(
@@ -866,19 +965,32 @@ def create_office_document(
     filename: str = "",
     open_app: bool = False,
     nidooffice_bin: str | None = None,
+    fallback_title: str = "",
 ) -> dict[str, Any]:
-    """Create a real .docx or .xlsx file using nidooffice CLI and optionally launch NidoOffice."""
+    """Create a formatted .docx, .xlsx, .pptx, or .pdf file using nidooffice CLI and optionally open it."""
     fmt = (doc_type or "").strip().lower().lstrip(".")
-    if fmt not in {"docx", "xlsx"}:
+    if fmt not in {"docx", "xlsx", "pptx", "pdf"}:
         return {"ok": False, "path": "", "error": f"Định dạng tài liệu không hỗ trợ: {doc_type}"}
 
     import assistant_actions as _act
+    import office_formatter as _ofmt
 
     home = home_dir or Path.home()
     docs_dir, _ = _act.resolve_xdg_user_dir(home, "documents")
     docs_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    base_name = _slugify(filename or title or f"tai-lieu-nidohub-{stamp}", default=f"tai-lieu-{stamp}")
+
+    body, recovered_title = _extract_office_export_payload(content, title)
+    body = _ofmt.clean_office_document_body(body)
+    clean_title = _ofmt.infer_document_title(
+        body,
+        explicit_title=title,
+        recovered_title=recovered_title,
+        fallback_title=fallback_title,
+        doc_type=fmt,
+    )[:80]
+
+    base_name = _slugify(filename or clean_title or f"tai-lieu-nidohub-{stamp}", default=f"tai-lieu-{stamp}")
     if base_name.endswith(f".{fmt}"):
         base_name = base_name[: -(len(fmt) + 1)]
     out_path = docs_dir / f"{base_name}.{fmt}"
@@ -891,40 +1003,252 @@ def create_office_document(
         or shutil.which("nidooffice")
         or "/usr/bin/nidooffice"
     )
-    cmd = [
-        office_bin,
-        "create",
-        "--type",
-        fmt,
-        "--out",
-        str(out_path),
-        "--from",
-        "-",
-        "--json",
-    ]
 
-    clean_title = (title or "").strip()[:80]
-    body = _clean_office_export_content(content)
     if not body:
-        body = f"# {clean_title or 'Tài liệu mới'}\n\nĐược tạo bởi Trợ lý NidoHub."
-    elif fmt == "docx" and clean_title and not re.match(r"^#\s+", body):
-        body = f"# {clean_title}\n\n{body}"
+        body = f"# {clean_title}\n\nĐược tạo bởi Trợ lý NidoHub."
 
-    try:
-        res = subprocess.run(
-            cmd,
-            input=body + "\n",
-            capture_output=True,
-            text=True,
-            timeout=30.0,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": False, "path": "", "error": f"Lỗi khi gọi nidooffice: {exc}"}
+    rich_cli = _ofmt.nidooffice_supports_rich_ops(office_bin)
+    formatted = False
 
-    if res.returncode != 0 or not out_path.is_file():
-        err_msg = _parse_nidooffice_error(res.stdout or "", res.stderr or "", res.returncode)
-        return {"ok": False, "path": "", "error": f"Không tạo được tệp .{fmt}: {err_msg}"}
+    if rich_cli:
+        try:
+            with tempfile.TemporaryDirectory(prefix="nido-office-export-") as td:
+                tmp_dir = Path(td)
+                if fmt == "xlsx":
+                    wb = _ofmt.parse_xlsx_workbook(body, title=clean_title)
+                    in_path = tmp_dir / "sheet.json"
+                    in_path.write_text(
+                        json.dumps(
+                            {"sheets": [{"name": s["sheet_name"], "rows": s["all_rows"]} for s in wb["sheets"]]},
+                            ensure_ascii=False,
+                        ),
+                        encoding="utf-8",
+                    )
+                    res = subprocess.run(
+                        [office_bin, "create", "--type", "xlsx", "--out", str(out_path), "--from", str(in_path), "--json"],
+                        capture_output=True,
+                        text=True,
+                        timeout=30.0,
+                        check=False,
+                    )
+                    if res.returncode != 0 or not out_path.is_file():
+                        err_msg = _parse_nidooffice_error(res.stdout or "", res.stderr or "", res.returncode)
+                        return {"ok": False, "path": "", "error": f"Không tạo được tệp .{fmt}: {err_msg}"}
+
+                    ops = _ofmt.build_xlsx_workbook_style_ops(wb)
+                    ops_path = tmp_dir / "sheet_ops.json"
+                    ops_path.write_text(json.dumps(ops, ensure_ascii=False), encoding="utf-8")
+                    apply_res = subprocess.run(
+                        [office_bin, "sheet", "apply", str(out_path), "--ops", str(ops_path), "--force", "--json"],
+                        capture_output=True,
+                        text=True,
+                        timeout=30.0,
+                        check=False,
+                    )
+                    formatted = apply_res.returncode == 0
+                elif fmt == "docx":
+                    ok_doc, formatted, err_msg = _build_rich_docx(office_bin, body, clean_title, out_path, tmp_dir)
+                    if not ok_doc:
+                        return {"ok": False, "path": "", "error": err_msg}
+                elif fmt == "pdf":
+                    src_docx = tmp_dir / "source.docx"
+                    ok_src, _fmt_src, err_src = _build_rich_docx(office_bin, body, clean_title, src_docx, tmp_dir)
+                    if not ok_src:
+                        return {"ok": False, "path": "", "error": err_src.replace(".docx", ".pdf")}
+                    res = subprocess.run(
+                        [office_bin, "create", "--type", "pdf", "--from", str(src_docx), "--out", str(out_path), "--json"],
+                        capture_output=True,
+                        text=True,
+                        timeout=45.0,
+                        check=False,
+                    )
+                    if res.returncode != 0 or not out_path.is_file():
+                        err_msg = _parse_nidooffice_error(res.stdout or "", res.stderr or "", res.returncode)
+                        return {"ok": False, "path": "", "error": f"Không tạo được tệp .pdf: {err_msg}"}
+                    formatted = True
+                else:
+                    deck = _ofmt.markdown_to_pptx_deck(body, title=clean_title)
+                    spec_path = tmp_dir / "deck_spec.json"
+                    spec_path.write_text(json.dumps(deck["spec"], ensure_ascii=False), encoding="utf-8")
+                    res = subprocess.run(
+                        [office_bin, "create", "--type", "pptx", "--spec", str(spec_path), "--out", str(out_path), "--json"],
+                        capture_output=True,
+                        text=True,
+                        timeout=45.0,
+                        check=False,
+                    )
+                    if res.returncode != 0 or not out_path.is_file():
+                        err_msg = _parse_nidooffice_error(res.stdout or "", res.stderr or "", res.returncode)
+                        return {"ok": False, "path": "", "error": f"Không tạo được tệp .pptx: {err_msg}"}
+                    formatted = True
+                    deck_tables = list(deck.get("tables") or [])
+                    if deck_tables:
+                        add_ops = [
+                            {
+                                "op": "addTable",
+                                "target": {"slide": t["slide_idx"]},
+                                "rows": len(t["rows"]),
+                                "cols": t["cols"],
+                                "offset": t["offset"],
+                                "colWidthsEmu": t["colWidthsEmu"],
+                                "rowHeightsEmu": t["rowHeightsEmu"],
+                            }
+                            for t in deck_tables
+                        ]
+                        add_path = tmp_dir / "add_tables.json"
+                        add_path.write_text(json.dumps(add_ops, ensure_ascii=False), encoding="utf-8")
+                        add_res = subprocess.run(
+                            [office_bin, "slides", "apply", str(out_path), "--ops", str(add_path), "--force", "--json"],
+                            capture_output=True,
+                            text=True,
+                            timeout=30.0,
+                            check=False,
+                        )
+                        if add_res.returncode == 0:
+                            s_read = subprocess.run(
+                                [office_bin, "slides", "read", str(out_path), "--json"],
+                                capture_output=True,
+                                text=True,
+                                timeout=20.0,
+                                check=False,
+                            )
+                            slide_table_ids: dict[int, str] = {}
+                            if s_read.returncode == 0 and (s_read.stdout or "").strip():
+                                try:
+                                    sr_obj = json.loads(s_read.stdout)
+                                    detail_obj = sr_obj.get("detail") if isinstance(sr_obj, dict) else {}
+                                    raw_pages = (
+                                        (detail_obj.get("pages") if isinstance(detail_obj, dict) else None)
+                                        or (
+                                            detail_obj.get("slides")
+                                            if isinstance(detail_obj, dict) and isinstance(detail_obj.get("slides"), list)
+                                            else None
+                                        )
+                                        or (sr_obj.get("pages") if isinstance(sr_obj, dict) else None)
+                                        or (
+                                            sr_obj.get("slides")
+                                            if isinstance(sr_obj, dict) and isinstance(sr_obj.get("slides"), list)
+                                            else None
+                                        )
+                                        or []
+                                    )
+                                    slides_list = raw_pages if isinstance(raw_pages, list) else []
+                                    for sl_i, sl_entry in enumerate(slides_list):
+                                        if not isinstance(sl_entry, dict):
+                                            continue
+                                        idx_val = sl_entry.get("index")
+                                        s_idx_key = int(idx_val) if isinstance(idx_val, int) else sl_i
+                                        for el in (sl_entry.get("elements") or []):
+                                            if isinstance(el, dict) and el.get("type") == "table" and el.get("id"):
+                                                slide_table_ids[s_idx_key] = str(el["id"])
+                                except ValueError:
+                                    slide_table_ids = {}
+                            fill_ops: list[dict[str, Any]] = []
+                            for t in deck_tables:
+                                tbl_id = slide_table_ids.get(int(t["slide_idx"]))
+                                if not tbl_id:
+                                    continue
+                                target_tbl = {"slide": int(t["slide_idx"]), "el": tbl_id}
+                                fill_ops.append(
+                                    {
+                                        "op": "setTableStyle",
+                                        "target": target_tbl,
+                                        "styleId": "No Style, Table Grid",
+                                        "firstRow": True,
+                                        "lastRow": bool(t.get("has_total")),
+                                        "bandRow": True,
+                                        "borderPreset": "all",
+                                        "borderColor": "#CBD5E1",
+                                        "borderWidthPt": 0.75,
+                                    }
+                                )
+                                t_rows = t["rows"]
+                                n_rows = len(t_rows)
+                                for r_i, row_vals in enumerate(t_rows):
+                                    is_hdr = r_i == 0
+                                    is_tot = bool(t.get("has_total")) and r_i == n_rows - 1
+                                    for c_i, cell_val in enumerate(row_vals):
+                                        cell_str = str(cell_val or "")
+                                        is_num = (not is_hdr) and bool(
+                                            re.match(r"^(?:-?[\d.,]+(?:\s*(?:₫|đ|vnđ|vnd|usd|%))?|\$[\d.,]+)$", cell_str.strip(), re.IGNORECASE)
+                                        )
+                                        align = "center" if is_hdr else ("right" if is_num else "left")
+                                        run_color = "#0F766E" if (is_hdr or is_tot) else "#1E293B"
+                                        fill_ops.append(
+                                            {
+                                                "op": "setTableCell",
+                                                "target": target_tbl,
+                                                "row": r_i,
+                                                "col": c_i,
+                                                "paragraphs": [
+                                                    {
+                                                        "align": align,
+                                                        "runs": [
+                                                            {
+                                                                "text": cell_str,
+                                                                "fontSize": 13,
+                                                                "bold": bool(is_hdr or is_tot),
+                                                                "color": run_color,
+                                                            }
+                                                        ],
+                                                    }
+                                                ],
+                                            }
+                                        )
+                            if fill_ops:
+                                fill_path = tmp_dir / "fill_tables.json"
+                                fill_path.write_text(json.dumps(fill_ops, ensure_ascii=False), encoding="utf-8")
+                                fill_res = subprocess.run(
+                                    [office_bin, "slides", "apply", str(out_path), "--ops", str(fill_path), "--force", "--json"],
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=30.0,
+                                    check=False,
+                                )
+                                if fill_res.returncode != 0:
+                                    formatted = False
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ok": False, "path": "", "error": f"Lỗi khi gọi nidooffice: {exc}"}
+    else:
+        if fmt in {"pptx", "pdf"}:
+            return {
+                "ok": False,
+                "path": "",
+                "error": f"Xuất tệp .{fmt} yêu cầu NidoOffice Desktop. Vui lòng cài đặt NidoOffice trong tab Ứng dụng.",
+            }
+        if fmt == "xlsx":
+            struct = _ofmt.parse_xlsx_structure(body, title=clean_title)
+            stdin_payload = struct["clean_markdown_table"] or body
+        else:
+            stdin_payload = body
+            if clean_title and not re.match(r"^#\s+", stdin_payload):
+                stdin_payload = f"# {clean_title}\n\n{stdin_payload}"
+        cmd = [
+            office_bin,
+            "create",
+            "--type",
+            fmt,
+            "--out",
+            str(out_path),
+            "--from",
+            "-",
+            "--json",
+        ]
+        try:
+            res = subprocess.run(
+                cmd,
+                input=stdin_payload + "\n",
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"ok": False, "path": "", "error": f"Lỗi khi gọi nidooffice: {exc}"}
+
+        if res.returncode != 0 or not out_path.is_file():
+            err_msg = _parse_nidooffice_error(res.stdout or "", res.stderr or "", res.returncode)
+            return {"ok": False, "path": "", "error": f"Không tạo được tệp .{fmt}: {err_msg}"}
 
     opened = open_in_nidooffice(out_path) if open_app else False
     return {
@@ -935,6 +1259,7 @@ def create_office_document(
         "filename": out_path.name,
         "title": clean_title or out_path.stem,
         "opened": opened,
+        "formatted": formatted,
         "error": "",
     }
 
@@ -1899,7 +2224,7 @@ def run_automation_by_id(
                     summary = ai_txt or "Tác vụ AI thất bại."
                 else:
                     out_mode = str(rule.get("outputMode") or "notify").lower()
-                    if out_mode in {"docx", "xlsx"}:
+                    if out_mode in {"docx", "xlsx", "pptx", "pdf"}:
                         doc_res = create_office_document(
                             home,
                             out_mode,
@@ -2024,7 +2349,7 @@ def try_instant_local_command(
             return {"handled": True, "reply": calc_res["reply"], "actions": [], "tier": "local"}
 
     # 2. Calendar Queries (exclude requests asking to draft/write a new document)
-    if not re.search(r"\b(?:word|docx|excel|xlsx)\b", low) and re.search(
+    if not re.search(r"\b(?:word|docx|excel|xlsx|pptx|powerpoint|slides?|pdf)\b", low) and re.search(
         r"(?:\bxem\s+lịch\b|\blịch\s+(?:hôm\s+nay|ngày\s+mai|tuần|họp|của\s+tôi)\b|\bhôm\s+nay\s+có\s+lịch\b|\bngày\s+mai\s+có\s+lịch\b|\btuần\s+này\s+có\s+lịch\b)",
         low,
     ):
@@ -2418,33 +2743,152 @@ def build_assistant_turn_prompt(
     extra_context: str = "",
 ) -> str:
     """Assemble bounded multi-turn context and structured nido-action contract for NidoAgent."""
-    system_rules = (
-        "Hướng dẫn hệ thống NidoHub:\n"
-        "- Trả lời trực tiếp bằng tiếng Việt rõ ràng, trình bày Markdown hoặc bảng pipe (| Hạng mục | Số tiền | Ghi chú |) gọn gàng. Tuyệt đối KHÔNG bọc toàn bộ câu trả lời trong JSON.\n"
-        "- Khi người dùng yêu cầu hành động trên máy, thêm 1 khối ```nido-action ở cuối phản hồi:\n"
-        '  * Tạo Word/Excel: `{"action": "create_office", "type": "docx|xlsx", "title": "Tiêu đề ngắn", "open": true}` (viết nội dung hoặc bảng Markdown trực tiếp ở phần trả lời phía trên, không nhồi bảng vào JSON)\n'
-        '  * Lưu ghi chú: `{"action": "create_note", "title": "...", "content": "..."}`\n'
-        '  * Đặt nhắc việc: `{"action": "create_reminder", "title": "...", "when": "YYYY-MM-DD HH:MM hoặc sau 30 phút"}`\n'
-        '  * Lưu thư Nháp (an toàn): `{"action": "save_email_draft", "to": "a@b.com", "subject": "...", "body": "..."}`\n'
-        '  * Đề xuất gửi thư (cần xác nhận 1 chạm): `{"action": "propose_send_email", "to": "a@b.com", "subject": "...", "body": "..."}`\n'
-        '  * OCR ảnh sang Word/Excel: `{"action": "nidobox_ocr_to_office", "path": "~/...", "type": "docx|xlsx", "open": true}`\n'
-        '  * Chuyển đổi ảnh: `{"action": "nidobox_convert_images", "paths": ["~/..."], "format": "webp|jpg|png", "max_dim": 1600}`\n'
-        '  * Nén/giải nén: `{"action": "nidobox_archive", "op": "inspect|extract|create", "paths": ["~/..."], "format": "zip|7z"}`\n'
-        '  * Sắp xếp thư mục (cần xác nhận): `{"action": "propose_organize_folder", "folder": "Downloads|Desktop|Documents"}`\n'
-        '  * Chỉnh hệ thống: `{"action": "system_control", "target": "theme|dnd|night_light|audio|brightness|power_profile|wifi|bluetooth|open_app|unload_ollama", "value": "..."}`\n'
-        '  * Mở trang web: `{"action": "open_url", "url": "https://..."}`\n'
-        "- Khi tạo Excel (.xlsx), dữ liệu bảng phải dùng cú pháp bảng Markdown chuẩn (| Hạng mục | Số tiền | Ghi chú |)."
+    u_low = (user_message or "").lower()
+    wants_create = bool(
+        re.search(r"\b(?:tạo|xuất|viết|lập|soạn|chuyển\s+thành|create|export|generate|make|build|write|draft)\b", u_low)
     )
+    wants_xlsx = bool(re.search(r"\b(?:excel|xlsx|bảng\s+tính|trang\s+tính|spreadsheet)\b", u_low))
+    wants_docx = bool(re.search(r"\b(?:word|docx|văn\s+bản\s+word|tài\s+liệu\s+word|word\s+doc(?:ument)?)\b", u_low))
+    wants_pptx = bool(re.search(r"\b(?:powerpoint|pptx|ppt|slides?|bài\s+trình\s+chiếu|thuyết\s+trình|presentation|deck)\b", u_low))
+    wants_pdf = bool(re.search(r"\bpdf\b", u_low))
+    other_tool = bool(
+        re.search(
+            r"\b(?:email|thư|mail|nháp|ocr|nén|giải\s+nén|zip|7z|sắp\s+xếp|dọn|wifi|bluetooth|âm\s+lượng|độ\s+sáng)\b",
+            u_low,
+        )
+    )
+    fmt_count = sum(1 for flag in (wants_xlsx, wants_docx, wants_pptx, wants_pdf) if flag)
+
+    if wants_create and fmt_count == 1 and wants_xlsx and not other_tool:
+        system_rules = (
+            "Hướng dẫn NidoHub — Tạo bảng Excel:\n"
+            "- Trả lời trực tiếp bằng ngôn ngữ của người dùng (mặc định tiếng Việt), không mở đầu bằng 'Trợ lý:'. Đặt MỘT bảng Markdown chuẩn duy nhất, ví dụ:\n"
+            "| Danh mục | Số tiền | Ghi chú |\n"
+            "|---|---|---|\n"
+            "| Ăn uống | 300000 | Chi tiêu hàng ngày |\n"
+            "- Tuyệt đối không mở đầu câu trả lời bằng ```markdown hoặc ```.\n"
+            "- Không lặp từng dòng Key: Value rời rạc, không viết ký tự `\\n` trong ô, không bọc cả câu trả lời trong JSON.\n"
+            "- Ở cuối phản hồi thêm đúng 1 khối:\n"
+            "```nido-action\n"
+            '{"action": "create_office", "type": "xlsx", "title": "Tiêu đề ngắn theo chủ đề", "open": true}\n'
+            "```"
+        )
+    elif wants_create and fmt_count == 1 and wants_docx and not other_tool:
+        system_rules = (
+            "Hướng dẫn NidoHub — Tạo tài liệu Word:\n"
+            "- Trình bày trực tiếp bằng ngôn ngữ của người dùng (mặc định tiếng Việt) với Markdown gọn gàng (`# Tiêu đề`, `## Mục`, gạch đầu dòng hoặc bảng `| ... |`), không mở đầu bằng 'Trợ lý:', không viết ký tự `\\n`, không bọc cả câu trả lời trong JSON.\n"
+            "- Tuyệt đối không mở đầu câu trả lời bằng ```markdown hoặc ```.\n"
+            "- Ở cuối phản hồi thêm đúng 1 khối:\n"
+            "```nido-action\n"
+            '{"action": "create_office", "type": "docx", "title": "Tiêu đề ngắn theo chủ đề", "open": true}\n'
+            "```"
+        )
+    elif wants_create and fmt_count == 1 and wants_pptx and not other_tool:
+        system_rules = (
+            "Hướng dẫn NidoHub — Tạo bài trình chiếu PowerPoint:\n"
+            "- Trình bày trực tiếp bằng ngôn ngữ của người dùng (mặc định tiếng Việt), không mở đầu bằng 'Trợ lý:'. Chia nội dung thành từng slide bằng tiêu đề `## Tiêu đề slide`, dùng gạch đầu dòng ngắn gọn (3–5 ý/slide) hoặc bảng Markdown chuẩn khi cần.\n"
+            "- Tuyệt đối không mở đầu câu trả lời bằng ```markdown hoặc ``` và không bọc cả câu trả lời trong JSON.\n"
+            "- Ở cuối phản hồi thêm đúng 1 khối:\n"
+            "```nido-action\n"
+            '{"action": "create_office", "type": "pptx", "title": "Tiêu đề ngắn theo chủ đề", "open": true}\n'
+            "```"
+        )
+    elif wants_create and fmt_count == 1 and wants_pdf and not other_tool:
+        system_rules = (
+            "Hướng dẫn NidoHub — Tạo tài liệu PDF:\n"
+            "- Trình bày rõ ràng bằng ngôn ngữ của người dùng (mặc định tiếng Việt) với Markdown chuẩn (`# Tiêu đề`, `## Mục`, gạch đầu dòng, bảng `| ... |`, công thức/liên kết nếu cần), không mở đầu bằng 'Trợ lý:', không viết ký tự `\\n`, không bọc câu trả lời trong JSON.\n"
+            "- Tuyệt đối không mở đầu câu trả lời bằng ```markdown hoặc ```.\n"
+            "- Ở cuối phản hồi thêm đúng 1 khối:\n"
+            "```nido-action\n"
+            '{"action": "create_office", "type": "pdf", "title": "Tiêu đề ngắn theo chủ đề", "open": true}\n'
+            "```"
+        )
+    else:
+        wants_office_any = wants_create and (
+            fmt_count >= 1
+            or bool(
+                re.search(
+                    r"\b(?:báo\s+cáo|tài\s+liệu|bảng\s+tính|thuyết\s+trình|văn\s+bản|tệp|file|document|report|spreadsheet|presentation|deck)\b",
+                    u_low,
+                )
+            )
+        )
+        wants_note = bool(re.search(r"\b(?:ghi\s+chú|lưu\s+ghi\s+chú|save\s+note|create\s+note|notes?)\b", u_low))
+        wants_reminder = bool(re.search(r"\b(?:nhắc|hẹn\s+giờ|lịch\s+hẹn|báo\s+thức|remind|alarm)\b", u_low))
+        wants_email = bool(re.search(r"\b(?:email|e-mail|thư|mail|nháp|gửi\s+thư|draft|inbox)\b", u_low))
+        wants_nidobox = bool(attached_files) or bool(
+            re.search(
+                r"\b(?:ocr|nhận\s+diện\s+ảnh|quét\s+ảnh|chuyển\s+đổi\s+ảnh|đổi\s+đuôi|webp|jpg|png|nén|giải\s+nén|zip|7z|tar|sắp\s+xếp|dọn\s+thư\s+mục|downloads|desktop|documents)\b",
+                u_low,
+            )
+        )
+        wants_system = bool(
+            re.search(
+                r"\b(?:wifi|wi-fi|bluetooth|âm\s+lượng|loa|tắt\s+tiếng|mute|độ\s+sáng|brightness|chế\s+độ\s+tối|chế\s+độ\s+sáng|dark\s+mode|light\s+mode|giao\s+diện|theme|không\s+làm\s+phiền|dnd|ánh\s+sáng\s+ban\s+đêm|night\s+light|pin|hiệu\s+năng|power|mở\s+ứng\s+dụng|mở\s+app|giải\s+phóng\s+ram|unload|ollama)\b",
+                u_low,
+            )
+        )
+        wants_open_url = bool(extract_urls_from_text(user_message)) or bool(
+            re.search(r"\b(?:mở\s+(?:trang|web|link|url)|open\s+(?:url|link|website))\b", u_low)
+        )
+
+        action_lines: list[str] = []
+        if wants_office_any:
+            action_lines.extend(
+                [
+                    '  * Tạo Excel: `{"action": "create_office", "type": "xlsx", "title": "Tiêu đề phù hợp", "open": true}` (viết bảng Markdown `| Cột | Giá trị |` trực tiếp ở trên)',
+                    '  * Tạo Word: `{"action": "create_office", "type": "docx", "title": "Tiêu đề phù hợp", "open": true}` (viết nội dung Markdown trực tiếp ở trên)',
+                    '  * Tạo PowerPoint: `{"action": "create_office", "type": "pptx", "title": "Tiêu đề phù hợp", "open": true}` (chia slide bằng `## Tiêu đề` ở trên)',
+                    '  * Tạo PDF: `{"action": "create_office", "type": "pdf", "title": "Tiêu đề phù hợp", "open": true}` (viết nội dung Markdown trực tiếp ở trên)',
+                ]
+            )
+        if wants_note:
+            action_lines.append('  * Lưu ghi chú: `{"action": "create_note", "title": "...", "content": "..."}`')
+        if wants_reminder:
+            action_lines.append('  * Đặt nhắc việc: `{"action": "create_reminder", "title": "...", "when": "YYYY-MM-DD HH:MM hoặc sau 30 phút"}`')
+        if wants_email:
+            action_lines.extend(
+                [
+                    '  * Lưu thư Nháp (an toàn): `{"action": "save_email_draft", "to": "a@b.com", "subject": "...", "body": "..."}`',
+                    '  * Đề xuất gửi thư (cần xác nhận 1 chạm): `{"action": "propose_send_email", "to": "a@b.com", "subject": "...", "body": "..."}`',
+                ]
+            )
+        if wants_nidobox:
+            action_lines.extend(
+                [
+                    '  * OCR ảnh sang tài liệu: `{"action": "nidobox_ocr_to_office", "path": "~/...", "type": "xlsx", "open": true}` (hoặc `"type": "docx"`)',
+                    '  * Chuyển đổi ảnh: `{"action": "nidobox_convert_images", "paths": ["~/..."], "format": "webp|jpg|png", "max_dim": 1600}`',
+                    '  * Nén/giải nén: `{"action": "nidobox_archive", "op": "inspect|extract|create", "paths": ["~/..."], "format": "zip|7z"}`',
+                    '  * Sắp xếp thư mục (cần xác nhận): `{"action": "propose_organize_folder", "folder": "Downloads|Desktop|Documents"}`',
+                ]
+            )
+        if wants_system:
+            action_lines.append('  * Chỉnh hệ thống: `{"action": "system_control", "target": "theme|dnd|night_light|audio|brightness|power_profile|wifi|bluetooth|open_app|unload_ollama", "value": "..."}`')
+        if wants_open_url:
+            action_lines.append('  * Mở trang web: `{"action": "open_url", "url": "https://..."}`')
+
+        if action_lines:
+            system_rules = (
+                "Hướng dẫn hệ thống NidoHub:\n"
+                "- Trả lời trực tiếp bằng ngôn ngữ của người dùng (mặc định tiếng Việt), trình bày Markdown gọn gàng, không mở đầu bằng 'Trợ lý:' và không bọc toàn bộ câu trả lời trong JSON.\n"
+                "- Khi người dùng yêu cầu hành động trên máy, thêm 1 khối ```nido-action ở cuối phản hồi:\n"
+                + "\n".join(action_lines)
+            )
+        else:
+            system_rules = (
+                "Bạn là trợ lý NidoHub trên hệ điều hành NidoOS.\n"
+                "- Trả lời trực tiếp, chính xác và ngắn gọn bằng ngôn ngữ của người dùng (mặc định tiếng Việt). Không mở đầu bằng 'Trợ lý:' và không tự bịa danh sách tác vụ hay JSON công cụ."
+            )
     parts = [system_rules]
     turns = [
         m for m in (history or [])
         if isinstance(m, dict) and m.get("role") in {"user", "assistant"} and str(m.get("text") or "").strip()
-    ][-12:]
+    ][-6:]
     if turns:
         hist_lines = ["Lịch sử trò chuyện gần đây:"]
         for m in turns:
             who = "Người dùng" if m["role"] == "user" else "Trợ lý"
-            snippet = str(m["text"]).strip()[:1200]
+            snippet = str(m["text"]).strip()[:500]
             hist_lines.append(f"{who}: {snippet}")
         parts.append("\n".join(hist_lines))
 
@@ -2463,7 +2907,10 @@ def build_assistant_turn_prompt(
 
 
 _ACTION_FENCE_RE = re.compile(r"```nido-action\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
-_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*\n(\{.*?\})\s*\n?```", re.DOTALL | re.IGNORECASE)
+_JSON_FENCE_RE = re.compile(
+    r"```(?:json|markdown|md|text|txt)?\s*\n(\{.*?\})\s*\n?```",
+    re.DOTALL | re.IGNORECASE,
+)
 
 _OFFICE_ACTION_ALIASES: dict[str, str] = {
     "create_excel": "xlsx",
@@ -2474,6 +2921,13 @@ _OFFICE_ACTION_ALIASES: dict[str, str] = {
     "create_docx": "docx",
     "export_word": "docx",
     "export_docx": "docx",
+    "create_pptx": "pptx",
+    "create_ppt": "pptx",
+    "create_slides": "pptx",
+    "create_slide": "pptx",
+    "export_pptx": "pptx",
+    "create_pdf": "pdf",
+    "export_pdf": "pdf",
     "create_document": "",
     "create_file": "",
     "export_office": "",
@@ -2519,9 +2973,18 @@ def _try_recover_action_json(blob: str) -> dict[str, Any] | None:
     for large_key in ("content", "body"):
         m_l = re.search(rf'"{large_key}"\s*:\s*"(.*)', cand, flags=re.DOTALL)
         if m_l:
-            val_raw = re.sub(r'(?:```(?:nido-action)?\s*|["}\s])*$', "", m_l.group(1), flags=re.IGNORECASE)
-            val_raw = re.sub(r"\n?```\s*$", "", val_raw)
-            recovered[large_key] = _unescape_json_fragment(val_raw).strip()
+            val_raw = _unescape_json_fragment(m_l.group(1))
+            for _ in range(4):
+                prev_val = val_raw
+                val_raw = re.sub(
+                    r'(?:```(?:nido-action|markdown|md|text|txt)?|\s+|["}])+$',
+                    "",
+                    val_raw,
+                    flags=re.IGNORECASE,
+                )
+                if val_raw == prev_val:
+                    break
+            recovered[large_key] = val_raw.strip()
     return recovered
 
 
@@ -2574,11 +3037,28 @@ def _extract_action_blocks_and_clean_text(raw_reply: str) -> tuple[str, list[dic
                 obj = _try_recover_action_json(tail)
             if obj is not None:
                 parsed_payloads.append(obj)
-                clean_text = (clean_text[: m_raw.start()] + clean_text[m_raw.start() + span_len :]).strip()
+                strip_start = m_raw.start()
+                m_open = re.search(
+                    r"(?:^|\n)(?:```(?:json|markdown|md|text|txt|nido-action)?|nido-action)[ \t]*\n[ \t]*$",
+                    clean_text[:strip_start],
+                    flags=re.IGNORECASE,
+                )
+                if m_open:
+                    strip_start = m_open.start() + (1 if clean_text[m_open.start()] == "\n" else 0)
+                strip_end = m_raw.start() + span_len
+                m_close = re.match(r"^[ \t]*\n?```[ \t]*(?:\n|$)", clean_text[strip_end:])
+                if m_close:
+                    strip_end += m_close.end()
+                clean_text = (clean_text[:strip_start] + clean_text[strip_end:]).strip()
 
-    clean_text = re.sub(r"```nido-action\b[^\n]*", "", clean_text, flags=re.IGNORECASE).strip()
+    clean_text = re.sub(r"```nido-action\b[^\n]*", "", clean_text, flags=re.IGNORECASE)
+    clean_text = re.sub(r"(?im)^[ \t]*nido-action[ \t]*$", "", clean_text).strip()
     if clean_text.count("```") % 2 == 1:
-        clean_text = re.sub(r"\n?```\s*$", "", clean_text).strip()
+        m_lead_fence = re.match(r"^```(?:markdown|md|text|txt|table)?[ \t]*\n", clean_text, flags=re.IGNORECASE)
+        if m_lead_fence:
+            clean_text = clean_text[m_lead_fence.end() :].strip()
+        else:
+            clean_text = re.sub(r"\n?```\s*$", "", clean_text).strip()
     return clean_text, parsed_payloads
 
 
@@ -2594,10 +3074,35 @@ def parse_and_execute_ai_actions(
     manage_systemd: bool = True,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Strip ```nido-action / recovered action JSON blocks, run tools, and apply small-model fallback."""
+    import office_formatter as _ofmt
+
     home = home_dir or Path.home()
     actions: list[dict[str, Any]] = []
     office_attempted = False
+    u_low = (user_message or "").lower()
+    u_wants_xlsx = bool(re.search(r"\b(?:excel|xlsx|bảng\s+tính|trang\s+tính)\b", u_low))
+    u_wants_docx = bool(re.search(r"\b(?:word|docx|văn\s+bản\s+word|tài\s+liệu\s+word)\b", u_low))
+    u_wants_pptx = bool(
+        re.search(r"\b(?:powerpoint|pptx|ppt|slides?|bài\s+trình\s+chiếu|bài\s+thuyết\s+trình|thuyết\s+trình)\b", u_low)
+    )
+    u_wants_pdf = bool(re.search(r"\b(?:pdf|tệp\s+pdf|file\s+pdf|báo\s+cáo\s+pdf)\b", u_low))
+    explicit_fmts = [
+        f
+        for f, flag in (
+            ("xlsx", u_wants_xlsx),
+            ("pptx", u_wants_pptx),
+            ("pdf", u_wants_pdf),
+            ("docx", u_wants_docx),
+        )
+        if flag
+    ]
+    enforced_fmt = explicit_fmts[0] if len(explicit_fmts) == 1 else ""
+    topic_fallback = _ofmt.extract_topic_from_user_prompt(user_message)
+
     clean_text, parsed_payloads = _extract_action_blocks_and_clean_text(raw_reply or "")
+    if clean_text:
+        clean_text = _strip_role_echo_prefix(clean_text)
+        clean_text = _ofmt.normalize_assistant_markdown(clean_text, convert_records=True)
 
     for obj in parsed_payloads[:MAX_ACTION_CARDS]:
         act = str(obj.get("action") or "").strip().lower()
@@ -2607,10 +3112,12 @@ def parse_and_execute_ai_actions(
         if act == "create_office":
             office_attempted = True
             raw_fmt = str(obj.get("type") or implied_fmt or "docx").strip().lower().lstrip(".")
-            fmt = raw_fmt if raw_fmt in {"docx", "xlsx"} else (implied_fmt or "docx")
-            title = str(obj.get("title") or "Tai lieu NidoHub").strip()
+            fmt = enforced_fmt or (raw_fmt if raw_fmt in {"docx", "xlsx", "pptx", "pdf"} else (implied_fmt or "docx"))
+            title = str(obj.get("title") or "").strip()
             raw_content = str(obj.get("content") or "").strip()
             cleaned_inner = _clean_office_export_content(raw_content) if raw_content else ""
+            if cleaned_inner:
+                cleaned_inner = _ofmt.normalize_assistant_markdown(cleaned_inner, convert_records=True)
             if not clean_text and cleaned_inner:
                 clean_text = cleaned_inner
             doc_body = (clean_text if (not cleaned_inner or len(clean_text) >= len(cleaned_inner)) else cleaned_inner) or cleaned_inner
@@ -2620,6 +3127,7 @@ def parse_and_execute_ai_actions(
                 fmt,
                 doc_body,
                 title=title,
+                fallback_title=topic_fallback,
                 open_app=should_open,
                 nidooffice_bin=nidooffice_bin,
             )
@@ -2792,24 +3300,21 @@ def parse_and_execute_ai_actions(
             if sres and sres.get("actions"):
                 actions.extend(list(sres["actions"]))
 
-    # Deterministic small-model fallback: if the user clearly asked to create/export a Word or Excel file
+    # Deterministic small-model fallback: if the user clearly asked to create/export an Office file
     # and the model returned Markdown prose/table without a ```nido-action block, materialize the file directly.
     if not actions and not office_attempted and clean_text:
-        u_low = (user_message or "").lower()
         wants_create = bool(
             re.search(r"\b(?:tạo|xuất|viết|lập|soạn|chuyển\s+thành|create|export|generate)\b", u_low)
         )
-        wants_xlsx = bool(re.search(r"\b(?:excel|xlsx|bảng\s+tính)\b", u_low))
-        wants_docx = bool(re.search(r"\b(?:word|docx|văn\s+bản\s+word|tài\s+liệu\s+word)\b", u_low))
-        if wants_create and (wants_xlsx or wants_docx):
-            fmt = "xlsx" if wants_xlsx else "docx"
+        if wants_create and explicit_fmts:
+            fmt = explicit_fmts[0]
             should_open = bool(re.search(r"\b(?:mở|nidooffice|hiển\s+thị|open)\b", u_low))
-            title = (user_message or "").strip()[:60]
             res = create_office_document(
                 home,
                 fmt,
                 clean_text,
-                title=title,
+                title="",
+                fallback_title=topic_fallback,
                 open_app=should_open,
                 nidooffice_bin=nidooffice_bin,
             )
