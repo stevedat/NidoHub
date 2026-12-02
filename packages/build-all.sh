@@ -10,6 +10,7 @@ NIDOAGENT_STAGE_DIR="${SCRIPT_DIR}/nidoagent-cli/stage"
 NIDOOFFICE_CLI_STAGE_DIR="${SCRIPT_DIR}/nidooffice-cli/stage"
 SETTINGS_STAGE_DIR="${SCRIPT_DIR}/nido-desktop-settings/stage"
 FLEET_STAGE_DIR="${SCRIPT_DIR}/nido-fleet-agent/stage"
+FLEET_SERVER_STAGE_DIR="${SCRIPT_DIR}/nido-fleet-server/stage"
 NIDOAI_SRC_DIR="${NIDOAI_SRC_DIR:-}"
 VIELOTUS_BIN_DIR="${VIELOTUS_BIN_DIR:-}"
 NIDOBOX_BIN_DIR="${NIDOBOX_BIN_DIR:-}"
@@ -20,7 +21,7 @@ APT_GPG_KEY="${APT_GPG_KEY:-AC980631CB8BA9D2602A0990528AF2083F61DC2F}"
 DEB_BUILDER="${ROOT_DIR}/scripts/build_deb_portable.py"
 
 rm -f "${DIST_DIR}"/*.deb
-rm -rf "$STAGE_DIR" "$NIDOHUB_STAGE_DIR" "$NIDOAGENT_STAGE_DIR" "$NIDOOFFICE_CLI_STAGE_DIR" "$SETTINGS_STAGE_DIR" "$FLEET_STAGE_DIR"
+rm -rf "$STAGE_DIR" "$NIDOHUB_STAGE_DIR" "$NIDOAGENT_STAGE_DIR" "$NIDOOFFICE_CLI_STAGE_DIR" "$SETTINGS_STAGE_DIR" "$FLEET_STAGE_DIR" "$FLEET_SERVER_STAGE_DIR"
 mkdir -p "$DIST_DIR" "${STAGE_DIR}/usr/lib/nidoai" "${NIDOHUB_STAGE_DIR}/usr/share/icons/hicolor" \
   "${NIDOHUB_STAGE_DIR}/usr/lib/nido-hub" \
   "${NIDOAGENT_STAGE_DIR}/usr/lib/nidoagent-cli" \
@@ -30,7 +31,9 @@ mkdir -p "$DIST_DIR" "${STAGE_DIR}/usr/lib/nidoai" "${NIDOHUB_STAGE_DIR}/usr/sha
   "${SETTINGS_STAGE_DIR}/usr/share/icons/hicolor" \
   "${SETTINGS_STAGE_DIR}/usr/share/desktop-provision" \
   "${SETTINGS_STAGE_DIR}/usr/local/share/applications" \
-  "${FLEET_STAGE_DIR}/usr/share/icons/hicolor"
+  "${FLEET_STAGE_DIR}/usr/share/icons/hicolor" \
+  "${FLEET_SERVER_STAGE_DIR}/usr/lib/nido-fleet-server/server" \
+  "${FLEET_SERVER_STAGE_DIR}/usr/lib/nido-fleet-server/deploy"
 python3 "${ROOT_DIR}/branding/generate-assets.py"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --hub-icon-dir "${NIDOHUB_STAGE_DIR}/usr/share/icons/hicolor"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --desktop-provision-dir "${SETTINGS_STAGE_DIR}/usr/share/desktop-provision"
@@ -154,7 +157,20 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-fleet-agent/files/usr/sbin/nido-sysprep" \
   "${SCRIPT_DIR}/nido-fleet-agent/files/usr/libexec/nido-fleet/nido-session-reset" \
   "${SCRIPT_DIR}/nido-fleet-agent/files/usr/libexec/nido-fleet/nido-broker-session-hook" \
-  "${SCRIPT_DIR}/nido-fleet-agent/files/usr/lib/nido-fleet-agent/cli.py"
+  "${SCRIPT_DIR}/nido-fleet-agent/files/usr/lib/nido-fleet-agent/cli.py" \
+  "${SCRIPT_DIR}/nido-fleet-server/DEBIAN/postinst" \
+  "${SCRIPT_DIR}/nido-fleet-server/DEBIAN/prerm" \
+  "${SCRIPT_DIR}/nido-fleet-server/DEBIAN/postrm" \
+  "${SCRIPT_DIR}/nido-fleet-server/files/usr/bin/nido-fleet-server" \
+  "${SCRIPT_DIR}/nido-fleet-server/files/usr/sbin/nido-fleet-server-setup"
+
+cp "${ROOT_DIR}/fleet/server/__init__.py" "${ROOT_DIR}/fleet/server/ai_proxy.py" \
+  "${ROOT_DIR}/fleet/server/auth.py" "${ROOT_DIR}/fleet/server/db.py" \
+  "${ROOT_DIR}/fleet/server/server.py" "${FLEET_SERVER_STAGE_DIR}/usr/lib/nido-fleet-server/server/"
+cp -R "${ROOT_DIR}/fleet/server/web" "${FLEET_SERVER_STAGE_DIR}/usr/lib/nido-fleet-server/server/"
+cp "${ROOT_DIR}/fleet/deploy/nido_deploy_gen.py" "${ROOT_DIR}/fleet/deploy/nido_user_provision.py" \
+  "${FLEET_SERVER_STAGE_DIR}/usr/lib/nido-fleet-server/deploy/"
+find "${FLEET_SERVER_STAGE_DIR}" -name '__pycache__' -exec rm -rf {} +
 
 # Stage 1 Distribution Hardening (obfuscate/minify staged copies only; raw Git sources stay untouched)
 cp -R "${SCRIPT_DIR}/nido-hub/files/usr/lib/nido-hub/." "${NIDOHUB_STAGE_DIR}/usr/lib/nido-hub/"
@@ -241,6 +257,13 @@ python3 "$DEB_BUILDER" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
   --output "${DIST_DIR}/nido-fleet-agent_0.1.3${DEB_VERSION_SUFFIX}_all.deb"
+
+python3 "$DEB_BUILDER" \
+  --source-dir "${SCRIPT_DIR}/nido-fleet-server" \
+  --extra-files "$FLEET_SERVER_STAGE_DIR" \
+  "${MANIFEST_ARGS[@]}" \
+  ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
+  --output "${DIST_DIR}/nido-fleet-server_0.1.0${DEB_VERSION_SUFFIX}_all.deb"
 
 if [[ -n "$VIELOTUS_BIN_DIR" && -d "$VIELOTUS_BIN_DIR" ]]; then
   mkdir -p "${SCRIPT_DIR}/vendor"

@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ORG_NAME="Trường THPT NidoOS"
+ORG_SLUG="thpt-nido"
+SERVER_CN="fleet.school.local"
+SAN_IP=""
+PORT="18443"
+ADMIN_USER="admin"
+ADMIN_PASSWORD=""
+NON_INTERACTIVE=0
+NO_SYSTEMD=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --org-name) ORG_NAME="${2:?}"; shift 2 ;;
+    --org-slug) ORG_SLUG="${2:?}"; shift 2 ;;
+    --cn) SERVER_CN="${2:?}"; shift 2 ;;
+    --san-ip) SAN_IP="${2:-}"; shift 2 ;;
+    --port) PORT="${2:?}"; shift 2 ;;
+    --admin-user) ADMIN_USER="${2:?}"; shift 2 ;;
+    --admin-password) ADMIN_PASSWORD="${2:-}"; shift 2 ;;
+    --non-interactive) NON_INTERACTIVE=1; shift ;;
+    --no-systemd) NO_SYSTEMD=1; shift ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: nido-fleet-server-setup [options]
+  --org-name NAME       Organization display name
+  --org-slug SLUG       Organization URL/policy slug
+  --cn HOSTNAME         TLS server CommonName/DNS SAN (default: fleet.school.local)
+  --san-ip IPS          Comma-separated extra LAN IPv4/IPv6 SANs
+  --port PORT           HTTPS listen port (default: 18443)
+  --admin-user USER     Initial admin username (default: admin)
+  --admin-password PW   Initial admin password (auto-generated if omitted)
+  --non-interactive     Do not prompt on stdin
+  --no-systemd          Initialize TLS/DB without enabling systemd or UFW
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+DATA_DIR="/var/lib/nido-fleet-server"
+CONF_DIR="/etc/nido-fleet-server"
+TLS_DIR="${CONF_DIR}/tls"
+ENV_FILE="${CONF_DIR}/server.env"
+CRED_FILE="${CONF_DIR}/initial-admin.txt"
+
+if ! id -u nido-fleet >/dev/null 2>&1; then
+  adduser --system --group --home "${DATA_DIR}" --no-create-home --quiet nido-fleet
+fi
+
+mkdir -p "${DATA_DIR}" "${TLS_DIR}"
+chown nido-fleet:nido-fleet "${DATA_DIR}"
+chmod 0750 "${DATA_DIR}"
+chmod 0755 "${CONF_DIR}" "${TLS_DIR}"
+
+if [ ! -f "${TLS_DIR}/server.crt" ] || [ ! -f "${TLS_DIR}/server.key" ]; then
+  ca_args=(--out-dir "${TLS_DIR}" --cn "${SERVER_CN}" --auto-lan-ip)
+  if [ -n "${SAN_IP}" ]; then
+    ca_args+=(--san-ip "${SAN_IP}")
+  fi
+  /usr/bin/nido-fleet-server init-ca "${ca_args[@]}" >/dev/null
+  chown root:root "${TLS_DIR}/ca.key"
+  chmod 0600 "${TLS_DIR}/ca.key"
+  chown root:nido-fleet "${TLS_DIR}/server.key"
+  chmod 0640 "${TLS_DIR}/server.key"
+  chown root:root "${TLS_DIR}/ca.crt" "${TLS_DIR}/server.crt"
+  chmod 0644 "${TLS_DIR}/ca.crt" "${TLS_DIR}/server.crt"
+fi
+
+if [ ! -f "${DATA_DIR}/fleet.db" ]; then
+  if [ -z "${ADMIN_PASSWORD}" ]; then
+    ADMIN_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')"
+  fi
+  /usr/bin/nido-fleet-server --data-dir "${DATA_DIR}" init-db \
+    --org-name "${ORG_NAME}" \
+    --org-slug "${ORG_SLUG}" \
+    --admin-user "${ADMIN_USER}" \
+    --admin-password "${ADMIN_PASSWORD}" \
+    --role it_admin >/dev/null
+  chown -R nido-fleet:nido-fleet "${DATA_DIR}"
+  chmod 0750 "${DATA_DIR}"
+  (
+    umask 0177
+    cat > "${CRED_FILE}" <<EOF
+NidoOS Fleet Server Initial Credentials (root-only 0600)
+Org: ${ORG_NAME} (${ORG_SLUG})
+Username: ${ADMIN_USER}
+Password: ${ADMIN_PASSWORD}
+CA Cert: ${TLS_DIR}/ca.crt
+EOF
+  )
+fi
+
+if [ ! -f "${ENV_FILE}" ]; then
+  cat > "${ENV_FILE}" <<EOF
+NIDO_FLEET_DATA_DIR=${DATA_DIR}
+NIDO_FLEET_HOST=0.0.0.0
+NIDO_FLEET_PORT=${PORT}
+NIDO_FLEET_TLS_CERT=${TLS_DIR}/server.crt
+NIDO_FLEET_TLS_KEY=${TLS_DIR}/server.key
+NIDO_FLEET_CA_CERT=${TLS_DIR}/ca.crt
+EOF
+  chown root:nido-fleet "${ENV_FILE}"
+  chmod 0640 "${ENV_FILE}"
+fi
+
+if [ "${NO_SYSTEMD}" -eq 0 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "^Status: active"; then
+    ufw allow "${PORT}/tcp" comment "NidoOS Fleet Server" >/dev/null 2>&1 || true
+  fi
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl enable --now nido-fleet-server.service >/dev/null 2>&1 || true
+fi
+
+lan_ip="127.0.0.1"
+detected_ip="$(python3 -c 'import socket
+try:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 80))
+        ip = s.getsockname()[0]
+        if ip and not ip.startswith("127."):
+            print(ip)
+except OSError:
+    pass
+' 2>/dev/null || true)"
+if [ -n "${detected_ip}" ]; then
+  lan_ip="${detected_ip}"
+fi
+
+if [ "${NON_INTERACTIVE}" -eq 0 ] || [ -t 1 ]; then
+  echo "NidoOS Fleet Server ready:"
+  echo "  Web Console : https://${lan_ip}:${PORT}"
+  echo "  Internal CA : ${TLS_DIR}/ca.crt"
+  echo "  Admin Creds : ${CRED_FILE} (chmod 0600)"
+fi

@@ -1,0 +1,20 @@
+[Unit]
+Description=NidoOS Fleet & Lab Control Server (HTTPS + Org AI Proxy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nido-fleet
+Group=nido-fleet
+EnvironmentFile=-/etc/nido-fleet-server/server.env
+ExecStart=/usr/bin/nido-fleet-server --data-dir /var/lib/nido-fleet-server serve --host ${NIDO_FLEET_HOST} --port ${NIDO_FLEET_PORT} --tls-cert ${NIDO_FLEET_TLS_CERT} --tls-key ${NIDO_FLEET_TLS_KEY} --ca-cert ${NIDO_FLEET_CA_CERT}
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nido-fleet-server
+
+[Install]
+WantedBy=multi-user.target

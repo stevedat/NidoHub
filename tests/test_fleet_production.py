@@ -207,10 +207,10 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
 
     with tempfile.TemporaryDirectory(prefix="nido-fleet-tls-") as td:
         tmp = Path(td)
-        ca_info = init_ca_and_tls(tmp / "ca-out", cn="127.0.0.1")
+        ca_info = init_ca_and_tls(tmp / "ca-out", cn="127.0.0.1", san_ips=["127.0.0.1"])
         ca_crt = ca_info["caCert"]
 
-        app = FleetApp(tmp / "srv-data", allow_insecure_cookie=False, tls_enabled=True)
+        app = FleetApp(tmp / "srv-data", allow_insecure_cookie=False, tls_enabled=True, ca_cert_path=Path(ca_crt))
         ids1 = app.db.bootstrap_defaults(org_name="THPT Chuyen A", org_slug="thpt-a", group_name="Phong 01", group_slug="lab-01")
         ids2 = app.db.bootstrap_defaults(org_name="THPT B", org_slug="thpt-b", group_name="Phong B1", group_slug="lab-b1")
         app.create_user(org_id=ids1["orgId"], username="admin_a", display_name="Admin A", role="it_admin", password="StrongPassA!123")
@@ -256,6 +256,31 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
             # Cross-tenant RBAC isolation
             st_iso, _, _ = http_json(base_url, "POST", f"/api/v1/groups/{ids1['groupId']}/exam-mode", {"active": True}, token=tok_admin_b, ca_file=ca_crt)
             assert st_iso == 403
+
+            # Verify CA download, Quick-Invite export compatibility, User RBAC CRUD & Change-Password APIs
+            ctx_ca_dl = ssl.create_default_context(cafile=ca_crt)
+            with urllib.request.urlopen(f"{base_url}/api/v1/ca.crt", context=ctx_ca_dl, timeout=5) as ca_resp:
+                ca_pem_dl = ca_resp.read().decode("utf-8")
+            assert "-----BEGIN CERTIFICATE-----" in ca_pem_dl
+
+            st_me, me_data, _ = http_json(base_url, "GET", "/api/v1/auth/me", token=tok_admin_a, ca_file=ca_crt)
+            assert st_me == 200 and me_data["hasCaCert"] is True
+
+            st_qt, qt_data, _ = http_json(base_url, "POST", "/api/v1/enrollment-tokens", {"groupId": ids1["groupId"], "label": "quick"}, token=tok_admin_a, ca_file=ca_crt)
+            assert st_qt == 201 and qt_data["inviteUri"].startswith("nidofleet://enroll?") and "caPem" in qt_data["quickConfig"]
+            from managed_policy import parse_fleet_quick_config as _parse_qc
+            ok_qj, _, parsed_qj = _parse_qc(json.dumps(qt_data["quickConfig"]))
+            ok_qu, _, parsed_qu = _parse_qc(qt_data["inviteUri"])
+            assert ok_qj and ok_qu and parsed_qj["token"] == qt_data["token"] and parsed_qu["token"] == qt_data["token"]
+
+            st_cu, cu_data, _ = http_json(base_url, "POST", "/api/v1/users", {"username": "teacher_extra", "displayName": "GV Phu", "role": "teacher", "password": "NewPass!1234", "allowedGroupIds": [ids1["groupId"]]}, token=tok_admin_a, ca_file=ca_crt)
+            assert st_cu == 201
+            st_ul, ul_data, _ = http_json(base_url, "GET", "/api/v1/users", token=tok_admin_a, ca_file=ca_crt)
+            assert st_ul == 200 and any(u["username"] == "teacher_extra" for u in ul_data["users"]) and all("password_hash" not in u for u in ul_data["users"])
+            st_cp, _, _ = http_json(base_url, "POST", "/api/v1/auth/change-password", {"currentPassword": "NewPass!1234", "newPassword": "UpdatedPass!1234"}, token=http_json(base_url, "POST", "/api/v1/auth/login", {"username": "teacher_extra", "password": "NewPass!1234"}, ca_file=ca_crt)[1]["token"], ca_file=ca_crt)
+            assert st_cp == 200
+            st_du, _, _ = http_json(base_url, "DELETE", f"/api/v1/users/{cu_data['user']['id']}", token=tok_admin_a, ca_file=ca_crt)
+            assert st_du == 200
 
             # Configure managed-proxy with strict caps (maxPromptChars=120, hourlyDeviceQuota=2, dailyTokenQuota=300)
             st, _, _ = http_json(
@@ -553,6 +578,8 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
                 text=True,
             )
             assert json.loads(pc2_un.stdout)["unenrolled"] is True
+            st_ddel, _, _ = http_json(base_url2, "DELETE", f"/api/v1/devices/{e2['device']['deviceId']}", token=tok_admin_a, ca_file=ca_crt)
+            assert st_ddel == 200
             assert not (root_pc2 / "etc/ubuntu-nido/fleet/device.json").exists()
             assert not (root_pc2 / "etc/ubuntu-nido/managed-policy.json").exists()
             assert not (root_pc2 / "var/lib/nido-fleet/public-status.json").exists()

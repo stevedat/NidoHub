@@ -8,10 +8,13 @@ import datetime
 import hashlib
 import http.cookies
 import http.server
+import ipaddress
 import json
 import os
+import re
 import secrets
 import shutil
+import socket
 import socketserver
 import ssl
 import subprocess
@@ -20,7 +23,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 _THIS_DIR = Path(__file__).resolve().parent
 _DEPLOY_DIR = _THIS_DIR.parent / "deploy"
@@ -89,7 +92,15 @@ def _chat_completion_to_sse(payload: dict[str, Any]) -> bytes:
 class FleetApp:
     """Core business logic and HTTP routing for NidoOS Fleet Server."""
 
-    def __init__(self, data_dir: Path, *, allow_insecure_cookie: bool = False, tls_enabled: bool = False) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        allow_insecure_cookie: bool = False,
+        tls_enabled: bool = False,
+        ca_cert_path: Path | None = None,
+        public_url: str = "",
+    ) -> None:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db = FleetDB(self.data_dir / "fleet.db")
@@ -99,6 +110,55 @@ class FleetApp:
         self.web_index_path = _THIS_DIR / "web" / "index.html"
         self.allow_insecure_cookie = bool(allow_insecure_cookie)
         self.tls_enabled = bool(tls_enabled)
+        self.ca_cert_path = Path(ca_cert_path) if ca_cert_path else None
+        self.public_url = str(public_url or "").strip().rstrip("/")
+
+    def get_ca_pem(self) -> str:
+        """Return internal Root CA PEM text if configured or stored under data_dir."""
+        candidates = []
+        if self.ca_cert_path is not None:
+            candidates.append(self.ca_cert_path)
+        candidates.append(self.data_dir / "tls" / "ca.crt")
+        for cand in candidates:
+            if cand.is_file():
+                try:
+                    raw = cand.read_text(encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    continue
+                if "-----BEGIN CERTIFICATE-----" in raw and "-----END CERTIFICATE-----" in raw:
+                    return raw
+        return ""
+
+    def build_quick_invite(
+        self,
+        *,
+        token: str,
+        group_slug: str,
+        request_host: str = "",
+    ) -> tuple[dict[str, str], str]:
+        """Build NidoHub-compatible quickConfig JSON and nidofleet://enroll URI."""
+        if self.public_url.startswith("https://"):
+            srv_url = self.public_url
+        elif request_host.strip():
+            srv_url = f"https://{request_host.strip()}"
+        else:
+            srv_url = "https://fleet.school.local:18443"
+        quick_cfg: dict[str, str] = {
+            "serverUrl": srv_url,
+            "enrollToken": token,
+            "groupHint": group_slug,
+        }
+        ca_pem = self.get_ca_pem()
+        if ca_pem:
+            quick_cfg["caPem"] = ca_pem
+        invite_uri = "nidofleet://enroll?" + urlencode(
+            {
+                "server": srv_url,
+                "token": token,
+                "group": group_slug,
+            }
+        )
+        return quick_cfg, invite_uri
 
     def issue_group_bundle(self, grp: dict[str, Any]) -> dict[str, Any]:
         pol = json.loads(grp["policy_json"])
@@ -241,7 +301,13 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
             self.end_headers()
             self.wfile.write(raw)
 
-        def _send_text(self, status: int, content_type: str, text: str) -> None:
+        def _send_text(
+            self,
+            status: int,
+            content_type: str,
+            text: str,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             raw = text.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -249,6 +315,9 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
             self.end_headers()
             self.wfile.write(raw)
 
@@ -285,6 +354,17 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
             if path == "/healthz":
                 return self._send_json(200, {"ok": True, "service": "nido-fleet-server", "keyId": app.signer.key_id})
 
+            if path == "/api/v1/ca.crt":
+                ca_pem = app.get_ca_pem()
+                if not ca_pem:
+                    return self._send_json(404, {"ok": False, "error": "ca_cert_not_configured"})
+                return self._send_text(
+                    200,
+                    "application/x-pem-file; charset=utf-8",
+                    ca_pem + "\n",
+                    extra_headers={"Content-Disposition": 'attachment; filename="nido-fleet-ca.crt"'},
+                )
+
             if path == "/" or path == "/index.html":
                 if app.web_index_path.is_file():
                     return self._send_text(200, "text/html; charset=utf-8", app.web_index_path.read_text(encoding="utf-8"))
@@ -303,6 +383,8 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
                     200,
                     {
                         "ok": True,
+                        "hasCaCert": bool(app.get_ca_pem()),
+                        "publicUrl": app.public_url,
                         "user": {
                             "id": actor["id"],
                             "orgId": actor["org_id"],
@@ -313,6 +395,21 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
                         },
                     },
                 )
+
+            if path == "/api/v1/users":
+                if actor["role"] not in {"super_admin", "it_admin"}:
+                    return self._send_json(403, {"ok": False, "error": "forbidden"})
+                org_filter = (qs.get("orgId") or [actor["org_id"]])[0]
+                if not can_access_org(actor, org_filter):
+                    return self._send_json(403, {"ok": False, "error": "forbidden_org"})
+                urows = app.db.query_all(
+                    "SELECT id, org_id, username, display_name, role, allowed_group_ids_json, active, created_at FROM users WHERE org_id = ? ORDER BY created_at",
+                    (org_filter,),
+                )
+                for u in urows:
+                    u["allowedGroupIds"] = json.loads(u.pop("allowed_group_ids_json") or "[]")
+                    u["active"] = bool(u["active"])
+                return self._send_json(200, {"ok": True, "users": urows})
 
             if path == "/api/v1/orgs":
                 if actor["role"] == "super_admin":
@@ -453,6 +550,33 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
                     conn.execute("UPDATE enrollment_tokens SET revoked = 1 WHERE id = ?", (tid,))
                 app.db.record_audit(org_id=tok["org_id"], actor_user_id=actor["id"], actor_name=actor["username"], action="revoke_token", target=tid)
                 return self._send_json(200, {"ok": True})
+            if path.startswith("/api/v1/devices/"):
+                if actor["role"] not in {"super_admin", "it_admin"}:
+                    return self._send_json(403, {"ok": False, "error": "forbidden"})
+                did = path.rsplit("/", 1)[-1]
+                dev = app.db.query_one("SELECT * FROM devices WHERE id = ?", (did,))
+                if not dev or not can_access_org(actor, dev["org_id"]):
+                    return self._send_json(404, {"ok": False, "error": "not_found"})
+                with app.db.tx() as conn:
+                    conn.execute("DELETE FROM devices WHERE id = ?", (did,))
+                app.db.record_audit(org_id=dev["org_id"], actor_user_id=actor["id"], actor_name=actor["username"], action="delete_device", target=did, details={"hostname": dev["hostname"]})
+                return self._send_json(200, {"ok": True, "deleted": did})
+            if path.startswith("/api/v1/users/"):
+                if actor["role"] not in {"super_admin", "it_admin"}:
+                    return self._send_json(403, {"ok": False, "error": "forbidden"})
+                uid = path.rsplit("/", 1)[-1]
+                if uid == actor["id"]:
+                    return self._send_json(400, {"ok": False, "error": "cannot_delete_self"})
+                target = app.db.query_one("SELECT * FROM users WHERE id = ?", (uid,))
+                if not target or not can_access_org(actor, target["org_id"]):
+                    return self._send_json(404, {"ok": False, "error": "not_found"})
+                if target["role"] == "super_admin" and actor["role"] != "super_admin":
+                    return self._send_json(403, {"ok": False, "error": "forbidden"})
+                with app.db.tx() as conn:
+                    conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+                    conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+                app.db.record_audit(org_id=target["org_id"], actor_user_id=actor["id"], actor_name=actor["username"], action="delete_user", target=uid, details={"username": target["username"]})
+                return self._send_json(200, {"ok": True, "deleted": uid})
             return self._send_json(404, {"ok": False, "error": "not_found"})
 
         def _handle_write(self, method: str) -> None:
@@ -673,6 +797,51 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
             if not actor:
                 return self._send_json(401, {"ok": False, "error": "unauthorized"})
 
+            if path == "/api/v1/auth/change-password" and method == "POST":
+                cur_pw = str(body.get("currentPassword") or "")
+                new_pw = str(body.get("newPassword") or "")
+                if len(new_pw) < 8:
+                    return self._send_json(400, {"ok": False, "error": "Mật khẩu mới tối thiểu 8 ký tự."})
+                usr_row = app.db.query_one("SELECT * FROM users WHERE id = ?", (actor["id"],))
+                if not usr_row or not verify_password(cur_pw, usr_row["password_hash"]):
+                    return self._send_json(403, {"ok": False, "error": "Mật khẩu hiện tại không đúng."})
+                with app.db.tx() as conn:
+                    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new_pw), actor["id"]))
+                app.db.record_audit(org_id=actor["org_id"], actor_user_id=actor["id"], actor_name=actor["username"], action="change_password", target=actor["id"])
+                return self._send_json(200, {"ok": True})
+
+            if path == "/api/v1/users" and method == "POST":
+                if actor["role"] not in {"super_admin", "it_admin"}:
+                    return self._send_json(403, {"ok": False, "error": "forbidden"})
+                org_id = str(body.get("orgId") or actor["org_id"])
+                if not can_access_org(actor, org_id):
+                    return self._send_json(403, {"ok": False, "error": "forbidden_org"})
+                uname = str(body.get("username") or "").strip().lower()
+                dname = str(body.get("displayName") or uname).strip()
+                role = str(body.get("role") or "teacher").strip()
+                pw = str(body.get("password") or "")
+                gids = [str(g).strip() for g in (body.get("allowedGroupIds") or []) if str(g).strip()]
+                if not re.fullmatch(r"[a-zA-Z0-9._-]{3,32}", uname):
+                    return self._send_json(400, {"ok": False, "error": "Tên đăng nhập chỉ gồm chữ, số, ., _, - (3-32 ký tự)."})
+                if role not in VALID_ROLES:
+                    return self._send_json(400, {"ok": False, "error": "invalid_role"})
+                if role == "super_admin" and actor["role"] != "super_admin":
+                    return self._send_json(403, {"ok": False, "error": "super_admin_required"})
+                if len(pw) < 8:
+                    return self._send_json(400, {"ok": False, "error": "Mật khẩu tối thiểu 8 ký tự."})
+                if app.db.query_one("SELECT id FROM users WHERE username = ?", (uname,)):
+                    return self._send_json(409, {"ok": False, "error": "Tên đăng nhập đã tồn tại."})
+                created_u = app.create_user(
+                    org_id=org_id,
+                    username=uname,
+                    display_name=dname,
+                    role=role,
+                    password=pw,
+                    allowed_group_ids=gids,
+                )
+                app.db.record_audit(org_id=org_id, actor_user_id=actor["id"], actor_name=actor["username"], action="create_user", target=created_u["id"], details={"username": uname, "role": role})
+                return self._send_json(201, {"ok": True, "user": created_u})
+
             # --- Orgs & Groups ---
             if path == "/api/v1/orgs" and method == "POST":
                 if actor["role"] != "super_admin":
@@ -691,10 +860,17 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
                 if not can_access_org(actor, org_id):
                     return self._send_json(403, {"ok": False, "error": "forbidden_org"})
                 name = str(body.get("name") or "").strip()
-                slug = str(body.get("slug") or "").strip().lower()
+                raw_slug = str(body.get("slug") or "").strip().lower()
+                if not raw_slug and name:
+                    raw_slug = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")
+                slug = raw_slug
                 ring = str(body.get("ring") or "lab").strip().lower()
+                if ring not in {"canary", "lab", "all"}:
+                    ring = "lab"
                 if not name or not slug:
                     return self._send_json(400, {"ok": False, "error": "name and slug required"})
+                if app.db.query_one("SELECT id FROM groups WHERE org_id = ? AND slug = ?", (org_id, slug)):
+                    return self._send_json(409, {"ok": False, "error": "group_slug_exists"})
                 org_row = app.db.query_one("SELECT * FROM organizations WHERE id = ?", (org_id,))
                 site_row = app.db.query_one("SELECT * FROM sites WHERE org_id = ? LIMIT 1", (org_id,))
                 gid = f"grp_{uuid.uuid4().hex[:10]}"
@@ -705,7 +881,7 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
                         (gid, org_id, site_row["id"] if site_row else None, name, slug, ring, json.dumps(pol, ensure_ascii=False), now_iso()),
                     )
                 app.db.record_audit(org_id=org_id, actor_user_id=actor["id"], actor_name=actor["username"], action="create_group", target=gid)
-                return self._send_json(201, {"ok": True, "groupId": gid})
+                return self._send_json(201, {"ok": True, "groupId": gid, "slug": slug})
 
             # --- Policy Update ---
             if path.startswith("/api/v1/groups/") and path.endswith("/policy") and method == "PUT":
@@ -836,7 +1012,22 @@ def _build_handler_cls(app: FleetApp) -> type[http.server.BaseHTTPRequestHandler
                     max_uses=int(body.get("maxUses") or 100),
                     ttl_hours=int(body.get("ttlHours") or 168),
                 )
-                return self._send_json(201, {"ok": True, **tok})
+                quick_cfg, invite_uri = app.build_quick_invite(
+                    token=tok["token"],
+                    group_slug=grp["slug"],
+                    request_host=str(self.headers.get("Host") or ""),
+                )
+                return self._send_json(
+                    201,
+                    {
+                        "ok": True,
+                        **tok,
+                        "groupSlug": grp["slug"],
+                        "groupName": grp["name"],
+                        "quickConfig": quick_cfg,
+                        "inviteUri": invite_uri,
+                    },
+                )
 
             # --- Staged Update Rings (canary -> lab -> all) ---
             if path == "/api/v1/rollouts" and method == "POST":
@@ -962,7 +1153,33 @@ class ThreadedFleetServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
-def init_ca_and_tls(out_dir: Path, cn: str = "fleet.school.local") -> dict[str, str]:
+def _detect_lan_ipv4_addresses() -> list[str]:
+    """Best-effort detection of non-loopback local IPv4 addresses for TLS SAN."""
+    ips: list[str] = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 80))
+            ip_s = s.getsockname()[0]
+            if ip_s and not ip_s.startswith("127."):
+                ips.append(ip_s)
+    except OSError:
+        pass
+    try:
+        for res in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip_s = str(res[4][0])
+            if ip_s and not ip_s.startswith("127.") and ip_s not in ips:
+                ips.append(ip_s)
+    except OSError:
+        pass
+    return ips
+
+
+def init_ca_and_tls(
+    out_dir: Path,
+    cn: str = "fleet.school.local",
+    san_ips: list[str] | None = None,
+    auto_lan_ip: bool = False,
+) -> dict[str, str]:
     """Generate an internal Root CA and TLS server certificate outside the repo."""
     if not shutil.which("openssl"):
         raise RuntimeError("openssl binary is required for init-ca")
@@ -1002,8 +1219,22 @@ def init_ca_and_tls(out_dir: Path, cn: str = "fleet.school.local") -> dict[str, 
         capture_output=True,
     )
     os.chmod(ca_key, 0o600)
+    unique_ips: list[str] = ["127.0.0.1"]
+    cand_ips = list(san_ips or []) + (_detect_lan_ipv4_addresses() if auto_lan_ip else [])
+    for raw_ip in cand_ips:
+        clean_ip = str(raw_ip or "").strip()
+        if not clean_ip:
+            continue
+        try:
+            ipaddress.ip_address(clean_ip)
+        except ValueError:
+            continue
+        if clean_ip not in unique_ips:
+            unique_ips.append(clean_ip)
+
+    san_parts = [f"DNS:{cn}", "DNS:localhost"] + [f"IP:{ip_s}" for ip_s in unique_ips]
     ext_cfg.write_text(
-        f"subjectAltName=DNS:{cn},DNS:localhost,IP:127.0.0.1\n"
+        f"subjectAltName={','.join(san_parts)}\n"
         "basicConstraints=CA:FALSE\n"
         "keyUsage=critical,digitalSignature,keyEncipherment\n"
         "extendedKeyUsage=serverAuth\n"
@@ -1056,12 +1287,16 @@ def build_parser() -> argparse.ArgumentParser:
     pc = sub.add_parser("init-ca", help="Generate internal CA and TLS certificate outside repo")
     pc.add_argument("--out-dir", type=Path, required=True)
     pc.add_argument("--cn", default="fleet.school.local")
+    pc.add_argument("--san-ip", default="", help="Comma-separated extra IPv4/IPv6 SANs for server certificate")
+    pc.add_argument("--auto-lan-ip", action="store_true", help="Include detected local LAN IPv4 addresses in TLS SAN")
 
     ps = sub.add_parser("serve", help="Run HTTPS/HTTP Fleet Server & AI Proxy")
     ps.add_argument("--host", default="127.0.0.1")
     ps.add_argument("--port", type=int, default=18443)
     ps.add_argument("--tls-cert", type=Path, default=None, help="TLS server certificate PEM")
     ps.add_argument("--tls-key", type=Path, default=None, help="TLS server private key PEM")
+    ps.add_argument("--ca-cert", type=Path, default=None, help="Internal CA certificate PEM to serve via /api/v1/ca.crt and quickConfig")
+    ps.add_argument("--public-url", default=os.environ.get("NIDO_FLEET_PUBLIC_URL", ""), help="Public HTTPS base URL for client invite configs")
     ps.add_argument("--allow-insecure-cookie", action="store_true", help="Dev only: omit Secure attribute on session cookies")
     return p
 
@@ -1069,15 +1304,25 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd == "init-ca":
-        res = init_ca_and_tls(args.out_dir, cn=args.cn)
+        extra_ips = [s.strip() for s in str(args.san_ip or "").split(",") if s.strip()]
+        res = init_ca_and_tls(args.out_dir, cn=args.cn, san_ips=extra_ips, auto_lan_ip=bool(args.auto_lan_ip))
         print(json.dumps({"ok": True, **res}, indent=2))
         return 0
 
     tls_enabled = bool(getattr(args, "tls_cert", None) and getattr(args, "tls_key", None))
+    ca_arg = getattr(args, "ca_cert", None)
+    if ca_arg is None and os.environ.get("NIDO_FLEET_CA_CERT"):
+        ca_arg = Path(os.environ["NIDO_FLEET_CA_CERT"])
+    if ca_arg is None and getattr(args, "tls_cert", None) is not None:
+        sibling_ca = Path(args.tls_cert).parent / "ca.crt"
+        if sibling_ca.is_file():
+            ca_arg = sibling_ca
     app = FleetApp(
         args.data_dir,
         allow_insecure_cookie=bool(getattr(args, "allow_insecure_cookie", False)),
         tls_enabled=tls_enabled,
+        ca_cert_path=ca_arg,
+        public_url=str(getattr(args, "public_url", "") or ""),
     )
     if args.cmd == "init-db":
         ids = app.db.bootstrap_defaults(org_name=args.org_name, org_slug=args.org_slug)

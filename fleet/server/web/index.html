@@ -75,6 +75,11 @@
     }
     .card h2, .card h3 { margin: 0 0 10px; font-size: 16px; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .field { display: grid; gap: 5px; }
+    .field label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .chk-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 0; }
+    .chk-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--teal); }
     .btn {
       border: 1px solid var(--border);
       background: var(--surface-2);
@@ -84,7 +89,12 @@
       cursor: pointer;
       font-size: 13px;
       font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
+    .btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
     .btn-primary { background: var(--teal); border-color: var(--teal); color: #fff; }
     .btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
     .btn-warn { background: var(--warn); border-color: var(--warn); color: #fff; }
@@ -98,7 +108,7 @@
       font-size: 13px;
       font-family: inherit;
     }
-    textarea { width: 100%; min-height: 110px; font-family: ui-monospace, SFMono-Regular, monospace; }
+    textarea { width: 100%; min-height: 120px; font-family: ui-monospace, SFMono-Regular, monospace; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     th { color: var(--muted); font-weight: 600; }
@@ -117,6 +127,9 @@
     .login-box { max-width: 400px; margin: 72px auto; }
     .teacher-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
     .status-msg { font-size: 13px; color: var(--teal-hi); margin-left: 8px; }
+    .subpanel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    details summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
+    code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -130,7 +143,8 @@
     </div>
     <div class="row">
       <span id="userBadge" class="pill pill-muted hidden"></span>
-      <button id="logoutBtn" class="btn hidden" onclick="doLogout()">Đăng xuất</button>
+      <button id="pwdTabBtn" class="btn btn-sm hidden" onclick="openAccountTab()">Đổi mật khẩu</button>
+      <button id="logoutBtn" class="btn btn-sm hidden" onclick="doLogout()">Đăng xuất</button>
     </div>
   </header>
 
@@ -159,9 +173,23 @@
           <div class="row">
             <strong>Phòng máy điều khiển:</strong>
             <select id="groupSelect" onchange="onGroupChange()"></select>
+            <button id="newGroupToggleBtn" class="btn btn-sm hidden" onclick="toggleCreateGroup()">+ Tạo phòng máy</button>
             <span id="groupBadge" class="pill pill-muted"></span>
           </div>
           <span id="actionStatus" class="status-msg"></span>
+        </div>
+        <div id="createGroupBox" class="subpanel hidden" style="margin-bottom:12px">
+          <div class="row">
+            <input id="newGroupName" placeholder="Tên phòng (vd: Phòng Tin 02)" />
+            <input id="newGroupSlug" placeholder="Mã slug (vd: lab-02)" />
+            <select id="newGroupRing">
+              <option value="lab">lab (Mặc định)</option>
+              <option value="canary">canary (Thử nghiệm)</option>
+              <option value="all">all (Toàn trường)</option>
+            </select>
+            <button class="btn btn-primary btn-sm" onclick="createGroup()">Tạo phòng</button>
+            <button class="btn btn-sm" onclick="toggleCreateGroup(false)">Hủy</button>
+          </div>
         </div>
         <div class="teacher-actions">
           <button id="btnExamOn" class="btn btn-danger" onclick="setExamMode(true)">Bật Chế độ Thi (Khóa AI/USB/LAN)</button>
@@ -179,29 +207,92 @@
         <button class="tab-btn" onclick="showTab('rollouts', this)">Cập nhật theo vòng</button>
         <button class="tab-btn" onclick="showTab('deploy', this)">Triển khai hàng loạt</button>
         <button class="tab-btn" onclick="showTab('roster', this)">Cấp phát User CSV/LDIF</button>
+        <button class="tab-btn" onclick="showTab('users', this)">Tài khoản &amp; Phân quyền</button>
         <button class="tab-btn" onclick="showTab('audit', this)">AI &amp; Nhật ký Audit</button>
       </div>
 
-      <div id="tab-devices" class="card">
-        <h3>Danh sách thiết bị trong nhóm</h3>
-        <table>
-          <thead>
-            <tr>
-              <th>Tên máy</th><th>Hệ điều hành</th><th>RAM trống</th><th>Ổ trống</th>
-              <th>Policy Rev</th><th>Trạng thái</th><th>Lần đồng bộ cuối</th>
-            </tr>
-          </thead>
-          <tbody id="devicesBody"></tbody>
-        </table>
+      <div id="tab-devices">
+        <div id="quickInviteCard" class="card hidden">
+          <h3>Kết nối máy trạm nhanh (khớp trực tiếp NidoHub)</h3>
+          <p style="font-size:13px;color:var(--muted);margin-top:0">Tạo mã mời rồi tải tệp JSON hoặc sao chép chuỗi <code>nidofleet://</code> để dán vào <strong>Quản trị phòng máy NidoOS</strong> trên máy học sinh.</p>
+          <div class="row">
+            <button class="btn btn-primary" onclick="issueToken()">Tạo mã mời cho phòng này</button>
+            <button id="btnDownloadQuickJson" class="btn hidden" onclick="downloadQuickJson()">Tải tệp JSON (cho NidoHub)</button>
+            <button id="btnCopyInviteUri" class="btn hidden" onclick="copyInviteUri()">Sao chép mã mời (nidofleet://)</button>
+            <a id="btnDownloadCa" class="btn hidden" href="/api/v1/ca.crt" download="nido-fleet-ca.crt">Tải chứng chỉ CA (ca.crt)</a>
+            <span id="tokenOut" class="status-msg"></span>
+          </div>
+          <div id="tokenListBox" class="subpanel"></div>
+        </div>
+
+        <div class="card">
+          <h3>Danh sách thiết bị trong nhóm</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Tên máy</th><th>Hệ điều hành</th><th>RAM trống</th><th>Ổ trống</th>
+                <th>Policy Rev</th><th>Trạng thái</th><th>Lần đồng bộ cuối</th><th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="devicesBody"></tbody>
+          </table>
+        </div>
       </div>
 
       <div id="tab-policy" class="card hidden">
-        <h3>Chính sách cấp hệ thống (root-enforced JSON)</h3>
-        <textarea id="policyEditor"></textarea>
-        <div class="row" style="margin-top:10px">
+        <h3>Chính sách cấp hệ thống (root-enforced)</h3>
+        <div class="grid-2" style="margin-bottom:14px">
+          <div class="field">
+            <label for="polAiMode">Chế độ Trợ lý AI</label>
+            <select id="polAiMode" onchange="syncVisualToJson()">
+              <option value="disabled">Tắt hoàn toàn (Khóa AI)</option>
+              <option value="managed-proxy">AI Proxy Tổ chức (Giới hạn quota)</option>
+              <option value="user-managed">Người dùng tự quản lý</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="polAiModel">Mô hình AI mặc định</label>
+            <input id="polAiModel" placeholder="nido-edu-default" onchange="syncVisualToJson()" />
+          </div>
+          <div class="field">
+            <label for="polAiDailyQuota">Giới hạn lượt AI / máy / ngày</label>
+            <input id="polAiDailyQuota" type="number" min="1" max="10000" value="100" onchange="syncVisualToJson()" />
+          </div>
+          <div class="field">
+            <label for="polNetProfile">Hồ sơ tường lửa mạng</label>
+            <select id="polNetProfile" onchange="syncVisualToJson()">
+              <option value="standard">Chuẩn (Cá nhân)</option>
+              <option value="lab">Phòng máy (Chặn LAN thừa)</option>
+              <option value="exam">Phòng thi (Khóa chặt mạng)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="polUsbStorage">Quyền ổ nhớ USB</label>
+            <select id="polUsbStorage" onchange="syncVisualToJson()">
+              <option value="allow">Cho phép Đọc &amp; Ghi</option>
+              <option value="read-only">Chỉ đọc (An toàn bài giảng)</option>
+              <option value="block">Khóa hoàn toàn ổ USB</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="polResetUsers">Tài khoản tự làm sạch khi bật máy (cách bằng dấu phẩy)</label>
+            <input id="polResetUsers" placeholder="hocsinh" onchange="syncVisualToJson()" />
+          </div>
+        </div>
+        <div class="grid-2" style="margin-bottom:12px">
+          <label class="chk-row"><input id="polLockAi" type="checkbox" onchange="syncVisualToJson()" /> Khóa công tắc Cài đặt AI trong NidoHub</label>
+          <label class="chk-row"><input id="polLockStore" type="checkbox" onchange="syncVisualToJson()" /> Khóa cài/gỡ Kho ứng dụng</label>
+          <label class="chk-row"><input id="polLockAuto" type="checkbox" onchange="syncVisualToJson()" /> Khóa Lịch tự động AI</label>
+          <label class="chk-row"><input id="polDisableTel" type="checkbox" onchange="syncVisualToJson()" /> Tắt Telemetry hệ thống</label>
+          <label class="chk-row"><input id="polResetEnabled" type="checkbox" onchange="syncVisualToJson()" /> Bật làm mới phiên học sinh khi khởi động</label>
+        </div>
+        <details style="margin-bottom:12px">
+          <summary>Chỉnh sửa JSON nâng cao</summary>
+          <textarea id="policyEditor" style="margin-top:8px" onchange="syncJsonToVisual()"></textarea>
+        </details>
+        <div class="row">
           <button class="btn btn-primary" onclick="savePolicy()">Lưu &amp; Ký Ed25519</button>
           <button class="btn" onclick="issueToken()">Tạo Enrollment Token mới</button>
-          <span id="tokenOut" class="status-msg"></span>
         </div>
       </div>
 
@@ -238,6 +329,43 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
         <pre id="ldifOut" style="white-space:pre-wrap;font-size:12px;color:#cbd5e1;margin-top:10px"></pre>
       </div>
 
+      <div id="tab-users" class="hidden">
+        <div id="adminUsersCard" class="card hidden">
+          <h3>Quản lý tài khoản Quản trị &amp; Giáo viên</h3>
+          <div class="grid-2" style="margin-bottom:10px">
+            <input id="newUsrName" placeholder="Tên đăng nhập (vd: giaovien1)" />
+            <input id="newUsrDisp" placeholder="Họ tên hiển thị" />
+            <select id="newUsrRole">
+              <option value="teacher">Giáo viên (chỉ điều khiển phòng được phân)</option>
+              <option value="it_admin">IT Admin (toàn quyền tổ chức)</option>
+              <option value="auditor">Kiểm toán / Xem báo cáo</option>
+            </select>
+            <input id="newUsrPass" type="password" placeholder="Mật khẩu (>= 8 ký tự)" />
+          </div>
+          <div class="field" style="margin-bottom:10px">
+            <label>Phòng máy Giáo viên được phép điều khiển:</label>
+            <div id="newUsrGroupsBox" class="row"></div>
+          </div>
+          <button class="btn btn-primary" onclick="createConsoleUser()">Tạo tài khoản</button>
+          <div class="subpanel">
+            <table>
+              <thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Vai trò</th><th>Phòng quản lý</th><th>Thao tác</th></tr></thead>
+              <tbody id="usersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Đổi mật khẩu tài khoản hiện tại</h3>
+          <div class="row">
+            <input id="curPwd" type="password" placeholder="Mật khẩu hiện tại" />
+            <input id="newPwd" type="password" placeholder="Mật khẩu mới (>= 8 ký tự)" />
+            <button class="btn btn-primary" onclick="changeOwnPassword()">Cập nhật mật khẩu</button>
+            <span id="pwdMsg" class="status-msg"></span>
+          </div>
+        </div>
+      </div>
+
       <div id="tab-audit" class="card hidden">
         <h3>Nhật ký kiểm toán &amp; Sử dụng AI tập trung</h3>
         <pre id="auditOut" style="white-space:pre-wrap;font-size:12px;color:#cbd5e1"></pre>
@@ -247,8 +375,14 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
 
   <script>
     let currentUser = null;
+    let authMeta = { hasCaCert: false, publicUrl: "" };
     let groups = [];
     let selectedGroupId = "";
+    let lastQuickInvite = null;
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
 
     async function api(url, opts = {}) {
       const res = await fetch(url, { credentials: "same-origin", headers: { "Content-Type": "application/json", ...(opts.headers || {}) }, ...opts });
@@ -265,6 +399,7 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
       try {
         const me = await api("/api/v1/auth/me");
         currentUser = me.user;
+        authMeta = { hasCaCert: !!me.hasCaCert, publicUrl: me.publicUrl || "" };
         await enterApp();
       } catch {
         document.getElementById("loginView").classList.remove("hidden");
@@ -282,7 +417,9 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
             password: document.getElementById("loginPass").value,
           }),
         });
-        currentUser = res.user;
+        const me = await api("/api/v1/auth/me");
+        currentUser = me.user || res.user;
+        authMeta = { hasCaCert: !!me.hasCaCert, publicUrl: me.publicUrl || "" };
         await enterApp();
       } catch (e) {
         document.getElementById("loginErr").textContent = "Đăng nhập thất bại: " + e.message;
@@ -294,15 +431,26 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
       location.reload();
     }
 
+    function isItAdmin() {
+      return currentUser && (currentUser.role === "it_admin" || currentUser.role === "super_admin");
+    }
+
     async function enterApp() {
       document.getElementById("loginView").classList.add("hidden");
       document.getElementById("appView").classList.remove("hidden");
       document.getElementById("logoutBtn").classList.remove("hidden");
+      document.getElementById("pwdTabBtn").classList.remove("hidden");
       const badge = document.getElementById("userBadge");
       badge.classList.remove("hidden");
       badge.textContent = currentUser.displayName + " (" + currentUser.role + ")";
-      if (currentUser.role === "it_admin" || currentUser.role === "super_admin") {
+      if (isItAdmin()) {
         document.getElementById("adminTabs").classList.remove("hidden");
+        document.getElementById("newGroupToggleBtn").classList.remove("hidden");
+        document.getElementById("quickInviteCard").classList.remove("hidden");
+        document.getElementById("adminUsersCard").classList.remove("hidden");
+        if (authMeta.hasCaCert) {
+          document.getElementById("btnDownloadCa").classList.remove("hidden");
+        }
       }
       await refreshAll();
     }
@@ -319,6 +467,7 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
         sel.appendChild(opt);
       });
       if (!selectedGroupId && groups.length) selectedGroupId = groups[0].id;
+      if (selectedGroupId && !groups.some((g) => g.id === selectedGroupId) && groups.length) selectedGroupId = groups[0].id;
       if (selectedGroupId) sel.value = selectedGroupId;
 
       const allDevs = dRes.devices || [];
@@ -327,6 +476,7 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
       document.getElementById("kpiExam").textContent = groups.filter((g) => g.examModeActive).length;
       document.getElementById("kpiGroups").textContent = groups.length;
       await renderGroupDetails(allDevs);
+      if (isItAdmin()) await loadTokens();
     }
 
     async function onGroupChange() {
@@ -341,27 +491,104 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
         badge.textContent = grp.examModeActive ? "CHẾ ĐỘ THI ĐANG BẬT" : ("AI: " + ((grp.policy.ai || {}).mode || "disabled"));
         badge.className = "pill " + (grp.examModeActive ? "pill-err" : "pill-ok");
         document.getElementById("policyEditor").value = JSON.stringify(grp.policy, null, 2);
+        syncJsonToVisual();
       }
       const rows = allDevs.filter((d) => !selectedGroupId || d.group_id === selectedGroupId);
       const tb = document.getElementById("devicesBody");
       tb.innerHTML = "";
+      if (!rows.length) {
+        const emptyTr = document.createElement("tr");
+        emptyTr.innerHTML = '<td colspan="8" style="color:var(--muted)">Chưa có máy trạm nào kết nối vào phòng này. Hãy tạo mã mời ở trên để kết nối máy NidoOS.</td>';
+        tb.appendChild(emptyTr);
+        return;
+      }
       rows.forEach((d) => {
         const tr = document.createElement("tr");
         const stPill = d.complianceOk ? '<span class="pill pill-ok">Đạt chuẩn</span>' : '<span class="pill pill-err">Lệch chuẩn</span>';
         const exPill = d.examModeApplied ? ' <span class="pill pill-warn">Thi</span>' : "";
-        tr.innerHTML = `<td><strong>${d.hostname}</strong></td><td>${d.os_version || d.arch}</td><td>${d.ram_available_mb} MB</td><td>${d.disk_free_gb} GB</td><td>r${d.policy_revision_applied}</td><td>${stPill}${exPill}</td><td>${(d.last_seen_at || "").slice(0, 19)}</td>`;
+        const delBtn = isItAdmin() ? `<button class="btn btn-sm btn-danger" onclick="deleteDevice('${esc(d.id)}','${esc(d.hostname)}')">Gỡ</button>` : "";
+        tr.innerHTML = `<td><strong>${esc(d.hostname)}</strong></td><td>${esc(d.os_version || d.arch)}</td><td>${esc(d.ram_available_mb)} MB</td><td>${esc(d.disk_free_gb)} GB</td><td>r${esc(d.policy_revision_applied)}</td><td>${stPill}${exPill}</td><td>${esc((d.last_seen_at || "").slice(0, 19))}</td><td><div class="row" style="gap:5px"><button class="btn btn-sm" onclick="deviceCommand('${esc(d.id)}','apply_policy')">Đồng bộ</button><button class="btn btn-sm" onclick="deviceCommand('${esc(d.id)}','session_reset_now')">Reset</button><button class="btn btn-sm" onclick="deviceCommand('${esc(d.id)}','reboot')">Khởi động lại</button>${delBtn}</div></td>`;
         tb.appendChild(tr);
       });
     }
 
+    function syncJsonToVisual() {
+      try {
+        const p = JSON.parse(document.getElementById("policyEditor").value || "{}");
+        const ai = p.ai || {};
+        const net = p.network || {};
+        const locks = p.hubLocks || {};
+        const sr = p.sessionReset || {};
+        document.getElementById("polAiMode").value = ai.mode || "disabled";
+        document.getElementById("polAiModel").value = ai.defaultModel || "nido-edu-default";
+        document.getElementById("polAiDailyQuota").value = ai.dailyDeviceQuota || 100;
+        document.getElementById("polNetProfile").value = net.profile || "lab";
+        document.getElementById("polUsbStorage").value = p.usbStorage || "read-only";
+        document.getElementById("polLockAi").checked = !!locks.lockAiSettings;
+        document.getElementById("polLockStore").checked = !!locks.lockAppStore;
+        document.getElementById("polLockAuto").checked = !!locks.lockAutomations;
+        document.getElementById("polDisableTel").checked = ((p.telemetry || {}).mode || "disabled") === "disabled";
+        document.getElementById("polResetEnabled").checked = !!sr.enabled;
+        document.getElementById("polResetUsers").value = (sr.users || ["hocsinh"]).join(", ");
+      } catch {}
+    }
+
+    function syncVisualToJson() {
+      let p = {};
+      try { p = JSON.parse(document.getElementById("policyEditor").value || "{}"); } catch { p = {}; }
+      p.ai = { ...(p.ai || {}), mode: document.getElementById("polAiMode").value, defaultModel: document.getElementById("polAiModel").value.trim() || "nido-edu-default", dailyDeviceQuota: Math.max(1, parseInt(document.getElementById("polAiDailyQuota").value || "100", 10)) };
+      p.network = { ...(p.network || {}), profile: document.getElementById("polNetProfile").value };
+      p.usbStorage = document.getElementById("polUsbStorage").value;
+      const disTel = document.getElementById("polDisableTel").checked;
+      p.telemetry = { mode: disTel ? "disabled" : "user-managed" };
+      p.hubLocks = {
+        ...(p.hubLocks || {}),
+        lockAiSettings: document.getElementById("polLockAi").checked,
+        lockAppStore: document.getElementById("polLockStore").checked,
+        lockAutomations: document.getElementById("polLockAuto").checked,
+        lockTelemetry: disTel,
+      };
+      const rUsers = document.getElementById("polResetUsers").value.split(",").map((s) => s.trim()).filter(Boolean);
+      p.sessionReset = { ...(p.sessionReset || {}), enabled: document.getElementById("polResetEnabled").checked, users: rUsers };
+      document.getElementById("policyEditor").value = JSON.stringify(p, null, 2);
+    }
+
     function showTab(name, btn) {
-      ["devices", "policy", "rollouts", "deploy", "roster", "audit"].forEach((t) => {
+      ["devices", "policy", "rollouts", "deploy", "roster", "users", "audit"].forEach((t) => {
         document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
       });
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      if (btn) btn.classList.add("active");
       if (name === "rollouts") loadRollouts();
+      if (name === "users") loadUsers();
       if (name === "audit") loadAudit();
+    }
+
+    function openAccountTab() {
+      const btn = Array.from(document.querySelectorAll(".tab-btn")).find((b) => b.textContent.includes("Tài khoản"));
+      showTab("users", btn || null);
+    }
+
+    function toggleCreateGroup(force) {
+      const box = document.getElementById("createGroupBox");
+      const show = typeof force === "boolean" ? force : box.classList.contains("hidden");
+      box.classList.toggle("hidden", !show);
+    }
+
+    async function createGroup() {
+      const name = document.getElementById("newGroupName").value.trim();
+      const slug = document.getElementById("newGroupSlug").value.trim();
+      const ring = document.getElementById("newGroupRing").value;
+      if (!name) return setMsg("Vui lòng nhập tên phòng máy.");
+      try {
+        const r = await api("/api/v1/groups", { method: "POST", body: JSON.stringify({ name, slug, ring }) });
+        selectedGroupId = r.groupId;
+        document.getElementById("newGroupName").value = "";
+        document.getElementById("newGroupSlug").value = "";
+        toggleCreateGroup(false);
+        setMsg("Đã tạo phòng máy: " + name);
+        await refreshAll();
+      } catch (e) { setMsg("Lỗi tạo phòng: " + e.message); }
     }
 
     async function setExamMode(active) {
@@ -381,25 +608,94 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
       setMsg(`Đã xếp hàng lệnh ${kind} cho ${r.queued} máy.`);
     }
 
+    async function deviceCommand(deviceId, kind) {
+      try {
+        await api(`/api/v1/devices/${deviceId}/command`, { method: "POST", body: JSON.stringify({ kind }) });
+        setMsg(`Đã gửi lệnh ${kind} tới máy.`);
+      } catch (e) { setMsg("Lỗi gửi lệnh: " + e.message); }
+    }
+
+    async function deleteDevice(deviceId, hostname) {
+      if (!confirm(`Gỡ thiết bị "${hostname}" khỏi danh sách quản trị?`)) return;
+      try {
+        await api(`/api/v1/devices/${deviceId}`, { method: "DELETE" });
+        setMsg(`Đã gỡ thiết bị ${hostname}.`);
+        await refreshAll();
+      } catch (e) { setMsg("Lỗi gỡ thiết bị: " + e.message); }
+    }
+
     async function savePolicy() {
-      const pol = JSON.parse(document.getElementById("policyEditor").value);
-      const r = await api(`/api/v1/groups/${selectedGroupId}/policy`, { method: "PUT", body: JSON.stringify({ policy: pol }) });
-      setMsg("Đã lưu & ký policy rev " + r.revision);
-      await refreshAll();
+      try {
+        syncVisualToJson();
+        const pol = JSON.parse(document.getElementById("policyEditor").value);
+        const r = await api(`/api/v1/groups/${selectedGroupId}/policy`, { method: "PUT", body: JSON.stringify({ policy: pol }) });
+        setMsg("Đã lưu & ký policy rev " + r.revision);
+        await refreshAll();
+      } catch (e) { setMsg("Lỗi lưu chính sách: " + e.message); }
     }
 
     async function issueToken() {
-      const r = await api("/api/v1/enrollment-tokens", { method: "POST", body: JSON.stringify({ groupId: selectedGroupId, label: "console" }) });
-      document.getElementById("tokenOut").textContent = "Token: " + r.token;
-      document.getElementById("depToken").value = r.token;
+      try {
+        const r = await api("/api/v1/enrollment-tokens", { method: "POST", body: JSON.stringify({ groupId: selectedGroupId, label: "console" }) });
+        lastQuickInvite = r;
+        document.getElementById("tokenOut").textContent = "Token: " + r.token;
+        document.getElementById("depToken").value = r.token;
+        document.getElementById("btnDownloadQuickJson").classList.remove("hidden");
+        document.getElementById("btnCopyInviteUri").classList.remove("hidden");
+        await loadTokens();
+      } catch (e) { setMsg("Lỗi tạo token: " + e.message); }
+    }
+
+    function downloadQuickJson() {
+      if (!lastQuickInvite || !lastQuickInvite.quickConfig) return;
+      const slug = lastQuickInvite.groupSlug || "lab";
+      const blob = new Blob([JSON.stringify(lastQuickInvite.quickConfig, null, 2) + "\n"], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `nido-fleet-${slug}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    async function copyInviteUri() {
+      if (!lastQuickInvite || !lastQuickInvite.inviteUri) return;
+      try {
+        await navigator.clipboard.writeText(lastQuickInvite.inviteUri);
+        setMsg("Đã sao chép chuỗi mời nidofleet:// vào bảng nhớ tạm.");
+      } catch {
+        prompt("Sao chép chuỗi mời nidofleet:// dưới đây:", lastQuickInvite.inviteUri);
+      }
+    }
+
+    async function loadTokens() {
+      try {
+        const r = await api("/api/v1/enrollment-tokens");
+        const active = (r.tokens || []).filter((t) => !t.revoked && (!selectedGroupId || t.group_id === selectedGroupId));
+        const box = document.getElementById("tokenListBox");
+        if (!active.length) {
+          box.innerHTML = '<span style="font-size:12px;color:var(--muted)">Chưa có mã kích hoạt nào đang hoạt động cho phòng này.</span>';
+          return;
+        }
+        box.innerHTML = active.slice(0, 6).map((t) =>
+          `<div class="row" style="justify-content:space-between;padding:4px 0;font-size:12px">
+            <span><code>${esc(t.token_prefix)}...</code> · ${esc(t.label)} · Đã dùng ${esc(t.uses_count)}/${esc(t.max_uses)} · Hết hạn ${esc((t.expires_at || "").slice(0, 10))}</span>
+            <button class="btn btn-sm btn-danger" onclick="revokeToken('${esc(t.id)}')">Thu hồi</button>
+          </div>`
+        ).join("");
+      } catch {}
+    }
+
+    async function revokeToken(id) {
+      await api(`/api/v1/enrollment-tokens/${id}`, { method: "DELETE" });
+      await loadTokens();
     }
 
     async function loadRollouts() {
       const r = await api("/api/v1/rollouts");
       document.getElementById("rolloutList").innerHTML = (r.rollouts || []).map((x) =>
         `<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)">
-          <span><strong>${x.name}</strong> — Ring: <span class="pill pill-warn">${x.current_ring}</span> (${x.status})</span>
-          <button class="btn" onclick="advanceRollout('${x.id}')">Đẩy sang vòng tiếp</button>
+          <span><strong>${esc(x.name)}</strong> — Ring: <span class="pill pill-warn">${esc(x.current_ring)}</span> (${esc(x.status)})</span>
+          <button class="btn btn-sm" onclick="advanceRollout('${esc(x.id)}')">Đẩy sang vòng tiếp</button>
         </div>`
       ).join("") || "Chưa có đợt phát hành nào.";
     }
@@ -418,15 +714,16 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
     }
 
     async function genAutoinstall() {
-      const grp = groups.find((g) => g.id === selectedGroupId) || {};
+      const grp = groups.find((g) => g.id === selectedGroupId) || { slug: "lab-01" };
+      const srvUrl = authMeta.publicUrl || location.origin;
       const r = await api("/api/v1/deploy/autoinstall", {
         method: "POST",
         body: JSON.stringify({
           hostname: document.getElementById("depHost").value,
           sshPubkey: document.getElementById("depSsh").value,
-          serverUrl: location.origin,
           enrollToken: document.getElementById("depToken").value,
-          groupSlug: grp.slug || "lab-01",
+          groupSlug: grp.slug,
+          serverUrl: srvUrl,
         }),
       });
       document.getElementById("deployOut").value = r.yaml;
@@ -434,7 +731,7 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
 
     async function importCsv() {
       const r = await api("/api/v1/roster/import-csv", { method: "POST", body: JSON.stringify({ csvText: document.getElementById("csvInput").value }) });
-      document.getElementById("ldifOut").textContent = "Đã nhập hợp lệ " + r.imported + " tài khoản.";
+      setMsg("Đã nhập " + r.imported + " tài khoản từ CSV.");
     }
 
     async function exportLdif() {
@@ -442,9 +739,69 @@ gv01,Tran Thi Binh,teacher,ToanTin,5120,create</textarea>
       document.getElementById("ldifOut").textContent = await res.text();
     }
 
+    async function loadUsers() {
+      if (!isItAdmin()) return;
+      const box = document.getElementById("newUsrGroupsBox");
+      box.innerHTML = groups.map((g) => `<label class="chk-row"><input type="checkbox" class="usr-grp-chk" value="${esc(g.id)}" checked /> ${esc(g.name)}</label>`).join("");
+      const r = await api("/api/v1/users");
+      const tb = document.getElementById("usersBody");
+      const gMap = Object.fromEntries(groups.map((g) => [g.id, g.name]));
+      tb.innerHTML = (r.users || []).map((u) => {
+        const gNames = (u.allowedGroupIds || []).map((gid) => gMap[gid] || gid).join(", ") || (u.role === "teacher" ? "Chưa gán" : "Tất cả");
+        const canDel = u.id !== currentUser.id;
+        return `<tr><td><strong>${esc(u.username)}</strong></td><td>${esc(u.display_name)}</td><td><span class="pill pill-muted">${esc(u.role)}</span></td><td>${esc(gNames)}</td><td>${canDel ? `<button class="btn btn-sm btn-danger" onclick="deleteConsoleUser('${esc(u.id)}','${esc(u.username)}')">Xóa</button>` : '<span style="color:var(--muted);font-size:12px">(Bạn)</span>'}</td></tr>`;
+      }).join("");
+    }
+
+    async function createConsoleUser() {
+      const gids = Array.from(document.querySelectorAll(".usr-grp-chk:checked")).map((c) => c.value);
+      try {
+        await api("/api/v1/users", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("newUsrName").value.trim(),
+            displayName: document.getElementById("newUsrDisp").value.trim(),
+            role: document.getElementById("newUsrRole").value,
+            password: document.getElementById("newUsrPass").value,
+            allowedGroupIds: gids,
+          }),
+        });
+        document.getElementById("newUsrName").value = "";
+        document.getElementById("newUsrDisp").value = "";
+        document.getElementById("newUsrPass").value = "";
+        setMsg("Đã tạo tài khoản quản trị mới.");
+        await loadUsers();
+      } catch (e) { setMsg("Lỗi tạo tài khoản: " + e.message); }
+    }
+
+    async function deleteConsoleUser(uid, uname) {
+      if (!confirm(`Xóa tài khoản "${uname}"?`)) return;
+      try {
+        await api(`/api/v1/users/${uid}`, { method: "DELETE" });
+        await loadUsers();
+      } catch (e) { setMsg("Lỗi xóa tài khoản: " + e.message); }
+    }
+
+    async function changeOwnPassword() {
+      const msgEl = document.getElementById("pwdMsg");
+      msgEl.textContent = "";
+      try {
+        await api("/api/v1/auth/change-password", {
+          method: "POST",
+          body: JSON.stringify({
+            currentPassword: document.getElementById("curPwd").value,
+            newPassword: document.getElementById("newPwd").value,
+          }),
+        });
+        document.getElementById("curPwd").value = "";
+        document.getElementById("newPwd").value = "";
+        msgEl.textContent = "Đã cập nhật mật khẩu thành công.";
+      } catch (e) { msgEl.textContent = "Lỗi: " + e.message; }
+    }
+
     async function loadAudit() {
       const [a, u] = await Promise.all([api("/api/v1/audit-logs"), api("/api/v1/ai/usage")]);
-      document.getElementById("auditOut").textContent = JSON.stringify({ auditLogs: a.auditLogs.slice(0, 20), aiUsage: u.usage.slice(0, 20) }, null, 2);
+      document.getElementById("auditOut").textContent = JSON.stringify({ auditLogs: a.auditLogs, aiUsage: u.usage }, null, 2);
     }
 
     boot();

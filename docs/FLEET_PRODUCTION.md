@@ -12,7 +12,8 @@ Architecture for endpoint management, zero-touch deployment, centralized user pr
 | Layer | Component | Purpose |
 | :--- | :--- | :--- |
 | **Core OS Policy** | `/etc/ubuntu-nido/managed-policy.json` (`0644 root:root`) | Root-enforced policy read by `nido-hub`, `nido-welcome`, `nidoai-gateway`, `nidoagent-cli`, `nidooffice-desktop`, `nido-telemetry`, `nido-doctor`, and `configure-firewall`. |
-| **Endpoint Agent** | `nido-fleet-agent` (`0.1.0`, optional `.deb`) | Pull-based HTTPS + Ed25519 daemon (`nido-fleet`), root-only `0600` device token + privileged `local_ai_broker.py` (`0600` per-user runtime tokens), signed policy/dconf/USB/firewall applier, `nido-session-reset` (pre-GDM), `nido-sysprep`. |
+| **Endpoint Agent** | `nido-fleet-agent` (`0.1.3`, optional `.deb`) | Pull-based HTTPS + Ed25519 daemon (`nido-fleet`), root-only `0600` device token + privileged `local_ai_broker.py` (`0600` per-user runtime tokens), signed policy/dconf/USB/firewall applier, `nido-session-reset` (pre-GDM), `nido-sysprep`. |
+| **Control Plane `.deb`** | `nido-fleet-server` (`0.1.0`, optional `.deb`) | Turnkey APT server package bundling `fleet/server/` + `fleet/deploy/`, systemd service, automatic internal CA/LAN TLS setup, Web Console & quick-invite JSON/`nidofleet://` exporter. |
 | **Mass Deployment** | `fleet/deploy/` (`nido_deploy_gen.py`, `nido_user_provision.py`) | Touchless USB Subiquity `autoinstall.yaml` (HTTPS required by default), ProxyDHCP + iPXE LAN boot, Clonezilla/FOG sysprep + `apt-cacher-ng`, Mode A/B identity & CSV/LDIF provisioning. |
 | **Control Plane** | `fleet/server/` (`server.py`, `ai_proxy.py`, `web/index.html`) | Multi-tenant & On-Premise SQLite WAL server (TLS + `Secure; HttpOnly; SameSite=Strict` cookies), RBAC Teacher/IT Admin Console, Staged Update Rings (`canary -> lab -> all`), and atomic quota-enforced `nidoai-org-proxy`. |
 
@@ -30,11 +31,22 @@ Architecture for endpoint management, zero-touch deployment, centralized user pr
 
 ---
 
-## 3. Quick Start (On-Premise TLS Lab Pilot)
+## 3. Quick Start (1-Command APT Install or Manual TLS Lab Pilot)
+
+### Option A: 1-Command Server Setup on NidoOS / Ubuntu 26.04
+
+```bash
+sudo apt update && sudo apt install -y nido-fleet-server
+sudo cat /etc/nido-fleet-server/initial-admin.txt
+```
+
+This automatically generates `/etc/nido-fleet-server/tls/{ca,server}.{crt,key}` (including LAN IP SANs), initializes `/var/lib/nido-fleet-server/fleet.db`, allows TCP `18443` in UFW if active, and starts `nido-fleet-server.service`. From the Web Console you can download `nido-fleet-<group>.json`, copy `nidofleet://enroll?...`, or download `ca.crt` to import directly into **NidoHub -> Cài đặt -> Quản trị tổ chức và phòng máy**.
+
+### Option B: Run Directly from Repository
 
 ```bash
 # 1. Generate internal CA + TLS certificate (outside repo) and initialize DB
-python3 fleet/server/server.py init-ca --out-dir /etc/nido-fleet-tls --cn fleet.school.local
+python3 fleet/server/server.py init-ca --out-dir /etc/nido-fleet-tls --cn fleet.school.local --auto-lan-ip
 python3 fleet/server/server.py --data-dir /var/lib/nido-fleet-server init-db \
   --org-name "THPT Nido Pilot" --org-slug "thpt-pilot" --admin-user admin
 

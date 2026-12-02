@@ -51,6 +51,11 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/packages/nido-fleet-agent/DEBIAN/postrm"
   "${ROOT_DIR}/packages/nido-fleet-agent/files/usr/bin/nido-fleet"
   "${ROOT_DIR}/packages/nido-fleet-agent/files/usr/sbin/nido-sysprep"
+  "${ROOT_DIR}/packages/nido-fleet-server/DEBIAN/postinst"
+  "${ROOT_DIR}/packages/nido-fleet-server/DEBIAN/prerm"
+  "${ROOT_DIR}/packages/nido-fleet-server/DEBIAN/postrm"
+  "${ROOT_DIR}/packages/nido-fleet-server/files/usr/bin/nido-fleet-server"
+  "${ROOT_DIR}/packages/nido-fleet-server/files/usr/sbin/nido-fleet-server-setup"
   "${ROOT_DIR}/scripts/build_ime_bridge.sh"
   "${ROOT_DIR}/scripts/build_installer_vi.sh"
   "${ROOT_DIR}/scripts/validate_native_first.sh"
@@ -377,7 +382,26 @@ with tarfile.open(fileobj=io.BytesIO(f_tar), mode="r:") as ftf:
         "./usr/lib/systemd/system/nido-fleet-firstboot.service",
     ):
         assert req_fl in fnames, f"nido-fleet-agent_0.1.3_all.deb: missing {req_fl}"
-print(f"Audited all {len(expected)} core .deb archives + optional nido-fleet-agent: valid ar format, zero secrets.")
+
+fleet_srv_deb = dist / "nido-fleet-server_0.1.0_all.deb"
+assert fleet_srv_deb.is_file(), f"Missing optional fleet server .deb: {fleet_srv_deb}"
+fs_members = parse_ar(fleet_srv_deb.read_bytes())
+fs_data_key = next(k for k in fs_members if k.startswith("data.tar"))
+fs_raw = fs_members[fs_data_key]
+fs_tar = gzip.decompress(fs_raw) if fs_data_key.endswith(".gz") else (lzma.decompress(fs_raw) if fs_data_key.endswith(".xz") else subprocess.run(["zstd", "-dc"], input=fs_raw, check=True, capture_output=True).stdout)
+with tarfile.open(fileobj=io.BytesIO(fs_tar), mode="r:") as fstf:
+    fs_names = [m.name for m in fstf.getmembers()]
+    for req_fs in (
+        "./usr/bin/nido-fleet-server",
+        "./usr/sbin/nido-fleet-server-setup",
+        "./usr/lib/systemd/system/nido-fleet-server.service",
+        "./usr/lib/nido-fleet-server/server/server.py",
+        "./usr/lib/nido-fleet-server/server/web/index.html",
+        "./usr/lib/nido-fleet-server/deploy/nido_deploy_gen.py",
+        "./usr/share/nido-security/manifests/nido-fleet-server.sha256",
+    ):
+        assert req_fs in fs_names, f"nido-fleet-server_0.1.0_all.deb: missing {req_fs}"
+print(f"Audited all {len(expected)} core .deb archives + nido-fleet-agent + nido-fleet-server: valid ar format, zero secrets.")
 PY
 for prerm_script in \
   "${ROOT_DIR}/packages/nido-desktop/DEBIAN/prerm" \

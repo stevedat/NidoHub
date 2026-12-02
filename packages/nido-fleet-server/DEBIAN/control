@@ -1,0 +1,13 @@
+Package: nido-fleet-server
+Version: 0.1.0
+Section: admin
+Priority: optional
+Architecture: all
+Depends: python3, openssl, ca-certificates, adduser
+Recommends: systemd, ufw
+Maintainer: Nido Holdings <support@nido-holdings.com>
+Homepage: https://nido-holdings.com
+Description: NidoOS Fleet & Lab Control Server (Web Console & Org AI Proxy)
+ Turnkey HTTPS endpoint management server, RBAC teacher/IT admin Web Console,
+ Ed25519 policy signer, atomic quota-enforced NidoAI organization proxy, and
+ quick-invite exporter compatible with NidoHub and nido-fleet-agent.

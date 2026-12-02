@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+if [ "${1:-}" = "configure" ]; then
+  if [ -x /usr/sbin/nido-fleet-server-setup ]; then
+    if [ -d /run/systemd/system ]; then
+      /usr/sbin/nido-fleet-server-setup --non-interactive || true
+    else
+      /usr/sbin/nido-fleet-server-setup --non-interactive --no-systemd || true
+    fi
+  fi
+fi
+
+exit 0
