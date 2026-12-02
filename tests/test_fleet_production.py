@@ -525,11 +525,25 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
             assert Path(generate_clone_and_cache_bundle(out_dir=tmp / "clone-out")["acngConf"]).is_file()
             assert (Path(generate_identity_bundle(out_dir=tmp / "id-out")["modeBDir"]) / "sssd.conf").is_file()
 
-            # Test public-status.json metadata (zero secrets) & CLI --token-stdin + unenroll
+            # Test public-status.json metadata (zero secrets), sync.log, probe_fleet_server & error recording
             pub_st1 = root_pc1 / "var/lib/nido-fleet/public-status.json"
             assert pub_st1.is_file() and (pub_st1.stat().st_mode & 0o777) == 0o644
             pub_txt1 = pub_st1.read_text(encoding="utf-8")
             assert "lab01-pc01" in pub_txt1 and "PRIVATE KEY" not in pub_txt1 and tok_obj["token"] not in pub_txt1
+            pub_obj1 = json.loads(pub_txt1)
+            assert pub_obj1["lastSyncOk"] is True and pub_obj1["lastError"] == ""
+            sync_log1 = root_pc1 / "var/log/nido-fleet/sync.log"
+            assert sync_log1.is_file() and (sync_log1.stat().st_mode & 0o777) == 0o644
+            log_txt1 = sync_log1.read_text(encoding="utf-8")
+            assert "SYNC OK" in log_txt1 and tok_obj["token"] not in log_txt1
+
+            sys.path.insert(0, str(ROOT_DIR / "packages/nido-hub/files/usr/lib/nido-hub"))
+            from managed_policy import probe_fleet_server as _probe_fleet_srv
+
+            ok_prb, _msg_prb, data_prb = _probe_fleet_srv(base_url2, ca_file_path=str(ca_crt))
+            assert ok_prb is True and data_prb.get("service") == "nido-fleet-server"
+            ok_prb_no_ca, msg_prb_no_ca, _ = _probe_fleet_srv(base_url2)
+            assert ok_prb_no_ca is False and ("SSL" in msg_prb_no_ca or "CA" in msg_prb_no_ca)
 
             # Re-enroll PC2 cleanly using CLI `--token-stdin`, then test `unenroll` + helper dry-run
             pc2_un = subprocess.run(
@@ -542,6 +556,7 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
             assert not (root_pc2 / "etc/ubuntu-nido/fleet/device.json").exists()
             assert not (root_pc2 / "etc/ubuntu-nido/managed-policy.json").exists()
             assert not (root_pc2 / "var/lib/nido-fleet/public-status.json").exists()
+            assert not (root_pc2 / "var/log/nido-fleet/sync.log").exists()
 
             pc2_re = subprocess.run(
                 [sys.executable, str(ROOT_DIR / "packages/nido-fleet-agent/files/usr/lib/nido-fleet-agent/cli.py"), "--root", str(root_pc2), "--dry-run", "enroll", "--server", base_url2, "--token-stdin", "--ca-file", ca_crt, "--hostname", "lab01-pc02-stdin"],
@@ -555,6 +570,16 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
 
             srv2.shutdown()
             srv2.server_close()
+
+            # Sync against stopped srv2 must persist sanitized error diagnostics for NidoHub UI
+            try:
+                agent2.sync_once(apply_packages=False)
+                raise AssertionError("Expected sync failure against stopped server")
+            except FleetAgentError:
+                pass
+            pub_err2 = json.loads((root_pc2 / "var/lib/nido-fleet/public-status.json").read_text(encoding="utf-8"))
+            assert pub_err2["lastSyncOk"] is False and pub_err2["lastError"] != ""
+            assert "ERROR:" in (root_pc2 / "var/log/nido-fleet/sync.log").read_text(encoding="utf-8")
 
             # 20-cycle boot-time nido-session-reset stress test
             rst_root = tmp / "reset-root"

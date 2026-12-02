@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.20"
+NIDO_HUB_VERSION = "0.2.21"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -127,10 +127,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     # managed_policy
     "effective_ai_state": ("managed_policy", "effective_ai_state"),
     "effective_hub_locks": ("managed_policy", "effective_hub_locks"),
+    "format_fleet_timestamp": ("managed_policy", "format_fleet_timestamp"),
     "is_exam_mode_active": ("managed_policy", "is_exam_mode_active"),
     "is_telemetry_locked_off": ("managed_policy", "is_telemetry_locked_off"),
     "load_fleet_ui_status": ("managed_policy", "load_fleet_ui_status"),
     "load_managed_policy": ("managed_policy", "load_managed_policy"),
+    "parse_fleet_quick_config": ("managed_policy", "parse_fleet_quick_config"),
+    "probe_fleet_server": ("managed_policy", "probe_fleet_server"),
+    "read_fleet_sync_logs": ("managed_policy", "read_fleet_sync_logs"),
 }
 
 
@@ -1689,6 +1693,7 @@ class NidoHubBackend:
         group_hint: str = "",
         hostname: str = "",
         ca_file_path: str = "",
+        ca_pem: str = "",
     ) -> tuple[bool, str]:
         srv = (server_url or "").strip().rstrip("/")
         tok = (enroll_token or "").strip()
@@ -1699,9 +1704,14 @@ class NidoHubBackend:
         if not tok or any(c.isspace() for c in tok):
             return False, "Vui lòng nhập mã kích hoạt thiết bị hợp lệ."
 
-        ca_pem = ""
+        ca_pem_clean = (ca_pem or "").strip()
         ca_clean = (ca_file_path or "").strip()
-        if ca_clean:
+        if ca_pem_clean:
+            if len(ca_pem_clean.encode("utf-8", errors="ignore")) > 65536 or "\x00" in ca_pem_clean:
+                return False, "Tệp chứng chỉ quá lớn hoặc không đúng định dạng."
+            if "-----BEGIN CERTIFICATE-----" not in ca_pem_clean or "-----END CERTIFICATE-----" not in ca_pem_clean:
+                return False, "Tệp chứng chỉ nội bộ không đúng định dạng PEM."
+        elif ca_clean:
             ca_p = Path(ca_clean)
             if not ca_p.is_file():
                 return False, "Không tìm thấy tệp chứng chỉ đã chọn."
@@ -1711,8 +1721,8 @@ class NidoHubBackend:
                 return False, f"Không đọc được tệp chứng chỉ: {exc}"
             if len(raw_bytes) > 65536 or b"\x00" in raw_bytes:
                 return False, "Tệp chứng chỉ quá lớn hoặc không đúng định dạng."
-            ca_pem = raw_bytes.decode("utf-8", errors="replace").strip()
-            if "-----BEGIN CERTIFICATE-----" not in ca_pem or "-----END CERTIFICATE-----" not in ca_pem:
+            ca_pem_clean = raw_bytes.decode("utf-8", errors="replace").strip()
+            if "-----BEGIN CERTIFICATE-----" not in ca_pem_clean or "-----END CERTIFICATE-----" not in ca_pem_clean:
                 return False, "Tệp chứng chỉ nội bộ không đúng định dạng PEM."
 
         payload = json.dumps(
@@ -1721,11 +1731,32 @@ class NidoHubBackend:
                 "token": tok,
                 "group": grp,
                 "hostname": host,
-                "caPem": ca_pem,
+                "caPem": ca_pem_clean,
             },
             ensure_ascii=False,
         )
         return self._run_fleet_pkg_helper(["fleet-enroll", "--payload-stdin"], stdin_text=payload, timeout=60.0)
+
+    def probe_fleet_server(
+        self,
+        server_url: str,
+        *,
+        ca_file_path: str = "",
+        ca_pem: str = "",
+        timeout: float = 6.0,
+    ) -> tuple[bool, str, dict[str, Any]]:
+        return _lazy_attr("probe_fleet_server")(
+            server_url,
+            ca_file_path=ca_file_path,
+            ca_pem=ca_pem,
+            timeout=timeout,
+        )
+
+    def parse_fleet_quick_config(self, raw_text: str) -> tuple[bool, str, dict[str, str]]:
+        return _lazy_attr("parse_fleet_quick_config")(raw_text)
+
+    def read_fleet_sync_logs(self, max_lines: int = 80) -> str:
+        return _lazy_attr("read_fleet_sync_logs")(max_lines=max_lines)
 
     def sync_fleet_now(self) -> tuple[bool, str]:
         return self._run_fleet_pkg_helper(["fleet-sync"], timeout=45.0)
@@ -3964,8 +3995,12 @@ def run_gtk_app(
                     "Máy chủ và thiết bị",
                     "—",
                 )
+                fleet_info_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                fleet_info_btns.set_valign(Gtk.Align.CENTER)
                 fleet_console_btn = Gtk.Button(label="Mở bảng quản trị", valign=Gtk.Align.CENTER)
                 fleet_console_btn.add_css_class("flat")
+                fleet_logs_btn = Gtk.Button(label="Nhật ký", valign=Gtk.Align.CENTER)
+                fleet_logs_btn.add_css_class("flat")
                 fleet_console_url_state = [""]
 
                 def _on_open_fleet_console(_b: Gtk.Button) -> None:
@@ -3976,8 +4011,83 @@ def run_gtk_app(
                         except Exception:
                             _add_toast(toast_overlay, "Không thể mở trình duyệt cho địa chỉ máy chủ.")
 
+                def _open_fleet_logs_dialog(_b: Gtk.Button | None = None) -> None:
+                    use_adw_dialog = hasattr(Adw, "Dialog")
+                    if use_adw_dialog:
+                        dlg_l = Adw.Dialog(title="Nhật ký đồng bộ phòng máy", content_width=620, content_height=420)
+                    else:
+                        dlg_l = Adw.Window(title="Nhật ký đồng bộ phòng máy", modal=True)
+                        dlg_l.set_transient_for(win)
+                        dlg_l.set_default_size(620, 420)
+                    dlg_tb = Adw.ToolbarView()
+                    dlg_hb = Adw.HeaderBar()
+                    dlg_tb.add_top_bar(dlg_hb)
+
+                    wrap_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+                    wrap_box.set_margin_top(14)
+                    wrap_box.set_margin_bottom(14)
+                    wrap_box.set_margin_start(14)
+                    wrap_box.set_margin_end(14)
+
+                    log_scroll = Gtk.ScrolledWindow()
+                    log_scroll.set_vexpand(True)
+                    log_scroll.set_hexpand(True)
+                    log_tv = Gtk.TextView()
+                    log_tv.set_editable(False)
+                    log_tv.set_cursor_visible(False)
+                    log_tv.set_monospace(True)
+                    log_tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+                    log_tv.set_top_margin(10)
+                    log_tv.set_bottom_margin(10)
+                    log_tv.set_left_margin(12)
+                    log_tv.set_right_margin(12)
+                    log_buf = log_tv.get_buffer()
+                    log_buf.set_text(backend.read_fleet_sync_logs())
+                    log_scroll.set_child(log_tv)
+                    wrap_box.append(log_scroll)
+
+                    btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    btn_bar.set_halign(Gtk.Align.END)
+                    btn_ref = Gtk.Button(label="Làm mới")
+                    btn_cpy = Gtk.Button(label="Sao chép")
+                    btn_cls = Gtk.Button(label="Đóng")
+                    btn_cls.add_css_class("suggested-action")
+                    btn_bar.append(btn_ref)
+                    btn_bar.append(btn_cpy)
+                    btn_bar.append(btn_cls)
+                    wrap_box.append(btn_bar)
+
+                    def _do_reload_logs(_btn: Any = None) -> None:
+                        log_buf.set_text(backend.read_fleet_sync_logs())
+
+                    def _do_copy_logs(_btn: Any = None) -> None:
+                        start_it, end_it = log_buf.get_bounds()
+                        txt_l = log_buf.get_text(start_it, end_it, False)
+                        try:
+                            disp = Gdk.Display.get_default()
+                            if disp is not None:
+                                disp.get_clipboard().set(txt_l)
+                                _add_toast(toast_overlay, "Đã sao chép nhật ký đồng bộ.")
+                        except Exception:
+                            _add_toast(toast_overlay, "Không thể sao chép vào bảng nhớ tạm.")
+
+                    btn_ref.connect("clicked", _do_reload_logs)
+                    btn_cpy.connect("clicked", _do_copy_logs)
+                    btn_cls.connect("clicked", lambda _btn: dlg_l.close())
+
+                    dlg_tb.set_content(wrap_box)
+                    if use_adw_dialog:
+                        dlg_l.set_child(dlg_tb)
+                        dlg_l.present(win)
+                    else:
+                        dlg_l.set_content(dlg_tb)
+                        dlg_l.present()
+
                 fleet_console_btn.connect("clicked", _on_open_fleet_console)
-                fleet_info_row.add_suffix(fleet_console_btn)
+                fleet_logs_btn.connect("clicked", _open_fleet_logs_dialog)
+                fleet_info_btns.append(fleet_logs_btn)
+                fleet_info_btns.append(fleet_console_btn)
+                fleet_info_row.add_suffix(fleet_info_btns)
                 fleet_group.add(fleet_info_row)
 
                 fleet_enroll_expander = _make_plain_row(
@@ -3985,11 +4095,34 @@ def run_gtk_app(
                     "Kết nối máy chủ tổ chức",
                     "Nhập địa chỉ máy chủ và mã kích hoạt do bộ phận IT cung cấp.",
                 )
+                fleet_quick_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Nhập nhanh cấu hình",
+                    "Chọn tệp JSON hoặc dán mã mời kết nối từ bộ phận IT.",
+                )
+                fleet_quick_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                fleet_quick_btns.set_valign(Gtk.Align.CENTER)
+                fleet_import_file_btn = Gtk.Button(label="Chọn tệp JSON", valign=Gtk.Align.CENTER)
+                fleet_import_file_btn.add_css_class("flat")
+                fleet_paste_cfg_btn = Gtk.Button(label="Dán mã mời", valign=Gtk.Align.CENTER)
+                fleet_paste_cfg_btn.add_css_class("flat")
+                fleet_quick_btns.append(fleet_import_file_btn)
+                fleet_quick_btns.append(fleet_paste_cfg_btn)
+                fleet_quick_row.add_suffix(fleet_quick_btns)
+
                 fleet_server_entry = _make_plain_row(Adw.EntryRow(), "Địa chỉ máy chủ (HTTPS)")
                 fleet_token_entry = _make_plain_row(Adw.PasswordEntryRow(), "Mã kích hoạt thiết bị")
                 fleet_group_entry = _make_plain_row(Adw.EntryRow(), "Phòng máy hoặc nhóm (tùy chọn)")
                 fleet_hostname_entry = _make_plain_row(Adw.EntryRow(), "Tên máy hiển thị (tùy chọn)")
                 fleet_ca_entry = _make_plain_row(Adw.EntryRow(), "Chứng chỉ máy chủ nội bộ (tùy chọn)")
+                fleet_inline_ca_pem = [""]
+                fleet_ca_programmatic = [False]
+
+                def _on_ca_entry_changed(_e: Any) -> None:
+                    if not fleet_ca_programmatic[0]:
+                        fleet_inline_ca_pem[0] = ""
+
+                fleet_ca_entry.connect("changed", _on_ca_entry_changed)
                 fleet_ca_pick_btn = Gtk.Button(label="Chọn tệp", valign=Gtk.Align.CENTER)
                 fleet_ca_pick_btn.add_css_class("flat")
 
@@ -4001,7 +4134,12 @@ def run_gtk_app(
                             try:
                                 gf = d.open_finish(res)
                                 if gf and gf.get_path():
-                                    fleet_ca_entry.set_text(gf.get_path())
+                                    fleet_inline_ca_pem[0] = ""
+                                    fleet_ca_programmatic[0] = True
+                                    try:
+                                        fleet_ca_entry.set_text(gf.get_path())
+                                    finally:
+                                        fleet_ca_programmatic[0] = False
                             except Exception:
                                 pass
 
@@ -4015,11 +4153,159 @@ def run_gtk_app(
                     "Kích hoạt kết nối thiết bị",
                     "Xác thực quản trị viên một lần để đăng ký máy vào phòng máy.",
                 )
+                fleet_enroll_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                fleet_enroll_btns.set_valign(Gtk.Align.CENTER)
+                fleet_test_btn = Gtk.Button(label="Kiểm tra máy chủ", valign=Gtk.Align.CENTER)
+                fleet_test_btn.add_css_class("flat")
                 fleet_enroll_btn = Gtk.Button(label="Kết nối máy chủ", valign=Gtk.Align.CENTER)
                 fleet_enroll_btn.add_css_class("suggested-action")
-                fleet_enroll_act_row.add_suffix(fleet_enroll_btn)
+                fleet_enroll_btns.append(fleet_test_btn)
+                fleet_enroll_btns.append(fleet_enroll_btn)
+                fleet_enroll_act_row.add_suffix(fleet_enroll_btns)
+
+                def _apply_quick_config_text(raw_text: str) -> tuple[bool, str]:
+                    ok_q, msg_q, cfg_q = backend.parse_fleet_quick_config(raw_text)
+                    if not ok_q:
+                        return False, msg_q
+                    fleet_server_entry.set_text(cfg_q["server"])
+                    if cfg_q["token"]:
+                        fleet_token_entry.set_text(cfg_q["token"])
+                    if cfg_q["group"]:
+                        fleet_group_entry.set_text(cfg_q["group"])
+                    if cfg_q["hostname"]:
+                        fleet_hostname_entry.set_text(cfg_q["hostname"])
+                    fleet_ca_programmatic[0] = True
+                    try:
+                        if cfg_q["caPem"]:
+                            fleet_inline_ca_pem[0] = cfg_q["caPem"]
+                            fleet_ca_entry.set_text("(Chứng chỉ nhúng từ tệp cấu hình)")
+                        elif cfg_q["caFile"]:
+                            fleet_inline_ca_pem[0] = ""
+                            fleet_ca_entry.set_text(cfg_q["caFile"])
+                    finally:
+                        fleet_ca_programmatic[0] = False
+                    fleet_enroll_act_row.set_subtitle(
+                        "Đã điền cấu hình — bấm Kiểm tra máy chủ hoặc Kết nối máy chủ."
+                    )
+                    return True, msg_q
+
+                def _open_quick_paste_dialog(initial_text: str = "") -> None:
+                    use_adw_dialog = hasattr(Adw, "Dialog")
+                    if use_adw_dialog:
+                        dlg_q = Adw.Dialog(title="Dán cấu hình kết nối nhanh", content_width=520, content_height=340)
+                    else:
+                        dlg_q = Adw.Window(title="Dán cấu hình kết nối nhanh", modal=True)
+                        dlg_q.set_transient_for(win)
+                        dlg_q.set_default_size(520, 340)
+                    dlg_tb = Adw.ToolbarView()
+                    dlg_hb = Adw.HeaderBar()
+                    dlg_tb.add_top_bar(dlg_hb)
+
+                    box_q = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+                    box_q.set_margin_top(14)
+                    box_q.set_margin_bottom(14)
+                    box_q.set_margin_start(14)
+                    box_q.set_margin_end(14)
+
+                    hint_q = Gtk.Label(
+                        label="Dán nội dung JSON hoặc chuỗi nidofleet://enroll?... do bộ phận IT cấp:",
+                        xalign=0.0,
+                        wrap=True,
+                    )
+                    hint_q.add_css_class("dim-label")
+                    box_q.append(hint_q)
+
+                    scr_q = Gtk.ScrolledWindow()
+                    scr_q.set_vexpand(True)
+                    tv_q = Gtk.TextView()
+                    tv_q.set_monospace(True)
+                    tv_q.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+                    tv_q.set_top_margin(8)
+                    tv_q.set_bottom_margin(8)
+                    tv_q.set_left_margin(10)
+                    tv_q.set_right_margin(10)
+                    buf_q = tv_q.get_buffer()
+                    if initial_text:
+                        buf_q.set_text(initial_text)
+                    scr_q.set_child(tv_q)
+                    box_q.append(scr_q)
+
+                    bar_q = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    bar_q.set_halign(Gtk.Align.END)
+                    btn_cancel_q = Gtk.Button(label="Đóng")
+                    btn_apply_q = Gtk.Button(label="Áp dụng")
+                    btn_apply_q.add_css_class("suggested-action")
+                    bar_q.append(btn_cancel_q)
+                    bar_q.append(btn_apply_q)
+                    box_q.append(bar_q)
+
+                    def _do_apply_q(_btn: Any = None) -> None:
+                        s_it, e_it = buf_q.get_bounds()
+                        ok_a, msg_a = _apply_quick_config_text(buf_q.get_text(s_it, e_it, False))
+                        _add_toast(toast_overlay, msg_a)
+                        if ok_a:
+                            dlg_q.close()
+
+                    btn_cancel_q.connect("clicked", lambda _btn: dlg_q.close())
+                    btn_apply_q.connect("clicked", _do_apply_q)
+                    dlg_tb.set_content(box_q)
+                    if use_adw_dialog:
+                        dlg_q.set_child(dlg_tb)
+                        dlg_q.present(win)
+                    else:
+                        dlg_q.set_content(dlg_tb)
+                        dlg_q.present()
+
+                def _on_import_quick_file(_b: Gtk.Button) -> None:
+                    if hasattr(Gtk, "FileDialog") and hasattr(Gtk.FileDialog, "open"):
+                        fdlg = Gtk.FileDialog(title="Chọn tệp cấu hình phòng máy (JSON)")
+
+                        def _on_picked(d: Any, res: Any) -> None:
+                            try:
+                                gf = d.open_finish(res)
+                                p_str = gf.get_path() if gf else ""
+                                if not p_str:
+                                    return
+                                raw_b = Path(p_str).read_bytes()
+                                if len(raw_b) > 131072:
+                                    _add_toast(toast_overlay, "Tệp cấu hình quá lớn (tối đa 128 KB).")
+                                    return
+                                _ok_f, msg_f = _apply_quick_config_text(raw_b.decode("utf-8", errors="replace"))
+                                _add_toast(toast_overlay, msg_f)
+                            except Exception:
+                                pass
+
+                        fdlg.open(win, None, _on_picked)
+
+                def _on_paste_quick_cfg(_b: Gtk.Button) -> None:
+                    try:
+                        disp = Gdk.Display.get_default()
+                        cb = disp.get_clipboard() if disp is not None else None
+                        if cb is not None and hasattr(cb, "read_text_async"):
+                            def _on_clip(src: Any, res: Any) -> None:
+                                clip_txt = ""
+                                try:
+                                    clip_txt = src.read_text_finish(res) or ""
+                                except Exception:
+                                    clip_txt = ""
+                                if clip_txt.strip():
+                                    ok_c, msg_c = _apply_quick_config_text(clip_txt)
+                                    if ok_c:
+                                        _add_toast(toast_overlay, msg_c)
+                                        return
+                                _open_quick_paste_dialog(clip_txt)
+
+                            cb.read_text_async(None, _on_clip)
+                            return
+                    except Exception:
+                        pass
+                    _open_quick_paste_dialog("")
+
+                fleet_import_file_btn.connect("clicked", _on_import_quick_file)
+                fleet_paste_cfg_btn.connect("clicked", _on_paste_quick_cfg)
 
                 for fr in (
+                    fleet_quick_row,
                     fleet_server_entry,
                     fleet_token_entry,
                     fleet_group_entry,
@@ -4061,12 +4347,19 @@ def run_gtk_app(
                     scope_txt = f"{org_txt} — {grp_txt}" if grp_txt else org_txt
                     rev_num = int(fst.get("policyRevision") or 0)
 
+                    sync_ok = bool(fst.get("lastSyncOk", True))
+                    last_err = str(fst.get("lastError") or "").strip()
+                    sync_ts_lbl = _lazy_attr("format_fleet_timestamp")(fst.get("lastSyncedAt") or "")
+
                     if exam_on:
                         _set_badge_state(fleet_badge, "Chế độ Thi", False)
                         reason = str(fst.get("examReason") or "").strip()
                         fleet_status_row.set_subtitle(
                             f"{scope_txt} · {reason}" if reason else f"{scope_txt} · Đang khóa thiết bị phục vụ kỳ thi."
                         )
+                    elif is_enrolled and not sync_ok and last_err:
+                        _set_badge_state(fleet_badge, "Lỗi đồng bộ", False)
+                        fleet_status_row.set_subtitle(f"{scope_txt} · Lỗi đồng bộ: {last_err[:110]}")
                     elif is_enrolled and is_managed:
                         _set_badge_state(fleet_badge, "Đang quản trị", True)
                         fleet_status_row.set_subtitle(
@@ -4124,7 +4417,13 @@ def run_gtk_app(
                     svc_lbl = "Dịch vụ nền đang chạy" if fst.get("serviceActive") else "Dịch vụ nền chưa chạy"
                     fleet_console_url_state[0] = srv_u
                     fleet_console_btn.set_visible(srv_u.startswith("https://"))
-                    fleet_info_row.set_subtitle(f"{host_lbl} · {srv_u or 'Nội bộ'} · {svc_lbl}")
+                    info_parts = [host_lbl, srv_u or "Nội bộ", svc_lbl]
+                    if sync_ts_lbl:
+                        info_parts.append(f"Đồng bộ {sync_ts_lbl}")
+                    dev_short = str(fst.get("deviceId") or "").strip()[:10]
+                    if dev_short:
+                        info_parts.append(f"Mã {dev_short}")
+                    fleet_info_row.set_subtitle(" · ".join(info_parts))
 
                     if srv_u and not fleet_server_entry.get_text().strip():
                         fleet_server_entry.set_text(srv_u)
@@ -4154,12 +4453,38 @@ def run_gtk_app(
 
                     threading.Thread(target=worker, daemon=True).start()
 
+                def _on_fleet_test_clicked(_b: Gtk.Button) -> None:
+                    srv_txt = fleet_server_entry.get_text().strip()
+                    ca_inline = fleet_inline_ca_pem[0].strip()
+                    ca_txt = "" if ca_inline else fleet_ca_entry.get_text().strip()
+                    _b.set_sensitive(False)
+                    _b.set_label("Đang kiểm tra...")
+
+                    def worker() -> None:
+                        _ok_p, msg_p, _data_p = backend.probe_fleet_server(
+                            srv_txt,
+                            ca_file_path=ca_txt,
+                            ca_pem=ca_inline,
+                        )
+
+                        def finish() -> bool:
+                            _b.set_sensitive(True)
+                            _b.set_label("Kiểm tra máy chủ")
+                            fleet_enroll_act_row.set_subtitle(msg_p[:180])
+                            _add_toast(toast_overlay, msg_p[:160])
+                            return False
+
+                        _ui_idle(finish)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
                 def _on_fleet_enroll_clicked(_b: Gtk.Button) -> None:
                     srv_txt = fleet_server_entry.get_text().strip()
                     tok_txt = fleet_token_entry.get_text().strip()
                     grp_txt = fleet_group_entry.get_text().strip()
                     host_txt = fleet_hostname_entry.get_text().strip()
-                    ca_txt = fleet_ca_entry.get_text().strip()
+                    ca_inline = fleet_inline_ca_pem[0].strip()
+                    ca_txt = "" if ca_inline else fleet_ca_entry.get_text().strip()
                     _b.set_sensitive(False)
                     _b.set_label("Đang kết nối...")
 
@@ -4170,14 +4495,17 @@ def run_gtk_app(
                             group_hint=grp_txt,
                             hostname=host_txt,
                             ca_file_path=ca_txt,
+                            ca_pem=ca_inline,
                         )
 
                         def finish() -> bool:
                             _b.set_sensitive(True)
                             _b.set_label("Kết nối máy chủ")
+                            fleet_enroll_act_row.set_subtitle(msg_e[:180])
                             _add_toast(toast_overlay, msg_e[:160])
                             if ok_e:
                                 fleet_token_entry.set_text("")
+                                fleet_inline_ca_pem[0] = ""
                                 refresh_fleet_ui()
                                 refresh_readiness_ui(persist_agents=False)
                             return False
@@ -4197,8 +4525,8 @@ def run_gtk_app(
                             _b.set_sensitive(True)
                             _b.set_label("Đồng bộ ngay")
                             _add_toast(toast_overlay, msg_s[:160])
+                            refresh_fleet_ui()
                             if ok_s:
-                                refresh_fleet_ui()
                                 refresh_readiness_ui(persist_agents=False)
                             return False
 
@@ -4247,6 +4575,7 @@ def run_gtk_app(
                     else:
                         _do_fleet_unenroll()
 
+                fleet_test_btn.connect("clicked", _on_fleet_test_clicked)
                 fleet_enroll_btn.connect("clicked", _on_fleet_enroll_clicked)
                 fleet_sync_btn.connect("clicked", _on_fleet_sync_clicked)
                 fleet_unenroll_btn.connect("clicked", _on_fleet_unenroll_clicked)

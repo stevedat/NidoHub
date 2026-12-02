@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import signal
@@ -42,6 +43,18 @@ ALLOWLISTED_COMMANDS = frozenset(
         "sync_users",
     }
 )
+
+_SENSITIVE_TOKEN_RE = re.compile(
+    r"(?:nidotok_[A-Za-z0-9._-]+|Bearer\s+[A-Za-z0-9._~+/=-]+|(?:enrollToken|aiSessionToken|sessionToken|token)[\"']?\s*[:=]\s*[\"']?[^\"'\s,}]+)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_public_error(msg: str) -> str:
+    """Collapse whitespace, mask secret tokens, and cap diagnostic message length."""
+    clean = " ".join(str(msg or "").split())
+    clean = _SENSITIVE_TOKEN_RE.sub("[redacted]", clean)
+    return clean[:220]
 
 
 class FleetAgentError(RuntimeError):
@@ -258,8 +271,33 @@ class FleetAgent:
             dev_cfg=dev_cfg,
             policy_rev=int(apply_res.get("policyRevision") or 0),
             last_synced_at=dev_cfg["enrolledAt"],
+            last_sync_ok=True,
+            last_error="",
+            last_error_at="",
+        )
+        self._append_public_sync_log(
+            "INFO",
+            f"ENROLL OK device={dev_cfg['deviceId']} rev={int(apply_res.get('policyRevision') or 0)}",
         )
         return {"ok": True, "device": dev_cfg, "applied": apply_res}
+
+    def _append_public_sync_log(self, level: str, message: str) -> None:
+        """Append a bounded non-sensitive entry to /var/log/nido-fleet/sync.log (mode 0644)."""
+        log_path = self.root / "var/log/nido-fleet/sync.log"
+        ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        line = f"[{ts}] {str(level or 'INFO').upper()}: {_sanitize_public_error(message)}"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            lines = (
+                log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                if log_path.is_file()
+                else []
+            )
+            lines.append(line)
+            lines = lines[-100:]
+            atomic_write_text(log_path, "\n".join(lines) + "\n", mode=0o644)
+        except OSError:
+            pass
 
     def _write_public_status(
         self,
@@ -267,6 +305,9 @@ class FleetAgent:
         dev_cfg: dict[str, Any],
         policy_rev: int = 0,
         last_synced_at: str = "",
+        last_sync_ok: bool = True,
+        last_error: str = "",
+        last_error_at: str = "",
     ) -> None:
         """Write strictly non-sensitive enrollment metadata (mode 0644) for unprivileged UI status."""
         payload = {
@@ -280,10 +321,47 @@ class FleetAgent:
             "policyRevision": int(policy_rev or 0),
             "enrolledAt": str(dev_cfg.get("enrolledAt") or ""),
             "lastSyncedAt": last_synced_at or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "lastSyncOk": bool(last_sync_ok),
+            "lastError": _sanitize_public_error(last_error) if last_error else "",
+            "lastErrorAt": str(last_error_at or ""),
         }
         text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
         atomic_write_text(self.state_dir / "public-status.json", text, mode=0o644)
         atomic_write_text(self.root / "run/ubuntu-nido/fleet-status.json", text, mode=0o644)
+
+    def _record_sync_error(self, err_msg: str) -> None:
+        """Persist sanitized sync error to public-status.json and sync.log for UI diagnostics."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        clean_err = _sanitize_public_error(err_msg)
+        self._append_public_sync_log("ERROR", clean_err)
+        if not self.is_enrolled():
+            return
+        try:
+            dev_cfg = self.load_device_config()
+        except Exception:
+            return
+        prev_synced = str(dev_cfg.get("enrolledAt") or "")
+        prev_rev = 0
+        pub_file = self.state_dir / "public-status.json"
+        if pub_file.is_file():
+            try:
+                prev = json.loads(pub_file.read_text(encoding="utf-8"))
+                if isinstance(prev, dict):
+                    prev_synced = str(prev.get("lastSyncedAt") or prev_synced)
+                    prev_rev = int(prev.get("policyRevision") or 0)
+            except (OSError, ValueError):
+                pass
+        try:
+            self._write_public_status(
+                dev_cfg=dev_cfg,
+                policy_rev=prev_rev,
+                last_synced_at=prev_synced,
+                last_sync_ok=False,
+                last_error=clean_err,
+                last_error_at=now_iso,
+            )
+        except OSError:
+            pass
 
     def unenroll(self) -> dict[str, Any]:
         """Leave Fleet Server cleanly and revert root-managed policies & locks."""
@@ -306,6 +384,7 @@ class FleetAgent:
             self.root / "etc/apt/apt.conf.d/60-nido-fleet-proxy",
             self.cached_policy_path,
             self.state_dir / "public-status.json",
+            self.root / "var/log/nido-fleet/sync.log",
             self.root / "run/ubuntu-nido/fleet-status.json",
             self.root / "run/ubuntu-nido/ai-session.token",
             self.root / "run/ubuntu-nido/fleet/ai-session.token",
@@ -342,49 +421,61 @@ class FleetAgent:
     def sync_once(self, apply_packages: bool = True) -> dict[str, Any]:
         """Run one pull sync cycle: send signed inventory, verify/apply policy, run commands."""
         dev = self.load_device_config()
-        base = self._validate_server_url(str(dev["serverUrl"]))
-        device_id = str(dev["deviceId"])
-        ca_file = str(dev.get("caFile") or "") or None
-        req_path = "/api/v1/agent/sync"
+        try:
+            base = self._validate_server_url(str(dev["serverUrl"]))
+            device_id = str(dev["deviceId"])
+            ca_file = str(dev.get("caFile") or "") or None
+            req_path = "/api/v1/agent/sync"
 
-        inv = collect_inventory(self.root)
-        inv["deviceId"] = device_id
-        body = json.dumps(inv, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        headers = self._signed_headers("POST", req_path, body, device_id)
-        resp = self._http_post(f"{base}{req_path}", inv, headers=headers, ca_file=ca_file)
+            inv = collect_inventory(self.root)
+            inv["deviceId"] = device_id
+            body = json.dumps(inv, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            headers = self._signed_headers("POST", req_path, body, device_id)
+            resp = self._http_post(f"{base}{req_path}", inv, headers=headers, ca_file=ca_file)
 
-        apply_res: dict[str, Any] = {}
-        if isinstance(resp.get("policyBundle"), dict):
-            apply_res = self.verify_and_apply_bundle(
-                resp["policyBundle"],
-                str(dev["serverPubKeyPem"]),
-                session_token=str(resp.get("aiSessionToken") or ""),
-                apply_packages=apply_packages,
+            apply_res: dict[str, Any] = {}
+            if isinstance(resp.get("policyBundle"), dict):
+                apply_res = self.verify_and_apply_bundle(
+                    resp["policyBundle"],
+                    str(dev["serverPubKeyPem"]),
+                    session_token=str(resp.get("aiSessionToken") or ""),
+                    apply_packages=apply_packages,
+                )
+
+            cmd_results: list[dict[str, Any]] = []
+            for cmd in resp.get("pendingCommands") or []:
+                if not isinstance(cmd, dict):
+                    continue
+                res = self._execute_allowlisted_command(cmd)
+                cmd_results.append(res)
+                res_path = "/api/v1/agent/command-result"
+                res_body = json.dumps(res, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                res_headers = self._signed_headers("POST", res_path, res_body, device_id)
+                try:
+                    self._http_post(f"{base}{res_path}", res, headers=res_headers, ca_file=ca_file)
+                except FleetAgentError:
+                    pass
+
+            synced_ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            pub_rev = int(apply_res.get("policyRevision") or 0)
+            if not pub_rev and self.cached_policy_path.is_file():
+                try:
+                    cached = json.loads(self.cached_policy_path.read_text(encoding="utf-8"))
+                    pub_rev = int((cached.get("payload") or {}).get("policyRevision") or 0)
+                except Exception:
+                    pass
+            self._write_public_status(
+                dev_cfg=dev,
+                policy_rev=pub_rev,
+                last_synced_at=synced_ts,
+                last_sync_ok=True,
+                last_error="",
+                last_error_at="",
             )
-
-        cmd_results: list[dict[str, Any]] = []
-        for cmd in resp.get("pendingCommands") or []:
-            if not isinstance(cmd, dict):
-                continue
-            res = self._execute_allowlisted_command(cmd)
-            cmd_results.append(res)
-            res_path = "/api/v1/agent/command-result"
-            res_body = json.dumps(res, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            res_headers = self._signed_headers("POST", res_path, res_body, device_id)
-            try:
-                self._http_post(f"{base}{res_path}", res, headers=res_headers, ca_file=ca_file)
-            except FleetAgentError:
-                pass
-
-        synced_ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        pub_rev = int(apply_res.get("policyRevision") or 0)
-        if not pub_rev and self.cached_policy_path.is_file():
-            try:
-                cached = json.loads(self.cached_policy_path.read_text(encoding="utf-8"))
-                pub_rev = int((cached.get("payload") or {}).get("policyRevision") or 0)
-            except Exception:
-                pass
-        self._write_public_status(dev_cfg=dev, policy_rev=pub_rev, last_synced_at=synced_ts)
+            self._append_public_sync_log("INFO", f"SYNC OK rev={pub_rev} cmds={len(cmd_results)}")
+        except FleetAgentError as exc:
+            self._record_sync_error(str(exc))
+            raise
 
         return {
             "ok": True,

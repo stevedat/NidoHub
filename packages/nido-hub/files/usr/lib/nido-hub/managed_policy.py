@@ -12,10 +12,18 @@ Fail-Closed Rule:
 
 from __future__ import annotations
 
+import base64
+import datetime
 import json
 import os
 import shutil
+import socket
+import ssl
 import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -357,6 +365,9 @@ def load_fleet_ui_status(
         "serverUrl": str(pub.get("serverUrl") or "").strip(),
         "policyRevision": int(pol.get("policyRevision") or pub.get("policyRevision") or 0),
         "lastSyncedAt": str(pub.get("lastSyncedAt") or pol.get("updatedAt") or "").strip(),
+        "lastSyncOk": bool(pub.get("lastSyncOk", True)),
+        "lastError": str(pub.get("lastError") or "").strip(),
+        "lastErrorAt": str(pub.get("lastErrorAt") or "").strip(),
         "examModeActive": exam_active,
         "examReason": str((pol.get("examMode") or {}).get("reason") or "").strip(),
         "aiMode": ai_mode,
@@ -367,3 +378,201 @@ def load_fleet_ui_status(
         "sessionResetUsers": sr_users,
         "hubLocks": locks,
     }
+
+
+def format_fleet_timestamp(raw_iso: str) -> str:
+    """Format an ISO-8601 UTC timestamp to compact local HH:MM DD/MM/YYYY."""
+    val = str(raw_iso or "").strip()
+    if not val:
+        return ""
+    try:
+        if val.endswith("Z"):
+            val = val[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(val)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        local_dt = dt.astimezone()
+        return local_dt.strftime("%H:%M %d/%m/%Y")
+    except ValueError:
+        return ""
+
+
+def _validate_pem_cert_text(pem_text: str) -> tuple[bool, str]:
+    clean = str(pem_text or "").strip()
+    if not clean:
+        return False, "Chứng chỉ CA nội bộ bị trống."
+    if len(clean.encode("utf-8", errors="ignore")) > 65536 or "\x00" in clean:
+        return False, "Tệp chứng chỉ quá lớn hoặc không đúng định dạng."
+    if "-----BEGIN CERTIFICATE-----" not in clean or "-----END CERTIFICATE-----" not in clean:
+        return False, "Chứng chỉ nội bộ không đúng định dạng PEM."
+    return True, clean
+
+
+def parse_fleet_quick_config(raw_text: str) -> tuple[bool, str, dict[str, str]]:
+    """Parse Fleet quick-invite JSON, nidofleet://enroll URI, or base64 invite payload."""
+    raw = str(raw_text or "").strip()
+    if not raw:
+        return False, "Chưa có dữ liệu cấu hình kết nối nhanh.", {}
+
+    data: dict[str, Any] | None = None
+    if raw.lower().startswith("nidofleet://"):
+        parsed = urllib.parse.urlparse(raw)
+        qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=False)
+        data = {k: vals[0] for k, vals in qs.items() if vals}
+    elif raw.startswith("nidofleet:"):
+        b64_part = raw.split(":", 1)[1].strip()
+        try:
+            pad = "=" * (-len(b64_part) % 4)
+            decoded = base64.urlsafe_b64decode(b64_part + pad).decode("utf-8")
+            obj = json.loads(decoded)
+            if isinstance(obj, dict):
+                data = obj
+        except Exception:
+            return False, "Mã mời nidofleet không hợp lệ hoặc bị hỏng.", {}
+    else:
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                data = obj
+        except Exception:
+            return False, "Cấu hình nhanh phải ở định dạng JSON hoặc liên kết nidofleet://enroll.", {}
+
+    if not data:
+        return False, "Không đọc được dữ liệu cấu hình từ mã mời.", {}
+
+    srv = str(data.get("server") or data.get("serverUrl") or data.get("url") or "").strip().rstrip("/")
+    parsed_srv = urllib.parse.urlparse(srv)
+    if not srv.startswith("https://") or not parsed_srv.netloc or any(c.isspace() for c in srv):
+        return False, "Cấu hình bắt buộc phải có địa chỉ máy chủ HTTPS hợp lệ.", {}
+
+    tok = str(data.get("token") or data.get("enrollToken") or "").strip()
+    if any(c.isspace() for c in tok):
+        return False, "Mã kích hoạt thiết bị trong cấu hình không được chứa khoảng trắng.", {}
+
+    grp = str(data.get("group") or data.get("fleetGroup") or data.get("groupHint") or "").strip()
+    host = str(data.get("hostname") or data.get("deviceName") or "").strip()
+    ca_pem_raw = str(data.get("caPem") or data.get("caCert") or data.get("caCertificate") or "").strip()
+    ca_file_raw = str(data.get("caFile") or data.get("caPath") or "").strip()
+
+    ca_pem_clean = ""
+    if ca_pem_raw:
+        ok_pem, pem_res = _validate_pem_cert_text(ca_pem_raw)
+        if not ok_pem:
+            return False, pem_res, {}
+        ca_pem_clean = pem_res
+
+    return (
+        True,
+        "Đã nhập cấu hình kết nối máy chủ tổ chức.",
+        {
+            "server": srv,
+            "token": tok,
+            "group": grp,
+            "hostname": host,
+            "caPem": ca_pem_clean,
+            "caFile": ca_file_raw,
+        },
+    )
+
+
+def probe_fleet_server(
+    server_url: str,
+    *,
+    ca_file_path: str = "",
+    ca_pem: str = "",
+    timeout: float = 6.0,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Probe Fleet Server HTTPS + CA trust + /healthz endpoint before admin enrollment."""
+    srv = str(server_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(srv)
+    if not srv.startswith("https://") or not parsed.netloc or any(c.isspace() for c in srv):
+        return False, "Địa chỉ máy chủ tổ chức bắt buộc phải dùng kết nối HTTPS hợp lệ.", {}
+
+    try:
+        ctx = ssl.create_default_context()
+        if str(ca_pem or "").strip():
+            ok_pem, pem_res = _validate_pem_cert_text(ca_pem)
+            if not ok_pem:
+                return False, pem_res, {}
+            ctx.load_verify_locations(cadata=pem_res)
+        elif str(ca_file_path or "").strip():
+            ca_p = Path(str(ca_file_path).strip())
+            if not ca_p.is_file():
+                return False, "Không tìm thấy tệp chứng chỉ CA nội bộ đã chọn.", {}
+            raw_pem = ca_p.read_text(encoding="utf-8", errors="replace")
+            ok_pem, pem_res = _validate_pem_cert_text(raw_pem)
+            if not ok_pem:
+                return False, pem_res, {}
+            ctx.load_verify_locations(cafile=str(ca_p))
+    except ssl.SSLError as exc:
+        return False, f"Chứng chỉ CA nội bộ không hợp lệ: {exc}", {}
+    except OSError as exc:
+        return False, f"Không đọc được tệp chứng chỉ CA nội bộ: {exc}", {}
+
+    req = urllib.request.Request(
+        f"{srv}/healthz",
+        headers={"User-Agent": "NidoHub-Fleet/1.0"},
+        method="GET",
+    )
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            raw_body = resp.read(32768).decode("utf-8", errors="replace")
+            elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+            data = json.loads(raw_body) if raw_body.strip() else {}
+            if not isinstance(data, dict) or not data.get("ok"):
+                return False, "Máy chủ phản hồi nhưng không đúng chuẩn NidoOS Fleet Server (/healthz).", {}
+            key_id = str(data.get("keyId") or "").strip()
+            detail_parts = [f"{elapsed_ms} ms"]
+            if key_id:
+                detail_parts.append(f"khóa {key_id[:8]}")
+            return True, f"Kết nối HTTPS thành công tới NidoOS Fleet Server ({' · '.join(detail_parts)}).", data
+    except urllib.error.HTTPError as exc:
+        return False, f"Máy chủ trả về mã lỗi HTTP {exc.code}.", {}
+    except urllib.error.URLError as exc:
+        reason = exc.reason
+        if isinstance(reason, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(reason):
+            return False, "Chứng chỉ SSL chưa được tin cậy — hãy chọn tệp chứng chỉ CA nội bộ.", {}
+        if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower():
+            return False, "Hết thời gian chờ kết nối tới máy chủ (vui lòng kiểm tra IP/cổng).", {}
+        return False, f"Không kết nối được tới máy chủ: {reason}", {}
+    except (TimeoutError, OSError, ValueError) as exc:
+        return False, f"Không kết nối được tới máy chủ: {exc}", {}
+
+
+def read_fleet_sync_logs(
+    *,
+    log_path: Path | str | None = None,
+    max_lines: int = 80,
+    include_journal: bool = True,
+) -> str:
+    """Read rolling non-sensitive agent sync log and optional systemd journal tail."""
+    lines_out: list[str] = []
+    lp = Path(log_path) if log_path else Path("/var/log/nido-fleet/sync.log")
+    if lp.is_file():
+        try:
+            raw_lines = lp.read_text(encoding="utf-8", errors="replace").splitlines()
+            lines_out.extend(raw_lines[-max_lines:])
+        except OSError:
+            pass
+
+    if include_journal and len(lines_out) < 20 and shutil.which("journalctl"):
+        try:
+            proc = subprocess.run(
+                ["journalctl", "-u", "nido-fleet-agent.service", "-n", "40", "--no-pager", "-o", "short-iso"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            jtxt = (proc.stdout or "").strip()
+            if jtxt and "-- No entries --" not in jtxt:
+                if lines_out:
+                    lines_out.append("")
+                    lines_out.append("--- Dịch vụ hệ thống (systemd) ---")
+                lines_out.extend(jtxt.splitlines()[-40:])
+        except Exception:
+            pass
+
+    text = "\n".join(lines_out).strip()
+    return text or "Chưa có nhật ký đồng bộ nào trên thiết bị này."

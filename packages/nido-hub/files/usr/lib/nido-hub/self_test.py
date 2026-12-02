@@ -124,10 +124,14 @@ from managed_policy import (  # noqa: E402
     effective_hub_locks,
     effective_network_profile,
     effective_usb_storage,
+    format_fleet_timestamp,
     is_exam_mode_active,
     is_telemetry_locked_off,
     load_fleet_ui_status,
     load_managed_policy,
+    parse_fleet_quick_config,
+    probe_fleet_server,
+    read_fleet_sync_logs,
 )
 from printer_probe import (  # noqa: E402
     UNIVERSAL_ADAPTER_MODELS,
@@ -2083,6 +2087,10 @@ def run_self_test(app_mod: Any) -> int:
                     "hostname": "lab01-pc01",
                     "serverUrl": "https://fleet.school.local",
                     "policyRevision": 9,
+                    "lastSyncedAt": "2026-12-02T05:30:00+00:00",
+                    "lastSyncOk": False,
+                    "lastError": "Connection refused",
+                    "lastErrorAt": "2026-12-02T05:35:00+00:00",
                 }
             ),
             encoding="utf-8",
@@ -2099,6 +2107,36 @@ def run_self_test(app_mod: Any) -> int:
         )
         assert fst_ok["installed"] is True and fst_ok["enrolled"] is True and fst_ok["examModeActive"] is True
         assert fst_ok["serverUrl"] == "https://fleet.school.local" and fst_ok["policyRevision"] == 9
+        assert fst_ok["lastSyncOk"] is False and fst_ok["lastError"] == "Connection refused"
+        assert format_fleet_timestamp("2026-12-02T05:30:00+00:00") != ""
+
+        ok_qc_json, _msg_qj, cfg_qj = parse_fleet_quick_config(
+            json.dumps(
+                {
+                    "serverUrl": "https://fleet.school.local:18443/",
+                    "enrollToken": "nidotok_abc123",
+                    "groupHint": "Lab-01",
+                    "hostname": "lab01-pc02",
+                    "caPem": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+                }
+            )
+        )
+        assert ok_qc_json and cfg_qj["server"] == "https://fleet.school.local:18443"
+        assert cfg_qj["token"] == "nidotok_abc123" and cfg_qj["group"] == "Lab-01"
+        ok_qc_uri, _msg_qu, cfg_qu = parse_fleet_quick_config(
+            "nidofleet://enroll?server=https://fleet.school.local&token=nidotok_xyz&group=A1"
+        )
+        assert ok_qc_uri and cfg_qu["server"] == "https://fleet.school.local" and cfg_qu["group"] == "A1"
+        assert parse_fleet_quick_config("http://plain.local")[0] is False
+        assert parse_fleet_quick_config('{"server":"https://fleet.school.local","caPem":"bad"}')[0] is False
+
+        assert probe_fleet_server("http://plain.local")[0] is False
+        assert probe_fleet_server("https://fleet.local", ca_pem="not-pem")[0] is False
+
+        temp_log = root / "fleet-sync.log"
+        temp_log.write_text("[2026-12-02T05:30:00Z] INFO: SYNC OK rev=9\n", encoding="utf-8")
+        assert "SYNC OK rev=9" in read_fleet_sync_logs(log_path=temp_log, include_journal=False)
+
         ok_http, msg_http = m_backend.enroll_fleet_device("http://plain.local", "tok_123")
         assert ok_http is False and "HTTPS" in msg_http
         ok_tok, _ = m_backend.enroll_fleet_device("https://fleet.local", "")
@@ -2107,6 +2145,8 @@ def run_self_test(app_mod: Any) -> int:
         bad_ca.write_text("not-a-cert", encoding="utf-8")
         ok_ca, _ = m_backend.enroll_fleet_device("https://fleet.local", "tok_123", ca_file_path=str(bad_ca))
         assert ok_ca is False
+        ok_pem, _ = m_backend.enroll_fleet_device("https://fleet.local", "tok_123", ca_pem="not-a-pem")
+        assert ok_pem is False
         parsed_fl = app_mod.parse_hub_argv(["--page", "fleet"])
         assert parsed_fl.page == "fleet"
         assert app_mod.resolve_page_name("fleet") == "settings"
