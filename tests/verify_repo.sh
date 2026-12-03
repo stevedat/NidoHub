@@ -2253,13 +2253,20 @@ for pk_file in (
     assert "/etc/apt/apt.conf.d/20packagekit" in pk_txt, f"Missing 20packagekit divert in {pk_file}"
 
 # Verify real catalog.json hides x86_64-only apps on arm64/aarch64 while preserving arm64 apps
+# Isolate from host dpkg/flatpak/webapp state (CI runners pre-install google-chrome-stable & microsoft-edge-stable)
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(root / "packages/nido-hub/files/usr/lib/nido-hub"))
 from app_store import NidoAppStore
 real_cat = root / "packages/nido-desktop-settings/files/etc/nido-hub/catalog.json"
 real_vendors = root / "packages/nido-hub/files/usr/share/nido-hub/vendors.json"
-arm64_ids = {it["id"] for it in NidoAppStore(real_cat, real_vendors, host_arch="aarch64").load_catalog_entries(include_arch_probe=False)}
-amd64_ids = {it["id"] for it in NidoAppStore(real_cat, real_vendors, host_arch="amd64").load_catalog_entries(include_arch_probe=False)}
+_arm64_store = NidoAppStore(real_cat, real_vendors, host_arch="aarch64")
+_amd64_store = NidoAppStore(real_cat, real_vendors, host_arch="amd64")
+for _st in (_arm64_store, _amd64_store):
+    _st.is_deb_installed = lambda _pkg: False
+    _st.is_flatpak_installed = lambda _app: False
+    _st.is_webapp_installed = lambda _wid: False
+arm64_ids = {it["id"] for it in _arm64_store.load_catalog_entries(include_arch_probe=False)}
+amd64_ids = {it["id"] for it in _amd64_store.load_catalog_entries(include_arch_probe=False)}
 for x86_only in ("google-chrome", "microsoft-edge", "zoom-flatpak", "spotify-flatpak"):
     assert x86_only not in arm64_ids, f"{x86_only} must not be displayed on arm64/aarch64"
     assert x86_only in amd64_ids, f"{x86_only} should remain available on amd64"

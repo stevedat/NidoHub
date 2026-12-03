@@ -494,6 +494,8 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
             json_poster=mock_flathub_search,
             apt_candidate_prober=mock_apt_prober,
         )
+        store_arm64.is_deb_installed = lambda _pkg: False  # type: ignore[method-assign]
+        store_arm64.is_flatpak_installed = lambda _app: False  # type: ignore[method-assign]
         # Pre-probe / offline load immediately hides known x86_64-only apps on arm64
         instant_arm64 = store_arm64.load_catalog_entries(include_arch_probe=False)
         assert "spotify" not in [r["id"] for r in instant_arm64], (
@@ -550,6 +552,8 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
             json_poster=mock_flathub_search,
             apt_candidate_prober=lambda pkg, _src: pkg != "vlc",
         )
+        store_missing_pkg.is_deb_installed = lambda _pkg: False  # type: ignore[method-assign]
+        store_missing_pkg.is_flatpak_installed = lambda _app: False  # type: ignore[method-assign]
         assert "vlc" not in [r["id"] for r in store_missing_pkg.load_catalog_entries(include_arch_probe=True)], (
             "Genuinely unavailable APT package in synced cache must be hidden"
         )
