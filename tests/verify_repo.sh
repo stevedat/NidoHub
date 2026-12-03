@@ -139,13 +139,13 @@ from pathlib import Path
 
 dist = Path(sys.argv[1])
 expected = [
-    "nidoai-gateway_0.2.7_all.deb",
-    "nidoagent-cli_0.2.9_all.deb",
-    "nido-desktop-settings_0.2.34_all.deb",
-    "nido-hub_0.2.37_all.deb",
+    "nidoai-gateway_0.2.8_all.deb",
+    "nidoagent-cli_0.2.10_all.deb",
+    "nido-desktop-settings_0.2.35_all.deb",
+    "nido-hub_0.2.38_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-5_all.deb",
-    "nido-desktop_0.2.38_all.deb",
+    "nido-desktop_0.2.39_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -201,7 +201,7 @@ for fname in expected:
         names = [m.name for m in tf.getmembers()]
         leaked = [n for n in names if n.endswith("/.env") or n.endswith("/.env.local") or n == "./.env" or n == "./.env.local"]
         assert not leaked, f"{fname}: SECRET LEAKED: {leaked}"
-        if fname == "nidoai-gateway_0.2.7_all.deb":
+        if fname == "nidoai-gateway_0.2.8_all.deb":
             assert "./usr/lib/nidoai/src/cli.mjs" in names, f"{fname}: missing pure JS cli.mjs entry"
             assert "./usr/lib/nidoai/src/gateway/anthropic-adapter.js" in names, f"{fname}: missing unified anthropic-adapter.js"
             assert "./usr/lib/nidoai/src/gateway/nido-account-adapter.js" in names, f"{fname}: missing nido-account-adapter.js"
@@ -213,7 +213,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.34_all.deb":
+        elif fname == "nido-desktop-settings_0.2.35_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -258,6 +258,16 @@ for fname in expected:
                 "./usr/local/share/applications/org.gnome.Yelp.desktop",
                 "./usr/lib/systemd/system/nido-installer-fonts.service",
                 "./usr/bin/nido-doctor",
+                "./usr/bin/nido-kb",
+                "./usr/lib/nido-agent/nido_kb.py",
+                "./usr/share/nido-agent/apps/email/manifest.json",
+                "./usr/share/nido-agent/apps/email/playbook.md",
+                "./usr/share/nido-agent/apps/office/manifest.json",
+                "./usr/share/nido-agent/apps/nidobox/manifest.json",
+                "./usr/share/nido-agent/apps/browser/manifest.json",
+                "./usr/share/nido-agent/apps/nidocut/manifest.json",
+                "./usr/share/nido-agent/apps/system/manifest.json",
+                "./usr/share/nido-agent/apps/agent/manifest.json",
                 "./usr/bin/nido-security-verify",
                 "./usr/bin/nido-telemetry",
                 "./usr/lib/systemd/user/nido-telemetry.service",
@@ -318,7 +328,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.2.37_all.deb":
+        elif fname == "nido-hub_0.2.38_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/i18n.py",
                 "./usr/lib/nido-hub/agent_accounts.py",
@@ -356,7 +366,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.38_all.deb":
+        elif fname == "nido-desktop_0.2.39_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -370,7 +380,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.34)", "nido-hub (>= 0.2.37)", "nidoagent-cli (>= 0.2.9)", "nidoai-gateway (>= 0.2.7)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-4)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "nido-browser-companion (>= 0.1.0)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.35)", "nido-hub (>= 0.2.38)", "nidoagent-cli (>= 0.2.10)", "nidoai-gateway (>= 0.2.8)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-4)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "nido-browser-companion (>= 0.1.0)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -556,7 +566,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.37+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.38+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -565,9 +575,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.37\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.37"
+assert "Version: 0.2.38\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.38"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.37+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.38+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -597,10 +607,10 @@ extract_root = sandbox / "rootfs"
 extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
-    "nidoai-gateway_0.2.7_all.deb",
-    "nidoagent-cli_0.2.9_all.deb",
-    "nido-desktop-settings_0.2.34_all.deb",
-    "nido-hub_0.2.37_all.deb",
+    "nidoai-gateway_0.2.8_all.deb",
+    "nidoagent-cli_0.2.10_all.deb",
+    "nido-desktop-settings_0.2.35_all.deb",
+    "nido-hub_0.2.38_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
     "nidooffice-desktop_0.13.1-5_all.deb",
 ):
@@ -905,11 +915,19 @@ PY
 
 python3 "${SANDBOX}/rootfs/usr/bin/nido-telemetry" --self-test
 
+NIDO_KB_APPS_DIR="${SANDBOX}/rootfs/usr/share/nido-agent/apps" \
+  python3 "${SANDBOX}/rootfs/usr/bin/nido-kb" --self-test
+python3 "${ROOT_DIR}/tests/eval_pa4_kb.py"
+
+NIDO_KB_MODULE_DIR="${SANDBOX}/rootfs/usr/lib/nido-agent" \
+NIDO_KB_APPS_DIR="${SANDBOX}/rootfs/usr/share/nido-agent/apps" \
 NIDO_TELEMETRY_BIN="${SANDBOX}/rootfs/usr/bin/nido-telemetry" \
 NIDOHUB_APP_ENTRY="${SANDBOX}/rootfs/usr/lib/nido-hub/app.py" \
   "${SANDBOX}/rootfs/usr/bin/nido-hub" --self-test
 
 NIDO_HUB_LANG="en" \
+NIDO_KB_MODULE_DIR="${SANDBOX}/rootfs/usr/lib/nido-agent" \
+NIDO_KB_APPS_DIR="${SANDBOX}/rootfs/usr/share/nido-agent/apps" \
 NIDO_TELEMETRY_BIN="${SANDBOX}/rootfs/usr/bin/nido-telemetry" \
 NIDOHUB_APP_ENTRY="${SANDBOX}/rootfs/usr/lib/nido-hub/app.py" \
   "${SANDBOX}/rootfs/usr/bin/nido-hub" --self-test
@@ -1634,6 +1652,10 @@ agent_env["NIDOAGENT_CLI_ENTRY"] = str(sandbox / "rootfs/usr/lib/nidoagent-cli/c
 agent_env["NIDOAGENT_STANDALONE"] = "1"
 agent_env["NIDO_SKILLS_DIR"] = str(sandbox / "rootfs/usr/share/ubuntu-nido/skills")
 agent_env["NIDOOFFICE_BIN"] = nidooffice_bin
+agent_env["NIDO_KB_BIN"] = str(sandbox / "rootfs/usr/bin/nido-kb")
+agent_env["NIDO_KB_APPS_DIR"] = str(sandbox / "rootfs/usr/share/nido-agent/apps")
+agent_env["NIDO_KB_DB"] = str(sandbox / "home/.cache/nidoai/kb.sqlite")
+agent_env["NIDO_KB_MEMORY_FILE"] = str(sandbox / "home/.config/ubuntu-nido/user-memory.json")
 
 caps_out = _json.loads(
     subprocess.run(
@@ -1644,6 +1666,23 @@ caps_out = _json.loads(
 assert caps_out["ok"] is True and caps_out["capabilities"]["office"]["cli"] is True
 assert isinstance(caps_out["capabilities"].get("video"), dict)
 assert caps_out["capabilities"]["skills"]["count"] == 6
+assert caps_out["capabilities"]["kb"]["available"] is True and caps_out["capabilities"]["kb"]["manifestsCount"] == 7, caps_out["capabilities"]["kb"]
+
+kb_q_out = _json.loads(
+    subprocess.run(
+        [nidoagent_bin, "kb", "query", "co mail moi khong roi xuat excel", "--json"],
+        text=True, check=True, env=agent_env, capture_output=True,
+    ).stdout
+)
+assert kb_q_out["ok"] is True and {"email", "office"}.issubset({a["appId"] for a in kb_q_out["apps"]}), kb_q_out["apps"]
+
+kb_mem_out = _json.loads(
+    subprocess.run(
+        [nidoagent_bin, "memory", "set", "defaultSaveDir", "~/Documents", "--json"],
+        text=True, check=True, env=agent_env, capture_output=True,
+    ).stdout
+)
+assert kb_mem_out["ok"] is True and kb_mem_out["trusted"] is False, kb_mem_out
 
 skills_list = _json.loads(
     subprocess.run(

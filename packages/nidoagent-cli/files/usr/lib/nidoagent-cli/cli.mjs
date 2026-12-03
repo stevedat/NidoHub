@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.9';
+const VERSION = '0.2.10';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -174,10 +174,13 @@ Usage:
   nidoagent status | doctor                                            Kiểm tra kết nối NidoAI Gateway, Agent CLI & năng lực hệ thống
   nidoagent account [status|login|logout|sync] [--json]                Quản lý Tài khoản Nido (SSO, trạng thái gói & đồng bộ quota)
   nidoagent capabilities [--json]                                      Liệt kê công cụ bản địa & OS Skills sẵn sàng cho AI Agent
+  nidoagent kb [sync|router|query|inspect|preflight|validate|mcp] [--json]
+                                                                       Tra cứu & kiểm chứng Kho tri thức điều khiển App (PA4 RAG + Live State)
+  nidoagent memory [list|get|set|delete] [--json]                      Quản lý bộ nhớ sở thích cá nhân không chứa bí mật (Kho B, quyền 0600)
   nidoagent skills [list|sync] [--all] [--json]                        Liệt kê hoặc đồng bộ OS Skills cho agy / codex / claude
-  nidoagent ask [--model <id>] [--effort <lvl>] [--json|--plain|--raw] [--no-history] [--file <p>] [--out <p>] <prompt>
+  nidoagent ask [--model <id>] [--effort <lvl>] [--kb] [--json|--plain|--raw] [--no-history] [--file <p>] [--out <p>] <prompt>
                                                                        Gửi câu hỏi / tệp (streaming nhanh) & xuất báo cáo
-  nidoagent chat [--model <id>] [--effort <lvl>] [--resume [<id|last>]] [--no-history] [--plain|--raw]
+  nidoagent chat [--model <id>] [--effort <lvl>] [--kb] [--resume [<id|last>]] [--no-history] [--plain|--raw]
                                                                        Mở hoặc khôi phục phiên hội thoại giữ ấm (warm session)
   nidoagent history [list|search|show|delete|clear|prune|stats] [--json]
                                                                        Xem, tìm kiếm hoặc dọn dẹp lịch sử hội thoại cục bộ
@@ -437,6 +440,53 @@ function readSanitizedNidoAccount() {
   }
 }
 
+function resolveNidoKbBin() {
+  const override = (process.env.NIDO_KB_BIN || '').trim();
+  if (override) return override;
+  return whichBinary('nido-kb') || '/usr/bin/nido-kb';
+}
+
+function queryNidoKbBlock(subArgs) {
+  const kbBin = resolveNidoKbBin();
+  if (!kbBin || !fs.existsSync(kbBin)) return '';
+  try {
+    const res = spawnSync(kbBin, subArgs, { encoding: 'utf8', timeout: 5000, windowsHide: true });
+    if (res.status === 0 && res.stdout) return String(res.stdout).trim();
+  } catch {
+    // ignore optional KB enrichment errors
+  }
+  return '';
+}
+
+function cmdKb(args = []) {
+  const kbBin = resolveNidoKbBin();
+  if (!kbBin || !fs.existsSync(kbBin)) {
+    const msg = `Không tìm thấy nido-kb tại ${kbBin}. Hãy nâng cấp nido-desktop-settings.`;
+    if (args.includes('--json')) {
+      console.error(JSON.stringify({ ok: false, error: msg }));
+    } else {
+      console.error(msg);
+    }
+    process.exit(1);
+  }
+  const subArgs = args.length > 0 ? args : ['router', '--json'];
+  const isMcp = subArgs[0] === 'mcp';
+  const res = spawnSync(kbBin, subArgs, {
+    stdio: isMcp ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    encoding: isMcp ? undefined : 'utf8',
+    windowsHide: true,
+  });
+  if (!isMcp) {
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.stderr) process.stderr.write(res.stderr);
+  }
+  process.exit(typeof res.status === 'number' ? res.status : 1);
+}
+
+function cmdMemory(args = []) {
+  cmdKb(['memory', ...args]);
+}
+
 function collectCapabilities() {
   const officeCliPath = whichBinary(process.env.NIDOOFFICE_BIN || 'nidooffice');
   const nidoboxPath = whichBinary('nidobox');
@@ -523,6 +573,27 @@ function collectCapabilities() {
       count: skills.length,
       available: skills.map((s) => ({ name: s.name, skillFile: s.skillFile })),
     },
+    kb: (() => {
+      const kbBin = resolveNidoKbBin();
+      const appsDir = (process.env.NIDO_KB_APPS_DIR || '').trim() || '/usr/share/nido-agent/apps';
+      let manifestsCount = 0;
+      try {
+        if (fs.existsSync(appsDir)) {
+          manifestsCount = fs
+            .readdirSync(appsDir)
+            .filter((d) => fs.existsSync(path.join(appsDir, d, 'manifest.json'))).length;
+        }
+      } catch {
+        // ignore unreadable appsDir
+      }
+      const avail = Boolean(kbBin && fs.existsSync(kbBin));
+      return {
+        available: avail,
+        ...(avail ? { binPath: kbBin } : {}),
+        appsDir,
+        manifestsCount,
+      };
+    })(),
   };
 }
 
@@ -2597,6 +2668,7 @@ async function cmdAsk(args) {
   let flagRaw = false;
   let flagJson = false;
   let flagNoHistory = false;
+  let flagKb = false;
 
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--file' || args[i] === '-f') {
@@ -2631,6 +2703,8 @@ async function cmdAsk(args) {
       flagRaw = true;
     } else if (args[i] === '--no-history') {
       flagNoHistory = true;
+    } else if (args[i] === '--kb') {
+      flagKb = true;
     } else {
       promptParts.push(args[i]);
     }
@@ -2669,6 +2743,10 @@ async function cmdAsk(args) {
   if (outExt === '.xlsx') {
     systemPrompt +=
       ' Khi xuất báo cáo bảng tính (.xlsx), hãy trình bày dữ liệu chính dưới dạng bảng Markdown (| Cột | Giá trị |) để hệ thống trích xuất sang Excel chính xác.';
+  }
+  if (flagKb && userPromptText) {
+    const kbBlock = queryNidoKbBlock(['query', userPromptText]);
+    if (kbBlock) systemPrompt += `\n\n${kbBlock}`;
   }
 
   const outMode = resolveOutputMode(flagPlain, flagRaw);
@@ -2771,6 +2849,7 @@ async function cmdChat(args = []) {
   let flagPlain = false;
   let flagRaw = false;
   let flagNoHistory = false;
+  let flagKb = false;
   let resumeTarget = null;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -2792,6 +2871,8 @@ async function cmdChat(args = []) {
       resumeTarget = arg.slice('--resume='.length).trim() || 'last';
     } else if (arg === '--no-history') {
       flagNoHistory = true;
+    } else if (arg === '--kb') {
+      flagKb = true;
     } else if (arg === '--plain') {
       flagPlain = true;
     } else if (arg === '--raw') {
@@ -2839,6 +2920,12 @@ async function cmdChat(args = []) {
   }
 
   let systemPrompt = 'Bạn là NidoAgent — trợ lý điều phối công việc trên NidoOS. Trả lời rõ ràng, hữu ích.';
+  if (flagKb) {
+    const routerText = queryNidoKbBlock(['router']);
+    if (routerText) {
+      systemPrompt += `\n\n[Trusted OS App Control Router (Kho A)]\n${routerText}`;
+    }
+  }
   const nidoCutPromptFile = (process.env.NIDOCUT_SYSTEM_PROMPT_FILE || '').trim();
   if (nidoCutPromptFile && fs.existsSync(nidoCutPromptFile)) {
     try {
@@ -3034,6 +3121,14 @@ async function main() {
   }
   if (cmd === 'capabilities' || cmd === 'caps') {
     cmdCapabilities();
+    return;
+  }
+  if (cmd === 'kb') {
+    cmdKb(rest);
+    return;
+  }
+  if (cmd === 'memory' || cmd === 'mem') {
+    cmdMemory(rest);
     return;
   }
   if (cmd === 'skills') {

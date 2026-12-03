@@ -1,5 +1,5 @@
 Package: nidoai-gateway
-Version: 0.2.7
+Version: 0.2.8
 Section: utils
 Priority: optional
 Protected: yes

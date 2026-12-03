@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "appId": "agent",
+  "name": "NidoAgent, NidoAI Gateway & Local RAG KB",
+  "nameVi": "NidoAgent CLI, NidoAI Gateway & Kho tri thức RAG cục bộ",
+  "what": {
+    "domain": "agent",
+    "summaryVi": "Tra cứu năng lực hệ điều hành (`capabilities`), đồng bộ OS Skills, quản lý tài khoản NidoAI/Agent và truy vấn kho tri thức/bộ nhớ cục bộ (`nido-kb`).",
+    "summaryEn": "Discover OS capabilities, sync OS skills, inspect NidoAI/Agent accounts, and query the local app KB and user memory (`nido-kb`).",
+    "entities": [
+      "capability",
+      "skill",
+      "kb",
+      "memory",
+      "gateway",
+      "account"
+    ],
+    "synonyms": [
+      "nidoagent",
+      "nidoai",
+      "nido-kb",
+      "capabilities",
+      "năng lực",
+      "nang luc",
+      "skills",
+      "kỹ năng",
+      "ky nang",
+      "rag",
+      "knowledge",
+      "kho tri thức",
+      "kho tri thuc",
+      "tài khoản nido",
+      "tai khoan nido",
+      "sso",
+      "gateway",
+      "ollama",
+      "memory",
+      "bộ nhớ sở thích",
+      "bo nho so thich"
+    ]
+  },
+  "where": {
+    "capabilityKey": "system",
+    "primary": {
+      "type": "cli-json",
+      "bin": "/usr/bin/nidoagent",
+      "kbBin": "/usr/bin/nido-kb"
+    },
+    "gateway": "http://127.0.0.1:18090",
+    "deepLink": "nidohub://ai"
+  },
+  "safety": {
+    "trustData": "system",
+    "rulesVi": [
+      "Tuyệt đối không lưu mật khẩu, API key, token hay cookie vào Kho B (`user-memory.json`).",
+      "Mọi lịch sử và trạng thái token đều phải che (`maskedToken`) trước khi hiển thị."
+    ],
+    "rulesEn": [
+      "Never store passwords, API keys, tokens, or cookies in Kho B user memory.",
+      "Always redact raw tokens when inspecting gateway or account status."
+    ]
+  },
+  "onboarding": {
+    "when": "not system.aiEnabled",
+    "summaryVi": "AI đang ở trạng thái TẮT theo chính sách NidoOS (`aiEnabled=false`).",
+    "summaryEn": "AI is currently disabled by NidoOS policy (`aiEnabled=false`).",
+    "stepsVi": [
+      "Mở NidoHub (`nidohub://onboarding`) → Cài đặt AI để bật AI và chọn ít nhất 1 tài khoản/Ollama cục bộ."
+    ],
+    "stepsEn": [
+      "Open NidoHub (`nidohub://onboarding`) -> AI Settings to enable AI and sign in to a backend."
+    ],
+    "deepLink": "nidohub://onboarding"
+  },
+  "actions": [
+    {
+      "id": "agent.capabilities",
+      "summaryVi": "Liệt kê toàn bộ CLI, MCP socket, phần mềm bản địa và OS Skills sẵn sàng trên máy.",
+      "summaryEn": "Inspect all ready native CLIs, MCP sockets, and OS skills on this NidoOS host.",
+      "keywords": [
+        "capabilities",
+        "năng lực",
+        "nang luc",
+        "bạn làm được gì",
+        "ban lam duoc gi",
+        "app nào sẵn sàng",
+        "app nao san sang",
+        "trạng thái agent",
+        "trang thai agent"
+      ],
+      "risk": "read",
+      "preconditions": [],
+      "stepsVi": [
+        "1. Chạy `nidoagent capabilities --json` và `nidoagent kb router --json`."
+      ],
+      "stepsEn": [
+        "1. Run `nidoagent capabilities --json` and `nidoagent kb router --json`."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidoagent", "capabilities", "--json"],
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "outputFields": ["ok", "aiEnabled", "capabilities"],
+        "errors": {}
+      }
+    },
+    {
+      "id": "agent.kb_query",
+      "summaryVi": "Truy vấn kho RAG điều khiển ứng dụng (Kho A: Cái gì, Ở đâu, Làm gì, Bước gì, Hỏi gì, Nhận gì).",
+      "summaryEn": "Query the local PA4 App Control RAG index for playbooks, slots, preconditions, and I/O schemas.",
+      "keywords": [
+        "kb query",
+        "rag",
+        "hướng dẫn kết nối",
+        "huong dan ket noi",
+        "cli của app",
+        "cli cua app",
+        "cách dùng app",
+        "cach dung app"
+      ],
+      "risk": "read",
+      "preconditions": [],
+      "stepsVi": [
+        "1. Chạy `nidoagent kb query \"<câu hỏi>\" --json`.",
+        "2. Nếu kiểm tra tính hợp lệ tham số, gọi thêm `nidoagent kb validate <actionId> '<json>' --json`."
+      ],
+      "stepsEn": [
+        "1. Run `nidoagent kb query \"<query>\" --json`.",
+        "2. Validate parameters deterministically via `nidoagent kb validate`."
+      ],
+      "askSlots": [
+        {
+          "name": "query",
+          "required": true,
+          "type": "string",
+          "askVi": "Anh muốn tra cứu hướng dẫn hoặc CLI của ứng dụng nào?",
+          "askEn": "Which application or workflow would you like to look up?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidoagent", "kb", "query", "{query}", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": { "query": { "type": "string" } },
+          "required": ["query"]
+        },
+        "outputFields": ["ok", "apps", "actions", "promptBlock", "latencyMs"],
+        "errors": {}
+      }
+    },
+    {
+      "id": "agent.skills_sync",
+      "summaryVi": "Đồng bộ OS Skills cho tất cả Agent (`agy`, `claude`, `codex`, `.agents`) mà không ghi đè file tùy biến của người dùng.",
+      "summaryEn": "Sync NidoOS OS Skills across all local coding agents without overwriting user overrides.",
+      "keywords": [
+        "sync skills",
+        "đồng bộ skill",
+        "dong bo skill",
+        "cập nhật skill",
+        "cap nhat skill"
+      ],
+      "risk": "write",
+      "preconditions": [],
+      "stepsVi": [
+        "1. Chạy `nidoagent skills sync --all --json`."
+      ],
+      "stepsEn": [
+        "1. Run `nidoagent skills sync --all --json`."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidoagent", "skills", "sync", "--all", "--json"],
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "outputFields": ["ok", "skillsCount", "targets"],
+        "errors": {}
+      }
+    }
+  ]
+}

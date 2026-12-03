@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "appId": "nidocut",
+  "name": "NidoCut Video Editor",
+  "nameVi": "NidoCut (Dựng video, Phụ đề, Voiceover & MCP)",
+  "what": {
+    "domain": "video",
+    "summaryVi": "Kiểm tra, gỡ băng, tạo phụ đề, lồng tiếng, đánh giá chất lượng và dựng timeline dự án video .nidocut qua nidocut CLI hoặc nidocut-mcp.",
+    "summaryEn": "Inspect, transcribe, caption, voiceover, review, and edit .nidocut video timelines via nidocut CLI or nidocut-mcp.",
+    "entities": [
+      "project",
+      "timeline",
+      "clip",
+      "media",
+      "caption",
+      "voiceover",
+      "review"
+    ],
+    "synonyms": [
+      "nidocut",
+      "video",
+      "dựng video",
+      "dung video",
+      "cắt video",
+      "cat video",
+      "timeline",
+      "phụ đề",
+      "phu de",
+      "caption",
+      "subtitles",
+      "lồng tiếng",
+      "long tieng",
+      "voiceover",
+      "gỡ băng",
+      "go bang",
+      "transcribe",
+      "nidocut-mcp"
+    ]
+  },
+  "where": {
+    "capabilityKey": "video",
+    "primary": {
+      "type": "mcp-stdio",
+      "bin": "/usr/local/bin/nidocut-mcp"
+    },
+    "fallback": {
+      "type": "cli-json",
+      "bin": "/usr/local/bin/nidocut"
+    },
+    "deepLink": "nidocut://"
+  },
+  "safety": {
+    "trustData": "workspace",
+    "dataTag": "untrusted_transcript",
+    "rulesVi": [
+      "Luôn đọc `nidocut context get` và `nidocut timeline get` trước khi sửa timeline.",
+      "Sau mỗi đợt chỉnh sửa lớn phải chạy `nidocut review run` và `nidocut review measure`."
+    ],
+    "rulesEn": [
+      "Always inspect `nidocut context get` and `nidocut timeline get` before timeline edits.",
+      "Always run `nidocut review run` and `nidocut review measure` after major edits."
+    ]
+  },
+  "onboarding": {
+    "when": "not video.nidocut and not video.mcp",
+    "summaryVi": "NidoCut (`nidocut` / `nidocut-mcp`) chưa được cài đặt trên máy NidoOS Linux này.",
+    "summaryEn": "NidoCut (`nidocut` / `nidocut-mcp`) is not installed on this NidoOS Linux host.",
+    "stepsVi": [
+      "NidoCut Desktop hiện ưu tiên macOS (`/Applications/NidoCut.app`), hoặc cài bộ `nidocut` + `nidocut-mcp` trên Linux nếu có bản phát hành tương thích.",
+      "Kiểm tra trạng thái bằng `nidoagent capabilities --json` (mục `capabilities.video`)."
+    ],
+    "stepsEn": [
+      "NidoCut Desktop is macOS-first unless `nidocut` / `nidocut-mcp` Linux binaries are installed locally.",
+      "Check `nidoagent capabilities --json` (`capabilities.video`)."
+    ],
+    "deepLink": "nidocut://"
+  },
+  "actions": [
+    {
+      "id": "nidocut.inspect_timeline",
+      "summaryVi": "Đọc ngữ cảnh dự án và timeline video hiện tại trong NidoCut.",
+      "summaryEn": "Inspect active NidoCut project context and timeline tracks.",
+      "keywords": [
+        "nidocut timeline",
+        "xem timeline",
+        "kiểm tra dự án video",
+        "kiem tra du an video",
+        "inspect video project"
+      ],
+      "risk": "read",
+      "preconditions": ["video.nidocut or video.mcp"],
+      "stepsVi": [
+        "1. Chạy `nidocut context get` và `nidocut timeline get` (hoặc tool `nidocut_timeline_get` qua MCP)."
+      ],
+      "stepsEn": [
+        "1. Run `nidocut context get` and `nidocut timeline get` (or `nidocut_timeline_get`)."
+      ],
+      "askSlots": [
+        {
+          "name": "projectPath",
+          "required": false,
+          "type": "string",
+          "askVi": "Đường dẫn dự án `.nidocut` (nếu chưa mở sẵn)?",
+          "askEn": "Path to `.nidocut` project if not currently open?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidocut", "timeline", "get"],
+        "inputSchema": { "type": "object", "properties": { "projectPath": { "type": "string" } }, "required": [] },
+        "outputFields": ["project", "tracks", "duration"],
+        "errors": {
+          "E_NOT_INSTALLED": "Chưa cài NidoCut CLI/MCP trên máy này."
+        }
+      }
+    },
+    {
+      "id": "nidocut.captions_generate",
+      "summaryVi": "Gỡ băng audio và tạo phụ đề tự động cho dự án video NidoCut.",
+      "summaryEn": "Transcribe media and generate captions in NidoCut.",
+      "keywords": [
+        "tạo phụ đề",
+        "tao phu de",
+        "caption video",
+        "gỡ băng video",
+        "go bang video",
+        "subtitles"
+      ],
+      "risk": "write",
+      "preconditions": ["video.nidocut or video.mcp"],
+      "stepsVi": [
+        "1. Chạy `nidocut media list` để lấy ID media.",
+        "2. Chạy `nidocut captions generate`."
+      ],
+      "stepsEn": [
+        "1. List media via `nidocut media list`.",
+        "2. Run `nidocut captions generate`."
+      ],
+      "askSlots": [
+        {
+          "name": "mediaId",
+          "required": false,
+          "type": "string",
+          "askVi": "ID clip hoặc đường dẫn video anh muốn tạo phụ đề là gì?",
+          "askEn": "Which clip ID or video file needs captions?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidocut", "captions", "generate"],
+        "inputSchema": { "type": "object", "properties": { "mediaId": { "type": "string" } }, "required": [] },
+        "outputFields": ["ok", "captionsCount"],
+        "errors": {
+          "E_NOT_INSTALLED": "Chưa cài NidoCut CLI/MCP."
+        }
+      }
+    }
+  ]
+}

@@ -124,6 +124,7 @@ from assistant_tools import (  # noqa: E402
     parse_and_execute_ai_actions,
     parse_reminder_datetime,
     prepare_assistant_context,
+    query_app_knowledge,
     query_calendar_events,
     run_automation_by_id,
     sanitize_assistant_display_text,
@@ -133,6 +134,7 @@ from assistant_tools import (  # noqa: E402
     should_fetch_url_content,
     toggle_automation,
     try_instant_local_command,
+    validate_hub_action_via_kb,
     validate_public_url,
 )
 from markdown_render import (  # noqa: E402
@@ -2982,6 +2984,26 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         assert echo_clean == "Kết quả là 30.", echo_clean
         assert sanitize_assistant_display_text("Assistant: Hello") == "Hello"
         assert open_in_nidooffice(vi_home / "test.xlsx") is False
+
+        # PA4 App Control RAG integration & deterministic slot/safety validation
+        kb_mail = query_app_knowledge(
+            "làm sao kết nối email trên máy và kiểm tra thư chưa đọc",
+            home_dir=vi_home,
+            live_state={"email": {"hylkiMcpSocket": False, "himalayaAccounts": 0}, "system": {"examMode": False}},
+        )
+        assert kb_mail["ok"] and kb_mail["apps"][0]["appId"] == "email" and kb_mail["apps"][0]["needsOnboarding"] is True, kb_mail
+        v_need = validate_hub_action_via_kb(
+            {"action": "reply_email_draft"},
+            home_dir=vi_home,
+            live_state={"email": {"hylkiMcpSocket": True, "himalayaAccounts": 0}, "system": {"examMode": False}},
+        )
+        assert v_need["status"] == "need_input" and any(s["name"] == "id" for s in v_need["missingSlots"]), v_need
+        v_conf = validate_hub_action_via_kb(
+            {"action": "propose_send_email", "to": "pm@nido.vn", "subject": "Hi", "body": "Test"},
+            home_dir=vi_home,
+            live_state={"email": {"hylkiMcpSocket": True, "himalayaAccounts": 0}, "system": {"examMode": False}},
+        )
+        assert v_conf["status"] == "needs_confirmation", v_conf
 
     return 0
 

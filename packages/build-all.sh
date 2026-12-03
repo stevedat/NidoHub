@@ -93,7 +93,7 @@ else
   cat > "${STAGE_DIR}/usr/lib/nidoai/package.json" <<'PKG'
 {
   "name": "nidoai-gateway",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "type": "module"
 }
 PKG
@@ -128,6 +128,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/etc/skel/.local/share/nautilus/scripts/Giao-cho-NidoAgent" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/etc/skel/.local/share/nautilus/scripts/Gui-qua-NidoDrop-LAN" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-doctor" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-kb" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-security-verify" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-telemetry" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/lib/systemd/user-environment-generators/60-nido-vm-gsk" \
@@ -214,28 +215,28 @@ python3 "$DEB_BUILDER" \
   --extra-files "$STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoai-gateway_0.2.7${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoai-gateway_0.2.8${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidoagent-cli" \
   --extra-files "$NIDOAGENT_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoagent-cli_0.2.9${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoagent-cli_0.2.10${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop-settings" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.34${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.35${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.2.37${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.2.38${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
@@ -260,7 +261,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.38${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.39${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \

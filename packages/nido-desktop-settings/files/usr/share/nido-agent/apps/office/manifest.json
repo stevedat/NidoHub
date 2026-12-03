@@ -1,0 +1,378 @@
+{
+  "schemaVersion": 1,
+  "appId": "office",
+  "name": "NidoOffice CLI & Desktop",
+  "nameVi": "NidoOffice (Word / Excel / PowerPoint / PDF)",
+  "what": {
+    "domain": "office",
+    "summaryVi": "Tạo, đọc, kiểm tra thông số, chỉnh sửa, chuyển đổi và xuất ảnh xem trước cho Word (.docx), Excel (.xlsx), PowerPoint (.pptx) và PDF (.pdf).",
+    "summaryEn": "Create, inspect, edit, audit, convert, and render Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and PDF (.pdf) documents.",
+    "entities": [
+      "docx",
+      "xlsx",
+      "pptx",
+      "pdf",
+      "slide",
+      "sheet",
+      "table",
+      "report"
+    ],
+    "synonyms": [
+      "office",
+      "nidooffice",
+      "word",
+      "docx",
+      "excel",
+      "xlsx",
+      "powerpoint",
+      "pptx",
+      "slides",
+      "slide",
+      "pdf",
+      "bảng tính",
+      "bang tinh",
+      "tài liệu",
+      "tai lieu",
+      "báo cáo",
+      "bao cao",
+      "thuyết trình",
+      "thuyet trinh",
+      "văn bản",
+      "van ban",
+      "xuất excel",
+      "xuat excel",
+      "tạo file",
+      "tao file"
+    ]
+  },
+  "where": {
+    "capabilityKey": "office",
+    "primary": {
+      "type": "cli-json",
+      "bin": "/usr/bin/nidooffice",
+      "desktopCli": "/opt/NidoOffice/resources/cli/nidooffice"
+    },
+    "fallback": {
+      "type": "cli-json",
+      "bin": "/usr/bin/nidooffice",
+      "pythonEngine": "/usr/lib/nidooffice-cli/engine.py"
+    },
+    "deepLink": "nidooffice://"
+  },
+  "safety": {
+    "trustData": "workspace",
+    "dataTag": "untrusted_local_file",
+    "rulesVi": [
+      "Luôn đọc `nidooffice guide <domain>` trước khi dùng op phức tạp; ưu tiên đường dẫn tương đối an toàn trong thư mục người dùng.",
+      "Với PowerPoint, chạy `nidooffice slides audit` và `nidooffice render` để kiểm tra tràn chữ trước khi bàn giao."
+    ],
+    "rulesEn": [
+      "Consult `nidooffice guide <domain>` before complex edits and validate user paths.",
+      "Run `nidooffice slides audit` and `nidooffice render` for PPTX decks to verify layout."
+    ]
+  },
+  "onboarding": {
+    "when": "not office.cli",
+    "summaryVi": "Chưa cài đặt gói `nidooffice-cli`.",
+    "summaryEn": "`nidooffice-cli` is not installed.",
+    "stepsVi": [
+      "Cài gói `sudo apt install nidooffice-cli nidooffice-desktop` hoặc cài từ NidoHub."
+    ],
+    "stepsEn": [
+      "Install `sudo apt install nidooffice-cli nidooffice-desktop` or via NidoHub."
+    ],
+    "deepLink": "nidohub://apps"
+  },
+  "actions": [
+    {
+      "id": "office.create_xlsx",
+      "summaryVi": "Tạo bảng tính Excel (.xlsx) từ bảng Markdown hoặc dữ liệu có cấu trúc.",
+      "summaryEn": "Create an Excel (.xlsx) spreadsheet from a Markdown table or structured data.",
+      "keywords": [
+        "excel",
+        "xlsx",
+        "spreadsheet",
+        "bảng tính",
+        "bang tinh",
+        "tạo excel",
+        "tao excel",
+        "xuất excel",
+        "xuat excel",
+        "báo cáo excel",
+        "bao cao excel",
+        "chi tiêu",
+        "chi tieu",
+        "bảng giá",
+        "bang gia"
+      ],
+      "risk": "write",
+      "preconditions": ["office.cli"],
+      "stepsVi": [
+        "1. Đảm bảo có tiêu đề và bảng dữ liệu nguồn (ví dụ: từ email, OCR ảnh, hoặc câu hỏi người dùng).",
+        "2. Xuất nội dung bằng bảng Markdown chuẩn (`| Cột | Giá trị |`).",
+        "3. Chạy `nidooffice create --type xlsx --out <path> --from - --json`."
+      ],
+      "stepsEn": [
+        "1. Gather title and tabular data.",
+        "2. Format clean Markdown table (`| Col | Val |`).",
+        "3. Run `nidooffice create --type xlsx --out <path> --from - --json`."
+      ],
+      "askSlots": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "string",
+          "askVi": "Tên file hoặc tiêu đề bảng Excel anh muốn tạo là gì?",
+          "askEn": "What title or filename should the Excel spreadsheet have?"
+        },
+        {
+          "name": "outPath",
+          "required": false,
+          "type": "string",
+          "defaultFromMemoryKey": "defaultSaveDir",
+          "askVi": "Anh muốn lưu file Excel ở thư mục nào?",
+          "askEn": "Which folder should I save the Excel file to?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidooffice", "create", "--type", "xlsx", "--out", "{outPath}", "--from", "-", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" },
+            "outPath": { "type": "string" },
+            "markdown": { "type": "string" }
+          },
+          "required": ["title"]
+        },
+        "outputFields": ["ok", "path", "bytes"],
+        "errors": {
+          "E_NO_CLI": "Thiếu /usr/bin/nidooffice."
+        }
+      }
+    },
+    {
+      "id": "office.create_docx",
+      "summaryVi": "Tạo tài liệu Word (.docx) chuẩn UTF-8 tiếng Việt từ nội dung Markdown.",
+      "summaryEn": "Create a Word (.docx) document with clean Vietnamese UTF-8 typography.",
+      "keywords": [
+        "word",
+        "docx",
+        "tạo word",
+        "tao word",
+        "soạn văn bản",
+        "soan van ban",
+        "báo cáo word",
+        "bao cao word",
+        "hợp đồng",
+        "hop dong",
+        "biên bản",
+        "bien ban",
+        "document"
+      ],
+      "risk": "write",
+      "preconditions": ["office.cli"],
+      "stepsVi": [
+        "1. Chuẩn bị nội dung Markdown (`# Tiêu đề`, `## Mục`, gạch đầu dòng hoặc bảng).",
+        "2. Chạy `nidooffice create --type docx --out <path> --from - --json`."
+      ],
+      "stepsEn": [
+        "1. Prepare clean Markdown structure.",
+        "2. Run `nidooffice create --type docx --out <path> --from - --json`."
+      ],
+      "askSlots": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "string",
+          "askVi": "Tiêu đề tài liệu Word anh muốn tạo là gì?",
+          "askEn": "What title should the Word document have?"
+        },
+        {
+          "name": "outPath",
+          "required": false,
+          "type": "string",
+          "defaultFromMemoryKey": "defaultSaveDir",
+          "askVi": "Thư mục lưu file Word?",
+          "askEn": "Destination folder for the Word file?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidooffice", "create", "--type", "docx", "--out", "{outPath}", "--from", "-", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" },
+            "outPath": { "type": "string" },
+            "markdown": { "type": "string" }
+          },
+          "required": ["title"]
+        },
+        "outputFields": ["ok", "path", "bytes"],
+        "errors": {
+          "E_NO_CLI": "Thiếu /usr/bin/nidooffice."
+        }
+      }
+    },
+    {
+      "id": "office.create_pptx",
+      "summaryVi": "Tạo bài trình chiếu PowerPoint (.pptx) và kiểm tra bố cục bằng `slides audit`.",
+      "summaryEn": "Create a PowerPoint (.pptx) presentation and audit slide layout.",
+      "keywords": [
+        "powerpoint",
+        "pptx",
+        "ppt",
+        "slide",
+        "slides",
+        "thuyết trình",
+        "thuyet trinh",
+        "bài trình chiếu",
+        "bai trinh chieu",
+        "deck"
+      ],
+      "risk": "write",
+      "preconditions": ["office.cli"],
+      "stepsVi": [
+        "1. Chia slide gọn 3–5 ý/slide hoặc dùng spec JSON theo `nidooffice guide slides spec`.",
+        "2. Tạo bằng `nidooffice create --type pptx --out <path>`.",
+        "3. Chạy `nidooffice slides audit <path> --json` để kiểm tra tràn văn bản."
+      ],
+      "stepsEn": [
+        "1. Structure slides concisely (3-5 bullets/slide) or use JSON spec from `nidooffice guide slides spec`.",
+        "2. Create deck via `nidooffice create --type pptx --out <path>`.",
+        "3. Run `nidooffice slides audit <path> --json`."
+      ],
+      "askSlots": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "string",
+          "askVi": "Chủ đề bài thuyết trình PowerPoint là gì?",
+          "askEn": "What is the presentation topic or title?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidooffice", "create", "--type", "pptx", "--out", "{outPath}", "--from", "-", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" },
+            "outPath": { "type": "string" }
+          },
+          "required": ["title"]
+        },
+        "outputFields": ["ok", "path", "bytes"],
+        "errors": {
+          "E_OVERFLOW": "Slide bị tràn chữ — kiểm tra lại bằng `nidooffice slides audit`."
+        }
+      }
+    },
+    {
+      "id": "office.create_pdf",
+      "summaryVi": "Tạo tài liệu PDF (.pdf) từ Markdown hoặc chuyển đổi từ Word/PowerPoint.",
+      "summaryEn": "Create a PDF (.pdf) document or export from DOCX/PPTX.",
+      "keywords": [
+        "pdf",
+        "tạo pdf",
+        "tao pdf",
+        "xuất pdf",
+        "xuat pdf",
+        "convert pdf",
+        "chuyển sang pdf",
+        "chuyen sang pdf"
+      ],
+      "risk": "write",
+      "preconditions": ["office.cli"],
+      "stepsVi": [
+        "1. Nếu tạo mới: dùng `nidooffice create --type pdf --out <path> --from - --json`.",
+        "2. Nếu chuyển từ file có sẵn: dùng `nidooffice convert <src> --out <dest.pdf> --json`."
+      ],
+      "stepsEn": [
+        "1. For new PDFs: `nidooffice create --type pdf --out <path> --from - --json`.",
+        "2. To convert existing files: `nidooffice convert <src> --out <dest.pdf> --json`."
+      ],
+      "askSlots": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "string",
+          "askVi": "Tiêu đề file PDF hoặc đường dẫn file nguồn muốn xuất PDF là gì?",
+          "askEn": "What title or source document would you like to turn into a PDF?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidooffice", "create", "--type", "pdf", "--out", "{outPath}", "--from", "-", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" },
+            "outPath": { "type": "string" }
+          },
+          "required": ["title"]
+        },
+        "outputFields": ["ok", "path", "bytes"],
+        "errors": {
+          "E_NO_CLI": "Thiếu /usr/bin/nidooffice."
+        }
+      }
+    },
+    {
+      "id": "office.read",
+      "summaryVi": "Đọc và kiểm tra cấu trúc văn bản Word, Excel, PowerPoint hoặc PDF bằng `--json`.",
+      "summaryEn": "Inspect and read Word, Excel, PowerPoint, or PDF contents via `--json`.",
+      "keywords": [
+        "read docx",
+        "read xlsx",
+        "read pdf",
+        "đọc file word",
+        "doc file word",
+        "đọc excel",
+        "doc excel",
+        "đọc pdf",
+        "doc pdf",
+        "tóm tắt tài liệu",
+        "tom tat tai lieu",
+        "kiểm tra file",
+        "kiem tra file"
+      ],
+      "risk": "read",
+      "preconditions": ["office.cli"],
+      "stepsVi": [
+        "1. Kiểm tra thống kê nhanh: `nidooffice info <file> --json`.",
+        "2. Đọc nội dung có cấu trúc: `nidooffice read <file> --json`."
+      ],
+      "stepsEn": [
+        "1. Inspect stats: `nidooffice info <file> --json`.",
+        "2. Read structured text: `nidooffice read <file> --json`."
+      ],
+      "askSlots": [
+        {
+          "name": "path",
+          "required": true,
+          "type": "string",
+          "askVi": "Anh muốn đọc tệp tài liệu nào (đường dẫn hoặc tên tệp)?",
+          "askEn": "Which document file path would you like to read?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidooffice", "read", "{path}", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string" }
+          },
+          "required": ["path"]
+        },
+        "outputFields": ["ok", "type", "text"],
+        "errors": {
+          "E_NOT_FOUND": "Không tìm thấy tệp tại đường dẫn chỉ định."
+        }
+      }
+    }
+  ]
+}

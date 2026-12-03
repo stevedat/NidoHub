@@ -1,10 +1,10 @@
 Package: nido-desktop
-Version: 0.2.38
+Version: 0.2.39
 Section: metapackages
 Priority: optional
 Protected: yes
 Architecture: all
-Depends: nido-desktop-settings (>= 0.2.34), nido-hub (>= 0.2.37), nidoagent-cli (>= 0.2.9), nidoai-gateway (>= 0.2.7), nidooffice-cli (>= 0.2.2), nidooffice-desktop (>= 0.13.1-4), vielotus (>= 2.0.11+senboard2), nido-ime-bridge (>= 0.2.12), nidobox (>= 1.5.10), nido-browser-companion (>= 0.1.0), gstreamer1.0-pipewire, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-plugins-good, gstreamer1.0-plugins-ugly, wl-clipboard, xclip, geary, showtime | totem, gnome-calendar, evolution-ews-core | evolution-data-server (<< 3.56~)
+Depends: nido-desktop-settings (>= 0.2.35), nido-hub (>= 0.2.38), nidoagent-cli (>= 0.2.10), nidoai-gateway (>= 0.2.8), nidooffice-cli (>= 0.2.2), nidooffice-desktop (>= 0.13.1-4), vielotus (>= 2.0.11+senboard2), nido-ime-bridge (>= 0.2.12), nidobox (>= 1.5.10), nido-browser-companion (>= 0.1.0), gstreamer1.0-pipewire, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-plugins-good, gstreamer1.0-plugins-ugly, wl-clipboard, xclip, geary, showtime | totem, gnome-calendar, evolution-ews-core | evolution-data-server (<< 3.56~)
 Recommends: nautilus, ptyxis | gnome-terminal, zenity, libsecret-tools, fwupd, unattended-upgrades, flatpak, xdg-desktop-portal-gnome, apparmor-utils, ufw
 Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com

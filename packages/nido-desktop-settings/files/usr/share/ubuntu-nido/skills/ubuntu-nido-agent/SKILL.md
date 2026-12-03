@@ -46,6 +46,25 @@ overwriting user-created custom skills:
 nidoagent skills sync --json
 ```
 
+## PA4 App Control RAG & Dual-Store (`nidoagent kb` / `nido-kb`)
+
+Query the local SQLite FTS5 App Control Knowledge Base (Kho A: What, Where, Actions,
+Steps, Required Ask Slots, I/O Contracts & Live Preconditions) and manage
+non-secret `0600` user preferences (Kho B):
+
+```bash
+nidoagent kb sync --json
+nidoagent kb router --json
+nidoagent kb query "co mail moi khong" --json
+nidoagent kb preflight email --json
+nidoagent kb validate email.draft_reply '{}' --json
+nidoagent memory list --json
+```
+
+Register `nidoagent kb mcp` (or `/usr/bin/nido-kb mcp`) as a stdio MCP server
+to expose `kb_router`, `kb_search`, `kb_get_app`, `kb_preflight`,
+`kb_validate_action`, and `kb_memory_list` dynamically to any agent.
+
 ## Running Structured Tasks (`nidoagent ask`)
 
 Ask a question or analyze attached Office/text files and get structured JSON:

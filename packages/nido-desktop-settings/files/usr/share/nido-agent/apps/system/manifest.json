@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "appId": "system",
+  "name": "NidoOS System, Notes, Reminders & Fleet",
+  "nameVi": "Hệ thống NidoOS (Cài đặt máy, Ghi chú, Nhắc việc, Máy in, Doctor & Fleet)",
+  "what": {
+    "domain": "system",
+    "summaryVi": "Điều chỉnh giao diện sáng/tối, âm lượng, độ sáng, Wi-Fi, Bluetooth, DND, ghi chú, nhắc việc, kiểm tra sức khỏe `nido-doctor`, dò máy in và quản trị NidoFleet.",
+    "summaryEn": "Adjust theme, audio, brightness, Wi-Fi, Bluetooth, DND, notes, reminders, run `nido-doctor`, probe printers, and inspect NidoFleet.",
+    "entities": [
+      "theme",
+      "audio",
+      "brightness",
+      "wifi",
+      "bluetooth",
+      "note",
+      "reminder",
+      "printer",
+      "doctor",
+      "fleet"
+    ],
+    "synonyms": [
+      "hệ thống",
+      "he thong",
+      "cài đặt",
+      "cai dat",
+      "âm lượng",
+      "am luong",
+      "loa",
+      "mute",
+      "độ sáng",
+      "do sang",
+      "brightness",
+      "chế độ tối",
+      "che do toi",
+      "dark mode",
+      "light mode",
+      "wifi",
+      "wi-fi",
+      "bluetooth",
+      "không làm phiền",
+      "khong lam phien",
+      "dnd",
+      "ghi chú",
+      "ghi chu",
+      "note",
+      "nhắc việc",
+      "nhac viec",
+      "hẹn giờ",
+      "hen gio",
+      "reminder",
+      "máy in",
+      "may in",
+      "printer",
+      "nido-doctor",
+      "sức khỏe hệ thống",
+      "suc khoe he thong",
+      "ram",
+      "disk",
+      "ổ đĩa",
+      "fleet",
+      "nidohub"
+    ]
+  },
+  "where": {
+    "capabilityKey": "system",
+    "primary": {
+      "type": "cli-json",
+      "bin": "/usr/bin/nido-doctor"
+    },
+    "hub": "/usr/bin/nido-hub",
+    "fleet": "/usr/bin/nido-fleet",
+    "deepLink": "nidohub://"
+  },
+  "safety": {
+    "trustData": "system",
+    "rulesVi": [
+      "Không tắt bảo mật cốt lõi (`ptrace_scope`, AppArmor, gói Protected) qua trợ lý.",
+      "Ghi danh máy in LAN chỉ cho phép protocol `ipp://`, `ipps://`, `socket://`, tên queue chỉ `[A-Za-z0-9_-]`."
+    ],
+    "rulesEn": [
+      "Never disable core OS hardening via assistant actions.",
+      "Printer configuration allows only ipp/ipps/socket URIs and safe queue names."
+    ]
+  },
+  "onboarding": {
+    "when": "system.examMode",
+    "summaryVi": "Máy đang ở Chế độ Thi cử (Exam Mode) — các tính năng AI bị khóa tạm thời bởi quản trị viên.",
+    "summaryEn": "Device is in Exam Mode; AI actions are locked by fleet policy.",
+    "stepsVi": [
+      "Liên hệ quản trị viên phòng máy/trường học hoặc kiểm tra bằng `nido-fleet status`."
+    ],
+    "stepsEn": [
+      "Contact your fleet administrator or inspect `nido-fleet status`."
+    ],
+    "deepLink": "nidofleet://"
+  },
+  "actions": [
+    {
+      "id": "system.control",
+      "summaryVi": "Điều chỉnh nhanh chế độ tối/sáng, âm lượng, độ sáng màn hình, Wi-Fi, Bluetooth, DND, nguồn hoặc mở ứng dụng.",
+      "summaryEn": "Adjust theme, volume, brightness, Wi-Fi, Bluetooth, DND, power profile, or launch app.",
+      "keywords": [
+        "chế độ tối",
+        "che do toi",
+        "dark mode",
+        "light mode",
+        "âm lượng",
+        "am luong",
+        "mute",
+        "độ sáng",
+        "do sang",
+        "wifi",
+        "bluetooth",
+        "dnd",
+        "mở ứng dụng",
+        "mo ung dung",
+        "night light"
+      ],
+      "risk": "write",
+      "preconditions": [],
+      "stepsVi": [
+        "1. Xác định `target` (`theme`, `dnd`, `night_light`, `audio`, `brightness`, `power_profile`, `wifi`, `bluetooth`, `open_app`, `unload_ollama`) và `value`.",
+        "2. Thực thi qua action `system_control` (dùng DBus/gsettings/nmcli/wpctl an toàn)."
+      ],
+      "stepsEn": [
+        "1. Resolve `target` and `value`.",
+        "2. Execute via safe `system_control` adapter."
+      ],
+      "askSlots": [
+        {
+          "name": "target",
+          "required": true,
+          "type": "string",
+          "enum": ["theme", "dnd", "night_light", "audio", "brightness", "power_profile", "wifi", "bluetooth", "open_app", "unload_ollama"],
+          "askVi": "Anh muốn điều chỉnh thiết lập hệ thống nào (`âm lượng`, `độ sáng`, `chế độ tối`, `wifi`, `bluetooth`, ...)?",
+          "askEn": "Which system setting would you like to adjust?"
+        },
+        {
+          "name": "value",
+          "required": true,
+          "type": "string",
+          "askVi": "Anh muốn đặt giá trị là gì (ví dụ: `60%`, `on`, `off`, `dark`, `light`)?",
+          "askEn": "What target value (e.g., `60%`, `on`, `off`, `dark`, `light`)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "hub-action",
+        "tool": "system_control",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "target": { "type": "string", "enum": ["theme", "dnd", "night_light", "audio", "brightness", "power_profile", "wifi", "bluetooth", "open_app", "unload_ollama"] },
+            "value": { "type": "string" }
+          },
+          "required": ["target", "value"]
+        },
+        "outputFields": ["ok", "reply"],
+        "errors": {}
+      }
+    },
+    {
+      "id": "system.create_note",
+      "summaryVi": "Lưu nhanh một ghi chú cá nhân vào kho ghi chú NidoHub.",
+      "summaryEn": "Save a local personal note in NidoHub.",
+      "keywords": [
+        "ghi chú",
+        "ghi chu",
+        "lưu ghi chú",
+        "luu ghi chu",
+        "note",
+        "save note",
+        "create note"
+      ],
+      "risk": "write",
+      "preconditions": [],
+      "stepsVi": [
+        "1. Lấy `title` và `content`.",
+        "2. Ghi tệp Markdown an toàn vào thư mục ghi chú cá nhân."
+      ],
+      "stepsEn": [
+        "1. Capture `title` and `content`.",
+        "2. Save Markdown note safely."
+      ],
+      "askSlots": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "string",
+          "askVi": "Tiêu đề ghi chú là gì?",
+          "askEn": "What is the note title?"
+        },
+        {
+          "name": "content",
+          "required": true,
+          "type": "string",
+          "askVi": "Nội dung anh muốn ghi chú lại là gì?",
+          "askEn": "What content should I save in the note?"
+        }
+      ],
+      "ioContract": {
+        "transport": "hub-action",
+        "tool": "create_note",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "title": { "type": "string" }, "content": { "type": "string" } },
+          "required": ["title", "content"]
+        },
+        "outputFields": ["ok", "path"],
+        "errors": {}
+      }
+    },
+    {
+      "id": "system.create_reminder",
+      "summaryVi": "Đặt lịch nhắc việc hoặc hẹn giờ trên desktop NidoOS.",
+      "summaryEn": "Schedule a desktop reminder or timer on NidoOS.",
+      "keywords": [
+        "nhắc",
+        "nhac",
+        "nhắc việc",
+        "nhac viec",
+        "hẹn giờ",
+        "hen gio",
+        "báo thức",
+        "bao thuc",
+        "reminder",
+        "remind"
+      ],
+      "risk": "write",
+      "preconditions": [],
+      "stepsVi": [
+        "1. Thu thập nội dung nhắc `title` và thời điểm `when` (`YYYY-MM-DD HH:MM` hoặc `sau X phút`).",
+        "2. Gọi `schedule_reminder`."
+      ],
+      "stepsEn": [
+        "1. Ensure `title` and `when`.",
+        "2. Call `schedule_reminder`."
+      ],
+      "askSlots": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "string",
+          "askVi": "Anh muốn nhắc nội dung công việc gì?",
+          "askEn": "What should I remind you about?"
+        },
+        {
+          "name": "when",
+          "required": true,
+          "type": "string",
+          "askVi": "Anh muốn hẹn nhắc vào lúc nào (ví dụ `15:00`, `2026-12-04 09:00` hoặc `sau 30 phút`)?",
+          "askEn": "When should I remind you (e.g., `15:00` or `in 30 minutes`)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "hub-action",
+        "tool": "create_reminder",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "title": { "type": "string" }, "when": { "type": "string" } },
+          "required": ["title", "when"]
+        },
+        "outputFields": ["ok", "id", "dueAt"],
+        "errors": {
+          "E_BAD_TIME": "Không phân tích được thời gian nhắc."
+        }
+      }
+    },
+    {
+      "id": "system.doctor_audit",
+      "summaryVi": "Chạy kiểm tra tổng thể sức khỏe NidoOS, bảo mật và phần cứng (`nido-doctor`).",
+      "summaryEn": "Run comprehensive NidoOS system, security, and hardware diagnostics (`nido-doctor`).",
+      "keywords": [
+        "nido-doctor",
+        "kiểm tra hệ thống",
+        "kiem tra he thong",
+        "sức khỏe máy",
+        "suc khoe may",
+        "health check",
+        "bảo mật",
+        "bao mat",
+        "hw audit",
+        "ram",
+        "disk"
+      ],
+      "risk": "read",
+      "preconditions": [],
+      "stepsVi": [
+        "1. Chạy `nido-doctor --json` (hoặc `nido-doctor --hw-audit --json`)."
+      ],
+      "stepsEn": [
+        "1. Run `nido-doctor --json` (or `--hw-audit --json`)."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nido-doctor", "--json"],
+        "inputSchema": { "type": "object", "properties": { "hwAudit": { "type": "boolean" } }, "required": [] },
+        "outputFields": ["ok", "counts", "results"],
+        "errors": {}
+      }
+    }
+  ]
+}

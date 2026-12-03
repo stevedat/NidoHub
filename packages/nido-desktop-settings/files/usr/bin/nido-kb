@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""CLI entrypoint for NidoOS PA4 App Control Knowledge Base & Local RAG."""
+
+import sys
+from pathlib import Path
+
+_LIB_DIR = Path(__file__).resolve().parent.parent / "lib" / "nido-agent"
+if str(_LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(_LIB_DIR))
+
+from nido_kb import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

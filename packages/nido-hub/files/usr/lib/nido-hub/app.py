@@ -121,7 +121,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "parse_reminder_datetime": ("assistant_tools", "parse_reminder_datetime"),
     "pause_all_automations": ("assistant_tools", "pause_all_automations"),
     "prepare_assistant_context": ("assistant_tools", "prepare_assistant_context"),
+    "query_app_knowledge": ("assistant_tools", "query_app_knowledge"),
     "query_calendar_events": ("assistant_tools", "query_calendar_events"),
+    "validate_hub_action_via_kb": ("assistant_tools", "validate_hub_action_via_kb"),
     "resume_enabled_automations": ("assistant_tools", "resume_enabled_automations"),
     "run_automation_by_id": ("assistant_tools", "run_automation_by_id"),
     "save_automation": ("assistant_tools", "save_automation"),
@@ -2263,12 +2265,19 @@ class NidoHubBackend:
             on_status=on_status,
         )
 
+        kb_guidance = ""
+        if "<nido_kb_guidance>" not in (extra_context or "") and len(user_text.strip()) >= 4:
+            kb_res = _lazy_attr("query_app_knowledge")(user_text, home_dir=self.home_dir, top_apps=2, top_actions=3)
+            if kb_res.get("ok") and any(a.get("needsOnboarding") for a in kb_res.get("apps") or []):
+                kb_guidance = str(kb_res.get("promptBlock") or "")
+
         prompt_full = _lazy_attr("build_assistant_turn_prompt")(
             user_text,
             history=history,
             attached_files=files,
             web_context=web_context,
             extra_context=extra_context,
+            kb_guidance=kb_guidance,
         )
         ok_ai, raw_reply = self.run_agent_task(
             prompt_full,

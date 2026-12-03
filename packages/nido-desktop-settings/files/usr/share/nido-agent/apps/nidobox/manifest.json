@@ -1,0 +1,391 @@
+{
+  "schemaVersion": 1,
+  "appId": "nidobox",
+  "name": "NidoBox Utilities & Sharing",
+  "nameVi": "NidoBox (OCR, Ảnh, Nén file, NidoDrop LAN & NidoCast)",
+  "what": {
+    "domain": "utilities",
+    "summaryVi": "OCR ảnh hóa đơn/tài liệu sang Office, chuyển đổi & nén ảnh hàng loạt, nén/giải nén an toàn tiếng Việt, chia sẻ LAN NidoDrop và trình chiếu NidoCast.",
+    "summaryEn": "Offline/Agent OCR to Office, batch image conversion, Vietnamese-safe archive extract/create, NidoDrop LAN sharing, and NidoCast.",
+    "entities": [
+      "image",
+      "ocr",
+      "archive",
+      "zip",
+      "7z",
+      "folder",
+      "drop",
+      "cast",
+      "drive"
+    ],
+    "synonyms": [
+      "nidobox",
+      "ocr",
+      "quét ảnh",
+      "quet anh",
+      "nhận diện chữ",
+      "nhan dien chu",
+      "hóa đơn ảnh",
+      "hoa don anh",
+      "nén ảnh",
+      "nen anh",
+      "đổi đuôi ảnh",
+      "doi duoi anh",
+      "webp",
+      "jpg",
+      "png",
+      "giải nén",
+      "giai nen",
+      "nén file",
+      "nen file",
+      "zip",
+      "7z",
+      "sắp xếp thư mục",
+      "sap xep thu muc",
+      "dọn thư mục",
+      "don thu muc",
+      "nidodrop",
+      "gửi file lan",
+      "gui file lan",
+      "nidocast",
+      "trình chiếu",
+      "trinh chieu",
+      "usb",
+      "ổ đĩa",
+      "o dia"
+    ]
+  },
+  "where": {
+    "capabilityKey": "utilities",
+    "primary": {
+      "type": "cli-json",
+      "bin": "/usr/bin/nidobox"
+    },
+    "deepLink": "nidobox://"
+  },
+  "safety": {
+    "trustData": "untrusted",
+    "dataTag": "untrusted_ocr",
+    "rulesVi": [
+      "Tuyệt đối dùng `nidobox ocr --preserve-tables --json` cho ảnh; không nhét ảnh thô hoặc bypass PII check.",
+      "Sắp xếp thư mục (`Downloads|Desktop|Documents`) bắt buộc qua bước xác nhận 1 chạm và hỗ trợ Hoàn tác."
+    ],
+    "rulesEn": [
+      "Always run `nidobox ocr --preserve-tables --json` for images.",
+      "Organizing folders requires explicit confirmation and records undo history."
+    ]
+  },
+  "onboarding": {
+    "when": "not utilities.nidobox",
+    "summaryVi": "Chưa cài đặt gói `nidobox`.",
+    "summaryEn": "`nidobox` package is not installed.",
+    "stepsVi": [
+      "Cài `nidobox` từ NidoHub → Ứng dụng hoặc chạy `sudo apt install nidobox`."
+    ],
+    "stepsEn": [
+      "Install `nidobox` from NidoHub Apps or run `sudo apt install nidobox`."
+    ],
+    "deepLink": "nidohub://apps"
+  },
+  "actions": [
+    {
+      "id": "nidobox.ocr_to_office",
+      "summaryVi": "Nhận diện chữ/bảng từ ảnh (hóa đơn, biên lai, tài liệu scan) và xuất sang Excel hoặc Word.",
+      "summaryEn": "Extract text/tables from an image via OCR and export to Excel or Word.",
+      "keywords": [
+        "ocr",
+        "quét ảnh",
+        "quet anh",
+        "nhận diện ảnh",
+        "nhan dien anh",
+        "hóa đơn",
+        "hoa don",
+        "chụp ảnh",
+        "chup anh",
+        "ảnh sang excel",
+        "anh sang excel",
+        "ảnh sang word",
+        "anh sang word"
+      ],
+      "risk": "write",
+      "preconditions": ["utilities.nidobox"],
+      "stepsVi": [
+        "1. Đảm bảo có đường dẫn ảnh `path` và định dạng đích (`xlsx` hoặc `docx`).",
+        "2. Chạy `nidobox ocr <path> --preserve-tables --json`.",
+        "3. Chuyển nội dung trích xuất sang `nidooffice create` để tạo file và mở."
+      ],
+      "stepsEn": [
+        "1. Ensure image `path` and target `type` (`xlsx` or `docx`).",
+        "2. Run `nidobox ocr <path> --preserve-tables --json`.",
+        "3. Render extracted tables via `nidooffice create`."
+      ],
+      "askSlots": [
+        {
+          "name": "path",
+          "required": true,
+          "type": "string",
+          "askVi": "Anh muốn OCR tệp ảnh nào (vui lòng cung cấp đường dẫn hoặc đính kèm ảnh)?",
+          "askEn": "Which image file would you like me to OCR?"
+        },
+        {
+          "name": "type",
+          "required": false,
+          "type": "string",
+          "default": "xlsx",
+          "enum": ["xlsx", "docx"],
+          "askVi": "Anh muốn xuất kết quả OCR ra Excel (.xlsx) hay Word (.docx)?",
+          "askEn": "Export OCR output to Excel (.xlsx) or Word (.docx)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidobox", "ocr", "{path}", "--preserve-tables", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string" },
+            "type": { "type": "string", "enum": ["xlsx", "docx"] }
+          },
+          "required": ["path"]
+        },
+        "outputFields": ["ok", "text", "piiDetected"],
+        "errors": {
+          "E_NOT_FOUND": "Không tìm thấy tệp ảnh.",
+          "E_NO_OCR": "Chưa có Tesseract hoặc backend Vision AI để đọc ảnh."
+        }
+      }
+    },
+    {
+      "id": "nidobox.convert_images",
+      "summaryVi": "Đổi định dạng (webp/jpg/png) và thu nhỏ kích thước ảnh hàng loạt.",
+      "summaryEn": "Batch convert and resize images (webp/jpg/png).",
+      "keywords": [
+        "đổi đuôi ảnh",
+        "doi duoi anh",
+        "chuyển đổi ảnh",
+        "chuyen doi anh",
+        "nén ảnh",
+        "nen anh",
+        "resize",
+        "webp",
+        "jpg",
+        "png"
+      ],
+      "risk": "write",
+      "preconditions": ["utilities.nidobox"],
+      "stepsVi": [
+        "1. Kiểm tra danh sách đường dẫn `paths` và định dạng đích `format`.",
+        "2. Chạy `nidobox image convert <paths...> --format <fmt> --max-dim <px> --json`."
+      ],
+      "stepsEn": [
+        "1. Validate `paths` and target `format`.",
+        "2. Run `nidobox image convert <paths...> --format <fmt> --max-dim <px> --json`."
+      ],
+      "askSlots": [
+        {
+          "name": "paths",
+          "required": true,
+          "type": "array",
+          "askVi": "Anh muốn chuyển đổi tệp ảnh hoặc thư mục ảnh nào?",
+          "askEn": "Which image files would you like to convert?"
+        },
+        {
+          "name": "format",
+          "required": true,
+          "type": "string",
+          "enum": ["webp", "jpg", "png"],
+          "askVi": "Anh muốn đổi sang định dạng nào (`webp`, `jpg`, hoặc `png`)?",
+          "askEn": "Target image format (`webp`, `jpg`, or `png`)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidobox", "image", "convert", "{paths}", "--format", "{format}", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "paths": { "type": "array" },
+            "format": { "type": "string", "enum": ["webp", "jpg", "png"] },
+            "max_dim": { "type": "integer" }
+          },
+          "required": ["paths", "format"]
+        },
+        "outputFields": ["ok", "converted"],
+        "errors": {
+          "E_BAD_FORMAT": "Định dạng ảnh đích không hợp lệ."
+        }
+      }
+    },
+    {
+      "id": "nidobox.archive",
+      "summaryVi": "Soi, nén hoặc giải nén `.zip` / `.7z` giữ nguyên 100% tiếng Việt có dấu (tránh lỗi font CP437).",
+      "summaryEn": "Inspect, extract, or create `.zip`/`.7z` archives preserving Vietnamese UTF-8 filenames.",
+      "keywords": [
+        "giải nén",
+        "giai nen",
+        "nén file",
+        "nen file",
+        "zip",
+        "7z",
+        "rar",
+        "archive",
+        "extract",
+        "compress",
+        "lỗi font giải nén",
+        "loi font giai nen"
+      ],
+      "risk": "write",
+      "preconditions": ["utilities.nidobox"],
+      "stepsVi": [
+        "1. Với `extract`: luôn kiểm tra cấu trúc và chống path traversal (`zip-slip`).",
+        "2. Chạy `nidobox archive <inspect|extract|create> ... --json`."
+      ],
+      "stepsEn": [
+        "1. Run `nidobox archive <inspect|extract|create> ... --json` with UTF-8 filename safety."
+      ],
+      "askSlots": [
+        {
+          "name": "op",
+          "required": true,
+          "type": "string",
+          "enum": ["inspect", "extract", "create"],
+          "askVi": "Anh muốn xem danh sách (`inspect`), giải nén (`extract`), hay nén (`create`)?",
+          "askEn": "Do you want to inspect, extract, or create an archive?"
+        },
+        {
+          "name": "paths",
+          "required": true,
+          "type": "array",
+          "askVi": "Đường dẫn tệp nén hoặc các tệp/thư mục cần nén là gì?",
+          "askEn": "Which archive or source files/folders?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidobox", "archive", "{op}", "{paths}", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "op": { "type": "string", "enum": ["inspect", "extract", "create"] },
+            "paths": { "type": "array" },
+            "format": { "type": "string", "enum": ["zip", "7z"] }
+          },
+          "required": ["op", "paths"]
+        },
+        "outputFields": ["ok", "entries", "outPath"],
+        "errors": {
+          "E_UNSAFE_PATH": "Phát hiện đường dẫn nguy hiểm trong tệp nén."
+        }
+      }
+    },
+    {
+      "id": "nidobox.organize_folder",
+      "summaryVi": "Đề xuất dọn dẹp và phân loại tệp trong Downloads/Desktop/Documents (cần xác nhận 1 chạm).",
+      "summaryEn": "Propose organizing Downloads/Desktop/Documents by file type (confirmation required).",
+      "keywords": [
+        "sắp xếp thư mục",
+        "sap xep thu muc",
+        "dọn thư mục",
+        "don thu muc",
+        "dọn downloads",
+        "don downloads",
+        "organize"
+      ],
+      "risk": "confirm",
+      "preconditions": ["utilities.nidobox"],
+      "stepsVi": [
+        "1. Lập kế hoạch phân loại tệp trước, không di chuyển ngay.",
+        "2. Xin xác nhận 1 chạm trước khi di chuyển tệp thật."
+      ],
+      "stepsEn": [
+        "1. Stage dry-run plan first without moving files.",
+        "2. Require user confirmation before moving files."
+      ],
+      "askSlots": [
+        {
+          "name": "folder",
+          "required": true,
+          "type": "string",
+          "enum": ["Downloads", "Desktop", "Documents"],
+          "defaultFromMemoryKey": "defaultSaveDir",
+          "askVi": "Anh muốn sắp xếp thư mục nào (`Downloads`, `Desktop`, hay `Documents`)?",
+          "askEn": "Which folder would you like to organize (`Downloads`, `Desktop`, or `Documents`)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "hub-confirm",
+        "tool": "propose_organize_folder",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "folder": { "type": "string", "enum": ["Downloads", "Desktop", "Documents"] }
+          },
+          "required": ["folder"]
+        },
+        "outputFields": ["pendingId", "previewCount"],
+        "errors": {
+          "E_CONFIRM_REQUIRED": "Phải xác nhận kế hoạch trước khi di chuyển tệp."
+        }
+      }
+    },
+    {
+      "id": "nidobox.drop_share",
+      "summaryVi": "Mở NidoDrop LAN để gửi nhanh tệp hoặc đường dẫn qua QR nội bộ.",
+      "summaryEn": "Open NidoDrop LAN to share files or URLs over local Wi-Fi QR.",
+      "keywords": [
+        "nidodrop",
+        "chia sẻ file",
+        "chia se file",
+        "gửi file qua mạng lan",
+        "gui file qua mang lan",
+        "qr file",
+        "airdrop"
+      ],
+      "risk": "write",
+      "preconditions": ["utilities.nidobox"],
+      "stepsVi": [
+        "1. Mở `nidobox://drop` hoặc chạy `nidobox drop` với tệp cần chia sẻ."
+      ],
+      "stepsEn": [
+        "1. Open `nidobox://drop` or run `nidobox drop` with target files."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "uri",
+        "command": ["xdg-open", "nidobox://drop"],
+        "inputSchema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": [] },
+        "outputFields": ["ok"],
+        "errors": {}
+      }
+    },
+    {
+      "id": "nidobox.cast",
+      "summaryVi": "Mở NidoCast trình chiếu màn hình không dây qua mạng LAN.",
+      "summaryEn": "Launch NidoCast wireless LAN screen casting.",
+      "keywords": [
+        "nidocast",
+        "cast",
+        "trình chiếu màn hình",
+        "trinh chieu man hinh",
+        "chiếu màn hình",
+        "chieu man hinh"
+      ],
+      "risk": "write",
+      "preconditions": ["utilities.nidobox"],
+      "stepsVi": [
+        "1. Mở `nidobox://cast` và đảm bảo cổng UFW NidoCast (`54323/udp`) đang mở."
+      ],
+      "stepsEn": [
+        "1. Launch `nidobox://cast` (uses UFW NidoCast `54323/udp`)."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "uri",
+        "command": ["xdg-open", "nidobox://cast"],
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "outputFields": ["ok"],
+        "errors": {}
+      }
+    }
+  ]
+}
