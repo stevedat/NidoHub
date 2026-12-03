@@ -1,5 +1,5 @@
 Package: nido-hub
-Version: 0.2.38
+Version: 0.3.0
 Section: admin
 Priority: optional
 Protected: yes

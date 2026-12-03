@@ -122,6 +122,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "pause_all_automations": ("assistant_tools", "pause_all_automations"),
     "prepare_assistant_context": ("assistant_tools", "prepare_assistant_context"),
     "query_app_knowledge": ("assistant_tools", "query_app_knowledge"),
+    "get_kb_connected_apps": ("assistant_tools", "get_kb_connected_apps"),
+    "list_kb_user_memory": ("assistant_tools", "list_kb_user_memory"),
+    "set_kb_user_memory": ("assistant_tools", "set_kb_user_memory"),
+    "delete_kb_user_memory": ("assistant_tools", "delete_kb_user_memory"),
     "query_calendar_events": ("assistant_tools", "query_calendar_events"),
     "validate_hub_action_via_kb": ("assistant_tools", "validate_hub_action_via_kb"),
     "resume_enabled_automations": ("assistant_tools", "resume_enabled_automations"),
@@ -552,6 +556,68 @@ NIDO_HUB_CSS = """
     border: 1px solid alpha(#F59E0B, 0.34);
     border-radius: 12px;
     padding: 10px 12px;
+}
+.nido-slot-card {
+    background-color: alpha(#0D9488, 0.08);
+    border: 1px solid alpha(#0D9488, 0.28);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+.nido-pa4-pill {
+    font-size: 0.82em;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid alpha(@window_fg_color, 0.12);
+    background-color: @card_bg_color;
+}
+.nido-pa4-pill-ok {
+    background-color: alpha(#10B981, 0.14);
+    border-color: alpha(#10B981, 0.30);
+    color: #34D399;
+}
+.nido-pa4-pill-warn {
+    background-color: alpha(#F59E0B, 0.14);
+    border-color: alpha(#F59E0B, 0.32);
+    color: #FBBF24;
+}
+.nido-app-card {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.09);
+    border-radius: 12px;
+    padding: 14px 16px;
+}
+.nido-cat-pill {
+    font-size: 0.86em;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+}
+.nido-cat-pill-active {
+    background-color: alpha(#0D9488, 0.20);
+    border: 1px solid alpha(#10B981, 0.45);
+    color: #34D399;
+}
+.nido-step-pill {
+    font-size: 0.84em;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.07);
+    color: alpha(@window_fg_color, 0.72);
+}
+.nido-step-pill-active {
+    background-color: alpha(#0D9488, 0.20);
+    border: 1px solid alpha(#10B981, 0.42);
+    color: #34D399;
+}
+.nido-step-pill-done {
+    background-color: alpha(#10B981, 0.16);
+    color: #34D399;
+}
+.nido-sidebar-row {
+    padding: 8px 10px;
+    border-radius: 8px;
 }
 """
 
@@ -2235,6 +2301,18 @@ class NidoHubBackend:
     def read_clipboard_text(self) -> tuple[bool, str]:
         return _lazy_attr("read_clipboard_text")()
 
+    def get_kb_connected_apps(self) -> list[dict[str, Any]]:
+        return list(_lazy_attr("get_kb_connected_apps")(home_dir=self.home_dir))
+
+    def list_kb_user_memory(self) -> dict[str, Any]:
+        return dict(_lazy_attr("list_kb_user_memory")(home_dir=self.home_dir))
+
+    def set_kb_user_memory(self, key: str, value: str) -> dict[str, Any]:
+        return dict(_lazy_attr("set_kb_user_memory")(key, value, home_dir=self.home_dir))
+
+    def delete_kb_user_memory(self, key: str) -> dict[str, Any]:
+        return dict(_lazy_attr("delete_kb_user_memory")(key, home_dir=self.home_dir))
+
     def run_assistant_chat_turn(
         self,
         user_text: str,
@@ -2939,8 +3017,187 @@ def run_gtk_app(
 
             built_pages: set[str] = set()
             ui_hooks: dict[str, Any] = {}
+            memory_refresh_cbs: list[Any] = []
             assistant_tab_state: dict[str, bool | None] = {"ai_on": None, "agent_ready": None}
             readiness_in_flight = [False]
+
+            _MEMORY_FRIENDLY_LABELS: dict[str, tuple[str, str]] = {
+                "defaultSaveDir": ("Thư mục lưu tệp mặc định", "Default save folder"),
+                "preferredLanguage": ("Ngôn ngữ phản hồi ưu tiên", "Preferred reply language"),
+                "emailSignature": ("Chữ ký cuối thư nháp", "Draft email signature"),
+                "workingHours": ("Khung giờ làm việc", "Working hours"),
+            }
+
+            def _notify_memory_views() -> None:
+                for cb in list(memory_refresh_cbs):
+                    try:
+                        cb()
+                    except Exception:
+                        pass
+
+            ui_hooks["refresh_memory_views"] = _notify_memory_views
+
+            def _build_memory_editor_widget(
+                toast_target: Any,
+                include_header_action: bool = True,
+            ) -> tuple[Any, Any]:
+                mem_root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+
+                mem_list_group = _make_group(
+                    title="Trí nhớ cá nhân",
+                    description="Chỉ lưu thói quen sử dụng của bạn — không bao giờ lưu mật khẩu hoặc khóa bảo mật.",
+                )
+                mem_rows_list: list[Any] = []
+
+                add_exp = _make_plain_row(
+                    Adw.ExpanderRow(),
+                    "Thêm hoặc cập nhật ghi nhớ mới",
+                    "Chọn thói quen phổ biến hoặc đặt tên ghi nhớ riêng để Trợ lý điền sẵn lần sau.",
+                )
+                if hasattr(add_exp, "set_expanded"):
+                    add_exp.set_expanded(False)
+
+                preset_keys = ["defaultSaveDir", "preferredLanguage", "emailSignature", "workingHours", "__custom__"]
+                preset_labels = [
+                    tx("Thư mục lưu tệp mặc định", "Default save folder"),
+                    tx("Ngôn ngữ phản hồi ưu tiên", "Preferred reply language"),
+                    tx("Chữ ký cuối thư nháp", "Draft email signature"),
+                    tx("Khung giờ làm việc", "Working hours"),
+                    tx("Tên ghi nhớ tùy chỉnh...", "Custom preference name..."),
+                ]
+                preset_row = _make_plain_row(
+                    Adw.ComboRow(model=Gtk.StringList.new(preset_labels)),
+                    "Mục ghi nhớ",
+                )
+                preset_row.set_selected(0)
+                custom_key_row = _make_plain_row(Adw.EntryRow(), "Tên khóa ghi nhớ")
+                custom_key_row.set_visible(False)
+                val_entry_row = _make_plain_row(Adw.EntryRow(), "Giá trị ưu tiên")
+
+                def _on_preset_changed(_row: Any, _pspec: Any) -> None:
+                    idx = int(preset_row.get_selected())
+                    is_cust = 0 <= idx < len(preset_keys) and preset_keys[idx] == "__custom__"
+                    custom_key_row.set_visible(is_cust)
+
+                preset_row.connect("notify::selected", _on_preset_changed)
+
+                save_mem_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Lưu vào bộ nhớ riêng tư",
+                    "Lưu cục bộ trên máy với quyền chỉ mình bạn đọc được.",
+                )
+                save_mem_btn = Gtk.Button(label=tr("Lưu ghi nhớ"), valign=Gtk.Align.CENTER)
+                save_mem_btn.add_css_class("suggested-action")
+                save_mem_row.add_suffix(save_mem_btn)
+                add_exp.add_row(preset_row)
+                add_exp.add_row(custom_key_row)
+                add_exp.add_row(val_entry_row)
+                add_exp.add_row(save_mem_row)
+
+                if include_header_action and hasattr(mem_list_group, "set_header_suffix"):
+                    quick_add_btn = Gtk.Button(label=tr("+ Thêm ghi nhớ"), valign=Gtk.Align.CENTER)
+                    quick_add_btn.add_css_class("flat")
+                    quick_add_btn.connect(
+                        "clicked",
+                        lambda _b: add_exp.set_expanded(True) if hasattr(add_exp, "set_expanded") else None,
+                    )
+                    mem_list_group.set_header_suffix(quick_add_btn)
+
+                def _refresh_mem_ui() -> None:
+                    for old_r in mem_rows_list:
+                        mem_list_group.remove(old_r)
+                    mem_rows_list.clear()
+
+                    res = backend.list_kb_user_memory()
+                    items = dict(res.get("items") or {}) if res.get("ok") else {}
+                    if not items:
+                        empty_r = _make_plain_row(
+                            Adw.ActionRow(),
+                            "Chưa có ghi nhớ cá nhân nào",
+                            "Mở mục Thêm ghi nhớ bên dưới để đặt thư mục lưu tệp hoặc chữ ký thư mặc định.",
+                        )
+                        mem_list_group.add(empty_r)
+                        mem_rows_list.append(empty_r)
+                        return
+
+                    for k, v in items.items():
+                        vi_lbl, en_lbl = _MEMORY_FRIENDLY_LABELS.get(k, (k, k))
+                        disp_title = tx(vi_lbl, en_lbl)
+                        row = _make_plain_row(Adw.ActionRow(), disp_title, str(v))
+                        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                        btns.set_valign(Gtk.Align.CENTER)
+
+                        edit_b = Gtk.Button(icon_name="document-edit-symbolic", tooltip_text=tr("Sửa"))
+                        edit_b.add_css_class("flat")
+
+                        def _on_edit(_b: Gtk.Button, mk: str = k, mv: str = str(v)) -> None:
+                            if mk in preset_keys:
+                                preset_row.set_selected(preset_keys.index(mk))
+                                custom_key_row.set_visible(False)
+                            else:
+                                preset_row.set_selected(len(preset_keys) - 1)
+                                custom_key_row.set_visible(True)
+                                custom_key_row.set_text(mk)
+                            val_entry_row.set_text(mv)
+                            if hasattr(add_exp, "set_expanded"):
+                                add_exp.set_expanded(True)
+
+                        edit_b.connect("clicked", _on_edit)
+
+                        del_b = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text=tr("Xóa"))
+                        del_b.add_css_class("flat")
+
+                        def _on_del(_b: Gtk.Button, mk: str = k) -> None:
+                            backend.delete_kb_user_memory(mk)
+                            _notify_memory_views()
+                            _add_toast(toast_target, tx("Đã xóa mục ghi nhớ.", "Preference removed."))
+
+                        del_b.connect("clicked", _on_del)
+                        btns.append(edit_b)
+                        btns.append(del_b)
+                        row.add_suffix(btns)
+                        mem_list_group.add(row)
+                        mem_rows_list.append(row)
+
+                def _on_save_mem(_b: Gtk.Button) -> None:
+                    idx = int(preset_row.get_selected())
+                    raw_k = (
+                        custom_key_row.get_text().strip()
+                        if (0 <= idx < len(preset_keys) and preset_keys[idx] == "__custom__")
+                        else (preset_keys[idx] if 0 <= idx < len(preset_keys) else "")
+                    )
+                    raw_v = val_entry_row.get_text().strip()
+                    if not raw_k or not raw_v:
+                        _add_toast(
+                            toast_target,
+                            tx("Vui lòng nhập đầy đủ tên và giá trị ghi nhớ.", "Please enter both name and value."),
+                        )
+                        return
+                    res_s = backend.set_kb_user_memory(raw_k, raw_v)
+                    if not res_s.get("ok"):
+                        _add_toast(
+                            toast_target,
+                            tx(
+                                "Không thể lưu thông tin nhạy cảm vào trí nhớ cá nhân.",
+                                "Sensitive credentials cannot be stored in personal preferences.",
+                            ),
+                        )
+                        return
+                    val_entry_row.set_text("")
+                    custom_key_row.set_text("")
+                    if hasattr(add_exp, "set_expanded"):
+                        add_exp.set_expanded(False)
+                    _notify_memory_views()
+                    _add_toast(toast_target, tx("Đã lưu ghi nhớ cá nhân.", "Personal preference saved."))
+
+                save_mem_btn.connect("clicked", _on_save_mem)
+                add_group = _make_group()
+                add_group.add(add_exp)
+                mem_root.append(mem_list_group)
+                mem_root.append(add_group)
+                memory_refresh_cbs.append(_refresh_mem_ui)
+                _refresh_mem_ui()
+                return mem_root, _refresh_mem_ui
 
             def open_fleet_management() -> None:
                 onboarding_active[0] = False
@@ -3245,7 +3502,8 @@ def run_gtk_app(
                 banner.set_revealed(not ai_enabled_init)
                 ai_box.append(banner)
 
-                ai_scroll, ai_page = _make_scrolled_canvas(max_width=860)
+                ai_scroll, ai_page = _make_scrolled_canvas(max_width=760)
+                settings_section_cb: list[Any] = [None]
                 env = backend.load_env_file_only()
                 initial_report = backend.get_cached_ai_readiness_report()
                 initial_states_list = list(initial_report.get("agents") or [])
@@ -4230,6 +4488,8 @@ def run_gtk_app(
                 system_expander.add_row(bc_row)
 
                 def _focus_browser_section() -> None:
+                    if settings_section_cb[0] is not None:
+                        settings_section_cb[0]("system")
                     if hasattr(system_expander, "set_expanded"):
                         system_expander.set_expanded(True)
                     try:
@@ -5208,6 +5468,8 @@ def run_gtk_app(
                 ui_hooks["refresh_fleet"] = refresh_fleet_ui
 
                 def focus_fleet_section() -> None:
+                    if settings_section_cb[0] is not None:
+                        settings_section_cb[0]("system")
                     refresh_fleet_ui()
                     if not fleet_last_state.get("enrolled"):
                         fleet_enroll_expander.set_expanded(True)
@@ -5217,7 +5479,7 @@ def run_gtk_app(
                             return False
                         scrolled = False
                         try:
-                            vp = ai_scroll.get_child()
+                            vp = sys_scroll.get_child()
                             if vp is not None and hasattr(vp, "scroll_to"):
                                 vp.scroll_to(fleet_group, None)
                                 scrolled = True
@@ -5225,7 +5487,7 @@ def run_gtk_app(
                             pass
                         if not scrolled:
                             try:
-                                vadj = ai_scroll.get_vadjustment()
+                                vadj = sys_scroll.get_vadjustment()
                                 if vadj is not None:
                                     vadj.set_value(max(0.0, vadj.get_upper() - vadj.get_page_size()))
                             except Exception:
@@ -5243,13 +5505,243 @@ def run_gtk_app(
 
                 ui_hooks["focus_fleet"] = focus_fleet_section
 
+                # Build 5 clean split-view panes for Settings
                 ai_page.append(ai_control_group)
                 ai_page.append(accounts_group)
                 ai_page.append(cap_section)
-                ai_page.append(privacy_group)
-                ai_page.append(advanced_system_group)
-                ai_page.append(fleet_group)
-                ai_box.append(ai_scroll)
+
+                conn_scroll, conn_page = _make_scrolled_canvas(max_width=760)
+                conn_group = _make_group(
+                    title="Ứng dụng kết nối cùng Trợ lý",
+                    description="Trạng thái sẵn sàng của từng công cụ trên NidoOS để Trợ lý thao tác an toàn.",
+                )
+                conn_refresh_btn = Gtk.Button(label=tr("Làm mới"), valign=Gtk.Align.CENTER)
+                conn_refresh_btn.add_css_class("flat")
+                if hasattr(conn_group, "set_header_suffix"):
+                    conn_group.set_header_suffix(conn_refresh_btn)
+                conn_page.append(conn_group)
+                conn_rows_list: list[Any] = []
+                conn_sidebar_badge = Gtk.Label(label="", valign=Gtk.Align.CENTER)
+                conn_sidebar_badge.add_css_class("nido-status-badge")
+                conn_sidebar_badge.add_css_class("nido-badge-muted")
+
+                def _refresh_connected_apps_settings() -> None:
+                    conn_refresh_btn.set_sensitive(False)
+
+                    def _wk() -> None:
+                        entries = backend.get_kb_connected_apps()
+
+                        def _apply() -> bool:
+                            conn_refresh_btn.set_sensitive(True)
+                            for old_r in conn_rows_list:
+                                conn_group.remove(old_r)
+                            conn_rows_list.clear()
+                            ready_cnt = sum(1 for e in entries if e.get("ready"))
+                            tot_cnt = len(entries)
+                            conn_sidebar_badge.set_text(f"{ready_cnt}/{tot_cnt}" if tot_cnt else "")
+                            conn_sidebar_badge.set_visible(bool(tot_cnt))
+                            for cls in ("nido-badge-ok", "nido-badge-warn"):
+                                conn_sidebar_badge.remove_css_class(cls)
+                            conn_sidebar_badge.add_css_class("nido-badge-ok" if ready_cnt == tot_cnt else "nido-badge-warn")
+
+                            for ent in entries:
+                                ready = bool(ent.get("ready"))
+                                row = _make_plain_row(
+                                    Adw.ActionRow(),
+                                    str(ent.get("label") or ent.get("appId") or ""),
+                                    str(ent.get("summary") or ""),
+                                )
+                                suf = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                                suf.set_valign(Gtk.Align.CENTER)
+                                badge = Gtk.Label(label=tr("Sẵn sàng") if ready else tr("Cần cài"))
+                                badge.add_css_class("nido-status-badge")
+                                badge.add_css_class("nido-badge-ok" if ready else "nido-badge-warn")
+                                suf.append(badge)
+                                if not ready:
+                                    go_btn = Gtk.Button(label=tr("Cài đặt"))
+                                    go_btn.add_css_class("suggested-action")
+                                    go_btn.connect(
+                                        "clicked",
+                                        lambda _b, te=ent: (
+                                            _ensure_page_built("apps"),
+                                            stack.set_visible_child_name("apps"),
+                                            ui_hooks["focus_store_category"](
+                                                str(te.get("storeCategory") or "all"),
+                                                str(te.get("storeQuery") or ""),
+                                            )
+                                            if ui_hooks.get("focus_store_category") is not None
+                                            else None,
+                                        ),
+                                    )
+                                    suf.append(go_btn)
+                                row.add_suffix(suf)
+                                conn_group.add(row)
+                                conn_rows_list.append(row)
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_wk, daemon=True).start()
+
+                conn_refresh_btn.connect("clicked", lambda _b: _refresh_connected_apps_settings())
+                _refresh_connected_apps_settings()
+
+                mem_set_scroll, mem_set_page = _make_scrolled_canvas(max_width=760)
+                mem_set_editor, _refresh_settings_mem = _build_memory_editor_widget(toast_overlay)
+                mem_set_page.append(mem_set_editor)
+
+                priv_scroll, priv_page = _make_scrolled_canvas(max_width=760)
+                priv_page.append(privacy_group)
+
+                sys_scroll, sys_page = _make_scrolled_canvas(max_width=760)
+                sys_page.append(advanced_system_group)
+                sys_page.append(fleet_group)
+
+                settings_detail_stack = Gtk.Stack()
+                settings_detail_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+                settings_detail_stack.set_vexpand(True)
+                settings_detail_stack.set_hexpand(True)
+                settings_detail_stack.add_named(ai_scroll, "ai")
+                settings_detail_stack.add_named(conn_scroll, "connected")
+                settings_detail_stack.add_named(mem_set_scroll, "memory")
+                settings_detail_stack.add_named(priv_scroll, "privacy")
+                settings_detail_stack.add_named(sys_scroll, "system")
+                settings_detail_stack.set_visible_child_name("ai")
+
+                sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                sidebar_box.set_margin_top(14)
+                sidebar_box.set_margin_bottom(14)
+                sidebar_box.set_margin_start(10)
+                sidebar_box.set_margin_end(10)
+
+                sidebar_list = Gtk.ListBox()
+                sidebar_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+                sidebar_list.add_css_class("navigation-sidebar")
+
+                sidebar_items: list[tuple[str, str, str, Any]] = [
+                    ("ai", tr("Trợ lý AI & Tài khoản"), "user-available-symbolic", None),
+                    ("connected", tr("Ứng dụng kết nối"), "network-workgroup-symbolic", conn_sidebar_badge),
+                    ("memory", tr("Trí nhớ cá nhân"), "bookmark-new-symbolic", None),
+                    ("privacy", tr("Quyền riêng tư"), "security-high-symbolic", None),
+                    ("system", tr("Hệ thống & Quản trị"), "preferences-system-symbolic", None),
+                ]
+                sidebar_rows: dict[str, Any] = {}
+                sidebar_keys: list[str] = []
+                for skey, slbl, sico, sbadge in sidebar_items:
+                    lrow = Gtk.ListBoxRow()
+                    rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                    rbox.add_css_class("nido-sidebar-row")
+                    ico_w = Gtk.Image.new_from_icon_name(sico)
+                    lbl_w = Gtk.Label(label=slbl, xalign=0.0, hexpand=True)
+                    lbl_w.set_ellipsize(3)
+                    rbox.append(ico_w)
+                    rbox.append(lbl_w)
+                    if sbadge is not None:
+                        rbox.append(sbadge)
+                    lrow.set_child(rbox)
+                    sidebar_list.append(lrow)
+                    sidebar_rows[skey] = lrow
+                    sidebar_keys.append(skey)
+
+                sidebar_scroll = Gtk.ScrolledWindow(vexpand=True)
+                sidebar_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                sidebar_scroll.set_child(sidebar_list)
+                sidebar_box.append(sidebar_scroll)
+
+                settings_content_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, vexpand=True, hexpand=True)
+                settings_compact_nav = Gtk.FlowBox()
+                settings_compact_nav.set_selection_mode(Gtk.SelectionMode.NONE)
+                settings_compact_nav.set_column_spacing(6)
+                settings_compact_nav.set_row_spacing(6)
+                settings_compact_nav.set_margin_top(10)
+                settings_compact_nav.set_margin_bottom(4)
+                settings_compact_nav.set_margin_start(16)
+                settings_compact_nav.set_margin_end(16)
+                settings_compact_nav.set_visible(False)
+                settings_compact_btns: dict[str, Any] = {}
+                for skey, slbl, _sico, _sbadge in sidebar_items:
+                    cbtn = Gtk.Button(label=slbl)
+                    cbtn.add_css_class("nido-cat-pill")
+                    cbtn.connect("clicked", lambda _b, k=skey: _select_settings_section(k))
+                    settings_compact_nav.append(cbtn)
+                    settings_compact_btns[skey] = cbtn
+                settings_content_wrap.append(_wrap_clamped(settings_compact_nav, max_width=760))
+                settings_content_wrap.append(settings_detail_stack)
+
+                use_split = hasattr(Adw, "NavigationSplitView") and hasattr(Adw, "NavigationPage")
+                split_view_ref: list[Any] = [None]
+                if use_split:
+                    split_view = Adw.NavigationSplitView()
+                    split_view.set_min_sidebar_width(236)
+                    split_view.set_max_sidebar_width(264)
+                    split_view.set_vexpand(True)
+                    split_view.set_hexpand(True)
+                    sp_page = Adw.NavigationPage.new(sidebar_box, tr("Cài đặt"))
+                    ct_page = Adw.NavigationPage.new(settings_content_wrap, tr("Chi tiết"))
+                    split_view.set_sidebar(sp_page)
+                    split_view.set_content(ct_page)
+                    split_view_ref[0] = split_view
+                    ai_box.append(split_view)
+                else:
+                    fallback_split = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, vexpand=True, hexpand=True)
+                    sidebar_box.set_size_request(240, -1)
+                    fallback_split.append(sidebar_box)
+                    fallback_split.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+                    fallback_split.append(settings_content_wrap)
+                    ai_box.append(fallback_split)
+
+                def _sync_compact_settings_pills(active_key: str) -> None:
+                    for k, btn_w in settings_compact_btns.items():
+                        if k == active_key:
+                            btn_w.add_css_class("nido-cat-pill-active")
+                        else:
+                            btn_w.remove_css_class("nido-cat-pill-active")
+
+                def _select_settings_section(sec_key: str) -> None:
+                    key = sec_key if sec_key in sidebar_rows else "ai"
+                    target_row = sidebar_rows[key]
+                    if sidebar_list.get_selected_row() is not target_row:
+                        sidebar_list.select_row(target_row)
+                    settings_detail_stack.set_visible_child_name(key)
+                    _sync_compact_settings_pills(key)
+                    if key == "connected":
+                        _refresh_connected_apps_settings()
+                    elif key == "memory":
+                        _refresh_settings_mem()
+                    if split_view_ref[0] is not None and split_view_ref[0].get_collapsed():
+                        split_view_ref[0].set_show_content(True)
+
+                def _on_sidebar_row_selected(_lb: Any, row: Any) -> None:
+                    if row is None:
+                        return
+                    for skey, lrow in sidebar_rows.items():
+                        if lrow is row:
+                            settings_detail_stack.set_visible_child_name(skey)
+                            _sync_compact_settings_pills(skey)
+                            if skey == "connected":
+                                _refresh_connected_apps_settings()
+                            elif skey == "memory":
+                                _refresh_settings_mem()
+                            if split_view_ref[0] is not None and split_view_ref[0].get_collapsed():
+                                split_view_ref[0].set_show_content(True)
+                            break
+
+                sidebar_list.connect("row-selected", _on_sidebar_row_selected)
+                sidebar_list.select_row(sidebar_rows["ai"])
+                _sync_compact_settings_pills("ai")
+
+                def _on_settings_narrow(is_narrow: bool) -> None:
+                    settings_compact_nav.set_visible(is_narrow)
+                    if split_view_ref[0] is not None:
+                        split_view_ref[0].set_collapsed(is_narrow)
+                        split_view_ref[0].set_show_content(True)
+                    else:
+                        sidebar_box.set_visible(not is_narrow)
+
+                _register_narrow_listener(_on_settings_narrow)
+                settings_section_cb[0] = _select_settings_section
+                ui_hooks["focus_settings_section"] = _select_settings_section
+                ui_hooks["refresh_connected_settings"] = _refresh_connected_apps_settings
                 page_hosts["settings"].set_child(ai_box)
 
                 def on_master_ai_toggled(sw: Any, _pspec: Any) -> None:
@@ -5559,8 +6051,99 @@ def run_gtk_app(
                 _register_narrow_listener(_on_apps_ctrl_narrow)
                 apps_outer.append(_wrap_clamped(apps_ctrl, max_width=860))
 
+                # Horizontal category filter pill bar (aligned to 860px)
+                cat_pills_box = Gtk.FlowBox()
+                cat_pills_box.set_selection_mode(Gtk.SelectionMode.NONE)
+                cat_pills_box.set_column_spacing(6)
+                cat_pills_box.set_row_spacing(6)
+                cat_pills_box.set_margin_top(6)
+                cat_pills_box.set_margin_bottom(2)
+                cat_pills_box.set_margin_start(20)
+                cat_pills_box.set_margin_end(20)
+                cat_pill_btns: dict[str, Any] = {}
+                syncing_cat_pills = [False]
+
+                def _sync_cat_pills() -> None:
+                    sel_i = int(cat_dropdown.get_selected())
+                    cur_cat = cat_keys[sel_i] if 0 <= sel_i < len(cat_keys) else "all"
+                    for ck, cbtn in cat_pill_btns.items():
+                        if ck == cur_cat:
+                            cbtn.add_css_class("nido-cat-pill-active")
+                        else:
+                            cbtn.remove_css_class("nido-cat-pill-active")
+
+                for c_idx, ck in enumerate(cat_keys):
+                    cpb = Gtk.Button(label=get_cat_lbl(ck))
+                    cpb.add_css_class("nido-cat-pill")
+
+                    def _on_cat_pill(_b: Gtk.Button, idx_v: int = c_idx) -> None:
+                        syncing_cat_pills[0] = True
+                        try:
+                            cat_dropdown.set_selected(idx_v)
+                        finally:
+                            syncing_cat_pills[0] = False
+                        _sync_cat_pills()
+                        render_app_rows(current_items)
+
+                    cpb.connect("clicked", _on_cat_pill)
+                    cat_pills_box.append(cpb)
+                    cat_pill_btns[ck] = cpb
+                _sync_cat_pills()
+                apps_outer.append(_wrap_clamped(cat_pills_box, max_width=860))
+
                 apps_scroll, apps_page = _make_scrolled_canvas(max_width=860)
                 apps_outer.append(apps_scroll)
+
+                # Horizontal 3-Tile Summary Strip at top of Apps page
+                apps_summary_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                apps_summary_strip.set_homogeneous(True)
+
+                def _make_apps_summary_tile(title_txt: str, badge_txt: str, sub_txt: str) -> tuple[Any, Any, Any]:
+                    tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                    tile.add_css_class("nido-status-tile")
+                    hrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    tl = Gtk.Label(label=tr(title_txt), xalign=0.0, hexpand=True)
+                    tl.add_css_class("nido-status-title")
+                    tl.set_ellipsize(3)
+                    bl = Gtk.Label(label=tr(badge_txt))
+                    bl.add_css_class("nido-status-badge")
+                    bl.add_css_class("nido-badge-muted")
+                    hrow.append(tl)
+                    hrow.append(bl)
+                    sl = Gtk.Label(label=tr(sub_txt), xalign=0.0, wrap=True)
+                    sl.add_css_class("dim-label")
+                    sl.add_css_class("caption")
+                    tile.append(hrow)
+                    tile.append(sl)
+                    return tile, bl, sl
+
+                tile_upd_w, tile_upd_badge, tile_upd_sub = _make_apps_summary_tile(
+                    "Cập nhật hệ thống",
+                    "Đang kiểm tra",
+                    "Đang kiểm tra trạng thái bản mới nhất",
+                )
+                tile_apps_w, tile_apps_badge, tile_apps_sub = _make_apps_summary_tile(
+                    "Ứng dụng trên máy",
+                    "Sẵn sàng",
+                    "Các công cụ tối ưu riêng cho NidoOS",
+                )
+                tile_prt_w, tile_prt_badge, tile_prt_sub = _make_apps_summary_tile(
+                    "Máy in & Máy quét",
+                    "Đang tìm",
+                    "Tự nhận máy in USB và Wi-Fi",
+                )
+                apps_summary_strip.append(tile_upd_w)
+                apps_summary_strip.append(tile_apps_w)
+                apps_summary_strip.append(tile_prt_w)
+
+                def _on_apps_strip_narrow(is_narrow: bool) -> None:
+                    apps_summary_strip.set_orientation(
+                        Gtk.Orientation.VERTICAL if is_narrow else Gtk.Orientation.HORIZONTAL
+                    )
+                    apps_summary_strip.set_homogeneous(not is_narrow)
+
+                _register_narrow_listener(_on_apps_strip_narrow)
+                apps_page.append(apps_summary_strip)
 
                 pkg_file_cur = active_package_file[0]
                 local_pkg_group = None
@@ -5717,23 +6300,42 @@ def run_gtk_app(
                 )
                 apps_page.append(maint_group)
 
-                system_apps_group = _make_group(
-                    title="Ứng dụng hệ thống NidoOS",
-                    description="Thành phần cốt lõi tích hợp sẵn trong NidoOS — tự động bảo vệ, không thể gỡ bỏ.",
+                def _make_flow_section(title_txt: str, desc_txt: str) -> tuple[Any, Any]:
+                    sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                    hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                    t_lbl = Gtk.Label(label=tr(title_txt), xalign=0.0)
+                    t_lbl.add_css_class("heading")
+                    d_lbl = Gtk.Label(label=tr(desc_txt), xalign=0.0, wrap=True)
+                    d_lbl.add_css_class("dim-label")
+                    d_lbl.add_css_class("caption")
+                    hdr.append(t_lbl)
+                    hdr.append(d_lbl)
+                    sec.append(hdr)
+                    fb = Gtk.FlowBox()
+                    fb.set_selection_mode(Gtk.SelectionMode.NONE)
+                    fb.set_min_children_per_line(1)
+                    fb.set_max_children_per_line(2)
+                    fb.set_homogeneous(True)
+                    fb.set_column_spacing(10)
+                    fb.set_row_spacing(10)
+                    sec.append(fb)
+                    return sec, fb
+
+                system_apps_group, system_apps_flow = _make_flow_section(
+                    "Ứng dụng hệ thống NidoOS",
+                    "Thành phần cốt lõi tích hợp sẵn trong NidoOS — tự động bảo vệ, không thể gỡ bỏ.",
                 )
                 apps_page.append(system_apps_group)
 
-                apps_group = _make_group(
-                    title="Kho ứng dụng",
-                    description="Ứng dụng cài thêm được kiểm duyệt và tương thích với thiết bị này.",
+                apps_group, store_apps_flow = _make_flow_section(
+                    "Kho ứng dụng",
+                    "Ứng dụng cài thêm được kiểm duyệt và tương thích với thiết bị này.",
                 )
                 apps_page.append(apps_group)
 
                 active_op: dict[str, Any] = {"handle": None}
                 startup_hub_ver: list[str] = [backend.app_store.get_installed_deb_version("nido-hub")]
                 rendered_maint_rows: list[Any] = []
-                rendered_sys_rows: list[Any] = []
-                rendered_rows: list[Any] = []
                 current_items: list[dict[str, Any]] = backend.load_catalog_items(include_arch_probe=False)
 
                 def start_store_operation(
@@ -5871,7 +6473,7 @@ def run_gtk_app(
                             ),
                         )
 
-                def _build_app_row(item: dict[str, Any]) -> Any:
+                def _build_app_card(item: dict[str, Any]) -> Any:
                     is_sys = bool(item.get("systemApp", item.get("source") == "nido-apt"))
                     is_prot = bool(item.get("protected") or is_sys)
                     is_inst = bool(item.get("installed"))
@@ -5880,41 +6482,73 @@ def run_gtk_app(
                     inst_ver = str(item.get("installedVersion") or "").strip()
                     cand_ver = str(item.get("candidateVersion") or "").strip()
 
-                    source_tag = tr("Hệ thống NidoOS") if is_sys else str(item.get("sourceLabel") or "")
-                    if is_inst:
-                        if has_update:
-                            ver_tag = (
-                                tx(f"Có bản mới {cand_ver}", f"Update {cand_ver}")
-                                if cand_ver
-                                else tr("Có bản cập nhật")
-                            )
-                        elif inst_ver:
-                            ver_tag = f"v{inst_ver}"
-                        else:
-                            ver_tag = tr("Đã cài")
-                        sub = f"{source_tag} · {ver_tag} — {item['description']}"
-                    else:
-                        note_raw = str(item.get("archNote") or "").strip()
-                        keep_note = bool(
-                            note_raw
-                            and (
-                                "MB" in note_raw
-                                or "không" in note_raw.lower()
-                                or "not" in note_raw.lower()
-                                or "unavail" in note_raw.lower()
-                            )
-                        )
-                        extra = f" · {note_raw}" if keep_note else ""
-                        sub = f"{source_tag}{extra} — {item['description']}"
+                    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                    card.add_css_class("nido-app-card")
+                    card.set_hexpand(True)
 
-                    row = _make_plain_row(Adw.ActionRow(), item["name"], sub)
+                    top_r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    cat_icons = {
+                        "nido": "applications-system-symbolic",
+                        "office": "x-office-document-symbolic",
+                        "internet": "web-browser-symbolic",
+                        "media": "applications-multimedia-symbolic",
+                        "dev": "utilities-terminal-symbolic",
+                    }
+                    ico = Gtk.Image.new_from_icon_name(cat_icons.get(str(item.get("category") or ""), "application-x-executable-symbolic"))
+                    ico.set_pixel_size(20)
+                    ico.add_css_class("dim-label")
+                    top_r.append(ico)
+
+                    title_lbl = Gtk.Label(label=str(item["name"]), xalign=0.0, hexpand=True)
+                    title_lbl.add_css_class("nido-status-title")
+                    title_lbl.set_ellipsize(3)
+                    top_r.append(title_lbl)
+
+                    if not is_inst:
+                        st_txt, st_ok = tr("Chưa cài"), False
+                    elif has_update:
+                        st_txt, st_ok = (tx(f"Bản mới {cand_ver}", f"Update {cand_ver}") if cand_ver else tr("Có cập nhật")), False
+                    else:
+                        st_txt = tr("Đã mới nhất") if upd_checked else (f"v{inst_ver}" if inst_ver else tr("Đã cài"))
+                        st_ok = True
+                    st_pill = Gtk.Label(label=st_txt, valign=Gtk.Align.CENTER)
+                    st_pill.add_css_class("nido-status-badge")
+                    if not is_inst:
+                        st_pill.add_css_class("nido-badge-muted")
+                    elif has_update:
+                        st_pill.add_css_class("nido-badge-warn")
+                    else:
+                        st_pill.add_css_class("nido-badge-ok" if st_ok else "nido-badge-muted")
+                    top_r.append(st_pill)
+                    card.append(top_r)
+
+                    desc_raw = str(item.get("description") or "")
+                    note_raw = str(item.get("archNote") or "").strip()
+                    if (not is_inst) and note_raw and ("MB" in note_raw or "không" in note_raw.lower() or "not" in note_raw.lower()):
+                        desc_txt = f"{desc_raw} ({note_raw})"
+                    else:
+                        desc_txt = desc_raw
+                    desc_lbl = Gtk.Label(label=desc_txt, xalign=0.0, wrap=True, vexpand=True)
+                    desc_lbl.add_css_class("dim-label")
+                    desc_lbl.add_css_class("caption")
+                    desc_lbl.set_valign(Gtk.Align.START)
+                    card.append(desc_lbl)
+
+                    bot_r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    source_tag = tr("Hệ thống NidoOS") if is_sys else str(item.get("sourceLabel") or "")
+                    src_lbl = Gtk.Label(label=source_tag, xalign=0.0, hexpand=True)
+                    src_lbl.add_css_class("dim-label")
+                    src_lbl.add_css_class("caption")
+                    src_lbl.set_ellipsize(3)
+                    bot_r.append(src_lbl)
 
                     btn_box_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                     btn_box_row.set_valign(Gtk.Align.CENTER)
 
                     if not is_inst:
-                        act_btn = Gtk.Button(label=tr("Cài đặt"), valign=Gtk.Align.CENTER)
+                        act_btn = Gtk.Button(label=tr("Cài đặt"))
                         act_btn.add_css_class("suggested-action")
+                        act_btn.add_css_class("nido-chip-btn")
                         if managed_locks_init.get("lockAppStore"):
                             act_btn.set_sensitive(False)
                         act_btn.connect(
@@ -5928,8 +6562,9 @@ def run_gtk_app(
                         )
                         btn_box_row.append(act_btn)
                     elif has_update:
-                        upd_btn = Gtk.Button(label=tr("Cập nhật"), valign=Gtk.Align.CENTER)
+                        upd_btn = Gtk.Button(label=tr("Cập nhật"))
                         upd_btn.add_css_class("suggested-action")
+                        upd_btn.add_css_class("nido-chip-btn")
                         upd_btn.connect(
                             "clicked",
                             lambda _b, target=item: start_store_operation(
@@ -5940,23 +6575,17 @@ def run_gtk_app(
                             ),
                         )
                         btn_box_row.append(upd_btn)
-                    else:
-                        status_pill = Gtk.Label(
-                            label=tr("Đã mới nhất") if upd_checked else tr("Đã cài"),
-                            valign=Gtk.Align.CENTER,
-                        )
-                        status_pill.add_css_class("nido-status-badge")
-                        status_pill.add_css_class("nido-badge-ok" if upd_checked else "nido-badge-muted")
-                        btn_box_row.append(status_pill)
 
                     if is_inst and item.get("id") == "nido-fleet-agent":
-                        open_fleet_btn = Gtk.Button(label=tr("Mở"), valign=Gtk.Align.CENTER)
+                        open_fleet_btn = Gtk.Button(label=tr("Mở"))
+                        open_fleet_btn.add_css_class("nido-chip-btn")
                         if not has_update:
                             open_fleet_btn.add_css_class("suggested-action")
                         open_fleet_btn.connect("clicked", lambda _b: open_fleet_management())
                         btn_box_row.append(open_fleet_btn)
                     elif is_inst and item.get("id") == "nidoagent-desktop":
-                        open_ide_btn = Gtk.Button(label=tr("Mở"), valign=Gtk.Align.CENTER)
+                        open_ide_btn = Gtk.Button(label=tr("Mở"))
+                        open_ide_btn.add_css_class("nido-chip-btn")
                         if not has_update:
                             open_ide_btn.add_css_class("suggested-action")
 
@@ -5980,7 +6609,8 @@ def run_gtk_app(
                         btn_box_row.append(open_ide_btn)
 
                     if is_inst and not is_prot:
-                        rem_btn = Gtk.Button(label=tr("Gỡ"), valign=Gtk.Align.CENTER)
+                        rem_btn = Gtk.Button(label=tr("Gỡ"))
+                        rem_btn.add_css_class("nido-chip-btn")
                         if managed_locks_init.get("lockAppStore"):
                             rem_btn.set_sensitive(False)
                         rem_btn.connect(
@@ -5994,20 +6624,32 @@ def run_gtk_app(
                         )
                         btn_box_row.append(rem_btn)
 
-                    row.add_suffix(btn_box_row)
-                    return row
+                    bot_r.append(btn_box_row)
+                    card.append(bot_r)
+                    return card
 
                 def render_app_rows(items_to_show: list[dict[str, Any]]) -> None:
-                    for old_r in rendered_sys_rows:
-                        system_apps_group.remove(old_r)
-                    rendered_sys_rows.clear()
-                    for old_r in rendered_rows:
-                        apps_group.remove(old_r)
-                    rendered_rows.clear()
+                    for fb in (system_apps_flow, store_apps_flow):
+                        while (ch := fb.get_first_child()) is not None:
+                            fb.remove(ch)
 
                     sel_idx = cat_dropdown.get_selected()
                     selected_cat = cat_keys[sel_idx] if 0 <= sel_idx < len(cat_keys) else "all"
                     q_low = search_entry.get_text().strip().lower()
+
+                    sys_cnt = 0
+                    store_cnt = 0
+                    inst_total = sum(1 for it in items_to_show if it.get("installed"))
+                    tile_apps_badge.set_text(tx(f"{inst_total} đã cài", f"{inst_total} installed"))
+                    for cls in ("nido-badge-ok", "nido-badge-muted"):
+                        tile_apps_badge.remove_css_class(cls)
+                    tile_apps_badge.add_css_class("nido-badge-ok" if inst_total else "nido-badge-muted")
+                    tile_apps_sub.set_text(
+                        tx(
+                            f"Hiển thị {len(items_to_show)} ứng dụng tương thích",
+                            f"Showing {len(items_to_show)} compatible apps",
+                        )
+                    )
 
                     for item in items_to_show:
                         if item.get("archSupported") is False and not item.get("installed"):
@@ -6019,26 +6661,29 @@ def run_gtk_app(
                             if q_low not in hay:
                                 continue
 
-                        row = _build_app_row(item)
+                        card = _build_app_card(item)
                         if item.get("systemApp", item.get("source") == "nido-apt"):
-                            system_apps_group.add(row)
-                            rendered_sys_rows.append(row)
+                            system_apps_flow.append(card)
+                            sys_cnt += 1
                         else:
-                            apps_group.add(row)
-                            rendered_rows.append(row)
+                            store_apps_flow.append(card)
+                            store_cnt += 1
 
-                    system_apps_group.set_visible(bool(rendered_sys_rows))
-                    apps_group.set_visible(selected_cat != "nido" or bool(rendered_rows))
+                    system_apps_group.set_visible(sys_cnt > 0)
+                    apps_group.set_visible(selected_cat != "nido" or store_cnt > 0)
 
-                    if not rendered_rows and not rendered_sys_rows:
+                    if not sys_cnt and not store_cnt:
                         apps_group.set_visible(True)
-                        empty_row = _make_plain_row(
-                            Adw.ActionRow(),
-                            "Không tìm thấy ứng dụng tương thích",
-                            "Thử từ khóa khác hoặc chọn danh mục Tất cả.",
-                        )
-                        apps_group.add(empty_row)
-                        rendered_rows.append(empty_row)
+                        empty_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                        empty_card.add_css_class("nido-app-card")
+                        el1 = Gtk.Label(label=tr("Không tìm thấy ứng dụng tương thích"), xalign=0.0)
+                        el1.add_css_class("nido-status-title")
+                        el2 = Gtk.Label(label=tr("Thử từ khóa khác hoặc chọn danh mục Tất cả."), xalign=0.0, wrap=True)
+                        el2.add_css_class("dim-label")
+                        el2.add_css_class("caption")
+                        empty_card.append(el1)
+                        empty_card.append(el2)
+                        store_apps_flow.append(empty_card)
 
                 def _make_maint_pill(text: str, css_variant: str) -> Gtk.Label:
                     lbl = Gtk.Label(label=text, valign=Gtk.Align.CENTER)
@@ -6256,9 +6901,36 @@ def run_gtk_app(
                         def _apply() -> bool:
                             if hasattr(maint_group, "set_description"):
                                 maint_group.set_description(escape_markup(maint_desc))
+                            for cls in ("nido-badge-ok", "nido-badge-warn", "nido-badge-muted"):
+                                tile_upd_badge.remove_css_class(cls)
+                            if buckets is None or not buckets.get("checked", True):
+                                tile_upd_badge.set_text(tr("Đang kiểm tra"))
+                                tile_upd_badge.add_css_class("nido-badge-muted")
+                                tile_upd_sub.set_text(tr("Đang kiểm tra bản mới trên hệ thống"))
+                            else:
+                                tot_upd = (
+                                    len(buckets.get("nido", []))
+                                    + len(buckets.get("ubuntuSecurity", []))
+                                    + len(buckets.get("ubuntuSystem", []))
+                                    + len(buckets.get("thirdPartyApt", []))
+                                    + len(buckets.get("flatpak", []))
+                                )
+                                if tot_upd > 0:
+                                    tile_upd_badge.set_text(tx(f"{tot_upd} bản mới", f"{tot_upd} updates"))
+                                    tile_upd_badge.add_css_class("nido-badge-warn")
+                                    tile_upd_sub.set_text(tr("Có bản cập nhật mới sẵn sàng cài đặt"))
+                                else:
+                                    tile_upd_badge.set_text(tr("Đã mới nhất"))
+                                    tile_upd_badge.add_css_class("nido-badge-ok")
+                                    tile_upd_sub.set_text(tr("Đang chạy bản ổn định mới nhất"))
+
                             render_maint_rows(ms, buckets)
                             current_items[:] = fetched
                             render_app_rows(current_items)
+                            if ui_hooks.get("refresh_pa4_strip") is not None:
+                                ui_hooks["refresh_pa4_strip"]()
+                            if ui_hooks.get("refresh_connected_settings") is not None:
+                                ui_hooks["refresh_connected_settings"]()
                             return False
 
                         _ui_idle(_apply)
@@ -6275,7 +6947,13 @@ def run_gtk_app(
                     "activate",
                     lambda e: reload_catalog_view(e.get_text(), online_search=True),
                 )
-                cat_dropdown.connect("notify::selected", lambda *_a: render_app_rows(current_items))
+
+                def _on_cat_dd_changed(*_a: Any) -> None:
+                    if not syncing_cat_pills[0]:
+                        _sync_cat_pills()
+                    render_app_rows(current_items)
+
+                cat_dropdown.connect("notify::selected", _on_cat_dd_changed)
 
                 # --- Printers & Drivers (Merged Group inside Apps) ---
                 printers_group = _make_group(
@@ -6340,13 +7018,21 @@ def run_gtk_app(
                                 printers_group.remove(old)
                             printer_dynamic_rows.clear()
 
+                            for cls in ("nido-badge-ok", "nido-badge-warn", "nido-badge-muted"):
+                                tile_prt_badge.remove_css_class(cls)
                             if not detected:
+                                tile_prt_badge.set_text(tr("Chưa có"))
+                                tile_prt_badge.add_css_class("nido-badge-muted")
+                                tile_prt_sub.set_text(tr("Cắm USB hoặc thêm máy in mạng"))
                                 printer_status_row.set_title(tr("Chưa tìm thấy máy in"))
                                 printer_status_row.set_subtitle(
                                     tr("Cắm cáp USB hoặc mở mục Thêm máy in mạng văn phòng bên dưới.")
                                 )
                                 return False
 
+                            tile_prt_badge.set_text(tx(f"{len(detected)} sẵn sàng", f"{len(detected)} ready"))
+                            tile_prt_badge.add_css_class("nido-badge-ok")
+                            tile_prt_sub.set_text(str(detected[0].name))
                             printer_status_row.set_title(
                                 tx(f"Tìm thấy {len(detected)} máy in", f"Found {len(detected)} printer(s)")
                             )
@@ -6475,6 +7161,7 @@ def run_gtk_app(
                     search_entry.set_text(query)
                     if cat_id in cat_keys:
                         cat_dropdown.set_selected(cat_keys.index(cat_id))
+                        _sync_cat_pills()
                     reload_catalog_view(query, online_search=False)
 
                 ui_hooks["start_store_operation"] = start_store_operation
@@ -6516,8 +7203,11 @@ def run_gtk_app(
                 btn_mode_chat = Gtk.ToggleButton(label=tr("Trò chuyện"), active=True)
                 btn_mode_auto = Gtk.ToggleButton(label=tr("Tự động hóa"))
                 btn_mode_auto.set_group(btn_mode_chat)
+                btn_mode_memory = Gtk.ToggleButton(label=tr("Trí nhớ cá nhân"))
+                btn_mode_memory.set_group(btn_mode_chat)
                 mode_switch_box.append(btn_mode_chat)
                 mode_switch_box.append(btn_mode_auto)
+                mode_switch_box.append(btn_mode_memory)
                 top_bar.append(mode_switch_box)
 
                 spacer_top = Gtk.Box(hexpand=True)
@@ -6596,6 +7286,62 @@ def run_gtk_app(
                 _register_narrow_listener(_on_assistant_narrow)
 
                 agent_box.append(top_bar)
+
+                # --- Live Connected-Apps Capability Strip (PA4 Live State) ---
+                pa4_strip_box = Gtk.FlowBox()
+                pa4_strip_box.set_selection_mode(Gtk.SelectionMode.NONE)
+                pa4_strip_box.set_column_spacing(6)
+                pa4_strip_box.set_row_spacing(6)
+                pa4_strip_box.set_halign(Gtk.Align.START)
+
+                def _refresh_pa4_strip_ui() -> None:
+                    def _worker() -> None:
+                        entries = backend.get_kb_connected_apps()
+
+                        def _apply() -> bool:
+                            _clear_container(pa4_strip_box)
+                            if not entries:
+                                pa4_strip_box.set_visible(False)
+                                return False
+                            for ent in entries:
+                                aid = str(ent.get("appId") or "")
+                                lbl = str(ent.get("label") or aid)
+                                ready = bool(ent.get("ready"))
+                                pill_txt = f"{lbl} ✓" if ready else f"{lbl} ({tr('Cần cài')})"
+                                pbtn = Gtk.Button(label=pill_txt)
+                                pbtn.add_css_class("nido-pa4-pill")
+                                pbtn.add_css_class("nido-pa4-pill-ok" if ready else "nido-pa4-pill-warn")
+                                if ent.get("summary"):
+                                    pbtn.set_tooltip_text(str(ent["summary"]))
+
+                                def _on_pa4_pill(_b: Gtk.Button, target_ent: dict[str, Any] = ent) -> None:
+                                    if not target_ent.get("ready"):
+                                        _ensure_page_built("apps")
+                                        stack.set_visible_child_name("apps")
+                                        if ui_hooks.get("focus_store_category") is not None:
+                                            ui_hooks["focus_store_category"](
+                                                str(target_ent.get("storeCategory") or "all"),
+                                                str(target_ent.get("storeQuery") or ""),
+                                            )
+                                    else:
+                                        _ensure_page_built("settings")
+                                        stack.set_visible_child_name("settings")
+                                        if ui_hooks.get("focus_settings_section") is not None:
+                                            ui_hooks["focus_settings_section"]("connected")
+
+                                pbtn.connect("clicked", _on_pa4_pill)
+                                pa4_strip_box.append(pbtn)
+                            pa4_strip_box.set_visible(not btn_mode_auto.get_active() and not btn_mode_memory.get_active())
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_worker, daemon=True).start()
+
+                ui_hooks["refresh_pa4_strip"] = _refresh_pa4_strip_ui
+                _refresh_pa4_strip_ui()
+                agent_box.append(pa4_strip_box)
+                submit_chat_cb: list[Any] = [None]
 
                 # --- Slim Non-Blocking AI Gate Notice (local tools stay active even when AI is OFF) ---
                 gate_group = _make_group()
@@ -6904,8 +7650,60 @@ def run_gtk_app(
                 def _append_action_cards(parent_box: Any, actions: list[dict[str, Any]]) -> None:
                     if not actions:
                         return
+                    slot_acts = [a for a in actions if str(a.get("kind") or "") == "missing_slots"]
                     confirm_acts = [a for a in actions if str(a.get("kind") or "") == "pending_confirm"]
-                    regular_acts = [a for a in actions if str(a.get("kind") or "") != "pending_confirm"]
+                    regular_acts = [
+                        a for a in actions if str(a.get("kind") or "") not in {"pending_confirm", "missing_slots"}
+                    ]
+
+                    for sact in slot_acts[:1]:
+                        sbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                        sbox.add_css_class("nido-slot-card")
+                        sbox.set_margin_top(6)
+                        stitle = Gtk.Label(
+                            label=str(sact.get("title") or tr("Cần bổ sung vài thông tin trước khi thực hiện")),
+                            xalign=0.0,
+                            wrap=True,
+                        )
+                        stitle.add_css_class("heading")
+                        sbox.append(stitle)
+
+                        slot_entries: list[tuple[str, str, Any]] = []
+                        for sl in list(sact.get("slots") or [])[:3]:
+                            q_lbl = Gtk.Label(label=str(sl.get("question") or sl.get("name") or ""), xalign=0.0, wrap=True)
+                            q_lbl.add_css_class("caption")
+                            q_lbl.add_css_class("dim-label")
+                            s_entry = Gtk.Entry()
+                            s_entry.set_placeholder_text(tr("Nhập thông tin tại đây..."))
+                            sbox.append(q_lbl)
+                            sbox.append(s_entry)
+                            slot_entries.append((str(sl.get("name") or ""), str(sl.get("question") or ""), s_entry))
+
+                        s_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                        s_bar.set_halign(Gtk.Align.START)
+                        send_slots_btn = Gtk.Button(label=tr("Gửi thông tin"))
+                        send_slots_btn.add_css_class("suggested-action")
+                        send_slots_btn.add_css_class("nido-chip-btn")
+
+                        def _on_submit_slots(_b: Gtk.Button, se: list[tuple[str, str, Any]] = slot_entries, act_id: str = str(sact.get("actionId") or "")) -> None:
+                            parts = []
+                            for nm, _q, ent in se:
+                                val_s = ent.get_text().strip()
+                                if val_s:
+                                    parts.append(f"{nm}: {val_s}")
+                            if not parts:
+                                _add_toast(toast_overlay, tx("Vui lòng điền ít nhất một mục.", "Please fill at least one field."))
+                                return
+                            _b.set_sensitive(False)
+                            follow_msg = tx("Bổ sung thông tin cho ", "Additional details for ") + act_id + ": " + "; ".join(parts)
+                            if submit_chat_cb[0] is not None:
+                                submit_chat_cb[0](follow_msg)
+
+                        send_slots_btn.connect("clicked", _on_submit_slots)
+                        s_bar.append(send_slots_btn)
+                        sbox.append(s_bar)
+                        parent_box.append(sbox)
+                        GLib.idle_add(_scroll_chat_bottom)
 
                     for cact in confirm_acts[:2]:
                         cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -6997,6 +7795,7 @@ def run_gtk_app(
                             cbox.append(csum)
                         cbox.append(cbar)
                         parent_box.append(cbox)
+                        GLib.idle_add(_scroll_chat_bottom)
 
                     if regular_acts:
                         cards_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -7440,6 +8239,7 @@ def run_gtk_app(
 
                 attach_btn.connect("clicked", _on_pick_files)
                 send_btn.connect("clicked", lambda _b: _submit_prompt_text())
+                submit_chat_cb[0] = _submit_prompt_text
                 stop_chat_btn.connect("clicked", _on_stop_chat)
                 new_chat_btn.connect("clicked", _on_new_chat)
                 session_dd.connect("notify::selected", _on_session_changed)
@@ -7823,16 +8623,30 @@ def run_gtk_app(
                 if managed_locks_init.get("lockAutomations"):
                     add_auto_btn.set_sensitive(False)
 
+                # ================================================================
+                # VIEW 3: TRÍ NHỚ CÁ NHÂN (Kho B Non-Secret Preferences)
+                # ================================================================
+                mem_scroll, mem_canvas = _make_scrolled_canvas(max_width=860)
+                mem_editor_w, _refresh_assistant_mem = _build_memory_editor_widget(toast_overlay)
+                mem_canvas.append(mem_editor_w)
+                sub_stack.add_named(mem_scroll, "memory")
+
                 def _on_submode_toggled(*_a: Any) -> None:
                     is_auto = bool(btn_mode_auto.get_active())
-                    sub_stack.set_visible_child_name("automation" if is_auto else "chat")
-                    chat_top_controls.set_visible(not is_auto)
+                    is_mem = bool(btn_mode_memory.get_active())
+                    target_sub = "automation" if is_auto else ("memory" if is_mem else "chat")
+                    sub_stack.set_visible_child_name(target_sub)
+                    chat_top_controls.set_visible(target_sub == "chat")
                     auto_top_controls.set_visible(is_auto)
+                    pa4_strip_box.set_visible(target_sub == "chat" and bool(pa4_strip_box.get_first_child()))
                     if is_auto:
                         _refresh_automations_ui()
+                    elif is_mem:
+                        _refresh_assistant_mem()
 
                 btn_mode_chat.connect("toggled", _on_submode_toggled)
                 btn_mode_auto.connect("toggled", _on_submode_toggled)
+                btn_mode_memory.connect("toggled", _on_submode_toggled)
 
                 def _apply_assistant_tab_widgets(ai_on: bool, agent_ready: bool) -> None:
                     usable = bool(ai_on and agent_ready)
@@ -7910,6 +8724,20 @@ def run_gtk_app(
 
                 ob_scroll, ob_page = _make_scrolled_canvas(max_width=760)
                 ob_scroll.set_vexpand(True)
+
+                # 3-step visual progress bar aligned inside 760px wizard
+                ob_steps_box = Gtk.FlowBox()
+                ob_steps_box.set_selection_mode(Gtk.SelectionMode.NONE)
+                ob_steps_box.set_column_spacing(8)
+                ob_steps_box.set_row_spacing(6)
+                ob_steps_box.set_halign(Gtk.Align.CENTER)
+                ob_step1 = Gtk.Label(label=tr("1. Bật Trợ lý AI"))
+                ob_step2 = Gtk.Label(label=tr("2. Đăng nhập tài khoản"))
+                ob_step3 = Gtk.Label(label=tr("3. Sẵn sàng sử dụng"))
+                for st_w in (ob_step1, ob_step2, ob_step3):
+                    st_w.add_css_class("nido-step-pill")
+                    ob_steps_box.append(st_w)
+                ob_page.append(ob_steps_box)
 
                 # Onboarding Group 0: AI ON / OFF switch
                 ob_toggle_group = _make_group(
@@ -8091,6 +8919,18 @@ def run_gtk_app(
                     ob_accounts_group.set_visible(ai_on)
                     ob_apikey_group.set_visible(ai_on)
                     ob_off_group.set_visible(not ai_on)
+
+                    for st_w in (ob_step1, ob_step2, ob_step3):
+                        for cls in ("nido-step-pill-done", "nido-step-pill-active"):
+                            st_w.remove_css_class(cls)
+                    ob_step1.add_css_class("nido-step-pill-done")
+                    if not ai_on:
+                        ob_step3.add_css_class("nido-step-pill-active")
+                    elif gate["canComplete"]:
+                        ob_step2.add_css_class("nido-step-pill-done")
+                        ob_step3.add_css_class("nido-step-pill-active")
+                    else:
+                        ob_step2.add_css_class("nido-step-pill-active")
 
                     banner_txt = gate["reasonVi"]
                     ob_banner.set_title(

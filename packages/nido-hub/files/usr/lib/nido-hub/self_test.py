@@ -110,11 +110,14 @@ from assistant_tools import (  # noqa: E402
     create_note,
     create_office_document,
     default_ocr_watch_path,
+    delete_kb_user_memory,
     evaluate_math_expression,
     fetch_public_webpage_text,
     fire_reminder_by_id,
+    get_kb_connected_apps,
     is_math_prompt,
     list_automations,
+    list_kb_user_memory,
     list_notes,
     list_reminders,
     load_automation_logs,
@@ -131,6 +134,7 @@ from assistant_tools import (  # noqa: E402
     save_automation,
     schedule_reminder,
     search_notes,
+    set_kb_user_memory,
     should_fetch_url_content,
     toggle_automation,
     try_instant_local_command,
@@ -999,6 +1003,8 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
 
         # Verify NidoOS UI styling & polished copywriting registries
         assert ".nido-status-tile" in NIDO_HUB_CSS and ".nido-footer-bar" in NIDO_HUB_CSS
+        for cls_v03 in (".nido-pa4-pill", ".nido-app-card", ".nido-cat-pill", ".nido-slot-card", ".nido-step-pill", ".nido-sidebar-row"):
+            assert cls_v03 in NIDO_HUB_CSS, f"Missing v0.3.0 CSS class {cls_v03}"
         assert {"nido", "gemini", "openai", "anthropic", "local"} == {k for k, _ in PROVIDERS}
         assert all(SOURCE_LABELS.get(k) for k in ("nido-apt", "vendor-apt", "ubuntu-apt", "flatpak"))
         assert all(isinstance(v[0], str) and v[0] for v in UNIVERSAL_ADAPTER_MODELS.values())
@@ -3004,6 +3010,27 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
             live_state={"email": {"hylkiMcpSocket": True, "himalayaAccounts": 0}, "system": {"examMode": False}},
         )
         assert v_conf["status"] == "needs_confirmation", v_conf
+
+        # v0.3.0 Connected apps strip, Kho B memory UI helpers & inline missing_slots card
+        conn_apps = get_kb_connected_apps(home_dir=vi_home)
+        assert len(conn_apps) == 7 and {a["appId"] for a in conn_apps} >= {"email", "office", "nidobox", "nidocut"}, conn_apps
+        m_set = set_kb_user_memory("defaultSaveDir", str(vi_home / "Documents"), home_dir=vi_home)
+        assert m_set["ok"] and m_set["items"]["defaultSaveDir"] == str(vi_home / "Documents"), m_set
+        assert (vi_home / ".config/ubuntu-nido/user-memory.json").stat().st_mode & 0o777 == 0o600
+        m_sec = set_kb_user_memory("apiKey", "sk-ant-api03-1234567890abcdef1234567890abcdef", home_dir=vi_home)
+        assert not m_sec["ok"], m_sec
+        m_list = list_kb_user_memory(home_dir=vi_home)
+        assert m_list["ok"] and "defaultSaveDir" in m_list["items"], m_list
+        m_del = delete_kb_user_memory("defaultSaveDir", home_dir=vi_home)
+        assert m_del["ok"] and m_del["deleted"] is True, m_del
+        slot_txt, slot_acts = parse_and_execute_ai_actions(
+            'Tôi cần bạn bổ sung thêm thông tin:\n```nido-action\n{"action":"reply_email_draft"}\n```',
+            "Trả lời mail cho tôi",
+            home_dir=vi_home,
+            manage_systemd=False,
+            live_state={"email": {"hylkiMcpSocket": True, "himalayaAccounts": 0}, "system": {"examMode": False}},
+        )
+        assert any(a.get("kind") == "missing_slots" and a.get("slots") for a in slot_acts), (slot_txt, slot_acts)
 
     return 0
 

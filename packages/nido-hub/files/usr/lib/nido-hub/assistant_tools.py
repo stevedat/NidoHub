@@ -2956,6 +2956,96 @@ _HUB_TO_KB_ACTION: dict[str, str] = {
 }
 
 
+_KB_UI_APP_META: dict[str, tuple[str, str, str, str]] = {
+    "email": ("Email", "Email", "nido", "hylki"),
+    "office": ("Văn phòng", "Office", "office", "nidooffice"),
+    "nidobox": ("NidoBox", "NidoBox", "nido", "nidobox"),
+    "browser": ("Trình duyệt", "Browser", "internet", "firefox"),
+    "system": ("Hệ thống", "System", "nido", ""),
+    "agent": ("Trợ lý", "Assistant", "nido", ""),
+    "nidocut": ("NidoCut", "NidoCut", "media", "nidocut"),
+}
+
+
+def get_kb_connected_apps(
+    home_dir: Path | None = None,
+    apps_dir: Path | None = None,
+    *,
+    live_state: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Return compact PA4 live readiness entries for the 7 OS domains."""
+    mod = _load_nido_kb()
+    if mod is None:
+        return []
+    idx = _build_kb_index(home_dir=home_dir, apps_dir=apps_dir)
+    if idx is None:
+        return []
+    lang = "en" if is_en() else "vi"
+    idx.sync()
+    resolved_live = live_state if isinstance(live_state, dict) else mod.collect_live_state(home_dir=idx.home_dir)
+    router = idx.build_router_summary(live_state=resolved_live, lang=lang)
+    order = ("email", "office", "nidobox", "browser", "system", "agent", "nidocut")
+    cards_by_id = {str(c.get("appId") or ""): c for c in router.get("cards", [])}
+    out: list[dict[str, Any]] = []
+    for aid in order:
+        card = cards_by_id.get(aid)
+        if not card:
+            continue
+        lbl_vi, lbl_en, cat, query = _KB_UI_APP_META.get(aid, (aid.title(), aid.title(), "all", aid))
+        st = str(card.get("status") or "ready")
+        actions_cnt = len(card.get("actions") or [])
+        out.append(
+            {
+                "appId": aid,
+                "label": lbl_en if is_en() else lbl_vi,
+                "status": st,
+                "ready": st == "ready",
+                "summary": str(card.get("summary") or ""),
+                "actionsCount": actions_cnt,
+                "storeCategory": cat,
+                "storeQuery": query,
+            }
+        )
+    return out
+
+
+def _memory_plain_items(idx: Any) -> dict[str, str]:
+    entries = idx.memory.list_entries()
+    return {
+        str(k): str(meta.get("value") if isinstance(meta, dict) else meta)
+        for k, meta in entries.items()
+    }
+
+
+def list_kb_user_memory(home_dir: Path | None = None) -> dict[str, Any]:
+    """Read Kho B non-secret user preferences safely with 0600 permissions preserved."""
+    idx = _build_kb_index(home_dir=home_dir)
+    if idx is None:
+        return {"ok": False, "error": "nido_kb unavailable", "items": {}}
+    return {"ok": True, "items": _memory_plain_items(idx)}
+
+
+def set_kb_user_memory(key: str, value: str, home_dir: Path | None = None) -> dict[str, Any]:
+    """Persist a non-secret user preference into Kho B (refuses API keys/passwords/tokens)."""
+    idx = _build_kb_index(home_dir=home_dir)
+    if idx is None:
+        return {"ok": False, "error": "nido_kb unavailable"}
+    try:
+        idx.memory.set(str(key or "").strip(), str(value or "").strip())
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "items": _memory_plain_items(idx)}
+
+
+def delete_kb_user_memory(key: str, home_dir: Path | None = None) -> dict[str, Any]:
+    """Delete a non-secret preference entry from Kho B."""
+    idx = _build_kb_index(home_dir=home_dir)
+    if idx is None:
+        return {"ok": False, "error": "nido_kb unavailable"}
+    removed = idx.memory.delete(str(key or "").strip())
+    return {"ok": True, "deleted": bool(removed), "items": _memory_plain_items(idx)}
+
+
 def validate_hub_action_via_kb(
     action_payload: dict[str, Any],
     *,
@@ -2979,6 +3069,38 @@ def validate_hub_action_via_kb(
         params["markdown"] = str(params["markdown"])
     lang = "en" if is_en() else "vi"
     return idx.validate_action_call(kb_action_id, params, live_state=live_state, lang=lang, confirmed=confirmed)
+
+
+def _build_missing_slots_card_from_kb(
+    home: Path,
+    action_payload: dict[str, Any],
+    *,
+    live_state: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Return an interactive missing_slots UI card when PA4 detects required user inputs are absent."""
+    res = validate_hub_action_via_kb(action_payload, home_dir=home, live_state=live_state)
+    if res.get("status") != "need_input":
+        return None
+    slots_raw = list(res.get("missingSlots") or [])
+    if not slots_raw:
+        return None
+    ask_key = "askEn" if is_en() else "askVi"
+    slots: list[dict[str, str]] = []
+    for sl in slots_raw[:3]:
+        name = str(sl.get("name") or "").strip()
+        q_txt = str(sl.get(ask_key) or sl.get("askVi") or name).strip()
+        if name and q_txt:
+            slots.append({"name": name, "question": q_txt})
+    if not slots:
+        return None
+    kb_id = str(res.get("actionId") or action_payload.get("action") or "")
+    return {
+        "kind": "missing_slots",
+        "actionId": kb_id,
+        "title": tx("Cần bổ sung vài thông tin trước khi thực hiện", "A few details are needed before running"),
+        "slots": slots,
+        "path": "",
+    }
 
 
 _KB_SETUP_QUERY_RE = re.compile(
@@ -3439,6 +3561,7 @@ def parse_and_execute_ai_actions(
     action_runner: Any = None,
     mcp_caller: Any = None,
     manage_systemd: bool = True,
+    live_state: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Strip ```nido-action / recovered action JSON blocks, run tools, and apply small-model fallback."""
     import office_formatter as _ofmt
@@ -3553,37 +3676,75 @@ def parse_and_execute_ai_actions(
         elif act == "save_email_draft":
             import assistant_actions as _act
 
-            dr = _act.save_email_draft(
-                str(obj.get("to") or ""),
-                str(obj.get("subject") or ""),
-                str(obj.get("body") or clean_text),
-                himalaya_bin=himalaya_bin,
-                hylki_bin=hylki_bin,
-                runner=action_runner,
-                mcp_caller=mcp_caller,
+            to_s = str(obj.get("to") or "").strip()
+            subj_s = str(obj.get("subject") or "").strip()
+            body_s = str(obj.get("body") or clean_text).strip()
+            slot_card = (
+                _build_missing_slots_card_from_kb(
+                    home,
+                    {"action": act, "to": to_s, "subject": subj_s, "body": body_s},
+                    live_state=live_state,
+                )
+                if not to_s
+                else None
             )
-            if dr.get("reply"):
-                clean_text = (clean_text + "\n\n" + dr["reply"]).strip()
-            actions.extend(list(dr.get("actions") or []))
+            if slot_card is not None:
+                actions.append(slot_card)
+            else:
+                dr = _act.save_email_draft(
+                    to_s,
+                    subj_s,
+                    body_s,
+                    himalaya_bin=himalaya_bin,
+                    hylki_bin=hylki_bin,
+                    runner=action_runner,
+                    mcp_caller=mcp_caller,
+                )
+                if dr.get("reply"):
+                    clean_text = (clean_text + "\n\n" + dr["reply"]).strip()
+                actions.extend(list(dr.get("actions") or []))
         elif act == "reply_email_draft":
             import assistant_actions as _act
 
-            rr = _act.reply_email_draft(
-                str(obj.get("id") or obj.get("message_id") or ""),
-                str(obj.get("body") or clean_text),
-                reply_all=bool(obj.get("reply_all", False)),
-                hylki_bin=hylki_bin,
-                mcp_caller=mcp_caller,
+            mid_s = str(obj.get("id") or obj.get("message_id") or "").strip()
+            body_s = str(obj.get("body") or clean_text).strip()
+            slot_card = (
+                _build_missing_slots_card_from_kb(
+                    home,
+                    {"action": act, "id": mid_s, "body": body_s},
+                    live_state=live_state,
+                )
+                if not mid_s
+                else None
             )
-            if rr.get("reply"):
-                clean_text = (clean_text + "\n\n" + rr["reply"]).strip()
-            actions.extend(list(rr.get("actions") or []))
+            if slot_card is not None:
+                actions.append(slot_card)
+            else:
+                rr = _act.reply_email_draft(
+                    mid_s,
+                    body_s,
+                    reply_all=bool(obj.get("reply_all", False)),
+                    hylki_bin=hylki_bin,
+                    mcp_caller=mcp_caller,
+                )
+                if rr.get("reply"):
+                    clean_text = (clean_text + "\n\n" + rr["reply"]).strip()
+                actions.extend(list(rr.get("actions") or []))
         elif act == "propose_send_email":
             import assistant_actions as _act
 
             to = str(obj.get("to") or "").strip()
             subj = str(obj.get("subject") or "").strip()
             body = str(obj.get("body") or "").strip()
+            if not to or not subj:
+                slot_card = _build_missing_slots_card_from_kb(
+                    home,
+                    {"action": act, "to": to, "subject": subj, "body": body},
+                    live_state=live_state,
+                )
+                if slot_card is not None:
+                    actions.append(slot_card)
+                    continue
             actions.append(
                 _act.stage_pending_action(
                     home,
@@ -3598,9 +3759,15 @@ def parse_and_execute_ai_actions(
         elif act == "nidobox_ocr_to_office":
             import assistant_actions as _act
 
+            ocr_path = str(obj.get("path") or "").strip()
+            if not ocr_path:
+                slot_card = _build_missing_slots_card_from_kb(home, {"action": act, "path": ocr_path}, live_state=live_state)
+                if slot_card is not None:
+                    actions.append(slot_card)
+                    continue
             r_o = _act.nidobox_ocr_to_office(
                 home,
-                str(obj.get("path") or ""),
+                ocr_path,
                 doc_type=str(obj.get("type") or "docx"),
                 open_app=bool(obj.get("open", True)),
                 nidobox_bin=nidobox_bin,
