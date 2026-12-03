@@ -12,25 +12,53 @@ from pathlib import Path
 from typing import Any
 
 import markdown_render
+from i18n import is_en
+
+_VN_DOC_DIACRITIC_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
+    r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
+)
+
+
+def _doc_is_en(hint_text: str = "") -> bool:
+    """Return True when generated office structure labels should use English."""
+    if hint_text and _VN_DOC_DIACRITIC_RE.search(hint_text):
+        return False
+    return is_en()
+
+
+def _dtx(vi: str, en: str, hint_text: str = "") -> str:
+    """Select Vietnamese or English office document chrome text."""
+    return en if _doc_is_en(hint_text) else vi
+
 
 _GENERIC_TITLES = {
     "nidohub xlsx",
     "nidohub docx",
+    "nidohub pptx",
+    "nidohub spreadsheet",
+    "nidohub presentation",
+    "nidohub document",
     "tai lieu nidohub",
     "tài liệu nidohub",
     "bao cao",
     "báo cáo",
+    "report",
     "tài liệu mới",
     "tai lieu moi",
+    "new document",
     "bảng tính mới",
     "bang tinh moi",
+    "new spreadsheet",
     "tiêu đề ngắn",
     "tieu de ngan",
     "tiêu đề phù hợp yêu cầu",
     "title",
     "document",
     "spreadsheet",
+    "presentation",
     "cuộc trò chuyện mới",
+    "new conversation",
 }
 
 _PLACEHOLDER_HEADER_RE = re.compile(
@@ -71,7 +99,7 @@ _WRAPPER_FENCE_OPEN_RE = re.compile(
     re.IGNORECASE,
 )
 _BOILERPLATE_LEAD_RE = re.compile(
-    r"^(?:Dữ liệu bảng dưới dạng Markdown chuẩn|Dưới đây là (?:bảng|nội dung|tệp|file)(?: dữ liệu)?(?: dưới dạng Markdown)?|Bảng dữ liệu(?: dưới dạng Markdown)?)\s*:?\s*\n+",
+    r"^(?:Dữ liệu bảng dưới dạng Markdown chuẩn|Dưới đây là (?:bảng|nội dung|tệp|file)(?: dữ liệu)?(?: dưới dạng Markdown)?|Bảng dữ liệu(?: dưới dạng Markdown)?|Here (?:is|are) (?:the )?(?:table|data|content|file)(?: in Markdown)?|Markdown table)\s*:?\s*\n+",
     re.IGNORECASE,
 )
 _KEY_VAL_LINE_RE = re.compile(
@@ -133,18 +161,19 @@ def _parse_number_token(token: str) -> int | float | None:
 
 _LITERAL_ESC_RE = re.compile(r"(?:\\+[nrt])+")
 _PROMPT_PREFIX_RE = re.compile(
-    r"^(?:(?:hãy|vui\s+lòng)\s+)?(?:giúp\s+(?:tôi|mình)\s+)?"
-    r"(?:tạo|xuất|lập|viết|soạn|làm|chuyển\s+thành|create|export|generate)\s+"
-    r"(?:cho\s+(?:tôi|mình)\s+)?(?:1\s+|một\s+)?"
-    r"(?:file|tệp|tài\s+liệu|văn\s+bản|bài\s+trình\s+chiếu|bài\s+thuyết\s+trình|slide|slides)?\s*"
-    r"(?:excel|word|powerpoint|pptx|ppt|slide|slides|xlsx|docx|pdf)?\s*(?:về|cho)?\s*",
+    r"^(?:(?:hãy|vui\s+lòng|please)\s+)?(?:giúp\s+(?:tôi|mình)\s+|help\s+me\s+)?"
+    r"(?:tạo|xuất|lập|viết|soạn|làm|chuyển\s+thành|create|export|generate|make|build|write)\s+"
+    r"(?:cho\s+(?:tôi|mình)\s+|for\s+me\s+)?(?:1\s+|một\s+|a\s+|an\s+)?"
+    r"(?:file|tệp|tài\s+liệu|văn\s+bản|bài\s+trình\s+chiếu|bài\s+thuyết\s+trình|document|spreadsheet|deck|presentation|slide|slides)?\s*"
+    r"(?:excel|word|powerpoint|pptx|ppt|slide|slides|xlsx|docx|pdf)?\s*(?:về|cho|about|for|on)?\s*",
     re.IGNORECASE,
 )
 _PROMPT_SUFFIX_RE = re.compile(
     r"\s*(?:,?\s*(?:gồm|với)\s+\d+\s+(?:hạng\s+mục|mục|dòng|bảng)\s*(?:mẫu)?|"
     r",?\s*(?:và|rồi)\s+mở(?:\s+(?:nó|file|tệp))?(?:\s+(?:trong|bằng))?\s+nidooffice|"
     r",?\s*mở(?:\s+(?:trong|bằng))?\s+nidooffice|"
-    r"\s+bằng\s+nidooffice)\b.*$",
+    r",?\s*(?:and\s+)?open(?:\s+(?:it|file))?(?:\s+(?:in|with))?\s+nidooffice|"
+    r"\s+(?:bằng|with|in)\s+nidooffice)\b.*$",
     re.IGNORECASE,
 )
 _REC_GROUP_HDR_RE = re.compile(
@@ -153,13 +182,13 @@ _REC_GROUP_HDR_RE = re.compile(
 _REC_FIELD_RE = re.compile(
     r"^[ \t]*(?:[-*•]\s+)?\*{0,2}([^:\n*]{1,40}?)\*{0,2}\s*:\*{0,2}[ \t]*(.*)$"
 )
-_REC_GENERIC_HDR_RE = re.compile(r"^(?:bảng|bang|mẫu|mau|table|item|mục|muc)\s*\d*$", re.IGNORECASE)
+_REC_GENERIC_HDR_RE = re.compile(r"^(?:bảng|bang|mẫu|mau|table|item|mục|muc|record|row)\s*\d*$", re.IGNORECASE)
 _OUTRO_LINE_RE = re.compile(
-    r"^(?:Tương tự,\s*bạn có thể|Nếu bạn cần|Bạn có muốn|Hy vọng|Hãy cho tôi biết|Cho tôi biết nếu|Bạn có thể chia sẻ thêm)\b",
+    r"^(?:Tương tự,\s*bạn có thể|Nếu bạn cần|Bạn có muốn|Hy vọng|Hãy cho tôi biết|Cho tôi biết nếu|Bạn có thể chia sẻ thêm|Similarly,\s*you can|If you need|Would you like|Hope this|Let me know|Feel free to)\b",
     re.IGNORECASE,
 )
 _LEAD_IN_LINE_RE = re.compile(
-    r"^(?:Chắc chắn rồi|Dưới đây là|Sau đây là|Tôi đã tạo)\b[^.\n]{0,120}:\s*$",
+    r"^(?:Chắc chắn rồi|Dưới đây là|Sau đây là|Tôi đã tạo|Sure(?: thing)?|Certainly|Here (?:is|are)|I(?:'ve| have) created)\b[^.\n]{0,120}:\s*$",
     re.IGNORECASE,
 )
 
@@ -487,7 +516,7 @@ def extract_repeated_records_table(text: str) -> tuple[list[list[str]], tuple[in
                 final_keys.append(ck)
             kept_keys = final_keys
 
-        headers = (["Danh mục"] if use_group_hdr else []) + [key_labels[ck] for ck in kept_keys]
+        headers = ([_dtx("Danh mục", "Category", text)] if use_group_hdr else []) + [key_labels[ck] for ck in kept_keys]
         rows: list[list[str]] = [headers]
         for r in recs:
             row = ([r["header"]] if use_group_hdr else []) + [r["fields"].get(ck, ("", ""))[1] for ck in kept_keys]
@@ -690,10 +719,10 @@ def infer_document_title(
         return fallback_title.strip()[:80]
     low_t = (doc_type or "").lower()
     if low_t == "xlsx":
-        return "Bảng tính NidoHub"
+        return _dtx("Bảng tính NidoHub", "NidoHub Spreadsheet", body)
     if low_t == "pptx":
-        return "Bản trình bày NidoHub"
-    return "Tài liệu NidoHub"
+        return _dtx("Bản trình bày NidoHub", "NidoHub Presentation", body)
+    return _dtx("Tài liệu NidoHub", "NidoHub Document", body)
 
 
 def _extract_primary_raw_table(body: str) -> list[list[str]]:
@@ -722,7 +751,7 @@ def _extract_primary_raw_table(body: str) -> list[list[str]]:
             if k_txt and v_txt:
                 kv_rows.append([k_txt, v_txt])
     if len(kv_rows) >= 2:
-        return [["Hạng mục", "Giá trị"], *kv_rows]
+        return [[_dtx("Hạng mục", "Item", body), _dtx("Giá trị", "Value", body)], *kv_rows]
 
     non_empty = [ln.strip() for ln in body.splitlines() if ln.strip()]
     if len(non_empty) >= 2 and all("\t" in ln for ln in non_empty):
@@ -731,7 +760,7 @@ def _extract_primary_raw_table(body: str) -> list[list[str]]:
         if len(widths) == 1 and next(iter(widths)) >= 2:
             return tsv_rows
 
-    fallback_rows: list[list[str]] = [["STT", "Nội dung"]]
+    fallback_rows: list[list[str]] = [[_dtx("STT", "No.", body), _dtx("Nội dung", "Content", body)]]
     idx = 1
     for ln in non_empty:
         clean_ln = re.sub(r"^(?:#{1,4}\s+|[-*•]\s+|\d+[.)]\s+)", "", ln).strip()
@@ -770,11 +799,13 @@ def _build_sheet_structure_from_grid(
         raw_grid = [*raw_grid, [""] * len(raw_grid[0])]
 
     col_count = max(max((len(r) for r in raw_grid), default=1), 1)
+    grid_hint = " ".join([title or "", *(str(c) for r in raw_grid[:5] for c in r[:4])])
+    col_word = _dtx("Cột", "Column", grid_hint)
     headers = [
-        _strip_inline_markdown(raw_grid[0][c]) if c < len(raw_grid[0]) else f"Cột {c + 1}"
+        _strip_inline_markdown(raw_grid[0][c]) if c < len(raw_grid[0]) else f"{col_word} {c + 1}"
         for c in range(col_count)
     ]
-    headers = [h or f"Cột {idx + 1}" for idx, h in enumerate(headers)]
+    headers = [h or f"{col_word} {idx + 1}" for idx, h in enumerate(headers)]
 
     raw_data = [
         [(r[c] if c < len(r) else "") for c in range(col_count)]
@@ -843,7 +874,7 @@ def _build_sheet_structure_from_grid(
     if summable_cols and (existing_total_label or len(coerced_data) >= 2):
         label_col = next((c for c in range(col_count) if c not in summable_cols), 0)
         total_row_vals = [""] * col_count
-        total_row_vals[label_col] = existing_total_label or "Tổng cộng"
+        total_row_vals[label_col] = existing_total_label or _dtx("Tổng cộng", "Total", grid_hint)
         for c in summable_cols:
             col_l = _col_letter(c)
             total_row_vals[c] = f"=SUM({col_l}{data_start_idx}:{col_l}{data_end_idx})"
@@ -929,9 +960,10 @@ def parse_xlsx_structure(body: str, title: str = "") -> dict[str, Any]:
     return _build_sheet_structure_from_grid(raw_grid, title=title)
 
 
-def _unique_sheet_name(raw_name: str, used: set[str], fallback_idx: int) -> str:
+def _unique_sheet_name(raw_name: str, used: set[str], fallback_idx: int, sheet_word: str | None = None) -> str:
+    sw = sheet_word or _dtx("Bảng", "Sheet", raw_name)
     base = re.sub(r"[:\\/?*\[\]]", "-", (raw_name or "").strip())
-    base = re.sub(r"\s+", " ", base).strip() or f"Bảng {fallback_idx}"
+    base = re.sub(r"\s+", " ", base).strip() or f"{sw} {fallback_idx}"
     cand = base[:31].rstrip()
     if cand.lower() not in used:
         used.add(cand.lower())
@@ -942,7 +974,7 @@ def _unique_sheet_name(raw_name: str, used: set[str], fallback_idx: int) -> str:
         if short.lower() not in used:
             used.add(short.lower())
             return short
-    fallback = f"Bảng {fallback_idx}"
+    fallback = f"{sw} {fallback_idx}"
     used.add(fallback.lower())
     return fallback
 
@@ -967,8 +999,9 @@ def parse_xlsx_workbook(body: str, title: str = "") -> dict[str, Any]:
         used_names: set[str] = set()
         sheets: list[dict[str, Any]] = []
         for idx, (heading, grid) in enumerate(collected, 1):
-            s_title = heading or f"Bảng {idx}"
-            s_name = _unique_sheet_name(s_title, used_names, idx)
+            sheet_word = _dtx("Bảng", "Sheet", body)
+            s_title = heading or f"{sheet_word} {idx}"
+            s_name = _unique_sheet_name(s_title, used_names, idx, sheet_word=sheet_word)
             sheets.append(_build_sheet_structure_from_grid(grid, title=s_title, sheet_name=s_name))
         return {
             "sheets": sheets,
@@ -1290,7 +1323,9 @@ def _format_docx_total_value(val: float | int, kind: str) -> str:
 def _prepare_docx_table(raw_rows: list[list[str]]) -> tuple[list[list[str]], dict[str, Any]]:
     rows = strip_placeholder_table_header(raw_rows)
     col_count = max((len(r) for r in rows), default=1)
-    headers = [_clean_cell_text(rows[0][c] if c < len(rows[0]) else "") or f"Cột {c + 1}" for c in range(col_count)]
+    tbl_hint = " ".join(str(c) for r in rows[:5] for c in r[:4])
+    col_word = _dtx("Cột", "Column", tbl_hint)
+    headers = [_clean_cell_text(rows[0][c] if c < len(rows[0]) else "") or f"{col_word} {c + 1}" for c in range(col_count)]
     data_rows = [[_clean_cell_text(r[c] if c < len(r) else "") for c in range(col_count)] for r in rows[1:]]
 
     has_existing_total = bool(
@@ -1337,7 +1372,7 @@ def _prepare_docx_table(raw_rows: list[list[str]]) -> tuple[list[list[str]], dic
     if not has_existing_total and len(body_data) >= 2 and summable:
         label_col = next((c for c in range(col_count) if c not in summable), 0)
         tot_row = [""] * col_count
-        tot_row[label_col] = "Tổng cộng"
+        tot_row[label_col] = _dtx("Tổng cộng", "Total", tbl_hint)
         for c in summable:
             s_val = sum(v for v in coerced_cols[c] if isinstance(v, (int, float)))
             tot_row[c] = _format_docx_total_value(s_val, col_kinds[c])
@@ -1464,7 +1499,7 @@ def prepare_docx_payload(body: str, title: str = "") -> dict[str, Any]:
             continue
         i += 1
 
-    html_str = "\n".join(out) if out else "<p>Được tạo bởi Trợ lý NidoHub.</p>"
+    html_str = "\n".join(out) if out else f"<p>{_dtx('Được tạo bởi Trợ lý NidoHub.', 'Generated by NidoHub Assistant.', body)}</p>"
     return {"html": html_str, "table_meta": table_meta, "landscape": landscape}
 
 
@@ -1630,7 +1665,9 @@ def build_docx_style_ops(
                 }
             )
 
-    ops.append({"op": "set_header_footer", "kind": "footer", "text": "Trang {PAGE} / {NUMPAGES}"})
+    doc_hint = " ".join(str(it.get("text") or "") for it in doc_items[:10])
+    footer_txt = _dtx("Trang {PAGE} / {NUMPAGES}", "Page {PAGE} / {NUMPAGES}", doc_hint)
+    ops.append({"op": "set_header_footer", "kind": "footer", "text": footer_txt})
     return ops
 
 
@@ -1720,12 +1757,14 @@ def markdown_to_pptx_deck(body: str, title: str = "") -> dict[str, Any]:
             _start_sec(deck_title)
         if btype == "table":
             if cur_sec["blocks"]:
-                _start_sec(cur_sec["title"] if cur_sec["title"] != deck_title else f"{deck_title} (Bảng dữ liệu)")
+                tbl_suf = _dtx("Bảng dữ liệu", "Data Table", normalized)
+                _start_sec(cur_sec["title"] if cur_sec["title"] != deck_title else f"{deck_title} ({tbl_suf})")
             cur_sec["blocks"].append(blk)
             cur_sec = None
             continue
         cur_sec["blocks"].append(blk)
 
+    cont_suf = _dtx("tiếp", "cont.", normalized)
     expanded_slides: list[dict[str, Any]] = []
     for sec in sections:
         blks = list(sec["blocks"])
@@ -1739,7 +1778,7 @@ def markdown_to_pptx_deck(body: str, title: str = "") -> dict[str, Any]:
                 body_rows = rows[1:]
                 for start in range(0, len(body_rows), max_data):
                     chunk = [hdr_row, *body_rows[start : start + max_data]]
-                    chunk_title = sec["title"] if start == 0 else f"{sec['title']} (tiếp)"
+                    chunk_title = sec["title"] if start == 0 else f"{sec['title']} ({cont_suf})"
                     expanded_slides.append(
                         {"kind": "table", "title": chunk_title, "rows": chunk, "has_total": tmeta["has_total"] and (start + max_data >= len(body_rows))}
                     )
@@ -1756,7 +1795,7 @@ def markdown_to_pptx_deck(body: str, title: str = "") -> dict[str, Any]:
             for b in blks:
                 is_item = b.get("type") in {"bullet", "ordered"}
                 if chunk and ((items_in_chunk >= 5 and is_item) or len(chunk) >= 6):
-                    s_t = sec["title"] if part_no == 1 else f"{sec['title']} (tiếp)"
+                    s_t = sec["title"] if part_no == 1 else f"{sec['title']} ({cont_suf})"
                     expanded_slides.append({"kind": "content", "title": s_t, "blocks": chunk})
                     chunk = []
                     items_in_chunk = 0
@@ -1765,29 +1804,40 @@ def markdown_to_pptx_deck(body: str, title: str = "") -> dict[str, Any]:
                 if is_item:
                     items_in_chunk += 1
             if chunk:
-                s_t = sec["title"] if part_no == 1 else f"{sec['title']} (tiếp)"
+                s_t = sec["title"] if part_no == 1 else f"{sec['title']} ({cont_suf})"
                 expanded_slides.append({"kind": "content", "title": s_t, "blocks": chunk})
         else:
             expanded_slides.append({"kind": "content", "title": sec["title"], "blocks": blks})
 
     expanded_slides = expanded_slides[:23]
     if not expanded_slides:
-        expanded_slides = [{"kind": "content", "title": deck_title, "blocks": [{"type": "paragraph", "spans": [("text", "Được tạo bởi Trợ lý NidoHub.")]}]}]
+        empty_deck_msg = _dtx("Được tạo bởi Trợ lý NidoHub.", "Generated by NidoHub Assistant.", normalized)
+        expanded_slides = [{"kind": "content", "title": deck_title, "blocks": [{"type": "paragraph", "spans": [("text", empty_deck_msg)]}]}]
 
     if not intro_subtitle:
         sec_titles = [s["title"] for s in expanded_slides if s["title"] and s["title"].lower() != deck_title.lower()]
         unique_sub: list[str] = []
         for st in sec_titles:
-            base_st = re.sub(r"\s*\(tiếp\)$", "", st)
+            base_st = re.sub(r"\s*\((?:tiếp|cont\.)\)$", "", st)
             if base_st not in unique_sub:
                 unique_sub.append(base_st)
-        intro_subtitle = " · ".join(unique_sub[:4])[:160] or "Tài liệu trình bày tự động từ NidoHub Assistant"
+        intro_subtitle = " · ".join(unique_sub[:4])[:160] or _dtx(
+            "Tài liệu trình bày tự động từ NidoHub Assistant",
+            "Presentation generated by NidoHub Assistant",
+            normalized,
+        )
 
     add_closing = len(expanded_slides) >= 3 and not _SLIDE_CLOSING_RE.match(expanded_slides[-1]["title"].strip())
     total_pages = 1 + len(expanded_slides) + (1 if add_closing else 0)
 
     pages: list[dict[str, Any]] = []
     post_tables: list[dict[str, Any]] = []
+    badge_txt = _dtx("NidoOffice · Bản trình bày", "NidoOffice · Presentation", normalized)
+    footer_meta_txt = _dtx(
+        f"{total_pages} trang · NidoHub Assistant",
+        f"{total_pages} slides · NidoHub Assistant",
+        normalized,
+    )
 
     # Page 0: Cover slide (1280 x 720, dark Teal-Slate)
     title_pt = 42 if len(deck_title) <= 42 else 34
@@ -1808,12 +1858,12 @@ def markdown_to_pptx_deck(body: str, title: str = "") -> dict[str, Any]:
                     "h": 38,
                     "fill": "#134E4A",
                     "valign": "middle",
-                    "paragraphs": [{"align": "center", "runs": [{"text": "NidoOffice · Bản trình bày", "sizePt": 13, "bold": True, "color": "#FFFFFF", "font": "Be Vietnam Pro"}]}],
+                    "paragraphs": [{"align": "center", "runs": [{"text": badge_txt, "sizePt": 13, "bold": True, "color": "#FFFFFF", "font": "Be Vietnam Pro"}]}],
                 },
                 _slide_text_el(88, 178, 1080, 170, [{"align": "left", "lineSpacingPct": 115, "runs": [{"text": deck_title, "sizePt": title_pt, "bold": True, "color": "#FFFFFF", "font": "Be Vietnam Pro"}]}]),
                 {"type": "shape", "shape": "rect", "x": 88, "y": 374, "w": 112, "h": 6, "fill": "#14B8A6"},
                 _slide_text_el(88, 404, 1020, 130, [{"align": "left", "lineSpacingPct": 135, "runs": [{"text": intro_subtitle, "sizePt": 20, "color": "#CBD5E1", "font": "Be Vietnam Pro"}]}]),
-                _slide_text_el(88, 650, 420, 32, [{"align": "left", "runs": [{"text": f"{total_pages} trang · NidoHub Assistant", "sizePt": 12, "color": "#64748B", "font": "Be Vietnam Pro"}]}]),
+                _slide_text_el(88, 650, 420, 32, [{"align": "left", "runs": [{"text": footer_meta_txt, "sizePt": 12, "color": "#64748B", "font": "Be Vietnam Pro"}]}]),
             ],
         }
     )
@@ -1944,15 +1994,17 @@ def markdown_to_pptx_deck(body: str, title: str = "") -> dict[str, Any]:
         )
 
     if add_closing:
+        closing_title = _dtx("Cảm ơn đã theo dõi", "Thank you", normalized)
+        closing_heading = _dtx("Cảm ơn đã theo dõi!", "Thank you!", normalized)
         pages.append(
             {
-                "title": "Cảm ơn đã theo dõi",
+                "title": closing_title,
                 "type": "closing",
                 "layout": "closing_centered",
                 "background": "#0F172A",
                 "elements": [
                     {"type": "shape", "shape": "rect", "x": 0, "y": 0, "w": 1280, "h": 10, "fill": "#0F766E"},
-                    _slide_text_el(120, 240, 1040, 90, [{"align": "center", "runs": [{"text": "Cảm ơn đã theo dõi!", "sizePt": 40, "bold": True, "color": "#FFFFFF", "font": "Be Vietnam Pro"}]}]),
+                    _slide_text_el(120, 240, 1040, 90, [{"align": "center", "runs": [{"text": closing_heading, "sizePt": 40, "bold": True, "color": "#FFFFFF", "font": "Be Vietnam Pro"}]}]),
                     {"type": "shape", "shape": "rect", "x": 584, "y": 350, "w": 112, "h": 5, "fill": "#14B8A6"},
                     _slide_text_el(160, 382, 960, 70, [{"align": "center", "runs": [{"text": deck_title, "sizePt": 18, "color": "#94A3B8", "font": "Be Vietnam Pro"}]}]),
                     _slide_text_el(960, 676, 248, 28, [{"align": "right", "runs": [{"text": f"{total_pages:02d} / {total_pages:02d}", "sizePt": 11, "color": "#64748B", "font": "Be Vietnam Pro"}]}]),

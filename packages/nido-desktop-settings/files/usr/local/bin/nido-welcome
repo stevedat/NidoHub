@@ -41,13 +41,13 @@ rewrite_installer_desktop_entry() {
         ;;
       Name=*)
         if [[ "$wrote_name" -eq 0 ]]; then
-          printf 'Name=Cài đặt NidoOS\nName[vi]=Cài đặt NidoOS\n'
+          printf 'Name=Install NidoOS\nName[vi]=Cài đặt NidoOS\n'
           wrote_name=1
         fi
         ;;
       Comment=*)
         if [[ "$wrote_comment" -eq 0 ]]; then
-          printf 'Comment=Cài đặt NidoOS lên máy tính của bạn\nComment[vi]=Cài đặt NidoOS lên máy tính của bạn\n'
+          printf 'Comment=Install NidoOS on your computer\nComment[vi]=Cài đặt NidoOS lên máy tính của bạn\n'
           wrote_comment=1
         fi
         ;;
@@ -62,7 +62,7 @@ rewrite_installer_desktop_entry() {
         ;;
     esac
   done < "$target_file" > "$tmp_file"
-  [[ "$wrote_name" -eq 0 ]] && printf 'Name=Cài đặt NidoOS\nName[vi]=Cài đặt NidoOS\n' >> "$tmp_file"
+  [[ "$wrote_name" -eq 0 ]] && printf 'Name=Install NidoOS\nName[vi]=Cài đặt NidoOS\n' >> "$tmp_file"
   [[ "$wrote_icon" -eq 0 ]] && printf 'Icon=nidoos-logo\n' >> "$tmp_file"
   cat "$tmp_file" > "$target_file" 2>/dev/null || true
   rm -f "$tmp_file"

@@ -22,6 +22,7 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/packages/nido-desktop-settings/DEBIAN/prerm"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/bind-installer-fonts"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall"
+  "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-box-uri-open"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/evolution-alarm-if-configured"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/local/bin/nido-welcome"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/local/bin/nidoagent-quicklaunch"
@@ -38,6 +39,10 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/packages/nidooffice-desktop/DEBIAN/postrm"
   "${ROOT_DIR}/packages/nidooffice-desktop/files/usr/bin/nidooffice-desktop"
   "${ROOT_DIR}/packages/nidooffice-desktop/files/usr/lib/nidooffice-desktop/install-runtime.sh"
+  "${ROOT_DIR}/packages/nidoagent-desktop/DEBIAN/postinst"
+  "${ROOT_DIR}/packages/nidoagent-desktop/DEBIAN/postrm"
+  "${ROOT_DIR}/packages/nidoagent-desktop/files/usr/bin/nidoagent-desktop"
+  "${ROOT_DIR}/packages/nidoagent-desktop/files/usr/lib/nidoagent-desktop/install-runtime.sh"
   "${ROOT_DIR}/packages/nido-desktop/DEBIAN/postinst"
   "${ROOT_DIR}/packages/nido-desktop/DEBIAN/prerm"
   "${ROOT_DIR}/packages/nido-desktop/DEBIAN/postrm"
@@ -57,6 +62,7 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/packages/nido-fleet-server/files/usr/bin/nido-fleet-server"
   "${ROOT_DIR}/packages/nido-fleet-server/files/usr/sbin/nido-fleet-server-setup"
   "${ROOT_DIR}/scripts/build_ime_bridge.sh"
+  "${ROOT_DIR}/scripts/build_browser_companion.sh"
   "${ROOT_DIR}/scripts/build_installer_vi.sh"
   "${ROOT_DIR}/scripts/validate_native_first.sh"
   "${ROOT_DIR}/iso-builder/build.sh"
@@ -133,13 +139,13 @@ from pathlib import Path
 
 dist = Path(sys.argv[1])
 expected = [
-    "nidoai-gateway_0.2.5_all.deb",
-    "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.28_all.deb",
-    "nido-hub_0.2.31_all.deb",
+    "nidoai-gateway_0.2.7_all.deb",
+    "nidoagent-cli_0.2.9_all.deb",
+    "nido-desktop-settings_0.2.34_all.deb",
+    "nido-hub_0.2.37_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
-    "nidooffice-desktop_0.13.1-4_all.deb",
-    "nido-desktop_0.2.34_all.deb",
+    "nidooffice-desktop_0.13.1-5_all.deb",
+    "nido-desktop_0.2.38_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -195,7 +201,7 @@ for fname in expected:
         names = [m.name for m in tf.getmembers()]
         leaked = [n for n in names if n.endswith("/.env") or n.endswith("/.env.local") or n == "./.env" or n == "./.env.local"]
         assert not leaked, f"{fname}: SECRET LEAKED: {leaked}"
-        if fname == "nidoai-gateway_0.2.5_all.deb":
+        if fname == "nidoai-gateway_0.2.7_all.deb":
             assert "./usr/lib/nidoai/src/cli.mjs" in names, f"{fname}: missing pure JS cli.mjs entry"
             assert "./usr/lib/nidoai/src/gateway/anthropic-adapter.js" in names, f"{fname}: missing unified anthropic-adapter.js"
             assert "./usr/lib/nidoai/src/gateway/nido-account-adapter.js" in names, f"{fname}: missing nido-account-adapter.js"
@@ -207,7 +213,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.28_all.deb":
+        elif fname == "nido-desktop-settings_0.2.34_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -261,6 +267,8 @@ for fname in expected:
                 "./usr/libexec/ubuntu-nido/configure-firewall",
                 "./usr/libexec/ubuntu-nido/ensure-vietnamese-ime",
                 "./usr/libexec/ubuntu-nido/nidobox-tray",
+                "./usr/libexec/ubuntu-nido/nido-box-uri-open",
+                "./usr/share/applications/nido-box-uri.desktop",
                 "./etc/xdg/autostart/nidobox-tray.desktop",
                 "./usr/share/icons/hicolor/scalable/status/nidobox-symbolic.svg",
                 "./usr/share/icons/hicolor/scalable/apps/nidobox-symbolic.svg",
@@ -268,6 +276,11 @@ for fname in expected:
                 "./usr/share/ubuntu-nido/skills/ubuntu-nido-box/SKILL.md",
                 "./usr/share/ubuntu-nido/skills/ubuntu-nido-agent/SKILL.md",
                 "./usr/share/ubuntu-nido/skills/ubuntu-nido-email/SKILL.md",
+                "./usr/share/ubuntu-nido/skills/ubuntu-nido-browser/SKILL.md",
+                "./usr/share/ubuntu-nido/skills/ubuntu-nido-cut/SKILL.md",
+                "./usr/share/desktop-directories/NidoOS-System.directory",
+                "./usr/share/desktop-directories/NidoOS-Utilities.directory",
+                "./usr/share/desktop-directories/NidoOS-Media.directory",
                 "./usr/share/nido-security/manifests/nido-desktop-settings.sha256",
             ):
                 assert req_cfg in names, f"{fname}: missing {req_cfg}"
@@ -291,11 +304,13 @@ for fname in expected:
                 "NIDOOFFICE_FORCE_PYTHON=1",
             ):
                 assert req_tok in office_skill_txt, f"{fname}: ubuntu-nido-office/SKILL.md missing '{req_tok}'"
+            cut_skill_txt = tf.extractfile("./usr/share/ubuntu-nido/skills/ubuntu-nido-cut/SKILL.md").read().decode("utf-8")
+            assert "name: ubuntu-nido-cut" in cut_skill_txt and "nidocut-mcp" in cut_skill_txt, f"{fname}: invalid ubuntu-nido-cut/SKILL.md"
             ufw_app = tf.extractfile("./etc/ufw/applications.d/nidoos").read().decode("utf-8")
             assert "[NidoKVM]" in ufw_app and "54322/tcp" in ufw_app, f"{fname}: ufw profile missing NidoKVM 54322/tcp"
             assert "[NidoCast]" in ufw_app and "54323/udp" in ufw_app, f"{fname}: ufw profile missing NidoCast 54323/udp"
             never_auto = tf.extractfile("./etc/apt/apt.conf.d/50-nidoos-never-autoremove").read().decode("utf-8")
-            assert "APT::NeverAutoRemove" in never_auto and '"^nido-hub$"' in never_auto, f"{fname}: invalid 50-nidoos-never-autoremove"
+            assert "APT::NeverAutoRemove" in never_auto and '"^nido-hub$"' in never_auto and '"^nido-browser-companion$"' in never_auto, f"{fname}: invalid 50-nidoos-never-autoremove"
             goa_conf = tf.extractfile("./etc/goa.conf").read().decode("utf-8")
             assert "[providers]" in goa_conf and "disable=exchange;kerberos" in goa_conf, f"{fname}: invalid /etc/goa.conf"
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
@@ -303,8 +318,9 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.2.31_all.deb":
+        elif fname == "nido-hub_0.2.37_all.deb":
             for req_hub in (
+                "./usr/lib/nido-hub/i18n.py",
                 "./usr/lib/nido-hub/agent_accounts.py",
                 "./usr/lib/nido-hub/ai_discovery.py",
                 "./usr/lib/nido-hub/assistant_actions.py",
@@ -333,12 +349,14 @@ for fname in expected:
             assert "Unified Nido Account (SSO), AI quota inspection" not in acct_py, (
                 f"{fname}: Stage 1 Python hardening did not strip docstring in nido_account.py"
             )
+            hub_desk = tf.extractfile("./usr/share/applications/com.nidoholdings.NidoHub.desktop").read().decode("utf-8")
+            assert "x-scheme-handler/nidohub" in hub_desk, f"{fname}: missing x-scheme-handler/nidohub"
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.34_all.deb":
+        elif fname == "nido-desktop_0.2.38_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -352,7 +370,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.20)", "nido-hub (>= 0.2.18)", "nidoagent-cli (>= 0.2.5)", "nidoai-gateway (>= 0.2.5)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-4)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.34)", "nido-hub (>= 0.2.37)", "nidoagent-cli (>= 0.2.9)", "nidoai-gateway (>= 0.2.7)", "nidooffice-cli (>= 0.2.2)", "nidooffice-desktop (>= 0.13.1-4)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "nido-browser-companion (>= 0.1.0)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -362,7 +380,7 @@ for fname in expected:
                 "./usr/lib/systemd/system/nido-native-first-cleanup.service",
             ):
                 assert req_st in names, f"{fname}: missing {req_st}"
-        elif fname == "nidooffice-desktop_0.13.1-4_all.deb":
+        elif fname == "nidooffice-desktop_0.13.1-5_all.deb":
             for req_od in (
                 "./etc/apparmor.d/nidooffice",
                 "./usr/bin/nidooffice-desktop",
@@ -373,8 +391,10 @@ for fname in expected:
                 "./usr/share/nido-security/manifests/nidooffice-desktop.sha256",
             ):
                 assert req_od in names, f"{fname}: missing {req_od}"
+            od_desk = tf.extractfile("./usr/share/applications/nidooffice.desktop").read().decode("utf-8")
+            assert "x-scheme-handler/nidooffice" in od_desk, f"{fname}: missing x-scheme-handler/nidooffice"
 
-fleet_deb = dist / "nido-fleet-agent_0.1.3_all.deb"
+fleet_deb = dist / "nido-fleet-agent_0.1.4_all.deb"
 assert fleet_deb.is_file(), f"Missing optional fleet .deb: {fleet_deb}"
 f_members = parse_ar(fleet_deb.read_bytes())
 f_data_key = next(k for k in f_members if k.startswith("data.tar"))
@@ -398,7 +418,7 @@ with tarfile.open(fileobj=io.BytesIO(f_tar), mode="r:") as ftf:
         "./usr/lib/systemd/system/nido-session-reset.service",
         "./usr/lib/systemd/system/nido-fleet-firstboot.service",
     ):
-        assert req_fl in fnames, f"nido-fleet-agent_0.1.3_all.deb: missing {req_fl}"
+        assert req_fl in fnames, f"nido-fleet-agent_0.1.4_all.deb: missing {req_fl}"
 
 fleet_srv_deb = dist / "nido-fleet-server_0.1.1_all.deb"
 assert fleet_srv_deb.is_file(), f"Missing optional fleet server .deb: {fleet_srv_deb}"
@@ -418,7 +438,34 @@ with tarfile.open(fileobj=io.BytesIO(fs_tar), mode="r:") as fstf:
         "./usr/share/nido-security/manifests/nido-fleet-server.sha256",
     ):
         assert req_fs in fs_names, f"nido-fleet-server_0.1.1_all.deb: missing {req_fs}"
-print(f"Audited all {len(expected)} core .deb archives + nido-fleet-agent + nido-fleet-server: valid ar format, zero secrets.")
+
+ide_deb = dist / "nidoagent-desktop_1.4.214-1_all.deb"
+assert ide_deb.is_file(), f"Missing optional NidoAgent IDE .deb: {ide_deb}"
+ide_members = parse_ar(ide_deb.read_bytes())
+ide_ctrl_key = next(k for k in ide_members if k.startswith("control.tar"))
+ide_ctrl_raw = ide_members[ide_ctrl_key]
+ide_ctrl_tar = gzip.decompress(ide_ctrl_raw) if ide_ctrl_key.endswith(".gz") else (lzma.decompress(ide_ctrl_raw) if ide_ctrl_key.endswith(".xz") else subprocess.run(["zstd", "-dc"], input=ide_ctrl_raw, check=True, capture_output=True).stdout)
+with tarfile.open(fileobj=io.BytesIO(ide_ctrl_tar), mode="r:") as ictf:
+    ide_ctrl_txt = ictf.extractfile("./control").read().decode("utf-8")
+    assert "Protected: yes" not in ide_ctrl_txt, "nidoagent-desktop must remain optional/removable"
+ide_data_key = next(k for k in ide_members if k.startswith("data.tar"))
+ide_raw = ide_members[ide_data_key]
+ide_tar = gzip.decompress(ide_raw) if ide_data_key.endswith(".gz") else (lzma.decompress(ide_raw) if ide_data_key.endswith(".xz") else subprocess.run(["zstd", "-dc"], input=ide_raw, check=True, capture_output=True).stdout)
+with tarfile.open(fileobj=io.BytesIO(ide_tar), mode="r:") as idtf:
+    ide_names = [m.name for m in idtf.getmembers()]
+    for req_ide in (
+        "./etc/apparmor.d/nidoagent",
+        "./usr/bin/nidoagent-desktop",
+        "./usr/lib/nidoagent-desktop/install-runtime.sh",
+        "./usr/share/applications/nidoagent.desktop",
+        "./usr/share/polkit-1/actions/com.nidoholdings.nidoagent.update.policy",
+        "./usr/share/nido-security/manifests/nidoagent-desktop.sha256",
+    ):
+        assert req_ide in ide_names, f"nidoagent-desktop_1.4.214-1_all.deb: missing {req_ide}"
+    ide_desk = idtf.extractfile("./usr/share/applications/nidoagent.desktop").read().decode("utf-8")
+    assert "x-scheme-handler/nidoagent" in ide_desk, "nidoagent.desktop missing x-scheme-handler/nidoagent"
+    assert "StartupWMClass=nidoagent" in ide_desk, "nidoagent.desktop missing StartupWMClass=nidoagent"
+print(f"Audited all {len(expected)} core .deb archives + nido-fleet-agent + nido-fleet-server + nidoagent-desktop: valid ar format, zero secrets.")
 PY
 for prerm_script in \
   "${ROOT_DIR}/packages/nido-desktop/DEBIAN/prerm" \
@@ -455,13 +502,13 @@ for suite in ("resolute", "noble"):
         pkg_gz = repo / "dists" / suite / "main" / f"binary-{arch}" / "Packages.gz"
         assert pkg_gz.is_file(), f"Missing {pkg_gz}"
         pkg_text = gzip.decompress(pkg_gz.read_bytes()).decode("utf-8")
-        for pkg in ("nidoai-gateway", "nidoagent-cli", "nido-desktop-settings", "nido-hub", "nidooffice-cli", "nidooffice-desktop", "nido-desktop", "nido-fleet-agent"):
+        for pkg in ("nidoai-gateway", "nidoagent-cli", "nido-desktop-settings", "nido-hub", "nidooffice-cli", "nidooffice-desktop", "nido-desktop", "nido-fleet-agent", "nidoagent-desktop"):
             assert f"Package: {pkg}" in pkg_text, f"{pkg} missing in {suite}/{arch}"
         def _ver_tuple(v: str) -> tuple[int, ...]:
             base = v.split("-", 1)[0].split("+", 1)[0]
             return tuple(int(x) for x in base.split(".") if x.isdigit())
 
-        for v_pkg, min_ver in (("nidobox", (1, 5, 10)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 12))):
+        for v_pkg, min_ver in (("nidobox", (1, 5, 10)), ("vielotus", (2, 0, 11)), ("nido-ime-bridge", (0, 2, 12)), ("nido-browser-companion", (0, 1, 0))):
             vendor_debs = sorted((repo.parent / "packages" / "vendor").glob(f"{v_pkg}_*_{arch}.deb"))
             if not vendor_debs:
                 continue
@@ -509,7 +556,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.2.31+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.2.37+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -518,9 +565,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.2.31\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.31"
+assert "Version: 0.2.37\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.2.37"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.2.31+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.2.37+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -550,12 +597,12 @@ extract_root = sandbox / "rootfs"
 extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
-    "nidoai-gateway_0.2.5_all.deb",
-    "nidoagent-cli_0.2.5_all.deb",
-    "nido-desktop-settings_0.2.28_all.deb",
-    "nido-hub_0.2.31_all.deb",
+    "nidoai-gateway_0.2.7_all.deb",
+    "nidoagent-cli_0.2.9_all.deb",
+    "nido-desktop-settings_0.2.34_all.deb",
+    "nido-hub_0.2.37_all.deb",
     "nidooffice-cli_0.2.3_all.deb",
-    "nidooffice-desktop_0.13.1-4_all.deb",
+    "nidooffice-desktop_0.13.1-5_all.deb",
 ):
     raw = (dist / deb_name).read_bytes()
     pos = 8
@@ -677,6 +724,141 @@ except urllib.error.HTTPError as err:
 print("Verified multimodal Vision image_url schema & SSRF guard on live unified NidoAI gateway.")
 PY
 
+node --input-type=module - "${SANDBOX}/rootfs/usr/lib/nidoai/src" <<'NODE'
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const srcDir = process.argv[2];
+const { validateChatCompletionRequest } = await import(pathToFileURL(path.join(srcDir, 'gateway/schema.js')).href);
+const { buildAnthropicMessagesPayload, mapAnthropicStopReason } = await import(
+  pathToFileURL(path.join(srcDir, 'gateway/anthropic-adapter.js')).href
+);
+const { loadConfig } = await import(pathToFileURL(path.join(srcDir, 'config.js')).href);
+const { startGatewayServer } = await import(pathToFileURL(path.join(srcDir, 'gateway/server.js')).href);
+const http = await import('node:http');
+const fs = await import('node:fs');
+const os = await import('node:os');
+
+const validToolReq = validateChatCompletionRequest({
+  model: 'auto',
+  tools: [
+    {
+      type: 'function',
+      function: {
+        name: 'nidocut_timeline_get',
+        description: 'Inspect timeline tracks',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+  ],
+  tool_choice: 'auto',
+  parallel_tool_calls: true,
+  reasoning_effort: 'low',
+  stream_options: { include_usage: true },
+  store: false,
+  messages: [
+    { role: 'developer', content: 'You edit videos.' },
+    { role: 'user', content: 'Inspect the timeline' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'nidocut_timeline_get', arguments: '{}' } }],
+    },
+    { role: 'tool', tool_call_id: 'call_1', content: '{"tracks":[]}' },
+  ],
+});
+assert.equal(validToolReq.ok, true, 'schema must accept OpenAI tool-calling turn history + stream_options/store/developer role');
+assert.equal(validToolReq.data.messages[0].role, 'system', 'developer role must normalize to system for cross-backend compatibility');
+const anthPayload = buildAnthropicMessagesPayload(validToolReq.data, 'claude-sonnet');
+assert.equal(anthPayload.tools.length, 1);
+assert.equal(anthPayload.tools[0].name, 'nidocut_timeline_get');
+assert.equal(anthPayload.messages[1].role, 'assistant');
+assert.equal(anthPayload.messages[1].content[0].type, 'tool_use');
+assert.equal(anthPayload.messages[2].role, 'user');
+assert.equal(anthPayload.messages[2].content[0].type, 'tool_result');
+assert.equal(mapAnthropicStopReason('tool_use'), 'tool_calls');
+
+// Live HTTP tool-calling E2E through startGatewayServer (streaming + non-streaming aggregation)
+const seenUpstreamPayloads = [];
+const mockUpstream = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    seenUpstreamPayloads.push(JSON.parse(body || '{}'));
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    res.write(`data: ${JSON.stringify({ id: 'up-1', choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_e2e_1', type: 'function', function: { name: 'nidocut_timeline_get', arguments: '{"tracks":' } }] }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ id: 'up-1', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: 'true}' } }] }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ id: 'up-1', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+});
+await new Promise((r) => mockUpstream.listen(0, '127.0.0.1', r));
+const upPort = mockUpstream.address().port;
+const portProbe = http.createServer();
+await new Promise((r) => portProbe.listen(0, '127.0.0.1', r));
+const freeGwPort = portProbe.address().port;
+await new Promise((r) => portProbe.close(r));
+const tmpGwDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nidoai-tools-e2e-'));
+const gwToken = 'nidoai_test_tool_calling_token_123456';
+const gwCfg = loadConfig({
+  cwd: tmpGwDir,
+  readDotEnvFiles: false,
+  useSecretStore: false,
+  env: {
+    NIDOAI_HOME: tmpGwDir,
+    NIDOAI_SECRET_STORE: 'file',
+    NIDOAI_CLIENT_TOKEN: gwToken,
+    NIDOAI_PRIMARY_BACKEND: 'openai',
+    NIDOAI_ALLOW_FAILOVER: '0',
+    NIDOAI_OPENAI_BASE_URL: `http://127.0.0.1:${upPort}/v1`,
+    OPENAI_API_KEY: 'sk-mock-upstream',
+    NIDOAI_PORT: String(freeGwPort),
+  },
+});
+const gw = await startGatewayServer(gwCfg, { silent: true, writeRuntimeDiscovery: false, useSecretStore: false });
+try {
+  const reqPayload = {
+    model: 'openai/gpt-test',
+    tools: [{ type: 'function', function: { name: 'nidocut_timeline_get', parameters: { type: 'object', properties: { tracks: { type: 'boolean' } } } } }],
+    tool_choice: 'auto',
+    messages: [{ role: 'user', content: 'Get timeline' }],
+  };
+  const nonStreamRes = await fetch(`http://127.0.0.1:${gw.port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${gwToken}` },
+    body: JSON.stringify({ ...reqPayload, stream: false }),
+  });
+  assert.equal(nonStreamRes.status, 200);
+  const nonStreamJson = await nonStreamRes.json();
+  assert.equal(nonStreamJson.choices[0].finish_reason, 'tool_calls');
+  assert.equal(nonStreamJson.choices[0].message.content, null);
+  assert.equal(nonStreamJson.choices[0].message.tool_calls[0].id, 'call_e2e_1');
+  assert.equal(nonStreamJson.choices[0].message.tool_calls[0].function.name, 'nidocut_timeline_get');
+  assert.equal(nonStreamJson.choices[0].message.tool_calls[0].function.arguments, '{"tracks":true}');
+
+  const streamRes = await fetch(`http://127.0.0.1:${gw.port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${gwToken}` },
+    body: JSON.stringify({ ...reqPayload, stream: true, stream_options: { include_usage: true }, store: false }),
+  });
+  assert.equal(streamRes.status, 200);
+  const sseText = await streamRes.text();
+  assert.ok(sseText.includes('call_e2e_1') && sseText.includes('data: [DONE]'), 'SSE must forward tool_calls and [DONE]');
+  assert.equal(seenUpstreamPayloads.length, 2);
+  assert.equal(seenUpstreamPayloads[0].tools[0].function.name, 'nidocut_timeline_get');
+  assert.equal(seenUpstreamPayloads[0].tool_choice, 'auto');
+  assert.equal(seenUpstreamPayloads[1].stream_options?.include_usage, true);
+  assert.equal(seenUpstreamPayloads[1].store, undefined, 'store must not leak to arbitrary upstreams');
+} finally {
+  await gw.close();
+  await new Promise((r) => mockUpstream.close(r));
+  fs.rmSync(tmpGwDir, { recursive: true, force: true });
+}
+console.log('Verified NidoAI schema + Anthropic adapter + live HTTP tool-calling E2E.');
+NODE
+
 NIDOAI_STATUS_OUT="$(env \
   HOME="${SANDBOX}/home" \
   XDG_CONFIG_HOME="${SANDBOX}/home/.config" \
@@ -714,14 +896,20 @@ assert data["ok"] is True, f"Expected ok=true, got {data}"
 assert data["tokenConfigured"] is True, "Expected tokenConfigured=true"
 assert data["gateway"]["status"] == "ok", f"Unexpected gateway payload: {data}"
 caps = data.get("capabilities") or {}
-assert caps.get("skills", {}).get("count") == 4, f"Expected 4 OS skills in capabilities: {caps}"
+assert caps.get("skills", {}).get("count") == 6, f"Expected 6 OS skills in capabilities: {caps}"
 assert set(caps.get("agents", {}).keys()) == {"agy", "codex", "claude"}, f"Unexpected agents cap: {caps}"
 assert isinstance(caps.get("nidoAccount"), dict), f"Missing capabilities.nidoAccount: {caps}"
+assert isinstance(caps.get("video"), dict) and {"nidocut", "mcp", "app"}.issubset(caps["video"].keys()), f"Missing capabilities.video: {caps}"
 print("Verified nidoagent status output + capabilities against live nidoai-gateway.")
 PY
 
 python3 "${SANDBOX}/rootfs/usr/bin/nido-telemetry" --self-test
 
+NIDO_TELEMETRY_BIN="${SANDBOX}/rootfs/usr/bin/nido-telemetry" \
+NIDOHUB_APP_ENTRY="${SANDBOX}/rootfs/usr/lib/nido-hub/app.py" \
+  "${SANDBOX}/rootfs/usr/bin/nido-hub" --self-test
+
+NIDO_HUB_LANG="en" \
 NIDO_TELEMETRY_BIN="${SANDBOX}/rootfs/usr/bin/nido-telemetry" \
 NIDOHUB_APP_ENTRY="${SANDBOX}/rootfs/usr/lib/nido-hub/app.py" \
   "${SANDBOX}/rootfs/usr/bin/nido-hub" --self-test
@@ -1454,7 +1642,8 @@ caps_out = _json.loads(
     ).stdout
 )
 assert caps_out["ok"] is True and caps_out["capabilities"]["office"]["cli"] is True
-assert caps_out["capabilities"]["skills"]["count"] == 4
+assert isinstance(caps_out["capabilities"].get("video"), dict)
+assert caps_out["capabilities"]["skills"]["count"] == 6
 
 skills_list = _json.loads(
     subprocess.run(
@@ -1463,7 +1652,7 @@ skills_list = _json.loads(
     ).stdout
 )
 skill_names = {s["name"] for s in skills_list["skills"]}
-assert skill_names == {"ubuntu-nido-office", "ubuntu-nido-box", "ubuntu-nido-agent", "ubuntu-nido-email"}, f"Unexpected skills: {skills_list}"
+assert skill_names == {"ubuntu-nido-office", "ubuntu-nido-box", "ubuntu-nido-agent", "ubuntu-nido-email", "ubuntu-nido-browser", "ubuntu-nido-cut"}, f"Unexpected skills: {skills_list}"
 assert all(s["description"] for s in skills_list["skills"]), f"Missing frontmatter description: {skills_list}"
 
 # Create a custom non-symlink user skill under ~/.claude/skills to verify sync NEVER overwrites user overrides
@@ -1477,7 +1666,7 @@ sync1 = _json.loads(
         text=True, check=True, env=agent_env, capture_output=True,
     ).stdout
 )
-assert sync1["ok"] is True and sync1["skillsCount"] == 4
+assert sync1["ok"] is True and sync1["skillsCount"] == 6
 by_target = {t["target"]: {i["skill"]: i["status"] for i in t["items"]} for t in sync1["targets"]}
 assert by_target["agents"]["ubuntu-nido-office"] == "linked"
 assert by_target["agy"]["ubuntu-nido-box"] == "linked"
@@ -2080,6 +2269,14 @@ for arm64_ok in ("core", "office-cli", "sen-viet", "nidobox", "firefox-deb", "do
 for removed_app in ("brave-browser", "vscode", "dev-essentials", "vlc", "gimp", "obs-studio", "gnome-tweaks", "discord-flatpak", "blender-flatpak"):
     assert removed_app not in amd64_ids and removed_app not in arm64_ids, f"Removed app {removed_app} still present in catalog"
 
+import re as _re
+_vn_re = _re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]")
+_raw_cat = json.loads(real_cat.read_text(encoding="utf-8"))
+for _sec in ("editions", "apps"):
+    for _entry in _raw_cat.get(_sec, []):
+        _den = str(_entry.get("descriptionEn") or "").strip()
+        assert _den and not _vn_re.search(_den), f"Missing or Vietnamese descriptionEn on catalog {_sec} entry {_entry.get('id')}: {_den!r}"
+
 unit_txt = (root / "packages/nido-desktop-settings/files/usr/lib/systemd/system/nido-installer-fonts.service").read_text(encoding="utf-8")
 assert "ConditionPathExists=/snap/ubuntu-desktop-bootstrap" in unit_txt, "nido-installer-fonts.service must key off /snap/ubuntu-desktop-bootstrap, not boot=casper"
 assert "ConditionKernelCommandLine=boot=casper" not in unit_txt
@@ -2096,7 +2293,25 @@ for wl_tok in ('accent-color: "#0D9488"', 'nidoos-logo-dark.svg', 'nidoos-logo-l
     assert wl_tok in wl_txt, f"Missing expected whitelabel token: {wl_tok}"
 
 dconf_txt = (root / "packages/nido-desktop-settings/files/etc/dconf/db/local.d/00-ubuntu-nido-settings").read_text(encoding="utf-8")
-assert "org.gnome.Ptyxis.desktop" in dconf_txt and "org.gnome.Terminal.desktop" not in dconf_txt, "00-ubuntu-nido-settings must standardize dock terminal on org.gnome.Ptyxis.desktop"
+import configparser as _cp
+_dconf = _cp.ConfigParser()
+_dconf.read_string(dconf_txt)
+_fav_apps = _dconf.get("org/gnome/shell", "favorite-apps")
+assert "org.gnome.Ptyxis.desktop" not in _fav_apps and "org.gnome.Terminal.desktop" not in _fav_apps, (
+    f"00-ubuntu-nido-settings must keep terminal out of default dock favorite-apps: {_fav_apps}"
+)
+_sys_folder_apps = _dconf.get("org/gnome/desktop/app-folders/folders/System", "apps")
+assert "org.gnome.Ptyxis.desktop" in _sys_folder_apps and "org.gnome.Terminal.desktop" in _sys_folder_apps, (
+    f"System app folder must retain both Ptyxis and Terminal: {_sys_folder_apps}"
+)
+for _fld, _dir_file in (
+    ("System", "NidoOS-System.directory"),
+    ("Utilities", "NidoOS-Utilities.directory"),
+    ("Media", "NidoOS-Media.directory"),
+):
+    _sec = f"org/gnome/desktop/app-folders/folders/{_fld}"
+    assert _dconf.get(_sec, "name").strip("'\"") == _dir_file, f"{_sec} name must be {_dir_file}"
+    assert _dconf.get(_sec, "translate").strip() == "true", f"{_sec} must set translate=true"
 pkgs_txt = (root / "iso-builder/config/packages.txt").read_text(encoding="utf-8")
 assert "gnome-terminal" not in pkgs_txt.splitlines(), "packages.txt must not force-install legacy gnome-terminal"
 for req_codec in ("gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly"):
@@ -2187,7 +2402,7 @@ with tempfile.TemporaryDirectory(prefix="nido-welcome-test-") as wtd:
     for out_d in (desk_file, wroot / ".local/share/applications/ubuntu-desktop-bootstrap_ubuntu-desktop-bootstrap.desktop"):
         txt_d = out_d.read_text(encoding="utf-8")
         assert "Icon=nidoos-logo\n" in txt_d and "Icon=ubiquity" not in txt_d, f"{out_d} still has Ubuntu icon:\n{txt_d}"
-        assert "Name=Cài đặt NidoOS\n" in txt_d and "Name[vi]=Cài đặt NidoOS\n" in txt_d, f"{out_d} missing NidoOS name:\n{txt_d}"
+        assert "Name=Install NidoOS\n" in txt_d and "Name[vi]=Cài đặt NidoOS\n" in txt_d, f"{out_d} missing NidoOS name:\n{txt_d}"
 
 ime_script = root / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-vietnamese-ime"
 subprocess.run([sys.executable, str(ime_script), "--self-test"], check=True)

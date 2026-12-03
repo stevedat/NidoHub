@@ -36,6 +36,31 @@ function extractMessageText(content) {
         .map((p) => p.text)
         .join('\n');
 }
+function parseToolArgumentsObject(rawArgs) {
+    if (typeof rawArgs !== 'string' || !rawArgs.trim())
+        return {};
+    try {
+        const parsed = JSON.parse(rawArgs);
+        return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {};
+    }
+    catch {
+        return {};
+    }
+}
+function pushAnthropicMessage(messages, role, contentBlocks) {
+    if (contentBlocks.length === 0)
+        return;
+    const prev = messages[messages.length - 1];
+    if (prev && prev.role === role) {
+        const prevBlocks = Array.isArray(prev.content)
+            ? prev.content
+            : [{ type: 'text', text: prev.content }];
+        prev.content = [...prevBlocks, ...contentBlocks];
+    }
+    else {
+        messages.push({ role, content: contentBlocks });
+    }
+}
 export function buildAnthropicMessagesPayload(reqData, model) {
     const systemParts = [];
     const messages = [];
@@ -46,14 +71,43 @@ export function buildAnthropicMessagesPayload(reqData, model) {
                 systemParts.push(txt);
             continue;
         }
-        if (typeof msg.content === 'string') {
-            messages.push({ role: msg.role, content: msg.content });
+        if (msg.role === 'tool') {
+            const toolContent = typeof msg.content === 'string'
+                ? msg.content
+                : msg.content.map(convertPartToAnthropicBlock);
+            pushAnthropicMessage(messages, 'user', [
+                {
+                    type: 'tool_result',
+                    tool_use_id: msg.tool_call_id,
+                    content: toolContent,
+                },
+            ]);
+            continue;
         }
-        else {
-            messages.push({
-                role: msg.role,
-                content: msg.content.map(convertPartToAnthropicBlock),
-            });
+        if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+            const blocks = [];
+            if (typeof msg.content === 'string' && msg.content.length > 0) {
+                blocks.push({ type: 'text', text: msg.content });
+            }
+            else if (Array.isArray(msg.content)) {
+                blocks.push(...msg.content.map(convertPartToAnthropicBlock));
+            }
+            for (const tc of msg.tool_calls) {
+                blocks.push({
+                    type: 'tool_use',
+                    id: tc.id,
+                    name: tc.function.name,
+                    input: parseToolArgumentsObject(tc.function.arguments),
+                });
+            }
+            pushAnthropicMessage(messages, 'assistant', blocks);
+            continue;
+        }
+        if (typeof msg.content === 'string') {
+            pushAnthropicMessage(messages, msg.role, [{ type: 'text', text: msg.content }]);
+        }
+        else if (Array.isArray(msg.content)) {
+            pushAnthropicMessage(messages, msg.role, msg.content.map(convertPartToAnthropicBlock));
         }
     }
     if (reqData.response_format?.type === 'json_object') {
@@ -79,10 +133,33 @@ export function buildAnthropicMessagesPayload(reqData, model) {
     if (reqData.stop !== undefined) {
         payload.stop_sequences = Array.isArray(reqData.stop) ? reqData.stop : [reqData.stop];
     }
+    if (Array.isArray(reqData.tools) && reqData.tools.length > 0) {
+        payload.tools = reqData.tools.map((entry) => ({
+            name: entry.function.name,
+            ...(entry.function.description ? { description: entry.function.description } : {}),
+            input_schema: entry.function.parameters ?? { type: 'object', properties: {} },
+        }));
+    }
+    if (reqData.tool_choice !== undefined) {
+        if (reqData.tool_choice === 'auto') {
+            payload.tool_choice = { type: 'auto' };
+        }
+        else if (reqData.tool_choice === 'required') {
+            payload.tool_choice = { type: 'any' };
+        }
+        else if (reqData.tool_choice === 'none') {
+            payload.tool_choice = { type: 'none' };
+        }
+        else if (typeof reqData.tool_choice === 'object' && reqData.tool_choice?.function?.name) {
+            payload.tool_choice = { type: 'tool', name: reqData.tool_choice.function.name };
+        }
+    }
     return payload;
 }
 export function mapAnthropicStopReason(stopReason) {
     switch (stopReason) {
+        case 'tool_use':
+            return 'tool_calls';
         case 'max_tokens':
             return 'length';
         case 'end_turn':
@@ -194,6 +271,8 @@ export async function executeAnthropicUpstreamCall(params) {
     let ttftMs = null;
     let emittedStreamBytes = false;
     let aggregatedText = '';
+    const aggregatedToolCalls = [];
+    const anthropicBlockToToolIndex = new Map();
     let finishReason = null;
     let sawMessageStop = false;
     let sawMessageStart = false;
@@ -259,6 +338,38 @@ export async function executeAnthropicUpstreamCall(params) {
             }
             return;
         }
+        if (evtType === 'content_block_start') {
+            const block = (parsed.content_block ?? {});
+            if (block.type === 'tool_use' && typeof block.id === 'string' && typeof block.name === 'string') {
+                if (ttftMs === null) {
+                    ttftMs = Math.round(performance.now() - callStartMs);
+                }
+                const toolIndex = aggregatedToolCalls.length;
+                const blockIndex = typeof parsed.index === 'number' ? parsed.index : toolIndex;
+                anthropicBlockToToolIndex.set(blockIndex, toolIndex);
+                aggregatedToolCalls.push({
+                    id: block.id,
+                    type: 'function',
+                    function: { name: block.name, arguments: '' },
+                });
+                if (wantClientStream) {
+                    const tcDelta = {
+                        ...(sentRoleChunk ? {} : { role: 'assistant' }),
+                        tool_calls: [
+                            {
+                                index: toolIndex,
+                                id: block.id,
+                                type: 'function',
+                                function: { name: block.name, arguments: '' },
+                            },
+                        ],
+                    };
+                    sentRoleChunk = true;
+                    emitSseChunk(tcDelta, null);
+                }
+            }
+            return;
+        }
         if (evtType === 'content_block_delta') {
             const delta = (parsed.delta ?? {});
             if (delta.type === 'text_delta' && typeof delta.text === 'string') {
@@ -276,6 +387,25 @@ export async function executeAnthropicUpstreamCall(params) {
                 }
                 else {
                     aggregatedText += delta.text;
+                }
+            }
+            else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+                const blockIndex = typeof parsed.index === 'number' ? parsed.index : 0;
+                const toolIndex = anthropicBlockToToolIndex.get(blockIndex);
+                if (toolIndex !== undefined) {
+                    if (wantClientStream) {
+                        emitSseChunk({
+                            tool_calls: [
+                                {
+                                    index: toolIndex,
+                                    function: { arguments: delta.partial_json },
+                                },
+                            ],
+                        }, null);
+                    }
+                    else {
+                        aggregatedToolCalls[toolIndex].function.arguments += delta.partial_json;
+                    }
                 }
             }
             return;
@@ -391,6 +521,11 @@ export async function executeAnthropicUpstreamCall(params) {
         res.end();
     }
     else {
+        const messagePayload = {
+            role: 'assistant',
+            content: aggregatedToolCalls.length > 0 && aggregatedText.length === 0 ? null : aggregatedText,
+            ...(aggregatedToolCalls.length > 0 ? { tool_calls: aggregatedToolCalls } : {}),
+        };
         const body = JSON.stringify({
             id: responseId,
             object: 'chat.completion',
@@ -399,10 +534,7 @@ export async function executeAnthropicUpstreamCall(params) {
             choices: [
                 {
                     index: 0,
-                    message: {
-                        role: 'assistant',
-                        content: aggregatedText,
-                    },
+                    message: messagePayload,
                     finish_reason: finishReason,
                 },
             ],

@@ -13,7 +13,8 @@
       "protected": true,
       "status": "available",
       "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings"],
-      "description": "Bộ nền tảng NidoOS gồm Trợ lý AI, ứng dụng thư và Trung tâm NidoHub."
+      "description": "Bộ nền tảng NidoOS gồm Trợ lý AI, ứng dụng thư và Trung tâm NidoHub.",
+      "descriptionEn": "Core NidoOS desktop suite with AI Assistant, Mail, and the NidoHub Control Center."
     },
     {
       "id": "office-cli",
@@ -24,18 +25,21 @@
       "protected": true,
       "status": "available",
       "packages": ["nidooffice-cli", "nidooffice-desktop"],
-      "description": "Bộ ứng dụng văn phòng mặc định cho tài liệu Word, bảng tính Excel, trình chiếu và PDF."
+      "description": "Bộ ứng dụng văn phòng mặc định cho tài liệu Word, bảng tính Excel, trình chiếu và PDF.",
+      "descriptionEn": "Default office suite for Word documents, Excel spreadsheets, presentations, and PDFs."
     },
     {
       "id": "sen-viet",
       "name": "Bàn phím SenBoard",
+      "nameEn": "SenBoard Keyboard",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["vielotus", "nido-ime-bridge"],
-      "description": "Bộ gõ đa ngôn ngữ (Tiếng Việt Telex/VNI và 7 ngôn ngữ Latin, hoàn tác 1 phím, không gạch chân)."
+      "description": "Bộ gõ đa ngôn ngữ (Tiếng Việt Telex/VNI và 7 ngôn ngữ Latin, hoàn tác 1 phím, không gạch chân).",
+      "descriptionEn": "Multilingual input method (Vietnamese Telex/VNI and 7 Latin languages, 1-key undo, zero-underline)."
     },
     {
       "id": "nidobox",
@@ -46,7 +50,20 @@
       "protected": true,
       "status": "available",
       "packages": ["nidobox"],
-      "description": "Chia sẻ tệp qua mã QR, chụp và nhận diện chữ trên ảnh, đổi cỡ ảnh, giải nén giữ dấu và mở ổ đĩa ngoài."
+      "description": "Chia sẻ tệp qua mã QR, chụp và nhận diện chữ trên ảnh, đổi cỡ ảnh, giải nén giữ dấu và mở ổ đĩa ngoài.",
+      "descriptionEn": "LAN QR file sharing, screen capture and offline OCR, batch image resizing, safe archives, and drive tools."
+    },
+    {
+      "id": "browser-companion",
+      "name": "Nido Browser Companion",
+      "category": "nido",
+      "source": "nido-apt",
+      "systemApp": true,
+      "protected": true,
+      "status": "available",
+      "packages": ["nido-browser-companion"],
+      "description": "Tiện ích trình duyệt gắn sẵn Trợ lý NidoAI, xem offline tài liệu NidoOffice và gửi nhanh qua NidoDrop.",
+      "descriptionEn": "Native browser bridge for the NidoAI Sidebar, offline NidoOffice document viewer, and NidoDrop sharing."
     }
   ],
   "apps": [
@@ -57,7 +74,8 @@
       "source": "vendor-apt",
       "vendorId": "mozilla",
       "packages": ["firefox"],
-      "description": "Trình duyệt Firefox bản cài trực tiếp từ Mozilla với hiệu năng mượt và cập nhật tự động."
+      "description": "Trình duyệt Firefox bản cài trực tiếp từ Mozilla với hiệu năng mượt và cập nhật tự động.",
+      "descriptionEn": "Official Mozilla Firefox desktop package with fast performance and automatic updates."
     },
     {
       "id": "google-chrome",
@@ -67,7 +85,8 @@
       "vendorId": "google-chrome",
       "arches": ["amd64"],
       "packages": ["google-chrome-stable"],
-      "description": "Trình duyệt Google Chrome chính chủ đồng bộ tài khoản Google mượt mà."
+      "description": "Trình duyệt Google Chrome chính chủ đồng bộ tài khoản Google mượt mà.",
+      "descriptionEn": "Official Google Chrome browser with seamless Google account sync."
     },
     {
       "id": "microsoft-edge",
@@ -77,7 +96,8 @@
       "vendorId": "microsoft-edge",
       "arches": ["amd64"],
       "packages": ["microsoft-edge-stable"],
-      "description": "Trình duyệt Microsoft Edge tối ưu cho bộ Microsoft 365 và tài khoản công việc."
+      "description": "Trình duyệt Microsoft Edge tối ưu cho bộ Microsoft 365 và tài khoản công việc.",
+      "descriptionEn": "Microsoft Edge browser optimized for Microsoft 365 and work accounts."
     },
     {
       "id": "telegram-flatpak",
@@ -85,7 +105,8 @@
       "category": "social",
       "source": "flatpak",
       "flatpakId": "org.telegram.desktop",
-      "description": "Ứng dụng nhắn tin và gửi tệp dung lượng lớn Telegram cài riêng cho tài khoản hiện tại."
+      "description": "Ứng dụng nhắn tin và gửi tệp dung lượng lớn Telegram cài riêng cho tài khoản hiện tại.",
+      "descriptionEn": "Fast messaging and large file sharing with Telegram Desktop."
     },
     {
       "id": "zoom-flatpak",
@@ -94,7 +115,8 @@
       "source": "flatpak",
       "arches": ["amd64"],
       "flatpakId": "us.zoom.Zoom",
-      "description": "Ứng dụng họp video trực tuyến và hội thảo Zoom Workplace."
+      "description": "Ứng dụng họp video trực tuyến và hội thảo Zoom Workplace.",
+      "descriptionEn": "Online video meetings and webinars with Zoom Workplace."
     },
     {
       "id": "zalo-web",
@@ -105,7 +127,8 @@
       "webappUrl": "https://chat.zalo.me/",
       "webappColor": "#0068FF",
       "webappGlyph": "Z",
-      "description": "Ứng dụng cửa sổ riêng cho Zalo Web có biểu tượng trực tiếp trong menu ứng dụng."
+      "description": "Ứng dụng cửa sổ riêng cho Zalo Web có biểu tượng trực tiếp trong menu ứng dụng.",
+      "descriptionEn": "Dedicated standalone window app for Zalo Web in your app menu."
     },
     {
       "id": "teams-web",
@@ -116,7 +139,8 @@
       "webappUrl": "https://teams.microsoft.com/",
       "webappColor": "#505AC9",
       "webappGlyph": "T",
-      "description": "Ứng dụng cửa sổ riêng cho Microsoft Teams hỗ trợ họp và trao đổi công việc trực tuyến."
+      "description": "Ứng dụng cửa sổ riêng cho Microsoft Teams hỗ trợ họp và trao đổi công việc trực tuyến.",
+      "descriptionEn": "Dedicated standalone window app for Microsoft Teams meetings and collaboration."
     },
     {
       "id": "rustdesk-flatpak",
@@ -124,7 +148,8 @@
       "category": "system",
       "source": "flatpak",
       "flatpakId": "com.rustdesk.RustDesk",
-      "description": "Công cụ điều khiển và hỗ trợ máy tính từ xa gọn nhẹ, thay thế UltraViewer và AnyDesk."
+      "description": "Công cụ điều khiển và hỗ trợ máy tính từ xa gọn nhẹ, thay thế UltraViewer và AnyDesk.",
+      "descriptionEn": "Lightweight remote desktop and support tool."
     },
     {
       "id": "tailscale",
@@ -133,15 +158,29 @@
       "source": "vendor-apt",
       "vendorId": "tailscale",
       "packages": ["tailscale"],
-      "description": "Mạng riêng ảo VPN nội bộ kết nối an toàn giữa các thiết bị chỉ với một chạm."
+      "description": "Mạng riêng ảo VPN nội bộ kết nối an toàn giữa các thiết bị chỉ với một chạm.",
+      "descriptionEn": "One-click encrypted mesh VPN connecting your devices securely."
     },
     {
       "id": "nido-fleet-agent",
       "name": "NidoOS Fleet Agent (Phòng máy)",
+      "nameEn": "NidoOS Fleet Agent (Lab & Enterprise)",
       "category": "system",
       "source": "ubuntu-apt",
       "packages": ["nido-fleet-agent"],
-      "description": "Tùy chọn cho IT trường học và doanh nghiệp: kết nối máy vào NidoOS Fleet Server để quản lý chính sách, chế độ thi và làm mới phiên học sinh."
+      "description": "Tùy chọn cho IT trường học và doanh nghiệp: kết nối máy vào NidoOS Fleet Server để quản lý chính sách, chế độ thi và làm mới phiên học sinh.",
+      "descriptionEn": "Optional tool for school and enterprise IT: enroll devices into NidoOS Fleet Server for policies, exam mode, and student session resets."
+    },
+    {
+      "id": "nidoagent-desktop",
+      "name": "NidoAgent IDE",
+      "category": "dev",
+      "source": "nido-apt",
+      "systemApp": false,
+      "protected": false,
+      "packages": ["nidoagent-desktop"],
+      "description": "Môi trường lập trình đa tác nhân AI với Git worktree, terminal và trình duyệt tích hợp sẵn cho NidoOS.",
+      "descriptionEn": "Multi-agent AI coding workspace with Git worktrees, integrated terminal, and browser built for NidoOS."
     },
     {
       "id": "docker-ce",
@@ -150,7 +189,8 @@
       "source": "vendor-apt",
       "vendorId": "docker",
       "packages": ["docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"],
-      "description": "Nền tảng container Docker chính chủ cho lập trình và triển khai dịch vụ."
+      "description": "Nền tảng container Docker chính chủ cho lập trình và triển khai dịch vụ.",
+      "descriptionEn": "Official Docker Engine and Compose container platform for development and deployment."
     },
     {
       "id": "spotify-flatpak",
@@ -159,7 +199,8 @@
       "source": "flatpak",
       "arches": ["amd64"],
       "flatpakId": "com.spotify.Client",
-      "description": "Ứng dụng nghe nhạc và podcast trực tuyến Spotify."
+      "description": "Ứng dụng nghe nhạc và podcast trực tuyến Spotify.",
+      "descriptionEn": "Spotify desktop client for music and podcasts."
     }
   ]
 }

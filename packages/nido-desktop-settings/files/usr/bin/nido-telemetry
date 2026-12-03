@@ -558,9 +558,33 @@ def cmd_send_heartbeat(force: bool, as_json: bool) -> int:
     return 0 if ok or status == 0 else 1
 
 
+def _telemetry_tx(vi: str, en: str) -> str:
+    env_lang = (os.environ.get("NIDO_HUB_LANG") or "").strip().lower()
+    if env_lang in ("vi", "en"):
+        return en if env_lang == "en" else vi
+    loc = (
+        os.environ.get("LC_ALL")
+        or os.environ.get("LC_MESSAGES")
+        or os.environ.get("LANGUAGE")
+        or os.environ.get("LANG")
+        or ""
+    ).strip()
+    low = loc.split(".", 1)[0].split(":", 1)[0].lower()
+    if low and not low.startswith(("c", "posix", "vi")):
+        return en
+    return vi
+
+
 def cmd_send_feedback(args: argparse.Namespace) -> int:
     if is_live_session():
-        res = {"ok": False, "feedbackId": "", "error": "Không thể gửi phản hồi từ phiên Live ISO dùng thử."}
+        res = {
+            "ok": False,
+            "feedbackId": "",
+            "error": _telemetry_tx(
+                "Không thể gửi phản hồi từ phiên Live ISO dùng thử.",
+                "Cannot send feedback from a Live ISO session.",
+            ),
+        }
         print(json.dumps(res, ensure_ascii=False))
         return 1
     cat = (args.category or "bug").strip().lower()
@@ -573,7 +597,14 @@ def cmd_send_feedback(args: argparse.Namespace) -> int:
         raw_msg = args.message or ""
     message = redact_text(raw_msg.strip())[:4000]
     if len(subject) < 2 or len(message) < 10:
-        res = {"ok": False, "feedbackId": "", "error": "Tiêu đề (>= 2 ký tự) và nội dung (>= 10 ký tự) không hợp lệ."}
+        res = {
+            "ok": False,
+            "feedbackId": "",
+            "error": _telemetry_tx(
+                "Tiêu đề (>= 2 ký tự) và nội dung (>= 10 ký tự) không hợp lệ.",
+                "Invalid feedback: subject requires at least 2 characters and message at least 10 characters.",
+            ),
+        }
         print(json.dumps(res, ensure_ascii=False))
         return 2
 
@@ -597,7 +628,15 @@ def cmd_send_feedback(args: argparse.Namespace) -> int:
         "ok": ok,
         "status": status,
         "feedbackId": fb_id,
-        "error": "" if ok else (err_msg or "Không kết nối được tới máy chủ phản hồi."),
+        "error": ""
+        if ok
+        else (
+            err_msg
+            or _telemetry_tx(
+                "Không kết nối được tới máy chủ phản hồi.",
+                "Could not connect to the feedback server.",
+            )
+        ),
     }
     print(json.dumps(out, ensure_ascii=False))
     return 0 if ok else 1

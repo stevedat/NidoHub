@@ -27,6 +27,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from i18n import tx
+
 SYSTEM_MANAGED_POLICY_PATH = Path("/etc/ubuntu-nido/managed-policy.json")
 AI_DISABLED_MARKER = Path("/etc/ubuntu-nido/ai-disabled")
 DEFAULT_SESSION_TOKEN_PATH = Path("/run/ubuntu-nido/ai-session.token")
@@ -400,11 +402,11 @@ def format_fleet_timestamp(raw_iso: str) -> str:
 def _validate_pem_cert_text(pem_text: str) -> tuple[bool, str]:
     clean = str(pem_text or "").strip()
     if not clean:
-        return False, "Chứng chỉ CA nội bộ bị trống."
+        return False, tx("Chứng chỉ CA nội bộ bị trống.", "Internal CA certificate is empty.")
     if len(clean.encode("utf-8", errors="ignore")) > 65536 or "\x00" in clean:
-        return False, "Tệp chứng chỉ quá lớn hoặc không đúng định dạng."
+        return False, tx("Tệp chứng chỉ quá lớn hoặc không đúng định dạng.", "Certificate file is too large or malformed.")
     if "-----BEGIN CERTIFICATE-----" not in clean or "-----END CERTIFICATE-----" not in clean:
-        return False, "Chứng chỉ nội bộ không đúng định dạng PEM."
+        return False, tx("Chứng chỉ nội bộ không đúng định dạng PEM.", "Internal certificate is not in valid PEM format.")
     return True, clean
 
 
@@ -412,7 +414,7 @@ def parse_fleet_quick_config(raw_text: str) -> tuple[bool, str, dict[str, str]]:
     """Parse Fleet quick-invite JSON, nidofleet://enroll URI, or base64 invite payload."""
     raw = str(raw_text or "").strip()
     if not raw:
-        return False, "Chưa có dữ liệu cấu hình kết nối nhanh.", {}
+        return False, tx("Chưa có dữ liệu cấu hình kết nối nhanh.", "No quick-connect configuration provided."), {}
 
     data: dict[str, Any] | None = None
     if raw.lower().startswith("nidofleet://"):
@@ -428,26 +430,33 @@ def parse_fleet_quick_config(raw_text: str) -> tuple[bool, str, dict[str, str]]:
             if isinstance(obj, dict):
                 data = obj
         except Exception:
-            return False, "Mã mời nidofleet không hợp lệ hoặc bị hỏng.", {}
+            return False, tx("Mã mời nidofleet không hợp lệ hoặc bị hỏng.", "Invalid or corrupted nidofleet invite code."), {}
     else:
         try:
             obj = json.loads(raw)
             if isinstance(obj, dict):
                 data = obj
         except Exception:
-            return False, "Cấu hình nhanh phải ở định dạng JSON hoặc liên kết nidofleet://enroll.", {}
+            return (
+                False,
+                tx(
+                    "Cấu hình nhanh phải ở định dạng JSON hoặc liên kết nidofleet://enroll.",
+                    "Quick configuration must be valid JSON or a nidofleet://enroll link.",
+                ),
+                {},
+            )
 
     if not data:
-        return False, "Không đọc được dữ liệu cấu hình từ mã mời.", {}
+        return False, tx("Không đọc được dữ liệu cấu hình từ mã mời.", "Could not read configuration data from the invite."), {}
 
     srv = str(data.get("server") or data.get("serverUrl") or data.get("url") or "").strip().rstrip("/")
     parsed_srv = urllib.parse.urlparse(srv)
     if not srv.startswith("https://") or not parsed_srv.netloc or any(c.isspace() for c in srv):
-        return False, "Cấu hình bắt buộc phải có địa chỉ máy chủ HTTPS hợp lệ.", {}
+        return False, tx("Cấu hình bắt buộc phải có địa chỉ máy chủ HTTPS hợp lệ.", "Configuration must include a valid HTTPS server URL."), {}
 
     tok = str(data.get("token") or data.get("enrollToken") or "").strip()
     if any(c.isspace() for c in tok):
-        return False, "Mã kích hoạt thiết bị trong cấu hình không được chứa khoảng trắng.", {}
+        return False, tx("Mã kích hoạt thiết bị trong cấu hình không được chứa khoảng trắng.", "Device enrollment token must not contain spaces."), {}
 
     grp = str(data.get("group") or data.get("fleetGroup") or data.get("groupHint") or "").strip()
     host = str(data.get("hostname") or data.get("deviceName") or "").strip()
@@ -463,7 +472,7 @@ def parse_fleet_quick_config(raw_text: str) -> tuple[bool, str, dict[str, str]]:
 
     return (
         True,
-        "Đã nhập cấu hình kết nối máy chủ tổ chức.",
+        tx("Đã nhập cấu hình kết nối máy chủ tổ chức.", "Imported organization server configuration."),
         {
             "server": srv,
             "token": tok,
@@ -486,7 +495,7 @@ def probe_fleet_server(
     srv = str(server_url or "").strip().rstrip("/")
     parsed = urllib.parse.urlparse(srv)
     if not srv.startswith("https://") or not parsed.netloc or any(c.isspace() for c in srv):
-        return False, "Địa chỉ máy chủ tổ chức bắt buộc phải dùng kết nối HTTPS hợp lệ.", {}
+        return False, tx("Địa chỉ máy chủ tổ chức bắt buộc phải dùng kết nối HTTPS hợp lệ.", "Organization server URL must use valid HTTPS."), {}
 
     try:
         ctx = ssl.create_default_context()
@@ -498,16 +507,16 @@ def probe_fleet_server(
         elif str(ca_file_path or "").strip():
             ca_p = Path(str(ca_file_path).strip())
             if not ca_p.is_file():
-                return False, "Không tìm thấy tệp chứng chỉ CA nội bộ đã chọn.", {}
+                return False, tx("Không tìm thấy tệp chứng chỉ CA nội bộ đã chọn.", "Selected internal CA certificate file not found."), {}
             raw_pem = ca_p.read_text(encoding="utf-8", errors="replace")
             ok_pem, pem_res = _validate_pem_cert_text(raw_pem)
             if not ok_pem:
                 return False, pem_res, {}
             ctx.load_verify_locations(cafile=str(ca_p))
     except ssl.SSLError as exc:
-        return False, f"Chứng chỉ CA nội bộ không hợp lệ: {exc}", {}
+        return False, tx(f"Chứng chỉ CA nội bộ không hợp lệ: {exc}", f"Invalid internal CA certificate: {exc}"), {}
     except OSError as exc:
-        return False, f"Không đọc được tệp chứng chỉ CA nội bộ: {exc}", {}
+        return False, tx(f"Không đọc được tệp chứng chỉ CA nội bộ: {exc}", f"Could not read internal CA certificate file: {exc}"), {}
 
     req = urllib.request.Request(
         f"{srv}/healthz",
@@ -521,23 +530,26 @@ def probe_fleet_server(
             elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
             data = json.loads(raw_body) if raw_body.strip() else {}
             if not isinstance(data, dict) or not data.get("ok"):
-                return False, "Máy chủ phản hồi nhưng không đúng chuẩn NidoOS Fleet Server (/healthz).", {}
+                return False, tx("Máy chủ phản hồi nhưng không đúng chuẩn NidoOS Fleet Server (/healthz).", "Server responded but did not match NidoOS Fleet Server (/healthz)."), {}
             key_id = str(data.get("keyId") or "").strip()
             detail_parts = [f"{elapsed_ms} ms"]
             if key_id:
-                detail_parts.append(f"khóa {key_id[:8]}")
-            return True, f"Kết nối HTTPS thành công tới NidoOS Fleet Server ({' · '.join(detail_parts)}).", data
+                detail_parts.append(tx(f"khóa {key_id[:8]}", f"key {key_id[:8]}"))
+            return True, tx(
+                f"Kết nối HTTPS thành công tới NidoOS Fleet Server ({' · '.join(detail_parts)}).",
+                f"HTTPS connection to NidoOS Fleet Server succeeded ({' · '.join(detail_parts)}).",
+            ), data
     except urllib.error.HTTPError as exc:
-        return False, f"Máy chủ trả về mã lỗi HTTP {exc.code}.", {}
+        return False, tx(f"Máy chủ trả về mã lỗi HTTP {exc.code}.", f"Server returned HTTP error {exc.code}."), {}
     except urllib.error.URLError as exc:
         reason = exc.reason
         if isinstance(reason, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(reason):
-            return False, "Chứng chỉ SSL chưa được tin cậy — hãy chọn tệp chứng chỉ CA nội bộ.", {}
+            return False, tx("Chứng chỉ SSL chưa được tin cậy — hãy chọn tệp chứng chỉ CA nội bộ.", "SSL certificate is untrusted — select an internal CA certificate file."), {}
         if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower():
-            return False, "Hết thời gian chờ kết nối tới máy chủ (vui lòng kiểm tra IP/cổng).", {}
-        return False, f"Không kết nối được tới máy chủ: {reason}", {}
+            return False, tx("Hết thời gian chờ kết nối tới máy chủ (vui lòng kiểm tra IP/cổng).", "Connection to server timed out (check IP/port)."), {}
+        return False, tx(f"Không kết nối được tới máy chủ: {reason}", f"Could not connect to server: {reason}"), {}
     except (TimeoutError, OSError, ValueError) as exc:
-        return False, f"Không kết nối được tới máy chủ: {exc}", {}
+        return False, tx(f"Không kết nối được tới máy chủ: {exc}", f"Could not connect to server: {exc}"), {}
 
 
 def read_fleet_sync_logs(
@@ -569,10 +581,10 @@ def read_fleet_sync_logs(
             if jtxt and "-- No entries --" not in jtxt:
                 if lines_out:
                     lines_out.append("")
-                    lines_out.append("--- Dịch vụ hệ thống (systemd) ---")
+                    lines_out.append(tx("--- Dịch vụ hệ thống (systemd) ---", "--- System Service Log (systemd) ---"))
                 lines_out.extend(jtxt.splitlines()[-40:])
         except Exception:
             pass
 
     text = "\n".join(lines_out).strip()
-    return text or "Chưa có nhật ký đồng bộ nào trên thiết bị này."
+    return text or tx("Chưa có nhật ký đồng bộ nào trên thiết bị này.", "No organization sync logs recorded on this device yet.")

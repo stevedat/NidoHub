@@ -1,0 +1,22 @@
+#!/bin/sh
+# URI handler for nidobox:// deep links (drop, cast, ocr)
+set -eu
+
+URI="${1:-}"
+TAB=""
+case "$URI" in
+  nidobox://drop*) TAB="drop" ;;
+  nidobox://cast*) TAB="cast" ;;
+  nidobox://ocr*) TAB="ocr" ;;
+  *) TAB="" ;;
+esac
+
+if command -v nidobox >/dev/null 2>&1; then
+  if [ -n "$TAB" ]; then
+    exec nidobox --tab "$TAB" >/dev/null 2>&1 || exec nidobox
+  fi
+  exec nidobox
+fi
+
+echo "nidobox executable not found" >&2
+exit 1

@@ -494,6 +494,44 @@ def _copy_text_to_clipboard(text: str) -> bool:
     return False
 
 
+def _tray_lang() -> str:
+    for env_key in ("NIDO_TRAY_LANG", "NIDO_HUB_LANG"):
+        val = (os.environ.get(env_key) or "").strip().lower()
+        if val in ("vi", "en"):
+            return val
+    try:
+        cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+        prefs_path = Path(cfg_home) / "ubuntu-nido" / "hub-prefs.json"
+        if prefs_path.is_file():
+            raw = prefs_path.read_text(encoding="utf-8", errors="replace")
+            for cand in ('"en"', '"vi"'):
+                if '"lang"' in raw and cand in raw:
+                    idx_k = raw.find('"lang"')
+                    snippet = raw[idx_k : idx_k + 32]
+                    if '"en"' in snippet:
+                        return "en"
+                    if '"vi"' in snippet:
+                        return "vi"
+    except OSError:
+        pass
+    loc = (
+        os.environ.get("LC_ALL")
+        or os.environ.get("LC_MESSAGES")
+        or os.environ.get("LANGUAGE")
+        or os.environ.get("LANG")
+        or ""
+    ).strip()
+    low = loc.split(".", 1)[0].split(":", 1)[0].lower()
+    if low and not low.startswith(("c", "posix", "vi")):
+        return "en"
+    return "vi"
+
+
+def _tx(vi: str, en: str, lang: str | None = None) -> str:
+    use_lang = lang if lang in ("vi", "en") else _tray_lang()
+    return en if use_lang == "en" else vi
+
+
 def build_menu_items(
     drop_running: bool,
     drop_url: str = "",
@@ -504,21 +542,22 @@ def build_menu_items(
     live_virtual: bool = False,
     live_title: str = "",
     cast_url: str = "",
+    lang: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return ordered flat menu specification for com.canonical.dbusmenu."""
     if drop_running and live_mode == "cast" and live_virtual:
-        share_label = "Đang mở rộng màn hình — Mở mã QR"
+        share_label = _tx("Đang mở rộng màn hình — Mở mã QR", "Extending Display — Open QR", lang)
     elif drop_running and live_mode == "cast":
-        share_label = "Đang chiếu màn hình — Mở mã QR"
+        share_label = _tx("Đang chiếu màn hình — Mở mã QR", "Screen Mirroring — Open QR", lang)
     elif drop_running:
-        share_label = "Đang chia sẻ LAN — Mở mã QR"
+        share_label = _tx("Đang chia sẻ LAN — Mở mã QR", "LAN Sharing Active — Open QR", lang)
     else:
-        share_label = "Chia sẻ nhanh qua mạng LAN"
+        share_label = _tx("Chia sẻ nhanh qua mạng LAN", "Quick LAN Share", lang)
     items: list[dict[str, Any]] = [
         {
             "id": 1,
             "type": "standard",
-            "label": "Chụp màn hình & Đọc chữ (OCR)",
+            "label": _tx("Chụp màn hình & Đọc chữ (OCR)", "Capture & OCR", lang),
             "icon-name": "camera-photo-symbolic",
             "visible": True,
             "enabled": True,
@@ -537,7 +576,11 @@ def build_menu_items(
     if drop_running:
         if live_mode == "cast":
             clean_title = (live_title or "").replace("_", " ").strip()[:24]
-            stop_live_lbl = "Dừng mở rộng màn hình" if live_virtual else "Dừng chiếu màn hình"
+            stop_live_lbl = (
+                _tx("Dừng mở rộng màn hình", "Stop Extended Display", lang)
+                if live_virtual
+                else _tx("Dừng chiếu màn hình", "Stop Screen Mirroring", lang)
+            )
             if clean_title:
                 stop_live_lbl = f"{stop_live_lbl} · {clean_title}"
             items.append(
@@ -556,7 +599,7 @@ def build_menu_items(
                     {
                         "id": 7,
                         "type": "standard",
-                        "label": "Chép liên kết màn hình phụ",
+                        "label": _tx("Chép liên kết màn hình phụ", "Copy Display Link", lang),
                         "icon-name": "edit-copy-symbolic",
                         "visible": True,
                         "enabled": True,
@@ -568,7 +611,7 @@ def build_menu_items(
                 {
                     "id": 6,
                     "type": "standard",
-                    "label": "Dừng chiếu ảnh Live View",
+                    "label": _tx("Dừng chiếu ảnh Live View", "Stop Live Image View", lang),
                     "icon-name": "image-x-generic-symbolic",
                     "visible": True,
                     "enabled": True,
@@ -580,7 +623,7 @@ def build_menu_items(
                 {
                     "id": 4,
                     "type": "standard",
-                    "label": "Chép liên kết LAN",
+                    "label": _tx("Chép liên kết LAN", "Copy LAN Link", lang),
                     "icon-name": "edit-copy-symbolic",
                     "visible": True,
                     "enabled": True,
@@ -591,7 +634,7 @@ def build_menu_items(
             {
                 "id": 3,
                 "type": "standard",
-                "label": "Dừng chia sẻ LAN",
+                "label": _tx("Dừng chia sẻ LAN", "Stop LAN Sharing", lang),
                 "icon-name": "process-stop-symbolic",
                 "visible": True,
                 "enabled": True,
@@ -600,7 +643,11 @@ def build_menu_items(
         )
     if kvm_running:
         clean_peer = (kvm_peer or "").strip().replace("_", " ")
-        role_lbl = "Dừng NidoKVM (Host)" if kvm_role == "host" else "Ngắt kết nối NidoKVM"
+        role_lbl = (
+            _tx("Dừng NidoKVM (Host)", "Stop NidoKVM (Host)", lang)
+            if kvm_role == "host"
+            else _tx("Ngắt kết nối NidoKVM", "Disconnect NidoKVM", lang)
+        )
         if clean_peer:
             role_lbl = f"{role_lbl} · {clean_peer}"
         items.append(
@@ -625,7 +672,7 @@ def build_menu_items(
             {
                 "id": 11,
                 "type": "standard",
-                "label": "Mở NidoBox",
+                "label": _tx("Mở NidoBox", "Open NidoBox", lang),
                 "icon-name": "com.nidoholdings.NidoBox",
                 "visible": True,
                 "enabled": True,
@@ -634,7 +681,7 @@ def build_menu_items(
             {
                 "id": 12,
                 "type": "standard",
-                "label": "Mở NidoHub",
+                "label": _tx("Mở NidoHub", "Open NidoHub", lang),
                 "icon-name": "com.nidoholdings.NidoHub",
                 "visible": True,
                 "enabled": True,
@@ -649,7 +696,7 @@ def build_menu_items(
             {
                 "id": 21,
                 "type": "standard",
-                "label": "Ẩn biểu tượng tạm thời",
+                "label": _tx("Ẩn biểu tượng tạm thời", "Hide Tray Icon", lang),
                 "icon-name": "window-close-symbolic",
                 "visible": True,
                 "enabled": True,
@@ -935,7 +982,10 @@ def run_tray() -> int:
                 def copy_worker() -> None:
                     copied = _copy_text_to_clipboard(drop_url)
                     if copied:
-                        _send_notification_blocking("NidoBox", f"Đã chép liên kết LAN: {drop_url}")
+                        _send_notification_blocking(
+                            "NidoBox",
+                            _tx(f"Đã chép liên kết LAN: {drop_url}", f"Copied LAN link: {drop_url}"),
+                        )
 
                 threading.Thread(target=copy_worker, daemon=True).start()
             return True
@@ -947,7 +997,10 @@ def run_tray() -> int:
                 def copy_cast_worker() -> None:
                     copied = _copy_text_to_clipboard(cast_url)
                     if copied:
-                        _send_notification_blocking("NidoBox", f"Đã chép liên kết màn hình phụ: {cast_url}")
+                        _send_notification_blocking(
+                            "NidoBox",
+                            _tx(f"Đã chép liên kết màn hình phụ: {cast_url}", f"Copied display link: {cast_url}"),
+                        )
 
                 threading.Thread(target=copy_cast_worker, daemon=True).start()
             return True
@@ -971,7 +1024,10 @@ def run_tray() -> int:
                     except Exception:
                         ok_stop = False
                     if ok_stop:
-                        _send_notification_blocking("NidoBox", "Đã dừng chia sẻ tệp qua mạng LAN.")
+                        _send_notification_blocking(
+                            "NidoBox",
+                            _tx("Đã dừng chia sẻ tệp qua mạng LAN.", "Stopped LAN file sharing."),
+                        )
 
                     def after_stop() -> bool:
                         if _refresh_items():
@@ -991,9 +1047,9 @@ def run_tray() -> int:
                 ok_stop = stop_nidodrop_live()
                 if ok_stop:
                     msg = (
-                        "Đã dừng mở rộng màn hình."
+                        _tx("Đã dừng mở rộng màn hình.", "Stopped extended display.")
                         if was_virtual
-                        else "Đã dừng chiếu màn hình."
+                        else _tx("Đã dừng chiếu màn hình.", "Stopped screen mirroring.")
                     )
                     _send_notification_blocking("NidoBox", msg)
 
@@ -1012,7 +1068,10 @@ def run_tray() -> int:
             def kvm_worker() -> None:
                 ok_stop = stop_nidokvm()
                 if ok_stop:
-                    _send_notification_blocking("NidoBox", "Đã dừng chia sẻ chuột & phím NidoKVM.")
+                    _send_notification_blocking(
+                        "NidoBox",
+                        _tx("Đã dừng chia sẻ chuột & phím NidoKVM.", "Stopped NidoKVM input sharing."),
+                    )
 
                 def after_kvm_stop() -> bool:
                     if _refresh_items():
@@ -1057,7 +1116,7 @@ def run_tray() -> int:
             cur_icon = resolve_tray_icon_name(bool(state["drop_running"] or state["kvm_running"]))
             return GLib.Variant(
                 "(sa(iiay)ss)",
-                (cur_icon, [], "NidoBox", "Chụp màn hình OCR & tiện ích NidoOS"),
+                (cur_icon, [], "NidoBox", _tx("Chụp màn hình OCR & tiện ích NidoOS", "OCR screen capture & NidoOS utilities")),
             )
         return None
 
@@ -1281,15 +1340,22 @@ def run_self_test() -> int:
     except ImportError:
         pass
 
-    idle_items = build_menu_items(False, "")
+    idle_items = build_menu_items(False, "", lang="vi")
     idle_ids = [it["id"] for it in idle_items]
     assert idle_ids == [1, 2, 10, 11, 12, 20, 21], idle_ids
     assert 3 not in idle_ids and 4 not in idle_ids
 
-    active_no_url = build_menu_items(True, "")
+    en_items = build_menu_items(True, "http://192.168.1.50:8765", True, "host", "MacBook_Pro", "cast", True, "iPad_Pro", "http://192.168.1.50:54321/cast?k=abc", lang="en")
+    for it in en_items:
+        lbl = str(it.get("label") or "")
+        assert all(ord(ch) < 128 or ch in ("·", "—") for ch in lbl), f"Unexpected non-English label in tray: {lbl!r}"
+    assert any(it["id"] == 1 and it["label"] == "Capture & OCR" for it in en_items), en_items
+    assert any(it["id"] == 6 and it["label"] == "Stop Extended Display · iPad Pro" for it in en_items), en_items
+
+    active_no_url = build_menu_items(True, "", lang="vi")
     assert [it["id"] for it in active_no_url] == [1, 2, 3, 10, 11, 12, 20, 21]
 
-    active_items = build_menu_items(True, "http://192.168.1.50:8765")
+    active_items = build_menu_items(True, "http://192.168.1.50:8765", lang="vi")
     active_ids = [it["id"] for it in active_items]
     assert active_ids == [1, 2, 4, 3, 10, 11, 12, 20, 21], active_ids
     assert any(it["id"] == 4 and it["label"] == "Chép liên kết LAN" for it in active_items)
@@ -1372,7 +1438,7 @@ def run_self_test() -> int:
         try:
             k_run, k_role, k_peer = probe_nidokvm_state(runtime_dir=rdir, uid=1000, timeout=1.0)
             assert (k_run, k_role, k_peer) == (True, "host", "MacBook Pro"), (k_run, k_role, k_peer)
-            kvm_items = build_menu_items(False, "", k_run, k_role, k_peer)
+            kvm_items = build_menu_items(False, "", k_run, k_role, k_peer, lang="vi")
             assert [it["id"] for it in kvm_items] == [1, 2, 5, 10, 11, 12, 20, 21]
             assert any(it["id"] == 5 and "MacBook Pro" in it["label"] and "_" not in it["label"] for it in kvm_items)
             assert stop_nidokvm(runtime_dir=rdir, uid=1000, timeout=1.0) is True
@@ -1426,7 +1492,7 @@ def run_self_test() -> int:
                 True,
                 "iPad Pro",
             ), (c_run, c_url, c_cast_url, c_mode, c_virt, c_title)
-            cast_items = build_menu_items(c_run, c_url, False, "", "", c_mode, c_virt, c_title, c_cast_url)
+            cast_items = build_menu_items(c_run, c_url, False, "", "", c_mode, c_virt, c_title, c_cast_url, lang="vi")
             assert [it["id"] for it in cast_items] == [1, 2, 6, 7, 4, 3, 10, 11, 12, 20, 21], cast_items
             assert any(it["id"] == 7 and it["action"] == "copy_cast_url" for it in cast_items)
             assert any(it["id"] == 2 and "Đang mở rộng màn hình" in it["label"] for it in cast_items)

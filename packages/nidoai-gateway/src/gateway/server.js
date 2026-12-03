@@ -311,6 +311,16 @@ async function executeUpstreamCall(backend, reqData, wantClientStream, res, requ
     if (reqData.response_format !== undefined) {
         upstreamPayload.response_format = reqData.response_format;
     }
+    if (reqData.tools !== undefined)
+        upstreamPayload.tools = reqData.tools;
+    if (reqData.tool_choice !== undefined)
+        upstreamPayload.tool_choice = reqData.tool_choice;
+    if (reqData.parallel_tool_calls !== undefined)
+        upstreamPayload.parallel_tool_calls = reqData.parallel_tool_calls;
+    if (reqData.reasoning_effort !== undefined)
+        upstreamPayload.reasoning_effort = reqData.reasoning_effort;
+    if (reqData.stream_options !== undefined && backend.kind === 'openai')
+        upstreamPayload.stream_options = reqData.stream_options;
     const callStartMs = performance.now();
     let upstreamRes;
     try {
@@ -366,6 +376,7 @@ async function executeUpstreamCall(backend, reqData, wantClientStream, res, requ
     let ttftMs = null;
     let emittedStreamBytes = false;
     let aggregatedText = '';
+    const aggregatedToolCalls = new Map();
     let finishReason = null;
     let sawFinishReason = false;
     let sawDoneMarker = false;
@@ -395,7 +406,8 @@ async function executeUpstreamCall(backend, reqData, wantClientStream, res, requ
         const firstChoice = (parsed.choices[0] ?? {});
         const delta = (firstChoice.delta ?? {});
         const deltaContent = typeof delta.content === 'string' ? delta.content : '';
-        if (deltaContent.length > 0 && ttftMs === null) {
+        const hasToolDelta = Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0;
+        if ((deltaContent.length > 0 || hasToolDelta) && ttftMs === null) {
             ttftMs = Math.round(performance.now() - callStartMs);
         }
         if (typeof firstChoice.finish_reason === 'string' &&
@@ -420,6 +432,29 @@ async function executeUpstreamCall(backend, reqData, wantClientStream, res, requ
         }
         else {
             aggregatedText += deltaContent;
+            if (hasToolDelta) {
+                for (const tc of delta.tool_calls) {
+                    if (typeof tc !== 'object' || tc === null)
+                        continue;
+                    const idx = typeof tc.index === 'number' ? tc.index : 0;
+                    const existing = aggregatedToolCalls.get(idx) ?? {
+                        id: '',
+                        type: 'function',
+                        function: { name: '', arguments: '' },
+                    };
+                    if (typeof tc.id === 'string' && tc.id)
+                        existing.id = tc.id;
+                    if (typeof tc.type === 'string' && tc.type)
+                        existing.type = tc.type;
+                    if (tc.function && typeof tc.function === 'object') {
+                        if (typeof tc.function.name === 'string' && tc.function.name)
+                            existing.function.name += tc.function.name;
+                        if (typeof tc.function.arguments === 'string')
+                            existing.function.arguments += tc.function.arguments;
+                    }
+                    aggregatedToolCalls.set(idx, existing);
+                }
+            }
         }
     };
     try {
@@ -525,6 +560,14 @@ async function executeUpstreamCall(backend, reqData, wantClientStream, res, requ
         res.end();
     }
     else {
+        const finalToolCalls = [...aggregatedToolCalls.entries()]
+            .sort((a, b) => a[0] - b[0])
+            .map(([, tc]) => tc);
+        const messagePayload = {
+            role: 'assistant',
+            content: finalToolCalls.length > 0 && aggregatedText.length === 0 ? null : aggregatedText,
+            ...(finalToolCalls.length > 0 ? { tool_calls: finalToolCalls } : {}),
+        };
         sendJson(res, 200, {
             id: responseId,
             object: 'chat.completion',
@@ -533,10 +576,7 @@ async function executeUpstreamCall(backend, reqData, wantClientStream, res, requ
             choices: [
                 {
                     index: 0,
-                    message: {
-                        role: 'assistant',
-                        content: aggregatedText,
-                    },
+                    message: messagePayload,
                     finish_reason: finishReason,
                 },
             ],

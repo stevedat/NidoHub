@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from agent_accounts import NIDO_ACCOUNT_SECRET_KEYS, NidoSecretStore
+from i18n import tx
 
 DEFAULT_NIDO_AUTH_URL = "https://ahjpwfyaadpqyldxfjvi.supabase.co"
 # Public publishable Supabase anon client key (role=anon, RLS-protected, matches NidoOffice Desktop).
@@ -231,8 +232,8 @@ def format_nido_plan_name(plan_code: str, is_pro: bool) -> str:
             return "Nido Enterprise"
         if "apple" in code or "iap" in code:
             return "Nido AI Pro"
-        return "Gói Đồng Hành (Pro)"
-    return "Miễn phí (Free)"
+        return tx("Gói Đồng Hành (Pro)", "Companion Plan (Pro)")
+    return tx("Miễn phí (Free)", "Free Plan")
 
 
 def normalize_quota_snapshot(raw: Any) -> dict[str, Any] | None:
@@ -582,7 +583,7 @@ class NidoAccountManager:
     ) -> tuple[bool, str, dict[str, Any] | None]:
         clean_email = email.strip()
         if not clean_email or not password:
-            return False, "Vui lòng nhập đầy đủ Email và Mật khẩu.", None
+            return False, tx("Vui lòng nhập đầy đủ Email và Mật khẩu.", "Please enter both Email and Password."), None
         cfg = self.provider_config()
         status, data, err = self.http_requester(
             "POST",
@@ -595,7 +596,7 @@ class NidoAccountManager:
             msg = ""
             if isinstance(data, dict):
                 msg = str(data.get("error_description") or data.get("msg") or data.get("error") or "")
-            return False, msg or err or "Đăng nhập không thành công. Kiểm tra lại Email hoặc Mật khẩu.", None
+            return False, msg or err or tx("Đăng nhập không thành công. Kiểm tra lại Email hoặc Mật khẩu.", "Sign-in failed. Check your Email or Password."), None
 
         user_obj = data.get("user") if isinstance(data.get("user"), dict) else {}
         profile = self._finish_auth_session(
@@ -609,12 +610,15 @@ class NidoAccountManager:
         plan_note = profile.get("planName", "")
         quota = profile.get("quota") or {}
         if profile.get("isPro") and quota:
-            msg = (
-                f"Đã đăng nhập {profile.get('email')} ({plan_note} · còn "
-                f"{quota.get('aiCreditsRemaining', 0)}/{quota.get('aiCreditsQuota', 0)} lượt AI)."
+            msg = tx(
+                f"Đã đăng nhập {profile.get('email')} ({plan_note} · còn {quota.get('aiCreditsRemaining', 0)}/{quota.get('aiCreditsQuota', 0)} lượt AI).",
+                f"Signed in as {profile.get('email')} ({plan_note} · {quota.get('aiCreditsRemaining', 0)}/{quota.get('aiCreditsQuota', 0)} AI credits remaining).",
             )
         else:
-            msg = f"Đã đăng nhập {profile.get('email')} ({plan_note})."
+            msg = tx(
+                f"Đã đăng nhập {profile.get('email')} ({plan_note}).",
+                f"Signed in as {profile.get('email')} ({plan_note}).",
+            )
         return True, msg, profile
 
     def register(
@@ -627,9 +631,9 @@ class NidoAccountManager:
         clean_email = email.strip()
         clean_name = full_name.strip()
         if not clean_email or not password:
-            return False, "Vui lòng nhập đầy đủ Email và Mật khẩu.", {}
+            return False, tx("Vui lòng nhập đầy đủ Email và Mật khẩu.", "Please enter both Email and Password."), {}
         if len(password) < 6:
-            return False, "Mật khẩu cần tối thiểu 6 ký tự.", {}
+            return False, tx("Mật khẩu cần tối thiểu 6 ký tự.", "Password must be at least 6 characters."), {}
 
         cfg = self.provider_config()
         payload: dict[str, Any] = {"email": clean_email, "password": password}
@@ -647,13 +651,16 @@ class NidoAccountManager:
             msg = ""
             if isinstance(data, dict):
                 msg = str(data.get("error_description") or data.get("msg") or data.get("error") or "")
-            return False, msg or err or "Không tạo được tài khoản mới. Vui lòng thử lại.", {}
+            return False, msg or err or tx("Không tạo được tài khoản mới. Vui lòng thử lại.", "Could not create account. Please try again."), {}
 
         access_token = str(data.get("access_token") or "").strip()
         if not access_token:
             return (
                 True,
-                f"Đã tạo tài khoản {clean_email}. Kiểm tra hộp thư để xác nhận email rồi đăng nhập.",
+                tx(
+                    f"Đã tạo tài khoản {clean_email}. Kiểm tra hộp thư để xác nhận email rồi đăng nhập.",
+                    f"Created account {clean_email}. Check your inbox to confirm your email, then sign in.",
+                ),
                 {"emailConfirmationRequired": True, "email": clean_email},
             )
 
@@ -667,12 +674,12 @@ class NidoAccountManager:
             fallback_name=clean_name,
             set_as_primary=set_as_primary,
         )
-        return True, f"Đã tạo và đăng nhập {clean_email}.", {"profile": profile}
+        return True, tx(f"Đã tạo và đăng nhập {clean_email}.", f"Created account and signed in as {clean_email}."), {"profile": profile}
 
     def resend_confirmation(self, email: str) -> tuple[bool, str]:
         clean_email = email.strip()
         if not clean_email:
-            return False, "Thiếu địa chỉ Email cần gửi lại xác nhận."
+            return False, tx("Thiếu địa chỉ Email cần gửi lại xác nhận.", "Please provide an Email address to resend confirmation.")
         cfg = self.provider_config()
         status, data, err = self.http_requester(
             "POST",
@@ -682,11 +689,11 @@ class NidoAccountManager:
             AUTH_TIMEOUT_SEC,
         )
         if status in (200, 201, 204):
-            return True, f"Đã gửi lại email xác nhận tới {clean_email}."
+            return True, tx(f"Đã gửi lại email xác nhận tới {clean_email}.", f"Confirmation email resent to {clean_email}.")
         if status == 429:
-            return False, "Bạn vừa yêu cầu gửi lại email. Vui lòng chờ 60 giây rồi thử lại."
+            return False, tx("Bạn vừa yêu cầu gửi lại email. Vui lòng chờ 60 giây rồi thử lại.", "Confirmation email recently sent. Please wait 60 seconds before retrying.")
         msg = data.get("msg") or data.get("error_description") or data.get("error") if isinstance(data, dict) else ""
-        return False, str(msg or err or f"Gửi lại xác nhận thất bại (HTTP {status}).")
+        return False, str(msg or err or tx(f"Gửi lại xác nhận thất bại (HTTP {status}).", f"Failed to resend confirmation (HTTP {status})."))
 
     def _is_refresh_lock_stale(self, lock_path: Path, stale_sec: float = 20.0) -> bool:
         try:
@@ -737,7 +744,7 @@ class NidoAccountManager:
         access_token, refresh_token = self._load_tokens()
         profile = self.read_profile()
         if not access_token and not refresh_token:
-            return False, "Chưa đăng nhập Tài khoản Nido.", None
+            return False, tx("Chưa đăng nhập Tài khoản Nido.", "Not signed in to a Nido Account."), None
 
         cfg = self.provider_config()
         if (force or not is_jwt_fresh(access_token)) and refresh_token:
@@ -775,14 +782,14 @@ class NidoAccountManager:
                         else:
                             self._clear_tokens()
                             self.clear_profile()
-                            return False, "Phiên đăng nhập Tài khoản Nido đã hết hạn. Vui lòng đăng nhập lại.", None
+                            return False, tx("Phiên đăng nhập Tài khoản Nido đã hết hạn. Vui lòng đăng nhập lại.", "Your Nido Account session expired. Please sign in again."), None
                     elif st_r == 200 and isinstance(data_r, dict) and data_r.get("access_token"):
                         access_token = str(data_r["access_token"]).strip()
                         next_refresh = str(data_r.get("refresh_token") or refresh_token).strip()
                         self._save_tokens(access_token, next_refresh, set_as_primary=False)
                         refresh_token = next_refresh
                     elif not access_token:
-                        return False, f"Không làm mới được phiên Nido: {err_r or st_r}", profile
+                        return False, tx(f"Không làm mới được phiên Nido: {err_r or st_r}", f"Could not refresh Nido session: {err_r or st_r}"), profile
             finally:
                 if lock_path is not None:
                     try:
@@ -794,7 +801,7 @@ class NidoAccountManager:
         if not quota_res.get("ok"):
             if quota_res.get("status") == 401 and refresh_token and not force:
                 return self.refresh_session(force=True)
-            return False, str(quota_res.get("error") or "Không kiểm tra được trạng thái tài khoản."), profile
+            return False, str(quota_res.get("error") or tx("Không kiểm tra được trạng thái tài khoản.", "Could not check account status.")), profile
 
         prev = profile or {}
         is_pro = bool(quota_res.get("isPro"))
@@ -816,9 +823,9 @@ class NidoAccountManager:
             updated_raw["quota"] = quota_res["quota"]
         written = self.write_profile(updated_raw)
         quota = (written or updated_raw).get("quota") or {}
-        msg = (
-            f"Đã làm mới Tài khoản Nido ({updated_raw['planName']} · còn "
-            f"{quota.get('aiCreditsRemaining', 0)}/{quota.get('aiCreditsQuota', 0)} lượt AI)."
+        msg = tx(
+            f"Đã làm mới Tài khoản Nido ({updated_raw['planName']} · còn {quota.get('aiCreditsRemaining', 0)}/{quota.get('aiCreditsQuota', 0)} lượt AI).",
+            f"Refreshed Nido Account ({updated_raw['planName']} · {quota.get('aiCreditsRemaining', 0)}/{quota.get('aiCreditsQuota', 0)} AI credits left).",
         )
         return True, msg, written or updated_raw
 
@@ -835,7 +842,7 @@ class NidoAccountManager:
             )
         self._clear_tokens()
         self.clear_profile()
-        return True, "Đã đăng xuất Tài khoản Nido."
+        return True, tx("Đã đăng xuất Tài khoản Nido.", "Signed out of Nido Account.")
 
     # --- Stage 3: Non-Secret OS Settings Sync (Sen Viet, NidoBox, AI Policy) ---
 
@@ -923,28 +930,28 @@ class NidoAccountManager:
             profile["updatedAt"] = now_iso
             self.write_profile(profile)
 
-        return True, f"Đã sao lưu {len(items)} nhóm cài đặt NidoOS tới {target}.", target
+        return True, tx(f"Đã sao lưu {len(items)} nhóm cài đặt NidoOS tới {target}.", f"Backed up {len(items)} NidoOS settings group(s) to {target}."), target
 
     def import_sync_bundle(self, src_path: Path | None = None) -> tuple[bool, str, list[str]]:
         source = src_path or self.default_sync_bundle_path
         if not source.is_file():
-            return False, f"Không tìm thấy tệp sao lưu cài đặt tại {source}.", []
+            return False, tx(f"Không tìm thấy tệp sao lưu cài đặt tại {source}.", f"Backup file not found at {source}."), []
         try:
             bundle = json.loads(source.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            return False, f"Tệp sao lưu không hợp lệ: {exc}", []
+            return False, tx(f"Tệp sao lưu không hợp lệ: {exc}", f"Invalid backup file: {exc}"), []
         if not isinstance(bundle, dict) or bundle.get("schemaVersion") != 1:
-            return False, "Định dạng tệp sao lưu cài đặt NidoOS không được hỗ trợ.", []
+            return False, tx("Định dạng tệp sao lưu cài đặt NidoOS không được hỗ trợ.", "Unsupported NidoOS settings backup format."), []
         raw_items = bundle.get("items")
         if not isinstance(raw_items, dict):
-            return False, "Tệp sao lưu thiếu mục cài đặt hợp lệ.", []
+            return False, tx("Tệp sao lưu thiếu mục cài đặt hợp lệ.", "Backup file contains no valid settings sections."), []
 
         expected_sha = str(bundle.get("sha256") or "").strip().lower()
         if expected_sha:
             canonical = json.dumps(raw_items, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
             actual_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             if actual_sha != expected_sha:
-                return False, "Mã kiểm tra toàn vẹn tệp sao lưu (SHA256) không khớp.", []
+                return False, tx("Mã kiểm tra toàn vẹn tệp sao lưu (SHA256) không khớp.", "Backup integrity checksum verification failed."), []
 
         items = _strip_sensitive_dict_keys(
             {k: v for k, v in raw_items.items() if k in _SYNC_ALLOWED_KEYS}
@@ -986,6 +993,6 @@ class NidoAccountManager:
             restored.append("ai-policy")
 
         if not restored:
-            return False, "Tệp sao lưu không chứa mục cài đặt nào có thể khôi phục.", []
+            return False, tx("Tệp sao lưu không chứa mục cài đặt nào có thể khôi phục.", "Backup file contains no restorable settings."), []
 
-        return True, f"Đã khôi phục {len(restored)} mục cài đặt ({', '.join(restored)}).", restored
+        return True, tx(f"Đã khôi phục {len(restored)} mục cài đặt ({', '.join(restored)}).", f"Restored {len(restored)} settings group(s) ({', '.join(restored)})."), restored

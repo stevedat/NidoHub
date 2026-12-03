@@ -593,6 +593,83 @@ def _write_diag_log(
         pass
 
 
+def compute_migrated_favorite_apps(current: list[str]) -> list[str] | None:
+    """Strip legacy default Terminal pin from dock without altering customized docks."""
+    core_dock = [
+        "firefox.desktop",
+        "org.gnome.Nautilus.desktop",
+        "org.gnome.Geary.desktop",
+        "nidooffice.desktop",
+        "com.nidoholdings.NidoHub.desktop",
+        "com.nidoholdings.NidoBox.desktop",
+    ]
+    legacy_defaults = (
+        [*core_dock, "org.gnome.Ptyxis.desktop"],
+        [*core_dock, "org.gnome.Terminal.desktop"],
+    )
+    if current in legacy_defaults:
+        return list(core_dock)
+    return None
+
+
+def migrate_legacy_dock_and_folders(home_dir: Path) -> None:
+    """One-time migration removing legacy Terminal dock pin & resetting unlocalized folder names."""
+    stamp = home_dir / ".config" / "ubuntu-nido" / "dock-no-terminal-v2.stamp"
+    if stamp.is_file():
+        return
+    env = dict(os.environ)
+    dconf_bin = shutil.which("dconf")
+    if not dconf_bin:
+        return
+    gsettings_bin = shutil.which("gsettings")
+    reads_ok = True
+    try:
+        res_fav = _run([dconf_bin, "read", "/org/gnome/shell/favorite-apps"], env, timeout=4.0)
+        if res_fav.returncode != 0:
+            reads_ok = False
+        elif (res_fav.stdout or "").strip():
+            parsed = ast.literal_eval((res_fav.stdout or "").strip())
+            if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                migrated = compute_migrated_favorite_apps(parsed)
+                if migrated is not None:
+                    _run([dconf_bin, "reset", "/org/gnome/shell/favorite-apps"], env, timeout=4.0)
+                    if gsettings_bin:
+                        res_after = _run(
+                            [gsettings_bin, "get", "org.gnome.shell", "favorite-apps"],
+                            env,
+                            timeout=4.0,
+                        )
+                        after_out = res_after.stdout or ""
+                        if res_after.returncode == 0 and (
+                            "org.gnome.Ptyxis.desktop" in after_out
+                            or "org.gnome.Terminal.desktop" in after_out
+                        ):
+                            fmt = "[" + ", ".join(f"'{x}'" for x in migrated) + "]"
+                            _run([gsettings_bin, "set", "org.gnome.shell", "favorite-apps", fmt], env, timeout=4.0)
+    except Exception:
+        reads_ok = False
+
+    legacy_folder_names = {
+        "System": "'Hệ thống'",
+        "Utilities": "'Tiện ích'",
+        "Media": "'Đa phương tiện'",
+    }
+    for folder_id, old_val in legacy_folder_names.items():
+        key_path = f"/org/gnome/desktop/app-folders/folders/{folder_id}/name"
+        res_f = _run([dconf_bin, "read", key_path], env, timeout=4.0)
+        if res_f.returncode != 0:
+            reads_ok = False
+        elif (res_f.stdout or "").strip() == old_val:
+            _run([dconf_bin, "reset", key_path], env, timeout=4.0)
+
+    if reads_ok:
+        try:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text("v2\n", encoding="utf-8")
+        except OSError:
+            pass
+
+
 def _mark_vielotus_onboarded(home_dir: Path) -> None:
     try:
         vl_marker = home_dir / ".config" / "vielotus" / ".onboarded"
@@ -906,6 +983,97 @@ def run_self_test() -> int:
         marker.write_text(MARKER_VALUE, encoding="utf-8")
         assert is_marker_current(marker) is True
 
+    migrated_ptyxis = compute_migrated_favorite_apps([
+        "firefox.desktop",
+        "org.gnome.Nautilus.desktop",
+        "org.gnome.Geary.desktop",
+        "nidooffice.desktop",
+        "com.nidoholdings.NidoHub.desktop",
+        "com.nidoholdings.NidoBox.desktop",
+        "org.gnome.Ptyxis.desktop",
+    ])
+    assert migrated_ptyxis == [
+        "firefox.desktop",
+        "org.gnome.Nautilus.desktop",
+        "org.gnome.Geary.desktop",
+        "nidooffice.desktop",
+        "com.nidoholdings.NidoHub.desktop",
+        "com.nidoholdings.NidoBox.desktop",
+    ], migrated_ptyxis
+    migrated_term = compute_migrated_favorite_apps([
+        "firefox.desktop",
+        "org.gnome.Nautilus.desktop",
+        "org.gnome.Geary.desktop",
+        "nidooffice.desktop",
+        "com.nidoholdings.NidoHub.desktop",
+        "com.nidoholdings.NidoBox.desktop",
+        "org.gnome.Terminal.desktop",
+    ])
+    assert migrated_term == migrated_ptyxis, migrated_term
+    assert compute_migrated_favorite_apps([
+        "firefox.desktop",
+        "org.gnome.Ptyxis.desktop",
+        "code.desktop",
+    ]) is None
+
+    # 9. End-to-end test of migrate_legacy_dock_and_folders() with stub dconf/gsettings
+    with tempfile.TemporaryDirectory() as td_mig:
+        mig_root = Path(td_mig)
+        mig_home = mig_root / "home"
+        mig_home.mkdir()
+        stub_bin = mig_root / "bin"
+        stub_bin.mkdir()
+        log_file = mig_root / "calls.log"
+        dconf_stub = stub_bin / "dconf"
+        dconf_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"log = open({str(log_file)!r}, 'a', encoding='utf-8')\n"
+            "log.write('dconf ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+            "log.close()\n"
+            "if sys.argv[1:3] == ['read', '/org/gnome/shell/favorite-apps']:\n"
+            "    print(\"['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop', 'org.gnome.Ptyxis.desktop']\")\n"
+            "elif sys.argv[1:3] == ['read', '/org/gnome/desktop/app-folders/folders/System/name']:\n"
+            "    print(\"'Hệ thống'\")\n"
+            "elif sys.argv[1:3] == ['read', '/org/gnome/desktop/app-folders/folders/Utilities/name']:\n"
+            "    print(\"'Tiện ích'\")\n"
+            "elif sys.argv[1:3] == ['read', '/org/gnome/desktop/app-folders/folders/Media/name']:\n"
+            "    print(\"'Đa phương tiện'\")\n",
+            encoding="utf-8",
+        )
+        dconf_stub.chmod(0o755)
+        gsettings_stub = stub_bin / "gsettings"
+        gsettings_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"log = open({str(log_file)!r}, 'a', encoding='utf-8')\n"
+            "log.write('gsettings ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+            "log.close()\n"
+            "if sys.argv[1:4] == ['get', 'org.gnome.shell', 'favorite-apps']:\n"
+            "    print(\"['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop']\")\n",
+            encoding="utf-8",
+        )
+        gsettings_stub.chmod(0o755)
+
+        prev_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{stub_bin}{os.pathsep}{prev_path}"
+        try:
+            migrate_legacy_dock_and_folders(mig_home)
+            logged = log_file.read_text(encoding="utf-8").splitlines()
+            assert "dconf reset /org/gnome/shell/favorite-apps" in logged, logged
+            assert "dconf reset /org/gnome/desktop/app-folders/folders/System/name" in logged, logged
+            assert "dconf reset /org/gnome/desktop/app-folders/folders/Utilities/name" in logged, logged
+            assert "dconf reset /org/gnome/desktop/app-folders/folders/Media/name" in logged, logged
+            assert not any(ln.startswith("gsettings set ") for ln in logged), logged
+            stamp_v2 = mig_home / ".config" / "ubuntu-nido" / "dock-no-terminal-v2.stamp"
+            assert stamp_v2.is_file()
+            count_before = len(logged)
+            migrate_legacy_dock_and_folders(mig_home)
+            count_after = len(log_file.read_text(encoding="utf-8").splitlines())
+            assert count_after == count_before, (count_before, count_after)
+        finally:
+            os.environ["PATH"] = prev_path
+
     print("ensure-vietnamese-ime self-test passed.")
     return 0
 
@@ -914,6 +1082,9 @@ def main() -> int:
     # Fast path: on installed system, if marker file is current and gsettings sources
     # already have vielotus first, exit immediately without parsing args or acquiring lock.
     # This avoids ~200ms of Python overhead on every login after first setup.
+    if "--self-test" not in sys.argv:
+        home_dir = Path(os.environ.get("HOME", str(Path.home())))
+        migrate_legacy_dock_and_folders(home_dir)
     if "--self-test" not in sys.argv and "--force" not in sys.argv:
         home_dir = Path(os.environ.get("HOME", str(Path.home())))
         marker = home_dir / ".config" / "ubuntu-nido" / "ime-telex-vni-ready"

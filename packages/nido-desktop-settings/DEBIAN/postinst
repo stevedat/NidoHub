@@ -96,16 +96,7 @@ LSBREL
   fi
 fi
 
-if [ ! -f /usr/share/applications/org.gnome.Ptyxis.desktop ] \
-  && [ -f /usr/share/applications/org.gnome.Terminal.desktop ] \
-  && [ -d /etc/dconf/db/local.d ]; then
-  cat > /etc/dconf/db/local.d/05-nido-terminal-fallback <<'DCONF_TERM'
-[org/gnome/shell]
-favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop', 'org.gnome.Terminal.desktop']
-DCONF_TERM
-else
-  rm -f /etc/dconf/db/local.d/05-nido-terminal-fallback
-fi
+rm -f /etc/dconf/db/local.d/05-nido-terminal-fallback
 
 if [ -d /etc/dconf/db/local.d ] && command -v dconf >/dev/null 2>&1; then
   dconf compile /etc/dconf/db/local /etc/dconf/db/local.d >/dev/null 2>&1 || dconf update >/dev/null 2>&1 || true
@@ -220,6 +211,10 @@ fi
 
 if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
   gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/share/applications ]; then
+  update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
 fi
 
 if [ -d /etc/sysctl.d ] && command -v sysctl >/dev/null 2>&1; then

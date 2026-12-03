@@ -20,6 +20,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -473,6 +474,61 @@ def check_nidocast_readiness(root: Path = Path("/")) -> CheckResult:
     if issues:
         return CheckResult("NidoCast Readiness", "WARN", "; ".join(issues + notes))
     return CheckResult("NidoCast Readiness", "PASS", ", ".join(notes))
+
+
+def check_browser_companion(root: Path = Path("/")) -> CheckResult:
+    """Verify nido-browser-companion host binary, Native Messaging manifests, Firefox policy & AMO sign."""
+    host_bin = root / "usr/libexec/nido-browser-companion/nido-browser-host"
+    ff_manifest = root / "usr/lib/mozilla/native-messaging-hosts/com.nidoholdings.nido_browser_host.json"
+    ff_policy = root / "etc/firefox/policies/policies.json"
+    xpi_path = root / "usr/share/nido-browser-companion/browser-companion@nido-holdings.com.xpi"
+
+    if not host_bin.is_file() and not ff_manifest.is_file() and not xpi_path.is_file():
+        return CheckResult("Browser Companion", "WARN", "nido-browser-companion not installed")
+
+    issues: list[str] = []
+    notes: list[str] = []
+    if host_bin.is_file() and os.access(host_bin, os.X_OK):
+        if root == Path("/"):
+            rc_hc, _, _ = _run([str(host_bin), "--health-check"], timeout=3.0)
+            if rc_hc == 0:
+                notes.append("host=ok")
+            else:
+                issues.append(f"host health-check failed (rc={rc_hc})")
+        else:
+            notes.append("host=ok")
+    else:
+        issues.append("missing nido-browser-host binary")
+
+    if ff_manifest.is_file():
+        notes.append("manifest=ok")
+    else:
+        issues.append("missing Firefox native messaging manifest")
+
+    if ff_policy.is_file():
+        notes.append("policy=ok")
+    else:
+        issues.append("missing /etc/firefox/policies/policies.json")
+
+    amo_signed = False
+    if xpi_path.is_file():
+        try:
+            with zipfile.ZipFile(xpi_path, "r") as zf:
+                amo_signed = any(
+                    n == "META-INF/mozilla.rsa"
+                    or n == "META-INF/mozilla.sf"
+                    or (n.startswith("META-INF/") and (n.endswith(".rsa") or n.endswith(".sf")))
+                    for n in zf.namelist()
+                )
+        except Exception:
+            amo_signed = False
+    notes.append("amo=signed" if amo_signed else "amo=unsigned-awaiting-unlisted-sign")
+
+    if not host_bin.is_file():
+        return CheckResult("Browser Companion", "FAIL", "; ".join(issues + notes))
+    if issues:
+        return CheckResult("Browser Companion", "WARN", "; ".join(issues + notes))
+    return CheckResult("Browser Companion", "PASS", ", ".join(notes))
 
 
 def check_package_integrity(root: Path = Path("/")) -> CheckResult:
@@ -1124,13 +1180,15 @@ def collect_checks(
     results.append(CheckResult("NidoHub & Arch Filter", "PASS" if hub_ok else "FAIL", hub_detail))
 
     # 7. Core Stack Binaries & Unwanted Snaps
-    required_bins = ["nidoai", "nidoagent", "nido-hub", "nidobox", "nidooffice-desktop", "geary", "himalaya"]
+    required_bins = ["nidoai", "nidoagent", "nido-hub", "nidobox", "nidooffice-desktop", "himalaya"]
     missing_bins = [b for b in required_bins if not shutil.which(b)]
+    if not (shutil.which("hylki") or shutil.which("geary")):
+        missing_bins.append("hylki|geary")
     results.append(
         CheckResult(
             "Core Stack Binaries",
             "PASS" if not missing_bins else "FAIL",
-            f"all {len(required_bins)} present" if not missing_bins else f"missing: {', '.join(missing_bins)}",
+            f"all {len(required_bins) + 1} present" if not missing_bins else f"missing: {', '.join(missing_bins)}",
         )
     )
 
@@ -1200,6 +1258,7 @@ def collect_checks(
         results.append(check_gateway_and_sso())
     results.append(check_nidooffice_runtime())
     results.append(check_nidocast_readiness())
+    results.append(check_browser_companion())
     results.append(check_disk_space("/"))
     results.append(check_package_integrity())
     results.append(check_security_hardening())
@@ -1302,6 +1361,25 @@ def run_self_test() -> int:
             "[NidoCast]\nports=54323/udp\n", encoding="utf-8"
         )
         assert check_nidocast_readiness(root=cast_root).status == "PASS"
+
+        # Browser Companion check (empty -> WARN; full files + unsigned -> PASS; missing host with manifest -> FAIL)
+        bc_root = root / "bc-root"
+        assert check_browser_companion(root=bc_root).status == "WARN"
+        (bc_root / "usr/libexec/nido-browser-companion").mkdir(parents=True)
+        bc_host = bc_root / "usr/libexec/nido-browser-companion/nido-browser-host"
+        bc_host.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        bc_host.chmod(0o755)
+        (bc_root / "usr/lib/mozilla/native-messaging-hosts").mkdir(parents=True)
+        (bc_root / "usr/lib/mozilla/native-messaging-hosts/com.nidoholdings.nido_browser_host.json").write_text("{}\n", encoding="utf-8")
+        (bc_root / "etc/firefox/policies").mkdir(parents=True)
+        (bc_root / "etc/firefox/policies/policies.json").write_text("{}\n", encoding="utf-8")
+        (bc_root / "usr/share/nido-browser-companion").mkdir(parents=True)
+        with zipfile.ZipFile(bc_root / "usr/share/nido-browser-companion/browser-companion@nido-holdings.com.xpi", "w") as zf:
+            zf.writestr("META-INF/mozilla.rsa", b"sig")
+        bc_pass = check_browser_companion(root=bc_root)
+        assert bc_pass.status == "PASS" and "amo=signed" in bc_pass.detail, bc_pass
+        bc_host.unlink()
+        assert check_browser_companion(root=bc_root).status == "FAIL"
 
         # Disk space check
         disk_res = check_disk_space(str(root))

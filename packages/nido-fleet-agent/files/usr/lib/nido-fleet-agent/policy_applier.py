@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -108,6 +110,7 @@ def normalize_policy_payload(raw: dict[str, Any]) -> dict[str, Any]:
             "allowSshFrom": _slist(net.get("allowSshFrom")),
             "examAllowTcp": _slist(net.get("examAllowTcp")),
             "examAllowUdp": _slist(net.get("examAllowUdp")),
+            "examAllowDomains": _slist(net.get("examAllowDomains")),
         },
         "usbStorage": usb,
         "dconf": {
@@ -254,7 +257,11 @@ class PolicyApplier:
             apt_proxy_path.unlink()
             actions.append("removed apt-proxy")
 
-        # 7. Allowlisted APT packages (present / absent)
+        # 7. Browser Enterprise Policies (Firefox & Chromium: CA roots, telemetry off, Exam Mode lockouts)
+        self._apply_browser_policies(pol)
+        actions.append("updated browser managed policies")
+
+        # 8. Allowlisted APT packages (present / absent)
         if apply_packages:
             pkg_errs = self._sync_packages(pol["apt"]["ensurePresent"], pol["apt"]["ensureAbsent"])
             errors.extend(pkg_errs)
@@ -341,6 +348,118 @@ class PolicyApplier:
 
         if shutil.which("dconf"):
             self._run(["dconf", "update"])
+
+    def _is_companion_xpi_signed(self) -> bool:
+        xpi_path = self.root / "usr/share/nido-browser-companion/browser-companion@nido-holdings.com.xpi"
+        if not xpi_path.is_file():
+            return False
+        try:
+            with zipfile.ZipFile(xpi_path, "r") as zf:
+                names = zf.namelist()
+                return any(
+                    n == "META-INF/mozilla.rsa"
+                    or n == "META-INF/mozilla.sf"
+                    or (n.startswith("META-INF/") and (n.endswith(".rsa") or n.endswith(".sf")))
+                    for n in names
+                )
+        except Exception:
+            return False
+
+    def _apply_browser_policies(self, pol: dict[str, Any]) -> None:
+        """Write Firefox & Chromium enterprise policies merging NidoOS base defaults with Fleet & Exam rules."""
+        exam_active = bool((pol.get("examMode") or {}).get("active", False))
+        allow_domains = [
+            d for d in ((pol.get("network") or {}).get("examAllowDomains") or [])
+            if re.match(r"^[A-Za-z0-9.*:/_-]{1,253}$", d)
+        ]
+
+        ff_policies: dict[str, Any] = {}
+        base_ff_path = self.root / "usr/share/nido-browser-companion/firefox-policy-base.json"
+        if base_ff_path.is_file():
+            try:
+                loaded_base = json.loads(base_ff_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_base, dict) and isinstance(loaded_base.get("policies"), dict):
+                    ff_policies = copy.deepcopy(loaded_base["policies"])
+            except Exception:
+                ff_policies = {}
+
+        ff_home = dict(ff_policies.get("FirefoxHome") or {})
+        ff_home["SponsoredTopSites"] = False
+        ff_home["SponsoredPocket"] = False
+        ff_certs = dict(ff_policies.get("Certificates") or {})
+        ff_certs["ImportEnterpriseRoots"] = True
+
+        ff_policies.update(
+            {
+                "Certificates": ff_certs,
+                "DisableTelemetry": True,
+                "DisablePocket": True,
+                "FirefoxHome": ff_home,
+            }
+        )
+
+        companion_id = "browser-companion@nido-holdings.com"
+        companion_url = f"file:///usr/share/nido-browser-companion/{companion_id}.xpi"
+        xpi_signed = self._is_companion_xpi_signed()
+        ext_settings = dict(ff_policies.get("ExtensionSettings") or {})
+
+        if exam_active:
+            ext_settings["*"] = {"installation_mode": "blocked"}
+            if xpi_signed:
+                ext_settings[companion_id] = {
+                    "installation_mode": "force_installed",
+                    "install_url": companion_url,
+                }
+            else:
+                ext_settings[companion_id] = {"installation_mode": "allowed"}
+            ff_policies.update(
+                {
+                    "DisableDeveloperTools": True,
+                    "DisablePrivateBrowsing": True,
+                    "BlockAboutConfig": True,
+                    "ExtensionSettings": ext_settings,
+                }
+            )
+            if allow_domains:
+                ff_policies["WebsiteFilter"] = {
+                    "Block": ["<all_urls>"],
+                    "Exceptions": [
+                        d if "://" in d else f"*://{d}/*"
+                        for d in allow_domains
+                    ],
+                }
+        elif xpi_signed:
+            ext_settings[companion_id] = {
+                "installation_mode": "force_installed",
+                "install_url": companion_url,
+            }
+            ff_policies["ExtensionSettings"] = ext_settings
+
+        atomic_write_text(
+            self.root / "etc/firefox/policies/policies.json",
+            json.dumps({"policies": ff_policies}, ensure_ascii=False, indent=2) + "\n",
+            mode=0o644,
+        )
+
+        ch_policies: dict[str, Any] = {
+            "MetricsReportingEnabled": False,
+        }
+        if exam_active:
+            ch_policies.update(
+                {
+                    "DeveloperToolsAvailability": 2,
+                    "IncognitoModeAvailability": 1,
+                    "ExtensionInstallBlocklist": ["*"],
+                }
+            )
+            if allow_domains:
+                ch_policies["URLBlocklist"] = ["*"]
+                ch_policies["URLAllowlist"] = allow_domains
+        atomic_write_text(
+            self.root / "etc/chromium/policies/managed/nido-fleet.json",
+            json.dumps(ch_policies, ensure_ascii=False, indent=2) + "\n",
+            mode=0o644,
+        )
 
     def _apply_usb_policy(self, usb_mode: str) -> None:
         rule_path = self.root / "etc/udev/rules.d/90-nido-usb-policy.rules"

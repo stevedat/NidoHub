@@ -92,6 +92,36 @@ PROTECTED_PACKAGES = frozenset(
 
 DEFAULT_VENDORS_PATH = Path("/usr/share/nido-hub/vendors.json")
 FLATHUB_REPO_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+_HELPER_LANG = "auto"
+
+
+def _set_helper_lang(mode: str) -> None:
+    global _HELPER_LANG
+    val = (mode or "auto").strip().lower()
+    _HELPER_LANG = val if val in ("vi", "en") else "auto"
+
+
+def _helper_is_en() -> bool:
+    if _HELPER_LANG == "en":
+        return True
+    if _HELPER_LANG == "vi":
+        return False
+    env_lang = (os.environ.get("NIDO_HUB_LANG") or "").strip().lower()
+    if env_lang in ("vi", "en"):
+        return env_lang == "en"
+    loc = (
+        os.environ.get("LC_ALL")
+        or os.environ.get("LC_MESSAGES")
+        or os.environ.get("LANGUAGE")
+        or os.environ.get("LANG")
+        or ""
+    ).strip()
+    low = loc.split(".", 1)[0].split(":", 1)[0].lower()
+    return bool(low and not low.startswith(("c", "posix", "vi")))
+
+
+def _tx(vi: str, en: str) -> str:
+    return en if _helper_is_en() else vi
 
 APT_NONINTERACTIVE_OPTS = (
     "-o",
@@ -239,22 +269,31 @@ def validate_local_deb_policy(
 ) -> list[str]:
     clean_pkg = pkg_label.strip()
     if not clean_pkg or not PKG_NAME_RE.match(clean_pkg):
-        raise ValueError(f"Tên gói Debian không hợp lệ: {pkg_label!r}")
+        raise ValueError(_tx(f"Tên gói Debian không hợp lệ: {pkg_label!r}", f"Invalid Debian package name: {pkg_label!r}"))
     if clean_pkg in CORE_UNREPLACEABLE_PACKAGES:
         raise ValueError(
-            f"Từ chối thay thế gói hệ thống cốt lõi bằng .deb cục bộ chưa ký: {clean_pkg}"
+            _tx(
+                f"Từ chối thay thế gói hệ thống cốt lõi bằng .deb cục bộ chưa ký: {clean_pkg}",
+                f"Refused to replace core system package with an unsigned local .deb: {clean_pkg}",
+            )
         )
     norm_deb_arch = normalize_deb_arch(deb_arch)
     norm_host_arch = normalize_deb_arch(host_arch)
     if norm_deb_arch and norm_deb_arch not in ("all", norm_host_arch):
         raise ValueError(
-            f"Gói .deb dành cho kiến trúc {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch})."
+            _tx(
+                f"Gói .deb dành cho kiến trúc {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch}).",
+                f"This .deb package targets {deb_arch} and is incompatible with this device ({norm_host_arch}).",
+            )
         )
     removed = parse_apt_sim_removals(sim_output)
     blocked_rem = [p for p in removed if p in PROTECTED_PACKAGES]
     if blocked_rem:
         raise ValueError(
-            f"Từ chối cài đặt: gói cục bộ này xung đột và yêu cầu gỡ bỏ gói hệ thống quan trọng: {', '.join(blocked_rem)}"
+            _tx(
+                f"Từ chối cài đặt: gói cục bộ này xung đột và yêu cầu gỡ bỏ gói hệ thống quan trọng: {', '.join(blocked_rem)}",
+                f"Install blocked: this local package conflicts with protected system packages: {', '.join(blocked_rem)}",
+            )
         )
     return removed
 
@@ -416,7 +455,15 @@ def setup_vendor_repo(
     host_arch = detect_host_arch()
     codename = detect_ubuntu_codename(root_dir)
 
-    emit_progress("vendor-key", 10, True, f"Đang xác thực khóa ký GPG của {vendor['name']}...")
+    emit_progress(
+        "vendor-key",
+        10,
+        True,
+        _tx(
+            f"Đang xác thực khóa ký GPG của {vendor['name']}...",
+            f"Verifying signing key for {vendor['name']}...",
+        ),
+    )
     if key_file_override is not None:
         raw_key = key_file_override.read_bytes()
     else:
@@ -469,7 +516,15 @@ def setup_vendor_repo(
                 stderr=subprocess.DEVNULL,
             )
 
-    emit_progress("vendor-ready", 25, True, f"Đã cấu hình kho chính chủ {vendor['name']} ({host_arch}).")
+    emit_progress(
+        "vendor-ready",
+        25,
+        True,
+        _tx(
+            f"Đã cấu hình kho chính chủ {vendor['name']} ({host_arch}).",
+            f"Configured official repository for {vendor['name']} ({host_arch}).",
+        ),
+    )
     return vendor
 
 
@@ -492,7 +547,7 @@ def _run_apt_streaming(argv: list[str], phase_label: str, start_pct: int, end_pc
 
     def _on_cancel_signal(_signum: int, _frame: Any) -> None:
         if safe_cancel and proc.poll() is None:
-            emit_progress(phase_label, 0, False, "Đã hủy thao tác APT an toàn.")
+            emit_progress(phase_label, 0, False, _tx("Đã hủy thao tác APT an toàn.", "Package operation canceled safely."))
             try:
                 proc.terminate()
             except OSError:
@@ -533,12 +588,12 @@ def _run_apt_streaming(argv: list[str], phase_label: str, start_pct: int, end_pc
         signal.signal(signal.SIGINT, prev_sigint)
 
     if rc == 0:
-        emit_progress(phase_label, end_pct, False, "Hoàn tất thao tác APT.")
+        emit_progress(phase_label, end_pct, False, _tx("Hoàn tất thao tác APT.", "Package operation completed."))
     return rc
 
 
 def run_apt_update() -> int:
-    emit_progress("apt-update", 28, True, "Đang cập nhật chỉ mục kho gói APT...")
+    emit_progress("apt-update", 28, True, _tx("Đang cập nhật chỉ mục kho gói APT...", "Refreshing package index..."))
     return _run_apt_streaming(
         ["apt-get", "-o", "DPkg::Lock::Timeout=120", "update"],
         "apt-update",
@@ -578,6 +633,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vendors-file", type=Path, default=DEFAULT_VENDORS_PATH)
     parser.add_argument("--root", type=Path, default=Path("/"))
     parser.add_argument("--key-file", type=Path, default=None)
+    parser.add_argument("--lang", choices=("auto", "vi", "en"), default="auto")
     parser.add_argument("--dry-run", action="store_true")
 
     sub = parser.add_subparsers(dest="action", required=True)
@@ -620,12 +676,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("fleet-unenroll")
 
     args = parser.parse_args(argv)
+    _set_helper_lang(args.lang)
 
     try:
         enforce_root_security_guards(args)
         if args.action == "setup-vendor":
             setup_vendor_repo(args.vendor_id, args.vendors_file, args.root, args.key_file)
-            emit_progress("done", 100, False, f"Đã thiết lập kho {args.vendor_id}.")
+            emit_progress("done", 100, False, _tx(f"Đã thiết lập kho {args.vendor_id}.", f"Configured repository {args.vendor_id}."))
             return 0
 
         if args.action == "install-vendor":
@@ -657,7 +714,7 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc == 0:
-                emit_progress("done", 100, False, f"Đã cài đặt thành công: {', '.join(pkgs)}")
+                emit_progress("done", 100, False, _tx(f"Đã cài đặt thành công: {', '.join(pkgs)}", f"Installed: {', '.join(pkgs)}"))
             return rc
 
         if args.action == "install-apt":
@@ -675,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc == 0:
-                emit_progress("done", 100, False, f"Đã cài đặt/cập nhật thành công: {', '.join(pkgs)}")
+                emit_progress("done", 100, False, _tx(f"Đã cài đặt/cập nhật thành công: {', '.join(pkgs)}", f"Installed or updated: {', '.join(pkgs)}"))
             return rc
 
         if args.action == "remove-apt":
@@ -683,7 +740,10 @@ def main(argv: list[str] | None = None) -> int:
             blocked = [p for p in pkgs if p in PROTECTED_PACKAGES]
             if blocked:
                 raise ValueError(
-                    f"Không cho phép gỡ gói hệ thống quan trọng: {', '.join(blocked)}"
+                    _tx(
+                        f"Không cho phép gỡ gói hệ thống quan trọng: {', '.join(blocked)}",
+                        f"Cannot remove protected system package(s): {', '.join(blocked)}",
+                    )
                 )
             if args.dry_run:
                 emit_progress("done", 100, False, f"Dry-run OK: remove-apt {' '.join(pkgs)}")
@@ -695,7 +755,7 @@ def main(argv: list[str] | None = None) -> int:
                 95,
             )
             if rc == 0:
-                emit_progress("done", 100, False, f"Đã gỡ thành công: {', '.join(pkgs)}")
+                emit_progress("done", 100, False, _tx(f"Đã gỡ thành công: {', '.join(pkgs)}", f"Removed: {', '.join(pkgs)}"))
             return rc
 
         if args.action == "upgrade-apt":
@@ -712,7 +772,7 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc == 0:
-                emit_progress("done", 100, False, "Đã cập nhật toàn bộ gói hệ thống APT.")
+                emit_progress("done", 100, False, _tx("Đã cập nhật toàn bộ gói hệ thống APT.", "All system packages updated."))
             return rc
 
         if args.action == "refresh-apt":
@@ -721,7 +781,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             rc = run_apt_update()
             if rc == 0:
-                emit_progress("done", 100, False, "Đã làm mới danh sách bản cập nhật.")
+                emit_progress("done", 100, False, _tx("Đã làm mới danh sách bản cập nhật.", "Refreshed available updates."))
             return rc
 
         if args.action == "upgrade-scope":
@@ -749,9 +809,9 @@ def main(argv: list[str] | None = None) -> int:
 
             targets = select_upgradable_packages_for_scope(sim.stdout or "", scope)
             empty_msgs = {
-                "nido": "Các gói hệ thống NidoOS đều đang ở phiên bản mới nhất.",
-                "security": "Không có bản vá bảo mật Ubuntu mới.",
-                "ubuntu": "Hệ thống nền tảng Ubuntu đều đang ở phiên bản mới nhất.",
+                "nido": _tx("Các gói hệ thống NidoOS đều đang ở phiên bản mới nhất.", "All NidoOS system packages are up to date."),
+                "security": _tx("Không có bản vá bảo mật Ubuntu mới.", "No new Ubuntu security patches."),
+                "ubuntu": _tx("Hệ thống nền tảng Ubuntu đều đang ở phiên bản mới nhất.", "Ubuntu base system packages are up to date."),
             }
             if not targets:
                 emit_progress("done", 100, False, empty_msgs[scope])
@@ -782,7 +842,10 @@ def main(argv: list[str] | None = None) -> int:
                     blocked_remv.append(m_rem.group(1))
             if blocked_remv:
                 raise ValueError(
-                    f"Thao tác cập nhật bị chặn vì ảnh hưởng gói hệ thống quan trọng: {', '.join(blocked_remv)}"
+                    _tx(
+                        f"Thao tác cập nhật bị chặn vì ảnh hưởng gói hệ thống quan trọng: {', '.join(blocked_remv)}",
+                        f"Update blocked because it would remove protected system packages: {', '.join(blocked_remv)}",
+                    )
                 )
 
             auto_before: set[str] = set()
@@ -820,9 +883,9 @@ def main(argv: list[str] | None = None) -> int:
                             timeout=15,
                         )
                 done_msgs = {
-                    "nido": "Đã cập nhật xong các gói NidoOS.",
-                    "security": "Đã cài đặt xong các bản vá bảo mật Ubuntu.",
-                    "ubuntu": "Đã cập nhật xong bảo mật và nền tảng Ubuntu.",
+                    "nido": _tx("Đã cập nhật xong các gói NidoOS.", "Updated NidoOS packages."),
+                    "security": _tx("Đã cài đặt xong các bản vá bảo mật Ubuntu.", "Installed Ubuntu security updates."),
+                    "ubuntu": _tx("Đã cập nhật xong bảo mật và nền tảng Ubuntu.", "Updated Ubuntu security and base packages."),
                 }
                 emit_progress("done", 100, False, done_msgs[scope])
             return rc
@@ -831,9 +894,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.dry_run:
                 emit_progress("done", 100, False, "Dry-run OK: repair-apt")
                 return 0
-            emit_progress("apt-repair", 15, False, "Đang chạy dpkg --configure -a...")
+            emit_progress("apt-repair", 15, False, _tx("Đang chạy dpkg --configure -a...", "Running dpkg --configure -a..."))
             rc1 = _run_apt_streaming(["dpkg", "--configure", "-a"], "apt-repair", 15, 55)
-            emit_progress("apt-repair", 56, False, "Đang chạy apt-get install -f -y...")
+            emit_progress("apt-repair", 56, False, _tx("Đang chạy apt-get install -f -y...", "Running apt-get install -f -y..."))
             rc2 = _run_apt_streaming(
                 ["apt-get", *APT_NONINTERACTIVE_OPTS, "install", "-f", "-y"],
                 "apt-repair",
@@ -841,14 +904,14 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc1 == 0 and rc2 == 0:
-                emit_progress("done", 100, False, "Đã khôi phục trạng thái gói APT/dpkg thành công.")
+                emit_progress("done", 100, False, _tx("Đã khôi phục trạng thái gói APT/dpkg thành công.", "Package repair completed."))
                 return 0
             return rc2 or rc1
 
         if args.action == "install-local-deb":
             deb_file = Path(args.deb_path).expanduser().resolve(strict=True)
             if not deb_file.is_file() or deb_file.suffix.lower() != ".deb":
-                raise ValueError(f"Tệp gói .deb không hợp lệ: {deb_file}")
+                raise ValueError(_tx(f"Tệp gói .deb không hợp lệ: {deb_file}", f"Invalid .deb package file: {deb_file}"))
             # Validate authentic Debian binary archive header & Architecture before passing to apt-get
             chk = subprocess.run(
                 ["dpkg-deb", "--show", "--showformat=${Package}\n${Architecture}\n", str(deb_file)],
@@ -860,7 +923,7 @@ def main(argv: list[str] | None = None) -> int:
             pkg_label = chk_lines[0] if len(chk_lines) >= 1 else ""
             deb_arch = chk_lines[1] if len(chk_lines) >= 2 else ""
             if chk.returncode != 0 or not pkg_label:
-                raise ValueError(f"Tệp không phải gói Debian (.deb) hợp lệ: {deb_file.name}")
+                raise ValueError(_tx(f"Tệp không phải gói Debian (.deb) hợp lệ: {deb_file.name}", f"Not a valid Debian package (.deb): {deb_file.name}"))
             host_arch = detect_host_arch()
             validate_local_deb_policy(pkg_label, deb_arch, host_arch)
             if args.dry_run:
@@ -872,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
             if shutil.which("apt-get"):
-                emit_progress("apt-check", 12, True, f"Đang kiểm tra xung đột hệ thống cho {pkg_label}...")
+                emit_progress("apt-check", 12, True, _tx(f"Đang kiểm tra xung đột hệ thống cho {pkg_label}...", f"Checking system compatibility for {pkg_label}..."))
                 sim_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
                 sim_res = subprocess.run(
                     ["apt-get", "-s", "-o", "Debug::NoLocking=true", "install", "--", str(deb_file)],
@@ -895,7 +958,7 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc == 0:
-                emit_progress("done", 100, False, f"Đã cài đặt gói cục bộ: {pkg_label}")
+                emit_progress("done", 100, False, _tx(f"Đã cài đặt gói cục bộ: {pkg_label}", f"Installed local package: {pkg_label}"))
             return rc
 
         if args.action == "ensure-flathub":
@@ -923,7 +986,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if rc != 0:
                     return rc
-            emit_progress("flathub", 90, True, "Đang đăng ký kho Flathub (không cài sẵn ứng dụng)...")
+            emit_progress("flathub", 90, True, _tx("Đang đăng ký kho Flathub (không cài sẵn ứng dụng)...", "Configuring Flathub repository..."))
             res = subprocess.run(
                 ["flatpak", "remote-add", "--if-not-exists", "flathub", FLATHUB_REPO_URL],
                 capture_output=True,
@@ -931,7 +994,7 @@ def main(argv: list[str] | None = None) -> int:
                 check=False,
             )
             if res.returncode == 0:
-                emit_progress("done", 100, False, "Đã sẵn sàng Flathub.")
+                emit_progress("done", 100, False, _tx("Đã sẵn sàng Flathub.", "Flathub is ready."))
             else:
                 print((res.stderr or res.stdout).strip(), file=sys.stderr)
             return res.returncode
@@ -941,13 +1004,13 @@ def main(argv: list[str] | None = None) -> int:
             q_uri = args.uri.strip()
             q_model = args.model.strip()
             if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", q_name):
-                raise ValueError(f"Tên hàng đợi máy in không hợp lệ: {q_name!r}")
+                raise ValueError(_tx(f"Tên hàng đợi máy in không hợp lệ: {q_name!r}", f"Invalid printer queue name: {q_name!r}"))
             if not q_uri.startswith(("ipp://", "ipps://", "usb://", "socket://", "lpd://", "dnssd://")) or any(
                 c.isspace() for c in q_uri
             ):
-                raise ValueError(f"URI máy in không hợp lệ: {q_uri!r}")
+                raise ValueError(_tx(f"URI máy in không hợp lệ: {q_uri!r}", f"Invalid printer URI: {q_uri!r}"))
             if ".." in q_model or not re.match(r"^[A-Za-z0-9._:/+-]{3,160}$", q_model):
-                raise ValueError(f"Adapter/PPD máy in không hợp lệ: {q_model!r}")
+                raise ValueError(_tx(f"Adapter/PPD máy in không hợp lệ: {q_model!r}", f"Invalid printer driver/PPD: {q_model!r}"))
             if args.dry_run:
                 emit_progress(
                     "done",
@@ -956,7 +1019,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"Dry-run OK: configure-printer {q_name} -> {q_uri} ({q_model})",
                 )
                 return 0
-            emit_progress("printer", 30, True, "Đang kích hoạt dịch vụ in CUPS & IPP-USB...")
+            emit_progress("printer", 30, True, _tx("Đang kích hoạt dịch vụ in CUPS & IPP-USB...", "Starting printing services (CUPS & IPP-USB)..."))
             systemctl = shutil.which("systemctl")
             if systemctl:
                 for svc in ("cups", "avahi-daemon", "ipp-usb"):
@@ -967,8 +1030,8 @@ def main(argv: list[str] | None = None) -> int:
                     )
             lpadmin = shutil.which("lpadmin")
             if not lpadmin:
-                raise RuntimeError("Không tìm thấy lệnh lpadmin (gói cups).")
-            emit_progress("printer", 70, False, f"Đang gắn adapter {q_model} cho {q_name}...")
+                raise RuntimeError(_tx("Không tìm thấy lệnh lpadmin (gói cups).", "lpadmin command not found (cups package missing)."))
+            emit_progress("printer", 70, False, _tx(f"Đang gắn adapter {q_model} cho {q_name}...", f"Configuring driver {q_model} for {q_name}..."))
             res = subprocess.run(
                 [lpadmin, "-p", q_name, "-E", "-v", q_uri, "-m", q_model],
                 capture_output=True,
@@ -976,7 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
                 check=False,
             )
             if res.returncode == 0:
-                emit_progress("done", 100, False, f"Đã cấu hình máy in {q_name} thành công.")
+                emit_progress("done", 100, False, _tx(f"Đã cấu hình máy in {q_name} thành công.", f"Configured printer {q_name}."))
             else:
                 print((res.stderr or res.stdout).strip(), file=sys.stderr)
             return res.returncode
@@ -1007,22 +1070,22 @@ def main(argv: list[str] | None = None) -> int:
                 if rc != 0:
                     return rc
                 ud_bin = shutil.which("ubuntu-drivers") or "/usr/bin/ubuntu-drivers"
-            emit_progress("drivers", 50, True, "Đang quét và cài đặt trình điều khiển phần cứng tối ưu...")
+            emit_progress("drivers", 50, True, _tx("Đang quét và cài đặt trình điều khiển phần cứng tối ưu...", "Scanning and installing recommended hardware drivers..."))
             rc = _run_apt_streaming([ud_bin, "autoinstall"], "drivers", 50, 98)
             if rc == 0:
-                emit_progress("done", 100, False, "Đã hoàn tất kiểm tra và cài đặt trình điều khiển phần cứng.")
+                emit_progress("done", 100, False, _tx("Đã hoàn tất kiểm tra và cài đặt trình điều khiển phần cứng.", "Hardware driver check and installation complete."))
             return rc
 
         if args.action == "fleet-enroll":
             raw_in = sys.stdin.read(131073)
             if len(raw_in.encode("utf-8")) > 131072:
-                raise ValueError("Dữ liệu kết nối quá lớn (tối đa 128 KiB).")
+                raise ValueError(_tx("Dữ liệu kết nối quá lớn (tối đa 128 KiB).", "Enrollment payload too large (max 128 KiB)."))
             try:
                 payload = json.loads(raw_in)
             except Exception as exc:
-                raise ValueError("Dữ liệu JSON kết nối tổ chức không hợp lệ.") from exc
+                raise ValueError(_tx("Dữ liệu JSON kết nối tổ chức không hợp lệ.", "Invalid organization enrollment JSON.")) from exc
             if not isinstance(payload, dict):
-                raise ValueError("Định dạng dữ liệu kết nối không hợp lệ.")
+                raise ValueError(_tx("Định dạng dữ liệu kết nối không hợp lệ.", "Invalid enrollment data format."))
 
             server = str(payload.get("server") or "").strip().rstrip("/")
             token = str(payload.get("token") or "").strip()
@@ -1031,13 +1094,13 @@ def main(argv: list[str] | None = None) -> int:
             ca_pem = str(payload.get("caPem") or "").strip()
 
             if not server.startswith("https://") or not re.fullmatch(r"https://[A-Za-z0-9._:\-\[\]/]+", server):
-                raise ValueError("Địa chỉ máy chủ bắt buộc dùng HTTPS và không chứa ký tự lạ.")
+                raise ValueError(_tx("Địa chỉ máy chủ bắt buộc dùng HTTPS và không chứa ký tự lạ.", "Server URL must use HTTPS with valid characters."))
             if not token or len(token) > 256 or any(ch.isspace() for ch in token):
-                raise ValueError("Mã kích hoạt thiết bị không hợp lệ.")
+                raise ValueError(_tx("Mã kích hoạt thiết bị không hợp lệ.", "Invalid device enrollment token."))
             if not re.fullmatch(r"[A-Za-z0-9._-]{0,64}", group):
-                raise ValueError("Tên nhóm hoặc phòng máy chứa ký tự không hợp lệ.")
+                raise ValueError(_tx("Tên nhóm hoặc phòng máy chứa ký tự không hợp lệ.", "Group or lab name contains invalid characters."))
             if not re.fullmatch(r"[A-Za-z0-9.-]{0,63}", hostname):
-                raise ValueError("Tên máy hiển thị chỉ gồm chữ, số, dấu chấm hoặc gạch nối.")
+                raise ValueError(_tx("Tên máy hiển thị chỉ gồm chữ, số, dấu chấm hoặc gạch nối.", "Hostname must contain only letters, digits, dots, or hyphens."))
             if ca_pem:
                 if (
                     len(ca_pem.encode("utf-8")) > 65536
@@ -1045,7 +1108,7 @@ def main(argv: list[str] | None = None) -> int:
                     or "-----BEGIN CERTIFICATE-----" not in ca_pem
                     or "-----END CERTIFICATE-----" not in ca_pem
                 ):
-                    raise ValueError("Tệp chứng chỉ CA nội bộ không hợp lệ (yêu cầu định dạng PEM).")
+                    raise ValueError(_tx("Tệp chứng chỉ CA nội bộ không hợp lệ (yêu cầu định dạng PEM).", "Invalid internal CA certificate (PEM format required)."))
 
             if args.dry_run:
                 emit_progress("done", 100, False, f"Dry-run OK: fleet-enroll {server}")
@@ -1053,9 +1116,9 @@ def main(argv: list[str] | None = None) -> int:
 
             fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
             if not Path(fleet_bin).is_file():
-                raise FileNotFoundError("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).")
+                raise FileNotFoundError(_tx("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).", "Organization management package (nido-fleet-agent) is not installed."))
 
-            emit_progress("fleet", 25, True, "Đang xác thực kết nối tới máy chủ tổ chức...")
+            emit_progress("fleet", 25, True, _tx("Đang xác thực kết nối tới máy chủ tổ chức...", "Connecting to organization server..."))
             cmd = [fleet_bin]
             if args.root.resolve() != Path("/"):
                 cmd.extend(["--root", str(args.root.resolve())])
@@ -1082,7 +1145,7 @@ def main(argv: list[str] | None = None) -> int:
 
             res = subprocess.run(cmd, input=token + "\n", capture_output=True, text=True, check=False)
             if res.returncode != 0:
-                err_txt = (res.stderr or res.stdout or "Không thể kết nối máy chủ tổ chức.").strip()
+                err_txt = (res.stderr or res.stdout or _tx("Không thể kết nối máy chủ tổ chức.", "Could not reach organization server.")).strip()
                 print(err_txt, file=sys.stderr)
                 return res.returncode
 
@@ -1093,7 +1156,7 @@ def main(argv: list[str] | None = None) -> int:
                     capture_output=True,
                     check=False,
                 )
-            emit_progress("done", 100, False, "Đã kết nối thiết bị vào tổ chức thành công.")
+            emit_progress("done", 100, False, _tx("Đã kết nối thiết bị vào tổ chức thành công.", "Device enrolled into organization."))
             return 0
 
         if args.action == "fleet-sync":
@@ -1102,17 +1165,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
             if not Path(fleet_bin).is_file():
-                raise FileNotFoundError("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).")
-            emit_progress("fleet", 40, True, "Đang đồng bộ chính sách từ máy chủ...")
+                raise FileNotFoundError(_tx("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).", "Organization management package (nido-fleet-agent) is not installed."))
+            emit_progress("fleet", 40, True, _tx("Đang đồng bộ chính sách từ máy chủ...", "Syncing organization policies..."))
             cmd = [fleet_bin]
             if args.root.resolve() != Path("/"):
                 cmd.extend(["--root", str(args.root.resolve())])
             cmd.append("sync")
             res = subprocess.run(cmd, capture_output=True, text=True, check=False)
             if res.returncode != 0:
-                print((res.stderr or res.stdout or "Đồng bộ thất bại.").strip(), file=sys.stderr)
+                print((res.stderr or res.stdout or _tx("Đồng bộ thất bại.", "Sync failed.")).strip(), file=sys.stderr)
                 return res.returncode
-            emit_progress("done", 100, False, "Đã đồng bộ chính sách mới nhất.")
+            emit_progress("done", 100, False, _tx("Đã đồng bộ chính sách mới nhất.", "Policies synced."))
             return 0
 
         if args.action == "fleet-unenroll":
@@ -1121,17 +1184,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
             if not Path(fleet_bin).is_file():
-                raise FileNotFoundError("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).")
-            emit_progress("fleet", 40, True, "Đang ngắt kết nối và hoàn tác chính sách quản trị...")
+                raise FileNotFoundError(_tx("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).", "Organization management package (nido-fleet-agent) is not installed."))
+            emit_progress("fleet", 40, True, _tx("Đang ngắt kết nối và hoàn tác chính sách quản trị...", "Disconnecting and reverting organization policies..."))
             cmd = [fleet_bin]
             if args.root.resolve() != Path("/"):
                 cmd.extend(["--root", str(args.root.resolve())])
             cmd.append("unenroll")
             res = subprocess.run(cmd, capture_output=True, text=True, check=False)
             if res.returncode != 0:
-                print((res.stderr or res.stdout or "Ngắt kết nối thất bại.").strip(), file=sys.stderr)
+                print((res.stderr or res.stdout or _tx("Ngắt kết nối thất bại.", "Disconnect failed.")).strip(), file=sys.stderr)
                 return res.returncode
-            emit_progress("done", 100, False, "Đã ngắt kết nối khỏi tổ chức.")
+            emit_progress("done", 100, False, _tx("Đã ngắt kết nối khỏi tổ chức.", "Disconnected from organization."))
             return 0
 
     except Exception as exc:

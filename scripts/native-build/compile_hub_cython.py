@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 HUB_CORE_MODULES = (
+    "i18n.py",
     "nido_account.py",
     "agent_accounts.py",
     "app_store.py",
@@ -190,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         compile_modules_to_so(hub_lib, repo / "packages/nido-hub/stage", dry_run=True)
-        target_label = args.out_deb or args.stage_only or (repo / f"packages/dist/native/nido-hub_0.2.31_{args.arch}.deb")
+        target_label = args.out_deb or args.stage_only or (repo / f"packages/dist/native/nido-hub_0.2.37_{args.arch}.deb")
         print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> {target_label}")
         return 0
 

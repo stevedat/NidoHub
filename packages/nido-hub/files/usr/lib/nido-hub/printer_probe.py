@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from i18n import tx
+
 UNIVERSAL_ADAPTER_MODELS: dict[str, tuple[str, str]] = {
     "everywhere": ("Tự động hiện đại (AirPrint / IPP)", "everywhere"),
     "pwgrast": ("Chuẩn in ảnh PWG không cần trình điều khiển", "drv:///cupsfilters.drv/pwgrast.ppd"),
@@ -29,6 +31,25 @@ UNIVERSAL_ADAPTER_MODELS: dict[str, tuple[str, str]] = {
     "zebra": ("Máy in mã vạch Zebra (ZPL / EPL)", "drv:///sample.drv/zebra.ppd"),
     "raw": ("Máy in hóa đơn nhiệt (58mm / 80mm)", "raw"),
 }
+
+UNIVERSAL_ADAPTER_MODELS_EN: dict[str, tuple[str, str]] = {
+    "everywhere": ("Modern Driverless (AirPrint / IPP)", "everywhere"),
+    "pwgrast": ("PWG Raster Driverless Photo", "drv:///cupsfilters.drv/pwgrast.ppd"),
+    "pcl6": ("Standard Office Laser (PCL 6)", "drv:///sample.drv/pxlmono.ppd"),
+    "pcl6-color": ("Color Office Printer (PCL 6)", "drv:///sample.drv/pxlcolor.ppd"),
+    "pcl5e": ("Legacy Laser Printer (PCL 5e)", "drv:///sample.drv/generpcl.ppd"),
+    "postscript": ("PostScript / PDF Printer", "drv:///sample.drv/generic.ppd"),
+    "zebra": ("Zebra Barcode Label Printer (ZPL / EPL)", "drv:///sample.drv/zebra.ppd"),
+    "raw": ("Thermal Receipt Printer (58mm / 80mm)", "raw"),
+}
+
+
+def get_universal_adapter_models() -> dict[str, tuple[str, str]]:
+    """Return localized universal printer adapter models."""
+    return {
+        k: (tx(v[0], UNIVERSAL_ADAPTER_MODELS_EN[k][0]), v[1])
+        for k, v in UNIVERSAL_ADAPTER_MODELS.items()
+    }
 
 ALLOWED_CONFIGURE_URIS = ("ipp://", "ipps://", "usb://", "socket://", "lpd://", "dnssd://")
 PRINTER_QUEUE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -235,7 +256,7 @@ def resolve_usb_printer(
     pid = str(usb_dev.get("pid", "")).lower()
     mfg = str(usb_dev.get("manufacturer") or "").strip()
     prod = str(usb_dev.get("product") or "").strip()
-    display_name = f"{mfg} {prod}".strip() or f"Máy in USB ({vid}:{pid})"
+    display_name = f"{mfg} {prod}".strip() or tx(f"Máy in USB ({vid}:{pid})", f"USB Printer ({vid}:{pid})")
     drivers = set(usb_dev.get("drivers") or ())
     cmd = tuple(str(c).upper() for c in (usb_dev.get("cmd") or ()))
 
@@ -266,10 +287,10 @@ def resolve_usb_printer(
                 uri=cups_queues[matched_queue],
                 ieee1284_cmd=cmd,
                 status="ready",
-                adapter_label="Sẵn sàng không cần trình điều khiển",
+                adapter_label=tx("Sẵn sàng không cần trình điều khiển", "Ready (driverless)"),
                 recommended_model="everywhere",
                 configured_queue=matched_queue,
-                note_vi="Máy in hiện đại — cắm là in được ngay.",
+                note_vi=tx("Máy in hiện đại — cắm là in được ngay.", "Modern driverless printer — plug and print immediately."),
             )
         return PrinterProposal(
             id=f"usb:{vid}:{pid}",
@@ -280,18 +301,24 @@ def resolve_usb_printer(
             uri=ipp_uri or usb_uri,
             ieee1284_cmd=cmd,
             status="adapter-available",
-            adapter_label="Tương thích hiện đại (AirPrint / IPP)",
+            adapter_label=tx("Tương thích hiện đại (AirPrint / IPP)", "Modern Standard (AirPrint / IPP)"),
             recommended_model="everywhere",
-            note_vi="Hỗ trợ chuẩn in hiện đại — bấm Kết nối ngay để dùng luôn.",
+            note_vi=tx("Hỗ trợ chuẩn in hiện đại — bấm Kết nối ngay để dùng luôn.", "Supports modern driverless printing — click Connect Now to set up."),
         )
 
     # 2. Legacy Canon CAPT (LBP2900/3000/6000) — proprietary protocol, amd64 only
     if vid == CANON_VENDOR and pid in LEGACY_CAPT_PIDS:
         model_label = LEGACY_CAPT_PIDS[pid]
         arch_note = (
-            "Dòng máy này chỉ có trình điều khiển chính hãng cho x86_64/amd64, chưa hỗ trợ arm64."
+            tx(
+                "Dòng máy này chỉ có trình điều khiển chính hãng cho x86_64/amd64, chưa hỗ trợ arm64.",
+                "Canon only ships proprietary drivers for x86_64/amd64; arm64 is not supported.",
+            )
             if host_arch != "amd64"
-            else "Dòng Canon CAPT đời cũ — cần cài trình điều khiển chính hãng từ Canon."
+            else tx(
+                "Dòng Canon CAPT đời cũ — cần cài trình điều khiển chính hãng từ Canon.",
+                "Legacy Canon CAPT printer — requires Canon's official proprietary driver.",
+            )
         )
         return PrinterProposal(
             id=f"usb:{vid}:{pid}",
@@ -302,7 +329,7 @@ def resolve_usb_printer(
             uri=usb_uri,
             ieee1284_cmd=cmd,
             status="arch-limited",
-            adapter_label="Cần trình điều khiển riêng của Canon",
+            adapter_label=tx("Cần trình điều khiển riêng của Canon", "Requires Canon proprietary driver"),
             configured_queue=matched_queue,
             note_vi=arch_note,
         )
@@ -311,13 +338,13 @@ def resolve_usb_printer(
     if any(c in ("PCLXL", "PCL6", "PXL", "PCL5E", "PCL5", "PCL", "POSTSCRIPT", "PS", "PDF") for c in cmd):
         if any(c in ("POSTSCRIPT", "PS", "PDF") for c in cmd):
             model = "drv:///sample.drv/generic.ppd"
-            label = "Chuẩn văn phòng (PostScript / PDF)"
+            label = tx("Chuẩn văn phòng (PostScript / PDF)", "Standard Office (PostScript / PDF)")
         elif any(c in ("PCLXL", "PCL6", "PXL") for c in cmd):
             model = "drv:///sample.drv/pxlmono.ppd"
-            label = "Chuẩn văn phòng (PCL 6)"
+            label = tx("Chuẩn văn phòng (PCL 6)", "Standard Office (PCL 6)")
         else:
             model = "drv:///sample.drv/generpcl.ppd"
-            label = "Chuẩn laser đời cũ (PCL 5e)"
+            label = tx("Chuẩn laser đời cũ (PCL 5e)", "Legacy Laser (PCL 5e)")
         return PrinterProposal(
             id=f"usb:{vid}:{pid}",
             name=display_name,
@@ -330,7 +357,10 @@ def resolve_usb_printer(
             adapter_label=label,
             recommended_model=model,
             configured_queue=matched_queue,
-            note_vi=f"Hỗ trợ {label} có sẵn trên hệ thống — không cần tải thêm.",
+            note_vi=tx(
+                f"Hỗ trợ {label} có sẵn trên hệ thống — không cần tải thêm.",
+                f"Built-in {label} support — no extra download required.",
+            ),
         )
 
     # 4. Thermal POS / Barcode Label (ZPL / EPL / ESC-POS)
@@ -344,10 +374,10 @@ def resolve_usb_printer(
             uri=usb_uri,
             ieee1284_cmd=cmd,
             status="ready" if matched_queue else "adapter-available",
-            adapter_label="Máy in mã vạch Zebra",
+            adapter_label=tx("Máy in mã vạch Zebra", "Zebra Barcode Printer"),
             recommended_model="drv:///sample.drv/zebra.ppd",
             configured_queue=matched_queue,
-            note_vi="Hỗ trợ sẵn chuẩn ZPL/EPL — bấm Kết nối ngay để in tem nhãn.",
+            note_vi=tx("Hỗ trợ sẵn chuẩn ZPL/EPL — bấm Kết nối ngay để in tem nhãn.", "Built-in ZPL/EPL support — click Connect Now to print labels."),
         )
 
     if vid in POS_THERMAL_VENDORS or "POS" in prod.upper() or "THERMAL" in prod.upper() or "XPRINTER" in prod.upper():
@@ -360,17 +390,17 @@ def resolve_usb_printer(
             uri=usb_uri,
             ieee1284_cmd=cmd,
             status="ready" if matched_queue else "adapter-available",
-            adapter_label="Máy in hóa đơn nhiệt (58mm / 80mm)",
+            adapter_label=tx("Máy in hóa đơn nhiệt (58mm / 80mm)", "Thermal Receipt Printer (58mm / 80mm)"),
             recommended_model="raw",
             configured_queue=matched_queue,
-            note_vi="Hỗ trợ in bill trực tiếp qua cổng hệ thống hoặc phần mềm bán hàng.",
+            note_vi=tx("Hỗ trợ in bill trực tiếp qua cổng hệ thống hoặc phần mềm bán hàng.", "Supports direct receipt printing via system queue or POS apps."),
         )
 
     # 5. Vendor-specific APT On-Demand Drivers
     needed_pkgs: list[str] = []
-    adapter_desc = "Trình điều khiển mở rộng"
+    adapter_desc = tx("Trình điều khiển mở rộng", "Extended Printer Driver")
     if vid == EPSON_VENDOR or any("ESC/P" in c or "ESCPR" in c for c in cmd):
-        adapter_desc = "Epson phun màu (ESC/P-R)"
+        adapter_desc = tx("Epson phun màu (ESC/P-R)", "Epson Inkjet (ESC/P-R)")
         if "printer-driver-escpr" not in installed_packages:
             needed_pkgs.append("printer-driver-escpr")
     elif vid == CANON_VENDOR:
@@ -382,7 +412,7 @@ def resolve_usb_printer(
         if "printer-driver-brlaser" not in installed_packages:
             needed_pkgs.append("printer-driver-brlaser")
     elif vid == HP_VENDOR:
-        adapter_desc = "HP chính hãng"
+        adapter_desc = tx("HP chính hãng", "Official HP Driver")
         for pkg in ("hplip", "printer-driver-hpcups"):
             if pkg not in installed_packages:
                 needed_pkgs.append(pkg)
@@ -404,7 +434,7 @@ def resolve_usb_printer(
             adapter_label=adapter_desc,
             recommended_packages=tuple(needed_pkgs),
             configured_queue=matched_queue,
-            note_vi="Cần tải thêm trình điều khiển phù hợp từ kho hệ thống.",
+            note_vi=tx("Cần tải thêm trình điều khiển phù hợp từ kho hệ thống.", "Requires downloading a matching driver from system repositories."),
         )
 
     return PrinterProposal(
@@ -419,7 +449,7 @@ def resolve_usb_printer(
         adapter_label=adapter_desc,
         recommended_model="everywhere",
         configured_queue=matched_queue,
-        note_vi="Đã sẵn sàng kết nối và kiểm tra trong Cài đặt Máy in.",
+        note_vi=tx("Đã sẵn sàng kết nối và kiểm tra trong Cài đặt Máy in.", "Ready to connect and test in Printer Settings."),
     )
 
 
@@ -431,13 +461,13 @@ def build_network_printer_spec(
     """Validate LAN printer IP/hostname + adapter and return (queue_name, uri, model)."""
     clean_host = host.strip()
     if not clean_host or any(ch.isspace() for ch in clean_host):
-        raise ValueError("Địa chỉ IP hoặc tên máy chủ máy in không hợp lệ.")
+        raise ValueError(tx("Địa chỉ IP hoặc tên máy chủ máy in không hợp lệ.", "Invalid printer IP address or hostname."))
 
     # Strip scheme if user pasted ip/host with port
     if "://" in clean_host:
         parsed = urllib.parse.urlsplit(clean_host)
         if parsed.scheme not in ("ipp", "ipps", "socket", "lpd"):
-            raise ValueError(f"Giao thức máy in không hỗ trợ: {parsed.scheme}")
+            raise ValueError(tx(f"Giao thức máy in không hỗ trợ: {parsed.scheme}", f"Unsupported printer protocol: {parsed.scheme}"))
         uri = clean_host
         host_part = parsed.hostname or "lan-printer"
     else:
@@ -448,13 +478,13 @@ def build_network_printer_spec(
             h_p, p_s = clean_host.split(":", 1)
             host_only = h_p
             if not p_s.isdigit() or not (1 <= int(p_s) <= 65535):
-                raise ValueError("Cổng mạng máy in không hợp lệ (1–65535).")
+                raise ValueError(tx("Cổng mạng máy in không hợp lệ (1–65535).", "Invalid printer network port (1-65535)."))
             port = int(p_s)
         try:
             ipaddress.ip_address(host_only)
         except ValueError:
             if not re.match(r"^[A-Za-z0-9.-]{1,120}$", host_only):
-                raise ValueError(f"Địa chỉ IP/hostname không hợp lệ: {host_only}")
+                raise ValueError(tx(f"Địa chỉ IP/hostname không hợp lệ: {host_only}", f"Invalid IP address or hostname: {host_only}"))
         if adapter_key in ("everywhere", "pwgrast"):
             uri = f"ipp://{host_only}/ipp/print"
         else:
@@ -462,7 +492,7 @@ def build_network_printer_spec(
         host_part = host_only
 
     if adapter_key not in UNIVERSAL_ADAPTER_MODELS:
-        raise ValueError(f"Adapter máy in không hợp lệ: {adapter_key}")
+        raise ValueError(tx(f"Adapter máy in không hợp lệ: {adapter_key}", f"Invalid printer adapter: {adapter_key}"))
 
     _, model = UNIVERSAL_ADAPTER_MODELS[adapter_key]
     qname = queue_name.strip() or f"NidoLAN_{re.sub(r'[^A-Za-z0-9_-]+', '_', host_part)}".strip("_")
@@ -510,9 +540,9 @@ def probe_printers(
                 transport="cups",
                 uri=q_uri,
                 status="ready",
-                adapter_label="Đã thiết lập sẵn",
+                adapter_label=tx("Đã thiết lập sẵn", "Configured"),
                 configured_queue=q_name,
-                note_vi="Sẵn sàng nhận lệnh in.",
+                note_vi=tx("Sẵn sàng nhận lệnh in.", "Ready to print."),
             )
         )
 
@@ -526,13 +556,16 @@ def probe_printers(
         proposals.append(
             PrinterProposal(
                 id=f"ipp:{u}",
-                name=f"Máy in mạng ({label})",
+                name=tx(f"Máy in mạng ({label})", f"Network Printer ({label})"),
                 transport="network",
                 uri=u,
                 status="adapter-available",
-                adapter_label="Máy in Wi-Fi / LAN hiện đại",
+                adapter_label=tx("Máy in Wi-Fi / LAN hiện đại", "Modern Wi-Fi / LAN Printer"),
                 recommended_model="everywhere",
-                note_vi="Tìm thấy qua mạng nội bộ — bấm Kết nối ngay để in không cần cài thêm.",
+                note_vi=tx(
+                    "Tìm thấy qua mạng nội bộ — bấm Kết nối ngay để in không cần cài thêm.",
+                    "Found on local network — click Connect Now for driverless printing.",
+                ),
             )
         )
 

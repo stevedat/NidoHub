@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=NidoAgent IDE
+Name[vi]=NidoAgent IDE
+GenericName=AI Agent Coding IDE
+GenericName[vi]=Môi trường Lập trình AI
+Comment=Multi-agent AI coding workspace with Git worktrees, integrated terminal, and browser
+Comment[vi]=Môi trường lập trình đa tác nhân AI với Git worktree, terminal và trình duyệt tích hợp
+Exec=/usr/bin/nidoagent-desktop %U
+Icon=nidoagent
+StartupWMClass=nidoagent
+StartupNotify=true
+Terminal=false
+Categories=Development;IDE;
+MimeType=x-scheme-handler/nidoagent;x-scheme-handler/orca;
+Keywords=IDE;AI;Agent;Code;Git;Worktree;Terminal;Developer;NidoAgent;

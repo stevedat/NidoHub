@@ -19,6 +19,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from i18n import tx
+
 OLLAMA_RELEASES_API = "https://api.github.com/repos/ollama/ollama/releases/latest"
 OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
 
@@ -298,10 +300,10 @@ def unload_ollama_models(
     poster = http_poster or _http_post_json
     st, data, _ = getter("http://127.0.0.1:11434/api/ps", None, 0.5)
     if st != 200 or not isinstance(data, dict):
-        return True, [], "Ollama hiện không chạy trên máy."
+        return True, [], tx("Ollama hiện không chạy trên máy.", "Ollama is not currently running.")
     raw_models = data.get("models")
     if not isinstance(raw_models, list) or not raw_models:
-        return True, [], "Không có mô hình Ollama nào đang nạp trong RAM."
+        return True, [], tx("Không có mô hình Ollama nào đang nạp trong RAM.", "No Ollama models are loaded in RAM.")
 
     unloaded: list[str] = []
     failed: list[str] = []
@@ -328,12 +330,21 @@ def unload_ollama_models(
 
     if unloaded and not failed:
         gib_note = f" (~{freed_bytes / (1024 ** 3):.1f} GB)" if freed_bytes >= 100 * 1024 * 1024 else ""
-        return True, unloaded, f"Đã giải phóng RAM cho {', '.join(unloaded)}{gib_note}."
+        return True, unloaded, tx(
+            f"Đã giải phóng RAM cho {', '.join(unloaded)}{gib_note}.",
+            f"Unloaded {', '.join(unloaded)} from RAM{gib_note}.",
+        )
     if unloaded:
-        return True, unloaded, f"Đã giải phóng {', '.join(unloaded)} (chưa dừng được: {', '.join(failed)})."
+        return True, unloaded, tx(
+            f"Đã giải phóng {', '.join(unloaded)} (chưa dừng được: {', '.join(failed)}).",
+            f"Unloaded {', '.join(unloaded)} (could not stop: {', '.join(failed)}).",
+        )
     if failed:
-        return False, [], f"Chưa thể giải phóng RAM cho {', '.join(failed)}."
-    return True, [], "Không có mô hình Ollama nào đang nạp trong RAM."
+        return False, [], tx(
+            f"Chưa thể giải phóng RAM cho {', '.join(failed)}.",
+            f"Could not unload {', '.join(failed)} from RAM.",
+        )
+    return True, [], tx("Không có mô hình Ollama nào đang nạp trong RAM.", "No Ollama models are loaded in RAM.")
 
 
 def probe_local_ai_runtimes(
@@ -445,43 +456,58 @@ def recommend_local_models(hw: HardwareProfile) -> list[RecommendedLocalModel]:
     specs = [
         (
             "gemma3:4b",
-            "Gemma 3 4B (Vision OCR + Tiếng Việt)",
+            tx("Gemma 3 4B (Vision OCR + Tiếng Việt)", "Gemma 3 4B (Vision OCR + Multilingual)"),
             3.3,
             8.0,
             True,
-            "Nhẹ, hỗ trợ cả đọc ảnh OCR cho NidoBox lẫn soạn thảo/tóm tắt NidoOffice.",
+            tx(
+                "Nhẹ, hỗ trợ cả đọc ảnh OCR cho NidoBox lẫn soạn thảo/tóm tắt NidoOffice.",
+                "Lightweight model supporting both NidoBox image OCR and NidoOffice drafting/summarization.",
+            ),
         ),
         (
             "qwen2.5:1.5b",
-            "Qwen 2.5 1.5B (Siêu nhẹ · Chỉ văn bản)",
+            tx("Qwen 2.5 1.5B (Siêu nhẹ · Chỉ văn bản)", "Qwen 2.5 1.5B (Ultra-light · Text only)"),
             1.0,
             4.0,
             False,
-            "Dành cho máy RAM thấp (4–8 GB) khi cần chạy hoàn toàn offline (chỉ xử lý chữ).",
+            tx(
+                "Dành cho máy RAM thấp (4–8 GB) khi cần chạy hoàn toàn offline (chỉ xử lý chữ).",
+                "For low-RAM machines (4-8 GB) running fully offline (text only).",
+            ),
         ),
         (
             "qwen2.5:7b",
-            "Qwen 2.5 7B (Tiếng Việt & Lập trình tốt)",
+            tx("Qwen 2.5 7B (Tiếng Việt & Lập trình tốt)", "Qwen 2.5 7B (Strong Writing & Coding)"),
             4.7,
             12.0,
             False,
-            "Chất lượng tiếng Việt & code tốt trên máy 12–16 GB RAM hoặc GPU 6–8 GB VRAM.",
+            tx(
+                "Chất lượng tiếng Việt & code tốt trên máy 12–16 GB RAM hoặc GPU 6–8 GB VRAM.",
+                "Strong writing and coding quality on 12-16 GB RAM or 6-8 GB VRAM GPUs.",
+            ),
         ),
         (
             "qwen2.5vl:7b",
-            "Qwen 2.5 VL 7B (Vision OCR chuyên sâu)",
+            tx("Qwen 2.5 VL 7B (Vision OCR chuyên sâu)", "Qwen 2.5 VL 7B (Dedicated Vision OCR)"),
             6.0,
             16.0,
             True,
-            "Nhận diện văn bản ảnh/tài liệu tiếng Việt độ chính xác cao 100% offline.",
+            tx(
+                "Nhận diện văn bản ảnh/tài liệu tiếng Việt độ chính xác cao 100% offline.",
+                "High-accuracy 100% offline OCR for images and documents.",
+            ),
         ),
         (
             "gemma3:12b",
-            "Gemma 3 12B (Vision + Suy luận mạnh)",
+            tx("Gemma 3 12B (Vision + Suy luận mạnh)", "Gemma 3 12B (Vision + Strong Reasoning)"),
             8.1,
             22.0,
             True,
-            "Phù hợp máy trạm >= 24 GB RAM hoặc GPU >= 12 GB VRAM.",
+            tx(
+                "Phù hợp máy trạm >= 24 GB RAM hoặc GPU >= 12 GB VRAM.",
+                "Best for workstations with >= 24 GB RAM or >= 12 GB VRAM.",
+            ),
         ),
     ]
     effective_mem = max(hw.ram_gb, hw.gpu_vram_gb * 1.4)
@@ -532,7 +558,7 @@ def live_verify_backend(
                 "models": [],
                 "selectedModel": "",
                 "visionReady": False,
-                "message": "Chưa đăng nhập Tài khoản Nido.",
+                "message": tx("Chưa đăng nhập Tài khoản Nido.", "Not signed in to a Nido Account."),
             }
         proxy_url = (
             nido_ai_proxy_url.strip()
@@ -557,7 +583,10 @@ def live_verify_backend(
                     "models": ["nido-llama", "gemini-2.5-flash"],
                     "selectedModel": "nido-llama",
                     "visionReady": False,
-                    "message": f"Tài khoản Nido sẵn sàng (còn {rem}/{tot} lượt AI · hỗ trợ NidoOffice & NidoAgent).",
+                    "message": tx(
+                        f"Tài khoản Nido sẵn sàng (còn {rem}/{tot} lượt AI · hỗ trợ NidoOffice & NidoAgent).",
+                        f"Nido Account ready ({rem}/{tot} AI credits left · supports NidoOffice & NidoAgent).",
+                    ),
                 }
             return {
                 "ok": True,
@@ -565,7 +594,10 @@ def live_verify_backend(
                 "models": ["nido-llama"],
                 "selectedModel": "nido-llama",
                 "visionReady": False,
-                "message": "Đã kết nối Tài khoản Nido (gói Miễn phí — nâng cấp Gói Đồng Hành để bật AI Credits).",
+                "message": tx(
+                    "Đã kết nối Tài khoản Nido (gói Miễn phí — nâng cấp Gói Đồng Hành để bật AI Credits).",
+                    "Connected to Nido Account (Free plan — upgrade to Companion Pro to enable AI Credits).",
+                ),
             }
         if st_n in (401, 403):
             return {
@@ -574,7 +606,10 @@ def live_verify_backend(
                 "models": [],
                 "selectedModel": "",
                 "visionReady": False,
-                "message": f"Phiên Tài khoản Nido đã hết hạn hoặc không hợp lệ (HTTP {st_n}).",
+                "message": tx(
+                    f"Phiên Tài khoản Nido đã hết hạn hoặc không hợp lệ (HTTP {st_n}).",
+                    f"Nido Account session expired or invalid (HTTP {st_n}).",
+                ),
             }
         return {
             "ok": False,
@@ -582,7 +617,10 @@ def live_verify_backend(
             "models": [],
             "selectedModel": "",
             "visionReady": False,
-            "message": f"Chưa kiểm tra được Tài khoản Nido (HTTP {st_n}): {err_n[:100]}",
+            "message": tx(
+                f"Chưa kiểm tra được Tài khoản Nido (HTTP {st_n}): {err_n[:100]}",
+                f"Could not verify Nido Account (HTTP {st_n}): {err_n[:100]}",
+            ),
         }
 
     if k == "local":
@@ -607,7 +645,10 @@ def live_verify_backend(
                     "models": [],
                     "selectedModel": "",
                     "visionReady": False,
-                    "message": f"Không kết nối được máy chủ AI cục bộ ({base}). Hãy bật Ollama trước.",
+                    "message": tx(
+                        f"Không kết nối được máy chủ AI cục bộ ({base}). Hãy bật Ollama trước.",
+                        f"Cannot connect to local AI server ({base}). Start Ollama first.",
+                    ),
                 }
             if isinstance(data_m, dict):
                 models = [
@@ -622,7 +663,10 @@ def live_verify_backend(
                 "models": [],
                 "selectedModel": "",
                 "visionReady": False,
-                "message": "Ollama đã chạy nhưng chưa tải model nào (0 model). Hãy bấm tải model bên dưới.",
+                "message": tx(
+                    "Ollama đã chạy nhưng chưa tải model nào (0 model). Hãy bấm tải model bên dưới.",
+                    "Ollama is running with 0 models. Download a model below.",
+                ),
             }
         wanted = local_model.strip()
         if wanted and wanted in models:
@@ -633,14 +677,21 @@ def live_verify_backend(
             # Prefer a vision-capable model if available, else first installed model
             selected = next((m for m in models if is_vision_model(m)), models[0])
         vision_ok = is_vision_model(selected) or any(is_vision_model(m) for m in models)
-        vision_note = "hỗ trợ Vision OCR" if vision_ok else "chỉ xử lý văn bản (chưa có model Vision)"
+        vision_note = (
+            tx("hỗ trợ Vision OCR", "supports Vision OCR")
+            if vision_ok
+            else tx("chỉ xử lý văn bản (chưa có model Vision)", "text only (no Vision model installed)")
+        )
         return {
             "ok": True,
             "kind": "local",
             "models": models,
             "selectedModel": selected,
             "visionReady": vision_ok,
-            "message": f"AI cục bộ sẵn sàng ({len(models)} model · đang chọn {selected} · {vision_note}).",
+            "message": tx(
+                f"AI cục bộ sẵn sàng ({len(models)} model · đang chọn {selected} · {vision_note}).",
+                f"Local AI ready ({len(models)} models · selected {selected} · {vision_note}).",
+            ),
         }
 
     key = api_key.strip()
@@ -651,7 +702,7 @@ def live_verify_backend(
             "models": [],
             "selectedModel": "",
             "visionReady": False,
-            "message": f"Chưa nhập khóa API cho {k}.",
+            "message": tx(f"Chưa nhập khóa API cho {k}.", f"No API key entered for {k}."),
         }
 
     if k == "gemini":
@@ -682,7 +733,7 @@ def live_verify_backend(
             "models": [],
             "selectedModel": "",
             "visionReady": False,
-            "message": f"Nhà cung cấp không hỗ trợ: {k}",
+            "message": tx(f"Nhà cung cấp không hỗ trợ: {k}", f"Unsupported provider: {k}"),
         }
 
     if st == 200:
@@ -692,7 +743,10 @@ def live_verify_backend(
             "models": [default_m],
             "selectedModel": default_m,
             "visionReady": True,
-            "message": f"Xác thực {k.upper()} thành công (sẵn sàng Text + Vision OCR · mặc định {default_m}).",
+            "message": tx(
+                f"Xác thực {k.upper()} thành công (sẵn sàng Text + Vision OCR · mặc định {default_m}).",
+                f"{k.upper()} verified (Text + Vision OCR ready · default {default_m}).",
+            ),
         }
     if st in (401, 403) or (st == 400 and "API_KEY_INVALID" in err):
         return {
@@ -701,7 +755,10 @@ def live_verify_backend(
             "models": [],
             "selectedModel": "",
             "visionReady": False,
-            "message": f"Khóa API {k.upper()} không hợp lệ hoặc bị thu hồi (HTTP {st}).",
+            "message": tx(
+                f"Khóa API {k.upper()} không hợp lệ hoặc bị thu hồi (HTTP {st}).",
+                f"{k.upper()} API key is invalid or revoked (HTTP {st}).",
+            ),
         }
     if st == 429:
         return {
@@ -710,7 +767,10 @@ def live_verify_backend(
             "models": [default_m],
             "selectedModel": default_m,
             "visionReady": True,
-            "message": f"Khóa {k.upper()} hợp lệ nhưng đang chạm giới hạn tốc độ/quota (HTTP 429).",
+            "message": tx(
+                f"Khóa {k.upper()} hợp lệ nhưng đang chạm giới hạn tốc độ/quota (HTTP 429).",
+                f"{k.upper()} key is valid but currently rate-limited / over quota (HTTP 429).",
+            ),
         }
     return {
         "ok": False,
@@ -718,7 +778,10 @@ def live_verify_backend(
         "models": [],
         "selectedModel": "",
         "visionReady": False,
-        "message": f"Chưa kiểm tra được trực tuyến {k.upper()} (lỗi mạng hoặc HTTP {st}): {err[:100]}",
+        "message": tx(
+            f"Chưa kiểm tra được trực tuyến {k.upper()} (lỗi mạng hoặc HTTP {st}): {err[:100]}",
+            f"Could not verify {k.upper()} online (network error or HTTP {st}): {err[:100]}",
+        ),
     }
 
 
@@ -811,110 +874,165 @@ def compute_capability_matrix(
         eff_model = gw_model if eff_kind == gw_kind else secondary_vision_model
         eff_label = "Ollama" if eff_kind == "local" else eff_kind.upper()
         ocr_summary = _short_summary(f"{eff_label} · {eff_model}" if eff_model else eff_label, 28)
-        ocr_detail = (
-            f"Sẵn sàng qua {eff_label} ({eff_model or 'auto'}) — nhận diện ảnh giữ bảng, dịch Anh–Việt và xuất NidoOffice."
+        ocr_detail = tx(
+            f"Sẵn sàng qua {eff_label} ({eff_model or 'auto'}) — nhận diện ảnh giữ bảng, dịch Anh–Việt và xuất NidoOffice.",
+            f"Ready via {eff_label} ({eff_model or 'auto'}) — table-preserving OCR, EN-VI translation, and NidoOffice export.",
         )
     elif gw_ready and gw_kind == "local":
-        ocr_summary = "Cần mô hình hỗ trợ ảnh"
-        ocr_detail = (
-            "Đang tắt — Ollama hiện chỉ có mô hình văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b trong mục Nâng cao để bật."
+        ocr_summary = tx("Cần mô hình hỗ trợ ảnh", "Vision model required")
+        ocr_detail = tx(
+            "Đang tắt — Ollama hiện chỉ có mô hình văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b trong mục Nâng cao để bật.",
+            "Off — Ollama only has text models right now. Pull gemma3:4b or qwen2.5vl:7b under Advanced to enable.",
         )
     elif gw_kind == "nido" and (nido_ai_ready or gw_ready):
-        ocr_summary = "Cần thêm Gemini hoặc Ollama ảnh"
-        ocr_detail = (
-            "Dịch Anh–Việt và xuất NidoOffice đã sẵn sàng qua Tài khoản Nido; thêm khóa Gemini miễn phí hoặc Ollama hỗ trợ ảnh để nhận diện chữ."
+        ocr_summary = tx("Cần thêm Gemini hoặc Ollama ảnh", "Add Gemini or Ollama vision")
+        ocr_detail = tx(
+            "Dịch Anh–Việt và xuất NidoOffice đã sẵn sàng qua Tài khoản Nido; thêm khóa Gemini miễn phí hoặc Ollama hỗ trợ ảnh để nhận diện chữ.",
+            "Translation and NidoOffice export are ready via Nido Account; add a free Gemini key or Ollama vision model for OCR.",
         )
     elif gw_kind == "local" and local_info.get("ollama", {}).get("running") and not local_info.get("hasReadyLocalModel"):
-        ocr_summary = "Chưa tải mô hình ảnh"
-        ocr_detail = "Đang tắt — Ollama đang chạy nhưng chưa có mô hình nào. Hãy tải gemma3:4b trong mục Nâng cao."
+        ocr_summary = tx("Chưa tải mô hình ảnh", "No vision model downloaded")
+        ocr_detail = tx(
+            "Đang tắt — Ollama đang chạy nhưng chưa có mô hình nào. Hãy tải gemma3:4b trong mục Nâng cao.",
+            "Off — Ollama is running with no models downloaded. Pull gemma3:4b under Advanced.",
+        )
     else:
-        ocr_summary = "Chưa bật nhận diện ảnh"
-        ocr_detail = "Đang tắt — cần thêm khóa API ở mục Nâng cao hoặc tải mô hình hỗ trợ ảnh Ollama."
+        ocr_summary = tx("Chưa bật nhận diện ảnh", "OCR not enabled")
+        ocr_detail = tx(
+            "Đang tắt — cần thêm khóa API ở mục Nâng cao hoặc tải mô hình hỗ trợ ảnh Ollama.",
+            "Off — add an API key under Advanced or pull an Ollama vision model.",
+        )
 
     # 2. NidoOffice AI (supports Nido Account, NidoAI Gateway, and native Agent CLIs)
     office_ready = gw_ready or nido_ai_ready or bool(signed_agents)
+    nido_acct_label = tx("Tài khoản Nido", "Nido Account")
     if gw_ready and gw_kind == "nido":
         acct_email = str(nido_acct.get("email") or "").strip()
-        credits_part = f" · còn {nido_remaining}/{nido_total} lượt" if nido_total > 0 else ""
-        office_summary = "Tài khoản Nido"
-        office_detail = (
+        credits_part = (
+            tx(f" · còn {nido_remaining}/{nido_total} lượt", f" · {nido_remaining}/{nido_total} credits left")
+            if nido_total > 0
+            else ""
+        )
+        office_summary = nido_acct_label
+        office_detail = tx(
             f"Ưu tiên Tài khoản Nido ({acct_email or 'Pro'}{credits_part})"
-            + (f" · song song {office_agent_names}." if friendly_agents else ".")
+            + (f" · song song {office_agent_names}." if friendly_agents else "."),
+            f"Preferring Nido Account ({acct_email or 'Pro'}{credits_part})"
+            + (f" · alongside {office_agent_names}." if friendly_agents else "."),
         )
     elif gw_ready:
         gw_label = "Ollama" if gw_kind == "local" else gw_kind.upper()
         office_summary = _short_summary(f"{gw_label} · {gw_model}" if gw_model else gw_label, 28)
-        office_detail = f"Ưu tiên {gw_label} ({gw_model or 'auto'})" + (
-            f" · song song {office_agent_names}." if friendly_agents else "."
+        office_detail = tx(
+            f"Ưu tiên {gw_label} ({gw_model or 'auto'})" + (f" · song song {office_agent_names}." if friendly_agents else "."),
+            f"Preferring {gw_label} ({gw_model or 'auto'})" + (f" · alongside {office_agent_names}." if friendly_agents else "."),
         )
     elif nido_ai_ready:
-        credits_part = f" (còn {nido_remaining}/{nido_total} lượt)" if nido_total > 0 else ""
-        office_summary = "Tài khoản Nido"
-        office_detail = f"Sẵn sàng qua Tài khoản Nido {nido_acct.get('planName', 'Pro')}{credits_part}."
+        credits_part = (
+            tx(f" (còn {nido_remaining}/{nido_total} lượt)", f" ({nido_remaining}/{nido_total} credits left)")
+            if nido_total > 0
+            else ""
+        )
+        office_summary = nido_acct_label
+        office_detail = tx(
+            f"Sẵn sàng qua Tài khoản Nido {nido_acct.get('planName', 'Pro')}{credits_part}.",
+            f"Ready via Nido Account {nido_acct.get('planName', 'Pro')}{credits_part}.",
+        )
     elif friendly_agents:
         office_summary = _short_summary(friendly_agents[0], 28)
-        office_detail = (
-            f"Sẵn sàng qua tài khoản {office_agent_names} — chọn trực tiếp trong NidoOffice."
+        office_detail = tx(
+            f"Sẵn sàng qua tài khoản {office_agent_names} — chọn trực tiếp trong NidoOffice.",
+            f"Ready via {office_agent_names} — select directly inside NidoOffice.",
         )
     elif nido_signed_in and not nido_pro:
-        office_summary = "Cần nâng cấp hoặc kết nối AI"
-        office_detail = (
-            "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc thêm tài khoản/khóa AI."
+        office_summary = tx("Cần nâng cấp hoặc kết nối AI", "Upgrade or connect AI")
+        office_detail = tx(
+            "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc thêm tài khoản/khóa AI.",
+            "Signed in to Nido Account (Free) — upgrade to Companion Pro or add an AI account/key.",
         )
     elif gw_kind == "local" and local_info.get("ollama", {}).get("running") and not local_info.get("hasReadyLocalModel"):
-        office_summary = "Chưa tải mô hình Ollama"
-        office_detail = "Chưa sẵn sàng — Ollama có 0 mô hình. Bấm tải mô hình cục bộ ở mục Nâng cao."
+        office_summary = tx("Chưa tải mô hình Ollama", "No Ollama model downloaded")
+        office_detail = tx(
+            "Chưa sẵn sàng — Ollama có 0 mô hình. Bấm tải mô hình cục bộ ở mục Nâng cao.",
+            "Not ready — Ollama has 0 models. Download a local model under Advanced.",
+        )
     else:
-        office_summary = "Chưa kết nối tài khoản"
-        office_detail = "Chưa bật — NidoOffice soạn thảo và ký số vẫn dùng bình thường; đăng nhập Tài khoản Nido hoặc Google / Gemini khi cần trợ lý AI."
+        office_summary = tx("Chưa kết nối tài khoản", "No account connected")
+        office_detail = tx(
+            "Chưa bật — NidoOffice soạn thảo và ký số vẫn dùng bình thường; đăng nhập Tài khoản Nido hoặc Google / Gemini khi cần trợ lý AI.",
+            "Off — NidoOffice editing and signing still work; sign in to Nido Account or Google / Gemini for AI assistance.",
+        )
 
     # 3. NidoAgent & Coding Agents
     agent_ready = bool(signed_agents) or gw_ready or nido_ai_ready
     if nido_ai_ready or (gw_ready and gw_kind == "nido"):
-        extra = f" · song song {office_agent_names}" if friendly_agents else ""
-        credits_part = f" · còn {nido_remaining} lượt" if nido_total > 0 else ""
-        agent_summary = "Tài khoản Nido"
-        agent_detail = f"Ưu tiên Tài khoản Nido ({nido_acct.get('email') or 'Pro'}{credits_part}){extra}."
+        extra = tx(f" · song song {office_agent_names}", f" · alongside {office_agent_names}") if friendly_agents else ""
+        credits_part = (
+            tx(f" · còn {nido_remaining} lượt", f" · {nido_remaining} credits left")
+            if nido_total > 0
+            else ""
+        )
+        agent_summary = nido_acct_label
+        agent_detail = tx(
+            f"Ưu tiên Tài khoản Nido ({nido_acct.get('email') or 'Pro'}{credits_part}){extra}.",
+            f"Preferring Nido Account ({nido_acct.get('email') or 'Pro'}{credits_part}){extra}.",
+        )
     elif friendly_agents:
         gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
         agent_summary = _short_summary(friendly_agents[0], 28)
-        agent_detail = f"Ưu tiên tài khoản {office_agent_names}" + (
-            f" · kèm {gw_label} ngoại tuyến." if (gw_ready and gw_kind == "local") else (f" · kèm {gw_label}." if gw_ready else ".")
+        agent_detail = tx(
+            f"Ưu tiên tài khoản {office_agent_names}"
+            + (f" · kèm {gw_label} ngoại tuyến." if (gw_ready and gw_kind == "local") else (f" · kèm {gw_label}." if gw_ready else ".")),
+            f"Preferring {office_agent_names}"
+            + (f" · plus offline {gw_label}." if (gw_ready and gw_kind == "local") else (f" · plus {gw_label}." if gw_ready else ".")),
         )
     elif gw_ready:
         gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
         agent_summary = _short_summary(f"Ollama · {gw_model}" if gw_kind == "local" and gw_model else ("Ollama" if gw_kind == "local" else gw_kind.upper()), 28)
-        agent_detail = f"Sẵn sàng qua {gw_label}. Có thể đăng nhập thêm Tài khoản Nido hoặc Google / Gemini, ChatGPT, Claude."
+        agent_detail = tx(
+            f"Sẵn sàng qua {gw_label}. Có thể đăng nhập thêm Tài khoản Nido hoặc Google / Gemini, ChatGPT, Claude.",
+            f"Ready via {gw_label}. You can also sign in to Nido Account, Google / Gemini, ChatGPT, or Claude.",
+        )
     elif nido_signed_in and not nido_pro:
-        agent_summary = "Cần nâng cấp hoặc kết nối AI"
-        agent_detail = "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc đăng nhập thêm Google / Gemini, ChatGPT, Claude."
+        agent_summary = tx("Cần nâng cấp hoặc kết nối AI", "Upgrade or connect AI")
+        agent_detail = tx(
+            "Đã đăng nhập Tài khoản Nido (Miễn phí) — nâng cấp Gói Đồng Hành hoặc đăng nhập thêm Google / Gemini, ChatGPT, Claude.",
+            "Signed in to Nido Account (Free) — upgrade to Companion Pro or sign in to Google / Gemini, ChatGPT, or Claude.",
+        )
     elif installed_agents:
         inst_names = ", ".join(_AGENT_FRIENDLY_LABELS.get(str(a.get("id", "")).lower(), str(a.get("id", ""))) for a in installed_agents)
-        agent_summary = "Chờ đăng nhập tài khoản"
-        agent_detail = f"Đã cài công cụ ({inst_names}) nhưng chưa đăng nhập trình duyệt."
+        agent_summary = tx("Chờ đăng nhập tài khoản", "Sign in required")
+        agent_detail = tx(
+            f"Đã cài công cụ ({inst_names}) nhưng chưa đăng nhập trình duyệt.",
+            f"CLI installed ({inst_names}), waiting for browser sign-in.",
+        )
     else:
-        agent_summary = "Chưa kết nối tài khoản"
-        agent_detail = "Chưa thiết lập — Đăng nhập Tài khoản Nido, Google / Gemini, hoặc nhập khóa Gemini miễn phí."
+        agent_summary = tx("Chưa kết nối tài khoản", "No account connected")
+        agent_detail = tx(
+            "Chưa thiết lập — Đăng nhập Tài khoản Nido, Google / Gemini, hoặc nhập khóa Gemini miễn phí.",
+            "Not configured — Sign in to Nido Account, Google / Gemini, or enter a free Gemini API key.",
+        )
 
+    ready_badge = tx("Sẵn sàng", "Ready")
     return {
         "nidobox_ocr": {
-            "title": "Nhận diện ảnh",
+            "title": tx("Nhận diện ảnh", "Image OCR"),
             "ready": vision_ready,
-            "badge": "Sẵn sàng" if vision_ready else "Đang tắt",
+            "badge": ready_badge if vision_ready else tx("Đang tắt", "Off"),
             "summary": ocr_summary,
             "detail": ocr_detail,
         },
         "nidooffice_ai": {
             "title": "NidoOffice",
             "ready": office_ready,
-            "badge": "Sẵn sàng" if office_ready else "Chưa bật",
+            "badge": ready_badge if office_ready else tx("Chưa bật", "Not set"),
             "summary": office_summary,
             "detail": office_detail,
         },
         "nidoagent": {
             "title": "NidoAgent",
             "ready": agent_ready,
-            "badge": "Sẵn sàng" if agent_ready else "Chưa bật",
+            "badge": ready_badge if agent_ready else tx("Chưa bật", "Not set"),
             "summary": agent_summary,
             "detail": agent_detail,
         },
@@ -934,20 +1052,24 @@ def build_ai_readiness_report(
     gpu_part = (
         f"GPU {hw.gpu_name}" + (f" ({hw.gpu_vram_gb:.1f} GB VRAM)" if hw.gpu_vram_gb > 0 else "")
         if hw.gpu_name
-        else "không có GPU rời"
+        else tx("không có GPU rời", "no dedicated GPU")
     )
     if hw.tier == "cloud-first":
-        rec_vi = (
+        rec_vi = tx(
             "Khuyến nghị #1: Đăng nhập Tài khoản Nido (dùng chung cho NidoOffice, NidoAgent và đồng bộ cài đặt) "
-            "hoặc Google Antigravity / ChatGPT / Claude."
+            "hoặc Google Antigravity / ChatGPT / Claude.",
+            "Recommendation #1: Sign in to Nido Account (shared across NidoOffice, NidoAgent, and settings sync) "
+            "or Google Antigravity / ChatGPT / Claude.",
         )
     elif hw.tier == "hybrid":
-        rec_vi = (
-            "Máy chạy tốt cả AI đám mây (Tài khoản Nido / Google Gemini) lẫn AI cục bộ Ollama (gemma3:4b hỗ trợ cả Vision OCR)."
+        rec_vi = tx(
+            "Máy chạy tốt cả AI đám mây (Tài khoản Nido / Google Gemini) lẫn AI cục bộ Ollama (gemma3:4b hỗ trợ cả Vision OCR).",
+            "Your hardware runs both cloud AI (Nido Account / Google Gemini) and local Ollama well (gemma3:4b supports Vision OCR).",
         )
     else:
-        rec_vi = (
-            "Phần cứng mạnh — chạy mượt AI cục bộ ngoại tuyến qua Ollama (gemma3:12b, qwen2.5vl:7b) hoặc kết hợp Tài khoản Nido."
+        rec_vi = tx(
+            "Phần cứng mạnh — chạy mượt AI cục bộ ngoại tuyến qua Ollama (gemma3:12b, qwen2.5vl:7b) hoặc kết hợp Tài khoản Nido.",
+            "Strong hardware — runs offline local AI smoothly via Ollama (gemma3:12b, qwen2.5vl:7b) or paired with Nido Account.",
         )
 
     ol = local_info.get("ollama", {})
@@ -957,20 +1079,27 @@ def build_ai_readiness_report(
         n_mod = len(ol.get("models", []))
         if loaded_models:
             ram_part = f" (~{loaded_ram_mib / 1024.0:.1f} GB)" if loaded_ram_mib >= 100 else ""
-            ol_txt = f"Đang nạp trong RAM: {', '.join(loaded_models[:2])}{ram_part} · Đã tải {n_mod} mô hình"
+            ol_txt = tx(
+                f"Đang nạp trong RAM: {', '.join(loaded_models[:2])}{ram_part} · Đã tải {n_mod} mô hình",
+                f"Loaded in RAM: {', '.join(loaded_models[:2])}{ram_part} · {n_mod} downloaded",
+            )
         else:
-            ol_txt = f"Sẵn sàng (0 mô hình trong RAM) · Đã tải {n_mod} mô hình: {', '.join(ol.get('models', [])[:3])}"
+            ol_txt = tx(
+                f"Sẵn sàng (0 mô hình trong RAM) · Đã tải {n_mod} mô hình: {', '.join(ol.get('models', [])[:3])}",
+                f"Ready (0 models in RAM) · {n_mod} downloaded: {', '.join(ol.get('models', [])[:3])}",
+            )
     elif ol.get("state") == "installed-no-models":
-        ol_txt = "Ollama đang chạy nhưng chưa tải mô hình nào"
+        ol_txt = tx("Ollama đang chạy nhưng chưa tải mô hình nào", "Ollama is running with no models downloaded")
     elif ol.get("state") == "installed-not-running":
-        ol_txt = "Đã cài Ollama (đang dừng, không tốn RAM)"
+        ol_txt = tx("Đã cài Ollama (đang dừng, không tốn RAM)", "Ollama installed (stopped, 0 RAM used)")
     else:
-        ol_txt = "Chưa cài Ollama"
+        ol_txt = tx("Chưa cài Ollama", "Ollama not installed")
 
     return {
         "hardware": asdict(hw),
-        "hardwareLineVi": (
-            f"{hw.ram_gb:.1f} GB RAM · {hw.cpu_cores} CPU · {gpu_part} · {hw.free_disk_gb:.1f} GB trống ({hw.arch})"
+        "hardwareLineVi": tx(
+            f"{hw.ram_gb:.1f} GB RAM · {hw.cpu_cores} CPU · {gpu_part} · {hw.free_disk_gb:.1f} GB trống ({hw.arch})",
+            f"{hw.ram_gb:.1f} GB RAM · {hw.cpu_cores} CPU · {gpu_part} · {hw.free_disk_gb:.1f} GB free ({hw.arch})",
         ),
         "recommendationVi": rec_vi,
         "ollamaStatusVi": ol_txt,
@@ -1011,9 +1140,9 @@ def describe_ai_routing_state(
 
     # Determine the best non-local account / cloud fallback label
     if nido_pro:
-        cloud_label = "Tài khoản Nido"
+        cloud_label = tx("Tài khoản Nido", "Nido Account")
     elif signed_agents:
-        cloud_label = f"tài khoản {', '.join(signed_agents)}"
+        cloud_label = tx(f"tài khoản {', '.join(signed_agents)}", f"{', '.join(signed_agents)}")
     elif (env_map.get("GEMINI_API_KEY") or "").strip():
         cloud_label = "Google Gemini"
     elif (env_map.get("OPENAI_API_KEY") or "").strip():
@@ -1026,18 +1155,32 @@ def describe_ai_routing_state(
     if p_kind == "local" and (installed_local or clean_local_model):
         active_m = clean_local_model or suggested_local or "Ollama"
         if signed_agents:
-            subtitle = (
-                f"Đang ưu tiên Ollama ({active_m}); "
-                f"tài khoản {', '.join(signed_agents)} vẫn sẵn sàng song song."
+            subtitle = tx(
+                f"Đang ưu tiên Ollama ({active_m}); tài khoản {', '.join(signed_agents)} vẫn sẵn sàng song song.",
+                f"Using Ollama ({active_m}) offline; {', '.join(signed_agents)} also stays available.",
             )
             primary_agent = signed_agents[0]
-            action_label = f"Về {primary_agent}" if len(signed_agents) == 1 and len(primary_agent) <= 16 else "Về tài khoản AI"
+            action_label = (
+                tx(f"Về {primary_agent}", f"Switch to {primary_agent}")
+                if len(signed_agents) == 1 and len(primary_agent) <= 16
+                else tx("Về tài khoản AI", "Use AI account")
+            )
         elif cloud_label:
-            subtitle = f"Đang ưu tiên Ollama ({active_m}) chạy ngoại tuyến trên máy."
-            action_label = f"Về {cloud_label}" if len(cloud_label) <= 18 else "Về AI đám mây"
+            subtitle = tx(
+                f"Đang ưu tiên Ollama ({active_m}) chạy ngoại tuyến trên máy.",
+                f"Using Ollama ({active_m}) offline on this PC.",
+            )
+            action_label = (
+                tx(f"Về {cloud_label}", f"Switch to {cloud_label}")
+                if len(cloud_label) <= 18
+                else tx("Về AI đám mây", "Use cloud AI")
+            )
         else:
-            subtitle = f"Đang dùng Ollama ({active_m}) chạy ngoại tuyến trên máy."
-            action_label = "Ngưng Ollama"
+            subtitle = tx(
+                f"Đang dùng Ollama ({active_m}) chạy ngoại tuyến trên máy.",
+                f"Using Ollama ({active_m}) offline on this PC.",
+            )
+            action_label = tx("Ngưng Ollama", "Stop Ollama")
         return {
             "mode": "local",
             "subtitle": subtitle,
@@ -1050,7 +1193,7 @@ def describe_ai_routing_state(
     # Non-local mode (Nido / API key / CLI-only AGY)
     active_cloud = ""
     if p_kind == "nido" and nido_pro:
-        active_cloud = "Tài khoản Nido"
+        active_cloud = tx("Tài khoản Nido", "Nido Account")
     elif p_kind == "gemini" and (env_map.get("GEMINI_API_KEY") or "").strip():
         active_cloud = "Google Gemini"
     elif p_kind == "openai" and (env_map.get("OPENAI_API_KEY") or "").strip():
@@ -1061,19 +1204,22 @@ def describe_ai_routing_state(
         active_cloud = cloud_label
 
     if active_cloud and suggested_local:
-        subtitle = f"Đang ưu tiên {active_cloud}; Ollama ({suggested_local}) ở chế độ chờ."
+        subtitle = tx(
+            f"Đang ưu tiên {active_cloud}; Ollama ({suggested_local}) ở chế độ chờ.",
+            f"Preferring {active_cloud}; Ollama ({suggested_local}) on standby.",
+        )
         return {
             "mode": "cloud" if (p_kind != "local" and (nido_pro or any(env_map.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")))) else "cli-only",
             "subtitle": subtitle,
             "actionKind": "activate_local",
-            "actionLabel": "Bật Ollama",
+            "actionLabel": tx("Bật Ollama", "Use Ollama"),
             "suggestedLocalModel": suggested_local,
             "cloudLabel": active_cloud,
         }
     if active_cloud:
         return {
             "mode": "cloud" if (nido_pro or any(env_map.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"))) else "cli-only",
-            "subtitle": f"Đang ưu tiên {active_cloud}.",
+            "subtitle": tx(f"Đang ưu tiên {active_cloud}.", f"Preferring {active_cloud}."),
             "actionKind": "none",
             "actionLabel": "",
             "suggestedLocalModel": "",
@@ -1082,15 +1228,21 @@ def describe_ai_routing_state(
     if suggested_local:
         return {
             "mode": "unconfigured",
-            "subtitle": f"Chưa bật nguồn chính; sẵn sàng kích hoạt Ollama ({suggested_local}).",
+            "subtitle": tx(
+                f"Chưa bật nguồn chính; sẵn sàng kích hoạt Ollama ({suggested_local}).",
+                f"No primary AI active; ready to enable Ollama ({suggested_local}).",
+            ),
             "actionKind": "activate_local",
-            "actionLabel": "Bật Ollama",
+            "actionLabel": tx("Bật Ollama", "Enable Ollama"),
             "suggestedLocalModel": suggested_local,
             "cloudLabel": "",
         }
     return {
         "mode": "unconfigured",
-        "subtitle": "Chưa chọn nguồn AI chính — đăng nhập tài khoản hoặc tải mô hình Ollama.",
+        "subtitle": tx(
+            "Chưa chọn nguồn AI chính — đăng nhập tài khoản hoặc tải mô hình Ollama.",
+            "No primary AI configured — sign in to an account or download an Ollama model.",
+        ),
         "actionKind": "none",
         "actionLabel": "",
         "suggestedLocalModel": "",
@@ -1195,18 +1347,27 @@ def install_ollama_user(
     existing = resolve_ollama_binary(home)
     if existing:
         ensure_ollama_running(home, existing)
-        return True, f"Ollama đã có sẵn tại {existing}.", existing
+        return True, tx(f"Ollama đã có sẵn tại {existing}.", f"Ollama is already installed at {existing}."), existing
 
     target_arch = normalize_linux_arch(arch)
     if target_arch not in ("amd64", "arm64"):
-        return False, f"Kiến trúc chưa hỗ trợ cài Ollama tự động: {target_arch}", None
+        return False, tx(
+            f"Kiến trúc chưa hỗ trợ cài Ollama tự động: {target_arch}",
+            f"Unsupported architecture for automatic Ollama install: {target_arch}",
+        ), None
 
     if on_progress:
-        on_progress(5, "Đang kiểm tra phiên bản Ollama chính chủ mới nhất trên GitHub...")
+        on_progress(5, tx(
+            "Đang kiểm tra phiên bản Ollama chính chủ mới nhất trên GitHub...",
+            "Checking latest official Ollama release on GitHub...",
+        ))
 
     st, rel_data, err = _http_json(OLLAMA_RELEASES_API, None, 12.0)
     if st != 200 or not isinstance(rel_data, dict):
-        return False, f"Không truy vấn được bản phát hành Ollama: {err[:160]}", None
+        return False, tx(
+            f"Không truy vấn được bản phát hành Ollama: {err[:160]}",
+            f"Failed to query Ollama release info: {err[:160]}",
+        ), None
 
     assets = rel_data.get("assets", [])
     wanted_names = (f"ollama-linux-{target_arch}.tar.zst", f"ollama-linux-{target_arch}.tgz")
@@ -1224,28 +1385,40 @@ def install_ollama_user(
             asset_url = str(a.get("browser_download_url", ""))
 
     if not asset_url or not sha_url:
-        return False, f"Không tìm thấy gói Ollama ({target_arch}) hoặc sha256sum.txt trên GitHub Releases.", None
+        return False, tx(
+            f"Không tìm thấy gói Ollama ({target_arch}) hoặc sha256sum.txt trên GitHub Releases.",
+            f"Could not find Ollama package ({target_arch}) or sha256sum.txt on GitHub Releases.",
+        ), None
 
     if asset_name.endswith(".tar.zst") and not shutil.which("zstd"):
         return (
             False,
-            "Cần công cụ giải nén `zstd` để cài Ollama (.tar.zst). Hãy cài gói `zstd` trước.",
+            tx(
+                "Cần công cụ giải nén `zstd` để cài Ollama (.tar.zst). Hãy cài gói `zstd` trước.",
+                "Missing `zstd` utility to extract Ollama (.tar.zst). Please install `zstd` first.",
+            ),
             None,
         )
 
     if on_progress:
-        on_progress(12, f"Đang tải bảng kiểm SHA256 cho {asset_name}...")
+        on_progress(12, tx(f"Đang tải bảng kiểm SHA256 cho {asset_name}...", f"Downloading SHA256 checksums for {asset_name}..."))
     try:
         with urllib.request.urlopen(
             urllib.request.Request(sha_url, headers={"User-Agent": "NidoHub-AI/1.0"}), timeout=15.0
         ) as r_sha:
             sha_text = r_sha.read().decode("utf-8", errors="replace")
     except Exception as exc:
-        return False, f"Không tải được sha256sum.txt của Ollama: {exc}", None
+        return False, tx(
+            f"Không tải được sha256sum.txt của Ollama: {exc}",
+            f"Failed to download Ollama sha256sum.txt: {exc}",
+        ), None
 
     expected_sha = parse_ollama_sha256sum(sha_text, asset_name)
     if not expected_sha:
-        return False, f"Không tìm thấy mã SHA256 cho {asset_name} trong sha256sum.txt.", None
+        return False, tx(
+            f"Không tìm thấy mã SHA256 cho {asset_name} trong sha256sum.txt.",
+            f"SHA256 entry for {asset_name} not found in sha256sum.txt.",
+        ), None
 
     install_dir = home / ".local" / "share" / "nido" / "ollama"
     install_dir.mkdir(parents=True, exist_ok=True)
@@ -1253,7 +1426,7 @@ def install_ollama_user(
         arc_path = Path(td) / asset_name
         hasher = hashlib.sha256()
         if on_progress:
-            on_progress(18, f"Đang tải {asset_name} từ Ollama chính chủ...")
+            on_progress(18, tx(f"Đang tải {asset_name} từ Ollama chính chủ...", f"Downloading {asset_name} from official Ollama..."))
         try:
             with urllib.request.urlopen(
                 urllib.request.Request(asset_url, headers={"User-Agent": "NidoHub-AI/1.0"}),
@@ -1273,21 +1446,30 @@ def install_ollama_user(
                             pct = 18 + int((done / total) * 62)
                             on_progress(
                                 min(80, pct),
-                                f"Đang tải Ollama ({done // (1024*1024)}/{total // (1024*1024)} MB)...",
+                                tx(
+                                    f"Đang tải Ollama ({done // (1024*1024)}/{total // (1024*1024)} MB)...",
+                                    f"Downloading Ollama ({done // (1024*1024)}/{total // (1024*1024)} MB)...",
+                                ),
                             )
         except Exception as exc:
-            return False, f"Lỗi tải gói Ollama: {exc}", None
+            return False, tx(f"Lỗi tải gói Ollama: {exc}", f"Ollama download error: {exc}"), None
 
         actual_sha = hasher.hexdigest().lower()
         if actual_sha != expected_sha:
             return (
                 False,
-                f"Xác thực SHA256 Ollama thất bại (kỳ vọng {expected_sha[:12]}..., thực tế {actual_sha[:12]}...).",
+                tx(
+                    f"Xác thực SHA256 Ollama thất bại (kỳ vọng {expected_sha[:12]}..., thực tế {actual_sha[:12]}...).",
+                    f"Ollama SHA256 verification failed (expected {expected_sha[:12]}..., got {actual_sha[:12]}...).",
+                ),
                 None,
             )
 
         if on_progress:
-            on_progress(85, "Xác thực SHA256 thành công. Đang giải nén vào thư mục người dùng...")
+            on_progress(85, tx(
+                "Xác thực SHA256 thành công. Đang giải nén vào thư mục người dùng...",
+                "SHA256 verified. Extracting to user directory...",
+            ))
         tar_cmd = ["tar", "--zstd", "-xf", str(arc_path), "-C", str(install_dir)] if asset_name.endswith(".zst") else [
             "tar",
             "-xzf",
@@ -1297,11 +1479,17 @@ def install_ollama_user(
         ]
         res_tar = subprocess.run(tar_cmd, capture_output=True, text=True, check=False)
         if res_tar.returncode != 0:
-            return False, f"Lỗi giải nén Ollama: {(res_tar.stderr or res_tar.stdout).strip()[:200]}", None
+            return False, tx(
+                f"Lỗi giải nén Ollama: {(res_tar.stderr or res_tar.stdout).strip()[:200]}",
+                f"Failed to extract Ollama: {(res_tar.stderr or res_tar.stdout).strip()[:200]}",
+            ), None
 
     ol_bin = install_dir / "bin" / "ollama"
     if not ol_bin.is_file():
-        return False, f"Không tìm thấy tệp thực thi ollama sau khi giải nén tại {ol_bin}.", None
+        return False, tx(
+            f"Không tìm thấy tệp thực thi ollama sau khi giải nén tại {ol_bin}.",
+            f"Ollama executable not found after extraction at {ol_bin}.",
+        ), None
     os.chmod(ol_bin, 0o755)
 
     local_bin = home / ".local" / "bin"
@@ -1315,11 +1503,17 @@ def install_ollama_user(
         pass
 
     if on_progress:
-        on_progress(95, "Đang bật dịch vụ Ollama cục bộ (127.0.0.1:11434)...")
+        on_progress(95, tx(
+            "Đang bật dịch vụ Ollama cục bộ (127.0.0.1:11434)...",
+            "Starting local Ollama service (127.0.0.1:11434)...",
+        ))
     ensure_ollama_running(home, str(ol_bin))
     if on_progress:
-        on_progress(100, "Đã cài đặt & khởi chạy Ollama thành công!")
-    return True, f"Đã cài đặt Ollama chính chủ (SHA256 hợp lệ) tại {ol_bin}.", str(ol_bin)
+        on_progress(100, tx("Đã cài đặt & khởi chạy Ollama thành công!", "Ollama installed and started successfully!"))
+    return True, tx(
+        f"Đã cài đặt Ollama chính chủ (SHA256 hợp lệ) tại {ol_bin}.",
+        f"Official Ollama installed (SHA256 verified) at {ol_bin}.",
+    ), str(ol_bin)
 
 
 def compute_ollama_memory_limits(ram_gb: float) -> tuple[int, int]:
@@ -1413,16 +1607,19 @@ def pull_ollama_model(
 ) -> tuple[bool, str]:
     clean_model = model_name.strip()
     if not clean_model or not re.fullmatch(r"[a-zA-Z0-9._:/-]{2,96}", clean_model):
-        return False, f"Tên model Ollama không hợp lệ: {model_name!r}"
+        return False, tx(f"Tên model Ollama không hợp lệ: {model_name!r}", f"Invalid Ollama model name: {model_name!r}")
 
     ol_bin = resolve_ollama_binary(home_dir)
     if not ol_bin:
-        return False, "Chưa cài đặt Ollama trên máy. Hãy bấm 'Cài Ollama' trước."
+        return False, tx(
+            "Chưa cài đặt Ollama trên máy. Hãy bấm 'Cài Ollama' trước.",
+            "Ollama is not installed yet. Click 'Install Ollama' first.",
+        )
 
     ensure_ollama_running(home_dir or Path.home(), ol_bin)
 
     if on_progress:
-        on_progress(5, f"Đang tải model {clean_model} về máy (Ollama)...")
+        on_progress(5, tx(f"Đang tải model {clean_model} về máy (Ollama)...", f"Pulling model {clean_model} via Ollama..."))
     env = os.environ.copy()
     env.setdefault("OLLAMA_HOST", "127.0.0.1:11434")
     proc = subprocess.Popen(
@@ -1451,10 +1648,10 @@ def pull_ollama_model(
 
     rc = proc.wait()
     if handle is not None and getattr(handle, "cancelled", False):
-        return False, f"Đã hủy tải mô hình {clean_model}."
+        return False, tx(f"Đã hủy tải mô hình {clean_model}.", f"Cancelled pulling model {clean_model}.")
     if rc == 0:
         if on_progress:
-            on_progress(100, f"Đã tải xong model {clean_model}!")
-        return True, f"Đã tải thành công model cục bộ {clean_model}."
-    tail = " | ".join(list(last_lines)[-2:]) if last_lines else f"mã lỗi {rc}"
-    return False, f"Tải model {clean_model} thất bại: {tail[:200]}"
+            on_progress(100, tx(f"Đã tải xong model {clean_model}!", f"Downloaded model {clean_model}!"))
+        return True, tx(f"Đã tải thành công model cục bộ {clean_model}.", f"Successfully pulled local model {clean_model}.")
+    tail = " | ".join(list(last_lines)[-2:]) if last_lines else tx(f"mã lỗi {rc}", f"exit code {rc}")
+    return False, tx(f"Tải model {clean_model} thất bại: {tail[:200]}", f"Failed to pull model {clean_model}: {tail[:200]}")

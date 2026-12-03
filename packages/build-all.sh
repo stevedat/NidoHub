@@ -93,7 +93,7 @@ else
   cat > "${STAGE_DIR}/usr/lib/nidoai/package.json" <<'PKG'
 {
   "name": "nidoai-gateway",
-  "version": "0.2.5",
+  "version": "0.2.7",
   "type": "module"
 }
 PKG
@@ -122,6 +122,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-vietnamese-ime" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-box-uri-open" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/local/bin/nido-welcome" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/local/bin/nidoagent-quicklaunch" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/etc/skel/.local/share/nautilus/scripts/Giao-cho-NidoAgent" \
@@ -145,6 +146,10 @@ chmod 755 \
   "${SCRIPT_DIR}/nidooffice-desktop/files/usr/bin/nidooffice-desktop" \
   "${SCRIPT_DIR}/nidooffice-desktop/files/usr/bin/pkcs11-helper" \
   "${SCRIPT_DIR}/nidooffice-desktop/files/usr/lib/nidooffice-desktop/install-runtime.sh" \
+  "${SCRIPT_DIR}/nidoagent-desktop/DEBIAN/postinst" \
+  "${SCRIPT_DIR}/nidoagent-desktop/DEBIAN/postrm" \
+  "${SCRIPT_DIR}/nidoagent-desktop/files/usr/bin/nidoagent-desktop" \
+  "${SCRIPT_DIR}/nidoagent-desktop/files/usr/lib/nidoagent-desktop/install-runtime.sh" \
   "${SCRIPT_DIR}/nido-desktop/DEBIAN/postinst" \
   "${SCRIPT_DIR}/nido-desktop/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nido-desktop/DEBIAN/postrm" \
@@ -209,28 +214,28 @@ python3 "$DEB_BUILDER" \
   --extra-files "$STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoai-gateway_0.2.5${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoai-gateway_0.2.7${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidoagent-cli" \
   --extra-files "$NIDOAGENT_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoagent-cli_0.2.5${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoagent-cli_0.2.9${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop-settings" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.28${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.34${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.2.31${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.2.37${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
@@ -243,20 +248,26 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidooffice-desktop_0.13.1-4${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidooffice-desktop_0.13.1-5${DEB_VERSION_SUFFIX}_all.deb"
+
+python3 "$DEB_BUILDER" \
+  --source-dir "${SCRIPT_DIR}/nidoagent-desktop" \
+  "${MANIFEST_ARGS[@]}" \
+  ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
+  --output "${DIST_DIR}/nidoagent-desktop_1.4.214-1${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.34${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.38${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \
   --extra-files "$FLEET_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-fleet-agent_0.1.3${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-fleet-agent_0.1.4${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-server" \

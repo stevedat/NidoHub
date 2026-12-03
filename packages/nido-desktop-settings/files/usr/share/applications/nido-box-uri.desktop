@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NidoBox URI Handler
+Name[vi]=Trình mở liên kết NidoBox
+Comment=Open NidoBox tools via nidobox:// links
+Exec=/usr/libexec/ubuntu-nido/nido-box-uri-open %u
+Icon=com.nidoholdings.NidoBox
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/nidobox;
+Categories=Utility;

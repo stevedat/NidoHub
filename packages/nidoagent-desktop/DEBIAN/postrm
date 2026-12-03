@@ -1,0 +1,33 @@
+#!/bin/sh
+set -e
+
+case "${1:-}" in
+  remove|purge)
+    rm -rf /opt/NidoAgent
+    for cli_link in /usr/local/bin/nidoagent-ide /usr/local/bin/orca-ide; do
+      if [ -L "$cli_link" ]; then
+        target="$(readlink "$cli_link" 2>/dev/null || true)"
+        case "$target" in
+          /opt/NidoAgent/*)
+            rm -f "$cli_link"
+            ;;
+        esac
+      fi
+    done
+    find /usr/share/icons/hicolor -type f -name 'nidoagent.png' -delete 2>/dev/null || true
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+      gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database -q /usr/share/applications || true
+    fi
+    ;;
+esac
+
+if [ "${1:-}" = "purge" ]; then
+  if command -v apparmor_parser >/dev/null 2>&1 && [ -f /etc/apparmor.d/nidoagent ]; then
+    apparmor_parser -R /etc/apparmor.d/nidoagent >/dev/null 2>&1 || true
+  fi
+fi
+
+exit 0

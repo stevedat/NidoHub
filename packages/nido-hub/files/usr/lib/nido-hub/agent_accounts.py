@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from i18n import tx
+
 # Official npm 10.9.2 supports Node ^18.17.0 || >=20.5.0 (covers Ubuntu 24.04 Node 18 & 26.04 Node 22)
 USER_NPM_VERSION = "10.9.2"
 USER_NPM_TARBALL_URL = f"https://registry.npmjs.org/npm/-/npm-{USER_NPM_VERSION}.tgz"
@@ -276,10 +278,19 @@ class NidoSecretStore:
     def mode_label_vi(self) -> str:
         mode = self.detect_mode()
         if mode == "linux-libsecret":
-            return "GNOME Keyring (libsecret — mã hóa theo phiên)"
+            return tx(
+                "GNOME Keyring (libsecret — mã hóa theo phiên)",
+                "GNOME Keyring (libsecret — session-encrypted)",
+            )
         if mode == "macos-keychain":
-            return "macOS Keychain (mã hóa hệ thống)"
-        return "Tệp cục bộ ~/.nidoai/.env.local (0600 — fallback headless)"
+            return tx(
+                "macOS Keychain (mã hóa hệ thống)",
+                "macOS Keychain (system-encrypted)",
+            )
+        return tx(
+            "Tệp cục bộ ~/.nidoai/.env.local (0600 — fallback headless)",
+            "Local file ~/.nidoai/.env.local (0600 fallback)",
+        )
 
     def get_secret(self, key: str) -> str | None:
         if key not in MANAGED_SECRET_KEYS:
@@ -400,6 +411,17 @@ MANAGED_AGENT_SPECS: tuple[ManagedAgentSpec, ...] = (
         interactive_terminal_login=False,
     ),
 )
+
+MANAGED_AGENT_SUBTITLES_EN: dict[str, str] = {
+    "agy": "One-click verified setup — sign in with Google AI Ultra, Pro, or Free for NidoOffice and NidoAgent.",
+    "codex": "Runs through the official codex CLI with browser sign-in for NidoOffice and NidoAgent.",
+    "claude": "Runs directly through the official claude CLI for NidoOffice and NidoAgent.",
+}
+
+
+def get_agent_spec_subtitle(spec: ManagedAgentSpec) -> str:
+    """Return localized subtitle for an agent provider specification."""
+    return tx(spec.subtitle, MANAGED_AGENT_SUBTITLES_EN.get(spec.id, spec.subtitle))
 
 MANAGED_AGENT_MAP: dict[str, ManagedAgentSpec] = {spec.id: spec for spec in MANAGED_AGENT_SPECS}
 
@@ -553,11 +575,11 @@ def install_antigravity_cli(
     """Install official Google Antigravity CLI (`agy`) with SHA-512 verification (zero root, amd64 & arm64)."""
     existing = resolve_agent_binary("agy", home_dir)
     if existing:
-        return True, f"Đã có sẵn agy tại {existing}.", existing
+        return True, tx(f"Đã có sẵn agy tại {existing}.", f"agy is already installed at {existing}."), existing
 
     plat_key = resolve_antigravity_platform(platform_name, machine_name)
     if not plat_key:
-        return False, "Kiến trúc hoặc hệ điều hành chưa được Antigravity CLI hỗ trợ.", None
+        return False, tx("Kiến trúc hoặc hệ điều hành chưa được Antigravity CLI hỗ trợ.", "This OS or architecture is not supported by Antigravity CLI."), None
 
     manifest_url = f"{AGY_MANIFEST_BASE_URL}/{plat_key}.json"
     try:
@@ -567,13 +589,13 @@ def install_antigravity_cli(
         with urllib.request.urlopen(req, timeout=20.0) as resp:
             manifest = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
-        return False, f"Không tải được manifest Google Antigravity CLI: {exc}", None
+        return False, tx(f"Không tải được manifest Google Antigravity CLI: {exc}", f"Could not download Google Antigravity CLI manifest: {exc}"), None
 
     version = str(manifest.get("version") or "").strip()
     dl_url = str(manifest.get("url") or "").strip()
     expected_sha512 = str(manifest.get("sha512") or "").strip()
     if not dl_url.startswith("https://") or len(expected_sha512) != 128:
-        return False, "Manifest phát hành Google Antigravity CLI không hợp lệ.", None
+        return False, tx("Manifest phát hành Google Antigravity CLI không hợp lệ.", "Invalid Google Antigravity CLI release manifest."), None
 
     try:
         req_bin = urllib.request.Request(
@@ -582,10 +604,10 @@ def install_antigravity_cli(
         with urllib.request.urlopen(req_bin, timeout=180.0) as resp:
             raw = resp.read()
     except Exception as exc:
-        return False, f"Không tải được gói Google Antigravity CLI {version}: {exc}", None
+        return False, tx(f"Không tải được gói Google Antigravity CLI {version}: {exc}", f"Could not download Google Antigravity CLI {version}: {exc}"), None
 
     if not verify_sha512_hex(raw, expected_sha512):
-        return False, f"Xác thực SHA-512 gói Google Antigravity CLI {version} thất bại.", None
+        return False, tx(f"Xác thực SHA-512 gói Google Antigravity CLI {version} thất bại.", f"Verification failed for Google Antigravity CLI {version} package."), None
 
     staging_root = home_dir / ".local" / "share" / "nido" / "runtimes"
     staging_root.mkdir(parents=True, exist_ok=True)
@@ -611,7 +633,7 @@ def install_antigravity_cli(
             if not extracted.is_file():
                 extracted = tmp_dir / "agy"
             if not extracted.is_file():
-                return False, "Gói Antigravity CLI giải nén không chứa tệp thực thi antigravity.", None
+                return False, tx("Gói Antigravity CLI giải nén không chứa tệp thực thi antigravity.", "Extracted Antigravity CLI archive is missing the executable."), None
         else:
             extracted = tmp_dir / "agy"
             extracted.write_bytes(raw)
@@ -621,7 +643,7 @@ def install_antigravity_cli(
         os.chmod(tmp_dest, 0o755)
         os.replace(str(tmp_dest), str(target_bin))
     except Exception as exc:
-        return False, f"Lỗi cài đặt Google Antigravity CLI cục bộ: {exc}", None
+        return False, tx(f"Lỗi cài đặt Google Antigravity CLI cục bộ: {exc}", f"Local Google Antigravity CLI installation error: {exc}"), None
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -641,7 +663,10 @@ def install_antigravity_cli(
     ver_lbl = f" {version}" if version else ""
     return (
         True,
-        f"Đã cài Google Antigravity CLI{ver_lbl} (SHA-512 hợp lệ, không cần root).",
+        tx(
+            f"Đã cài Google Antigravity CLI{ver_lbl} (SHA-512 hợp lệ, không cần root).",
+            f"Installed Google Antigravity CLI{ver_lbl}.",
+        ),
         str(target_bin),
     )
 
@@ -666,11 +691,11 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
     """Download & SHA-512 verify official npm into ~/.local/share/nido/runtimes/npm (zero root, zero apt bloat)."""
     existing = resolve_npm_binary(home_dir)
     if existing:
-        return True, f"Đã có sẵn npm tại {existing}.", existing
+        return True, tx(f"Đã có sẵn npm tại {existing}.", f"npm is already available at {existing}."), existing
 
     node_bin = shutil.which("node")
     if not node_bin:
-        return False, "Không tìm thấy `node` (Node.js) trên hệ thống.", None
+        return False, tx("Không tìm thấy `node` (Node.js) trên hệ thống.", "Node.js (`node`) was not found on this system."), None
 
     runtime_dir = home_dir / ".local" / "share" / "nido" / "runtimes" / "npm"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -682,10 +707,10 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         with urllib.request.urlopen(req, timeout=60.0) as resp:
             raw = resp.read()
     except Exception as exc:
-        return False, f"Không tải được npm {USER_NPM_VERSION} từ npmjs.org: {exc}", None
+        return False, tx(f"Không tải được npm {USER_NPM_VERSION} từ npmjs.org: {exc}", f"Could not download npm {USER_NPM_VERSION} from npmjs.org: {exc}"), None
 
     if not verify_sha512_integrity(raw, USER_NPM_SHA512_B64):
-        return False, f"Xác thực SHA-512 gói npm {USER_NPM_VERSION} thất bại.", None
+        return False, tx(f"Xác thực SHA-512 gói npm {USER_NPM_VERSION} thất bại.", f"Verification failed for npm {USER_NPM_VERSION} package."), None
 
     tmp_extract = Path(tempfile.mkdtemp(prefix="nido-npm-", dir=str(runtime_dir.parent)))
     try:
@@ -704,13 +729,13 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         pkg_src = tmp_extract / "package"
         npm_cli = pkg_src / "bin" / "npm-cli.js"
         if not npm_cli.is_file():
-            return False, "Gói npm giải nén thiếu bin/npm-cli.js.", None
+            return False, tx("Gói npm giải nén thiếu bin/npm-cli.js.", "Extracted npm archive is missing bin/npm-cli.js."), None
         pkg_dst = runtime_dir / "package"
         if pkg_dst.exists():
             shutil.rmtree(pkg_dst, ignore_errors=True)
         shutil.move(str(pkg_src), str(pkg_dst))
     except Exception as exc:
-        return False, f"Lỗi giải nén npm cục bộ: {exc}", None
+        return False, tx(f"Lỗi giải nén npm cục bộ: {exc}", f"Local npm extraction error: {exc}"), None
     finally:
         shutil.rmtree(tmp_extract, ignore_errors=True)
 
@@ -723,7 +748,7 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         encoding="utf-8",
     )
     os.chmod(wrapper, 0o755)
-    return True, f"Đã cài đặt npm {USER_NPM_VERSION} cục bộ (SHA-512 hợp lệ, không cần root).", str(wrapper)
+    return True, tx(f"Đã cài đặt npm {USER_NPM_VERSION} cục bộ (SHA-512 hợp lệ, không cần root).", f"Installed local npm {USER_NPM_VERSION}."), str(wrapper)
 
 
 def plan_managed_install_command(
@@ -779,10 +804,10 @@ def install_managed_agent_cli(
 ) -> tuple[bool, str, str | None]:
     spec = MANAGED_AGENT_MAP.get(provider_id)
     if spec is None:
-        return False, f"Nhà cung cấp không hợp lệ: {provider_id}", None
+        return False, tx(f"Nhà cung cấp không hợp lệ: {provider_id}", f"Invalid provider: {provider_id}"), None
     existing = resolve_agent_binary(provider_id, home_dir)
     if existing:
-        return True, f"Đã có sẵn {spec.binary_name} tại {existing}", existing
+        return True, tx(f"Đã có sẵn {spec.binary_name} tại {existing}", f"{spec.binary_name} is already available at {existing}"), existing
 
     run = runner or default_command_runner
     npm_bin = "npm"
@@ -793,7 +818,7 @@ def install_managed_agent_cli(
                 ok_npm, msg_npm = ensure_npm_cb()
                 found_npm = resolve_npm_binary(home_dir) if ok_npm else None
                 if not ok_npm or not found_npm:
-                    return False, f"Không cài được `npm` tự động: {msg_npm}", None
+                    return False, tx(f"Không cài được `npm` tự động: {msg_npm}", f"Could not set up `npm` automatically: {msg_npm}"), None
             else:
                 ok_npm, msg_npm, found_npm = bootstrap_user_npm(home_dir)
                 if not ok_npm or not found_npm:
@@ -805,8 +830,8 @@ def install_managed_agent_cli(
     argv = plan_managed_install_command(provider_id, home_dir, npm_bin=npm_bin)
     res = run(argv, None, 240.0)
     if res.returncode != 0:
-        detail = (res.stderr or res.stdout or "Lỗi cài đặt npm").strip()
-        return False, f"Không tải được {spec.npm_package}: {detail[:240]}", None
+        detail = (res.stderr or res.stdout or tx("Lỗi cài đặt npm", "npm install failed")).strip()
+        return False, tx(f"Không tải được {spec.npm_package}: {detail[:240]}", f"Could not download {spec.npm_package}: {detail[:240]}"), None
 
     installed_bin = prefix_dir / "node_modules" / ".bin" / spec.binary_name
     local_bin_dir = home_dir / ".local" / "bin"
@@ -820,8 +845,8 @@ def install_managed_agent_cli(
 
     final_bin = str(installed_bin) if installed_bin.exists() else resolve_agent_binary(provider_id, home_dir)
     if not final_bin:
-        return False, f"Đã cài {spec.npm_package} nhưng không tìm thấy tệp thực thi {spec.binary_name}.", None
-    return True, f"Đã cài đặt {spec.npm_package} vào thư mục người dùng.", final_bin
+        return False, tx(f"Đã cài {spec.npm_package} nhưng không tìm thấy tệp thực thi {spec.binary_name}.", f"Installed {spec.npm_package}, but {spec.binary_name} executable was not found."), None
+    return True, tx(f"Đã cài đặt {spec.npm_package} vào thư mục người dùng.", f"Installed {spec.npm_package} in user directory."), final_bin
 
 
 def probe_provider_status(
@@ -908,7 +933,10 @@ def probe_provider_status(
             ]
             if l_res.returncode == 0 and model_lines and "please sign in" not in low:
                 signed_in = True
-                account_label = f"Google Antigravity ({len(model_lines)} models sẵn sàng)"
+                account_label = tx(
+                    f"Google Antigravity ({len(model_lines)} models sẵn sàng)",
+                    f"Google Antigravity ({len(model_lines)} models ready)",
+                )
                 plan = plan or "Google AI (Ultra / Pro / Free)"
 
     return sanitize_agent_entry(
@@ -959,15 +987,16 @@ def probe_all_agents(
 
 def _launch_in_terminal(
     argv: list[str],
-    title: str = "NidoHub — Đăng nhập Agent",
+    title: str | None = None,
     tall_window: bool = False,
 ) -> bool:
-    ptyxis_cmd = ["ptyxis", "--new-window", "--title", title]
+    win_title = title or tx("NidoHub — Đăng nhập Agent", "NidoHub — Agent Sign-In")
+    ptyxis_cmd = ["ptyxis", "--new-window", "--title", win_title]
     if tall_window:
         ptyxis_cmd.append("--maximize")
     ptyxis_cmd.extend(["--", *argv])
 
-    gterm_cmd = ["gnome-terminal", "--title", title]
+    gterm_cmd = ["gnome-terminal", "--title", win_title]
     if tall_window:
         gterm_cmd.append("--geometry=110x42")
     gterm_cmd.extend(["--", *argv])
@@ -1005,7 +1034,7 @@ def connect_agent_provider(
 ) -> tuple[bool, str]:
     spec = MANAGED_AGENT_MAP.get(provider_id)
     if spec is None:
-        return False, f"Không hỗ trợ nhà cung cấp: {provider_id}"
+        return False, tx(f"Không hỗ trợ nhà cung cấp: {provider_id}", f"Unsupported provider: {provider_id}")
 
     if provider_id == "agy":
         existing_bin = resolve_agent_binary(provider_id, home_dir)
@@ -1016,7 +1045,7 @@ def connect_agent_provider(
             if not ok_agy or not binary_path:
                 return False, msg_agy
         else:
-            return False, "Chưa cài agy trong môi trường test."
+            return False, tx("Chưa cài agy trong môi trường test.", "agy is not installed in the test environment.")
     elif not spec.npm_package:
         existing_bin = resolve_agent_binary(provider_id, home_dir)
         if not existing_bin:
@@ -1024,9 +1053,16 @@ def connect_agent_provider(
                 _open_browser_url(spec.download_url)
                 return (
                     True,
-                    f"Đã mở trang chính chủ {spec.download_url} để cài {spec.display_name}. Hoặc lấy GEMINI_API_KEY miễn phí ($0) ở mục 1.",
+                    tx(
+                        f"Đã mở trang chính chủ {spec.download_url} để cài {spec.display_name}. Hoặc lấy GEMINI_API_KEY miễn phí ($0) ở mục 1.",
+                        f"Opened official page {spec.download_url} to install {spec.display_name}. Or get a free GEMINI_API_KEY in Personal API Keys.",
+                    ),
                 )
-            return False, f"Chưa cài {spec.binary_name}. Tải tại {spec.download_url or 'trang chính chủ'}."
+            site_lbl = spec.download_url or tx("trang chính chủ", "the official website")
+            return False, tx(
+                f"Chưa cài {spec.binary_name}. Tải tại {site_lbl}.",
+                f"{spec.binary_name} is not installed. Download from {site_lbl}.",
+            )
         binary_path = existing_bin
     else:
         ok_inst, inst_msg, binary_path = install_managed_agent_cli(
@@ -1040,21 +1076,30 @@ def connect_agent_provider(
         probe_all_agents(home_dir, nidoai_dir, persist=True, runner=runner)
         if _launch_in_terminal(
             login_argv,
-            title=f"Đăng nhập {spec.display_name}",
+            title=tx(f"Đăng nhập {spec.display_name}", f"Sign in — {spec.display_name}"),
             tall_window=(provider_id == "agy"),
         ):
             if provider_id == "agy":
                 return (
                     True,
-                    "Đã mở agy: bấm Cho phép trên trình duyệt → copy mã dán vào ô authorization code (Ctrl+Shift+V → Enter), rồi bấm Kiểm tra kết nối.",
+                    tx(
+                        "Đã mở agy: bấm Cho phép trên trình duyệt → copy mã dán vào ô authorization code (Ctrl+Shift+V → Enter), rồi bấm Kiểm tra kết nối.",
+                        "Opened agy: click Allow in your browser, paste the authorization code into Terminal (Ctrl+Shift+V then Enter), then click Check Status.",
+                    ),
                 )
             return (
                 True,
-                f"Đã mở Terminal chạy `{spec.binary_name}` để đăng nhập qua trình duyệt. Hoàn tất xong hãy bấm Kiểm tra kết nối.",
+                tx(
+                    f"Đã mở Terminal chạy `{spec.binary_name}` để đăng nhập qua trình duyệt. Hoàn tất xong hãy bấm Kiểm tra kết nối.",
+                    f"Opened Terminal running `{spec.binary_name}` for browser sign-in. Click Check Status when done.",
+                ),
             )
         return (
             False,
-            f"Đã cài {spec.binary_name}. Hãy mở Terminal và chạy `{binary_path}` để hoàn tất đăng nhập.",
+            tx(
+                f"Đã cài {spec.binary_name}. Hãy mở Terminal và chạy `{binary_path}` để hoàn tất đăng nhập.",
+                f"Installed {spec.binary_name}. Open Terminal and run `{binary_path}` to finish signing in.",
+            ),
         )
 
     if runner is None:
@@ -1063,9 +1108,9 @@ def connect_agent_provider(
         res = runner(login_argv, None, 180.0)
     probe_all_agents(home_dir, nidoai_dir, persist=True, runner=runner)
     if res.returncode == 0:
-        return True, f"Đã kết nối {spec.display_name} thành công!"
-    detail = (res.stderr or res.stdout or "Đăng nhập chưa hoàn tất hoặc đã hủy.").strip()
-    return False, f"Đăng nhập {spec.binary_name} chưa hoàn tất: {detail[:220]}"
+        return True, tx(f"Đã kết nối {spec.display_name} thành công!", f"Connected {spec.display_name}!")
+    detail = (res.stderr or res.stdout or tx("Đăng nhập chưa hoàn tất hoặc đã hủy.", "Sign-in incomplete or canceled.")).strip()
+    return False, tx(f"Đăng nhập {spec.binary_name} chưa hoàn tất: {detail[:220]}", f"{spec.binary_name} sign-in did not complete: {detail[:220]}")
 
 
 def disconnect_agent_provider(
@@ -1076,7 +1121,7 @@ def disconnect_agent_provider(
 ) -> tuple[bool, str]:
     spec = MANAGED_AGENT_MAP.get(provider_id)
     if spec is None:
-        return False, f"Không hỗ trợ nhà cung cấp: {provider_id}"
+        return False, tx(f"Không hỗ trợ nhà cung cấp: {provider_id}", f"Unsupported provider: {provider_id}")
 
     run = runner or default_command_runner
     binary_path = resolve_agent_binary(provider_id, home_dir)
@@ -1086,9 +1131,12 @@ def disconnect_agent_provider(
         if entry.get("signedIn"):
             return (
                 False,
-                "Để đăng xuất Google Antigravity khỏi OS Keyring, mở Terminal chạy `agy` rồi gõ `/logout`.",
+                tx(
+                    "Để đăng xuất Google Antigravity khỏi OS Keyring, mở Terminal chạy `agy` rồi gõ `/logout`.",
+                    "To sign out Google Antigravity from system keyring, open Terminal, run `agy`, and enter `/logout`.",
+                ),
             )
-        return True, f"Đã cập nhật trạng thái ngắt kết nối {spec.display_name}."
+        return True, tx(f"Đã cập nhật trạng thái ngắt kết nối {spec.display_name}.", f"Updated disconnected state for {spec.display_name}.")
 
     if provider_id == "codex" and binary_path:
         run([binary_path, "logout"], None, 10.0)
@@ -1099,4 +1147,4 @@ def disconnect_agent_provider(
     entry["signedIn"] = False
     entry["source"] = "nidohub"
     write_agents_status(nidoai_dir, {provider_id: entry}, merge=True)
-    return True, f"Đã ngắt kết nối {spec.display_name}."
+    return True, tx(f"Đã ngắt kết nối {spec.display_name}.", f"Disconnected {spec.display_name}.")

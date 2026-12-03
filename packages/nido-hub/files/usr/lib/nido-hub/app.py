@@ -19,15 +19,19 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
+import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.30"
+NIDO_HUB_VERSION = "0.2.37"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
+
+from i18n import get_lang, get_lang_preference, is_en, set_lang_preference, tr, tx  # noqa: E402
 
 # Lazy-load the 6 core helper modules on first use so cold start, `--first-login`,
 # and single-tab launches avoid importing unused Cython .so / hardened .py modules.
@@ -72,6 +76,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     # app_store
     "CATEGORY_LABELS": ("app_store", "CATEGORY_LABELS"),
     "SOURCE_LABELS": ("app_store", "SOURCE_LABELS"),
+    "get_category_label": ("app_store", "get_category_label"),
+    "get_source_label": ("app_store", "get_source_label"),
     "NidoAppStore": ("app_store", "NidoAppStore"),
     "OperationHandle": ("app_store", "OperationHandle"),
     "did_package_version_change": ("app_store", "did_package_version_change"),
@@ -85,6 +91,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "NidoAccountManager": ("nido_account", "NidoAccountManager"),
     # printer_probe
     "UNIVERSAL_ADAPTER_MODELS": ("printer_probe", "UNIVERSAL_ADAPTER_MODELS"),
+    "get_universal_adapter_models": ("printer_probe", "get_universal_adapter_models"),
     "build_network_printer_spec": ("printer_probe", "build_network_printer_spec"),
     "probe_printers": ("printer_probe", "probe_printers"),
     # office_formatter
@@ -173,6 +180,16 @@ NAV_TABS: tuple[tuple[str, str, str, str], ...] = (
     ("settings", "Cài đặt", "preferences-system-symbolic", "Đang tải Cài đặt..."),
 )
 
+
+def get_providers() -> list[tuple[str, str]]:
+    """Return (id, localized_label) pairs for AI backend selectors."""
+    return [(pid, tr(lbl)) for pid, lbl in PROVIDERS]
+
+
+def get_nav_tabs() -> tuple[tuple[str, str, str, str], ...]:
+    """Return (page_id, localized_title, icon_name, localized_loading) tuples."""
+    return tuple((pid, tr(title), icon, tr(loading)) for pid, title, icon, loading in NAV_TABS)
+
 PAGE_ALIASES: dict[str, str] = {
     "assistant": "assistant",
     "agent": "assistant",
@@ -192,6 +209,33 @@ def resolve_page_name(raw: str | None) -> str:
 def wants_fleet_focus(raw: str | None) -> bool:
     """Return True when CLI requested focusing/expanding the Fleet management section."""
     return str(raw or "").strip().lower() == "fleet"
+
+
+def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
+    """Parse nidohub:// or nidofleet:// OS deep links; return None for file paths or other schemes."""
+    text = str(raw or "").strip()
+    if "://" not in text:
+        return None
+    parsed = urllib.parse.urlparse(text)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in {"nidohub", "nidofleet"}:
+        return None
+    target = (parsed.netloc or parsed.path.lstrip("/") or "").strip().lower()
+    if not target and parsed.path:
+        target = parsed.path.strip("/").split("/", 1)[0].lower()
+    if scheme == "nidofleet":
+        return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False}
+    if target in {"ai", "assistant", ""}:
+        return {"page": "assistant", "focus_fleet": False, "onboarding": False, "focus_browser": False}
+    if target in {"apps", "printers", "store"}:
+        return {"page": "apps", "focus_fleet": False, "onboarding": False, "focus_browser": False}
+    if target == "browser":
+        return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": True}
+    if target == "onboarding":
+        return {"page": "settings", "focus_fleet": False, "onboarding": True, "focus_browser": False}
+    if target == "fleet":
+        return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False}
+    return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False}
 
 
 def probe_hardware_drivers(
@@ -238,13 +282,25 @@ def probe_hardware_drivers(
 
     needs_install = bool(recommended or has_nvidia or has_broadcom)
     if recommended:
-        summary = f"Phát hiện driver khuyến nghị: {', '.join(recommended)}"
+        summary = tx(
+            f"Phát hiện driver khuyến nghị: {', '.join(recommended)}",
+            f"Recommended driver detected: {', '.join(recommended)}",
+        )
     elif has_nvidia:
-        summary = "Phát hiện card đồ họa NVIDIA — có thể cài driver tối ưu ngay tại đây."
+        summary = tx(
+            "Phát hiện card đồ họa NVIDIA — có thể cài driver tối ưu ngay tại đây.",
+            "NVIDIA GPU detected — you can install the recommended driver here.",
+        )
     elif has_broadcom:
-        summary = "Phát hiện thiết bị Wi-Fi Broadcom — có thể cài driver bổ sung nếu cần."
+        summary = tx(
+            "Phát hiện thiết bị Wi-Fi Broadcom — có thể cài driver bổ sung nếu cần.",
+            "Broadcom Wi-Fi adapter detected — additional driver can be installed if needed.",
+        )
     else:
-        summary = "Đang sử dụng trình điều khiển sẵn có của NidoOS (không cần cài thêm)."
+        summary = tx(
+            "Đang sử dụng trình điều khiển sẵn có của NidoOS (không cần cài thêm).",
+            "Using built-in NidoOS drivers (no additional driver needed).",
+        )
 
     return {
         "hasNvidia": has_nvidia,
@@ -346,7 +402,10 @@ def evaluate_local_deb_safety(
     if clean_pkg in CORE_UNREPLACEABLE_LOCAL_PACKAGES:
         return {
             "blocked": True,
-            "reason": f"Từ chối thay thế gói hệ thống cốt lõi ({clean_pkg}) bằng tệp .deb cục bộ chưa ký.",
+            "reason": tx(
+                f"Từ chối thay thế gói hệ thống cốt lõi ({clean_pkg}) bằng tệp .deb cục bộ chưa ký.",
+                f"Refused to replace core system package ({clean_pkg}) with an unsigned local .deb.",
+            ),
             "blockedRemovals": [],
             "isCoreOverride": True,
             "notice": "",
@@ -354,7 +413,10 @@ def evaluate_local_deb_safety(
     if norm_deb_arch and norm_deb_arch != "all" and norm_deb_arch != norm_host_arch:
         return {
             "blocked": True,
-            "reason": f"Tệp cài đặt này dành cho {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch}).",
+            "reason": tx(
+                f"Tệp cài đặt này dành cho {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch}).",
+                f"This package targets {deb_arch} and is incompatible with this machine ({norm_host_arch}).",
+            ),
             "blockedRemovals": [],
             "isCoreOverride": is_core_override,
             "notice": "",
@@ -379,16 +441,25 @@ def evaluate_local_deb_safety(
     if blocked_removals:
         return {
             "blocked": True,
-            "reason": f"Không thể cài đặt: gói này xung đột và sẽ gỡ bỏ gói hệ thống quan trọng ({', '.join(blocked_removals)}).",
+            "reason": tx(
+                f"Không thể cài đặt: gói này xung đột và sẽ gỡ bỏ gói hệ thống quan trọng ({', '.join(blocked_removals)}).",
+                f"Cannot install: conflicts with and would remove essential system packages ({', '.join(blocked_removals)}).",
+            ),
             "blockedRemovals": blocked_removals,
             "isCoreOverride": is_core_override,
             "notice": "",
         }
 
     notice = (
-        "Cảnh báo: gói cục bộ trùng tên với thành phần cốt lõi của hệ thống/NidoOS — chỉ cài đặt nếu bạn tin cậy nguồn phát hành."
+        tx(
+            "Cảnh báo: gói cục bộ trùng tên với thành phần cốt lõi của hệ thống/NidoOS — chỉ cài đặt nếu bạn tin cậy nguồn phát hành.",
+            "Warning: this local package matches a core OS/NidoOS component — only install if you trust the publisher.",
+        )
         if is_core_override
-        else "Gói tải ngoài kho chính thức — chỉ cài đặt từ nhà phát hành đáng tin cậy."
+        else tx(
+            "Gói tải ngoài kho chính thức — chỉ cài đặt từ nhà phát hành đáng tin cậy.",
+            "Package from outside the official repository — install only from a trusted publisher.",
+        )
     )
     return {
         "blocked": False,
@@ -513,7 +584,10 @@ def evaluate_ai_onboarding_gate(
         if pid in REQUIRED_AGENT_PROVIDER_IDS and bool(entry.get("signedIn")):
             if pid not in signed_ids:
                 signed_ids.append(pid)
-    signed_labels = [REQUIRED_AGENT_LABELS.get(pid, pid) for pid in signed_ids]
+    signed_labels = [
+        tr(REQUIRED_AGENT_LABELS.get(pid, pid)) if pid == "nido" else REQUIRED_AGENT_LABELS.get(pid, pid)
+        for pid in signed_ids
+    ]
 
     if not ai_enabled:
         return {
@@ -521,10 +595,12 @@ def evaluate_ai_onboarding_gate(
             "signedInProviders": signed_ids,
             "signedInLabels": signed_labels,
             "canComplete": True,
-            "statusBadge": "AI ĐANG TẮT",
-            "reasonVi": (
+            "statusBadge": tx("AI ĐANG TẮT", "AI IS OFF"),
+            "reasonVi": tx(
                 "Chế độ AI đang TẮT — bấm 'Hoàn tất (Tắt AI)' để vào thẳng màn hình chính. "
-                "Bạn có thể bật lại AI bất cứ lúc nào trong NidoHub."
+                "Bạn có thể bật lại AI bất cứ lúc nào trong NidoHub.",
+                "AI mode is OFF — click 'Finish (AI Off)' to continue. "
+                "You can re-enable AI anytime in NidoHub.",
             ),
         }
 
@@ -535,10 +611,15 @@ def evaluate_ai_onboarding_gate(
             "signedInProviders": signed_ids,
             "signedInLabels": signed_labels,
             "canComplete": True,
-            "statusBadge": f"ĐẠT YÊU CẦU ({len(signed_ids)} TÀI KHOẢN)",
-            "reasonVi": (
+            "statusBadge": tx(
+                f"ĐẠT YÊU CẦU ({len(signed_ids)} TÀI KHOẢN)",
+                f"READY ({len(signed_ids)} ACCOUNT{'S' if len(signed_ids) > 1 else ''})",
+            ),
+            "reasonVi": tx(
                 f"Đã đăng nhập {joined}. Bạn có thể thêm khóa API bên dưới (nếu có) "
-                "rồi bấm 'Hoàn tất & Bắt đầu dùng NidoOS'."
+                "rồi bấm 'Hoàn tất & Bắt đầu dùng NidoOS'.",
+                f"Signed in with {joined}. Optionally add API keys below, "
+                "then click 'Finish & Start Using NidoOS'.",
             ),
         }
 
@@ -547,11 +628,14 @@ def evaluate_ai_onboarding_gate(
         "signedInProviders": [],
         "signedInLabels": [],
         "canComplete": False,
-        "statusBadge": "BẮT BUỘC — 0/1 TÀI KHOẢN",
-        "reasonVi": (
+        "statusBadge": tx("BẮT BUỘC — 0/1 TÀI KHOẢN", "REQUIRED — 0/1 ACCOUNT"),
+        "reasonVi": tx(
             "Chế độ AI đang BẬT: bắt buộc đăng nhập ít nhất 1 tài khoản "
             "(Tài khoản Nido, Google/Gemini, ChatGPT hoặc Claude) trước khi hoàn tất, "
-            "hoặc gạt công tắc sang TẮT AI."
+            "hoặc gạt công tắc sang TẮT AI.",
+            "AI mode is ON: sign in to at least 1 account "
+            "(Nido Account, Google/Gemini, ChatGPT, or Claude) before continuing, "
+            "or toggle AI OFF.",
         ),
     }
 
@@ -843,11 +927,11 @@ class NidoHubBackend:
         mpol = self.load_managed_policy()
         forced_ai, _ai_mode, _ = _lazy_attr("effective_ai_state")(mpol)
         if _lazy_attr("is_exam_mode_active")(mpol) and enabled:
-            return "Chế độ Thi đang bật — quản trị viên đã khóa Trợ lý AI."
+            return tr("Chế độ Thi đang bật — quản trị viên đã khóa Trợ lý AI.")
         if forced_ai is False and enabled:
-            return "Chính sách tổ chức/trường học đang tắt Trợ lý AI trên máy này."
+            return tr("Chính sách tổ chức/trường học đang tắt Trợ lý AI trên máy này.")
         if self.get_hub_locks().get("lockAiSettings") and forced_ai is not None and bool(enabled) != bool(forced_ai):
-            return "Cấu hình Trợ lý AI đang được quản trị bởi tổ chức."
+            return tr("Cấu hình Trợ lý AI đang được quản trị bởi tổ chức.")
         cur = self.load_ai_policy()
         env = self.load_env_file_only()
         if enabled and len(env.get("NIDOAI_CLIENT_TOKEN", "")) < 16:
@@ -871,8 +955,8 @@ class NidoHubBackend:
         self._apply_gateway_service_state(enabled, restart_service=restart_service)
 
         if enabled:
-            return "Đã BẬT chế độ AI trên NidoOS."
-        return "Đã TẮT chế độ AI trên NidoOS (có thể bật lại bất cứ lúc nào trong NidoHub)."
+            return tr("Đã BẬT chế độ AI trên NidoOS.")
+        return tr("Đã TẮT chế độ AI trên NidoOS (có thể bật lại bất cứ lúc nào trong NidoHub).")
 
     def complete_ai_onboarding(
         self,
@@ -926,8 +1010,8 @@ class NidoHubBackend:
         self._write_ai_policy(True, True, gate["signedInProviders"])
         joined = ", ".join(gate["signedInLabels"])
         if has_any_api_key:
-            return True, f"Hoàn tất thiết lập AI ({joined}). {save_msg}"
-        return True, f"Hoàn tất thiết lập AI với {joined}!"
+            return True, tx(f"Hoàn tất thiết lập AI ({joined}). {save_msg}", f"AI setup complete ({joined}). {save_msg}")
+        return True, tx(f"Hoàn tất thiết lập AI với {joined}!", f"AI setup complete with {joined}!")
 
     def load_env_file_only(self) -> dict[str, str]:
         if not self.env_file.is_file():
@@ -1029,7 +1113,7 @@ class NidoHubBackend:
         if primary_backend not in {"nido", "gemini", "openai", "anthropic", "local"}:
             raise ValueError(f"Invalid backend: {primary_backend}")
         if self.get_hub_locks().get("lockAiSettings"):
-            return "Cấu hình AI đang được quản trị viên khóa theo chính sách tổ chức."
+            return tr("Cấu hình AI đang được quản trị viên khóa theo chính sách tổ chức.")
 
         self.config_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1098,8 +1182,11 @@ class NidoHubBackend:
         self._apply_gateway_service_state(True, restart_service=restart_service)
 
         if stored_any_in_keyring:
-            return f"Đã lưu cấu hình NidoAI ({self.secret_store.mode_label_vi()})!{live_note}"
-        return f"Đã lưu cấu hình NidoAI!{live_note}"
+            return tx(
+                f"Đã lưu cấu hình NidoAI ({self.secret_store.mode_label_vi()})!{live_note}",
+                f"Saved NidoAI settings ({self.secret_store.mode_label_vi()})!{live_note}",
+            )
+        return tx(f"Đã lưu cấu hình NidoAI!{live_note}", f"Saved NidoAI settings!{live_note}")
 
     def probe_gateway_health_detail(self) -> dict[str, Any] | None:
         env = self.load_env_file_only()
@@ -1117,35 +1204,39 @@ class NidoHubBackend:
     def probe_gateway_health(self) -> tuple[bool, str]:
         payload = self.probe_gateway_health_detail()
         if not payload:
-            return False, "Dịch vụ Trợ lý AI chưa khởi động (sẽ tự bật sau khi lưu cấu hình)"
+            return False, tx(
+                "Dịch vụ Trợ lý AI chưa khởi động (sẽ tự bật sau khi lưu cấu hình)",
+                "AI Assistant daemon is not running yet (starts automatically after saving settings)",
+            )
         pb = payload.get("primaryBackend", {})
         kind = pb.get("kind", "gemini")
         configured = bool(pb.get("configured", False))
         configured_raw = bool(pb.get("configuredRaw", configured))
         reachable = bool(pb.get("reachable", configured))
         caps = payload.get("capabilities", {})
-        vision_txt = " · hỗ trợ ảnh" if caps.get("vision") else ""
+        vision_txt = tx(" · hỗ trợ ảnh", " · Vision ready") if caps.get("vision") else ""
         if kind == "nido":
             nido_acct = self.get_nido_account_status(refresh_quota=False)
             if nido_acct.get("signedIn") and configured:
-                email_lbl = nido_acct.get("email") or "Tài khoản Nido"
+                email_lbl = nido_acct.get("email") or tr("Tài khoản Nido")
                 plan_lbl = nido_acct.get("planName") or "Nido"
-                return True, f"Đang dùng {email_lbl} ({plan_lbl})"
-            return True, "Chưa đăng nhập Tài khoản Nido hoặc nguồn AI"
+                return True, tx(f"Đang dùng {email_lbl} ({plan_lbl})", f"Using {email_lbl} ({plan_lbl})")
+            return True, tx("Chưa đăng nhập Tài khoản Nido hoặc nguồn AI", "Not signed in to Nido Account or AI source")
         if kind == "local" and configured_raw and not reachable:
-            state_txt = "chưa bật Ollama cục bộ"
+            state_txt = tx("chưa bật Ollama cục bộ", "local Ollama not running")
         elif kind == "local" and configured and reachable:
             local_info = _lazy_attr("probe_local_ai_runtimes")(self.home_dir)
             if not local_info.get("hasReadyLocalModel"):
-                state_txt = "Ollama đã chạy nhưng chưa tải model (0 model)"
+                state_txt = tx("Ollama đã chạy nhưng chưa tải model (0 model)", "Ollama running with 0 models")
             else:
-                v_note = " · hỗ trợ ảnh" if local_info.get("hasVisionLocalModel") else " · chỉ văn bản"
-                state_txt = f"sẵn sàng ({len(local_info['installedModels'])} model{v_note})"
+                v_note = tx(" · hỗ trợ ảnh", " · Vision") if local_info.get("hasVisionLocalModel") else tx(" · chỉ văn bản", " · text only")
+                m_cnt = len(local_info["installedModels"])
+                state_txt = tx(f"sẵn sàng ({m_cnt} model{v_note})", f"ready ({m_cnt} model(s){v_note})")
         elif configured and reachable:
-            state_txt = f"sẵn sàng{vision_txt}"
+            state_txt = tx(f"sẵn sàng{vision_txt}", f"ready{vision_txt}")
         else:
-            state_txt = "chưa cấu hình model hoặc khóa AI"
-        return True, f"Trợ lý AI đang hoạt động ({kind} — {state_txt})"
+            state_txt = tx("chưa cấu hình model hoặc khóa AI", "no model or API key configured")
+        return True, tx(f"Trợ lý AI đang hoạt động ({kind} — {state_txt})", f"AI Assistant active ({kind} — {state_txt})")
 
     def get_nido_account_status(self, refresh_quota: bool = False) -> dict[str, Any]:
         return self.nido_account.get_status(refresh_quota=refresh_quota)
@@ -1263,7 +1354,7 @@ class NidoHubBackend:
         rep = _lazy_attr("build_ai_readiness_report")(
             hw, empty_local, None, cached_states, nido_account=nido_acct
         )
-        rep["ollamaStatusVi"] = "Đang kiểm tra Ollama cục bộ..."
+        rep["ollamaStatusVi"] = tr("Đang kiểm tra Ollama cục bộ...")
         rep["agents"] = cached_states
         return rep
 
@@ -1291,19 +1382,19 @@ class NidoHubBackend:
     def install_ollama(self, on_progress: Any = None) -> tuple[bool, str]:
         if not shutil.which("zstd"):
             if on_progress:
-                on_progress(3, "Đang cài công cụ giải nén zstd qua APT...")
+                on_progress(3, tr("Đang cài công cụ giải nén zstd qua APT..."))
             ok_z, msg_z, _ = self.app_store.install_item(
                 {"name": "zstd", "source": "ubuntu-apt", "packages": ["zstd"]}
             )
             if not ok_z:
-                return False, f"Không cài được zstd: {msg_z}"
+                return False, tx(f"Không cài được zstd: {msg_z}", f"Failed to install zstd: {msg_z}")
         ok, msg, _ = _lazy_attr("install_ollama_user")(self.home_dir, on_progress=on_progress)
         return ok, msg
 
     def activate_local_model(self, model_name: str) -> tuple[bool, str]:
         clean_model = model_name.strip()
         if not clean_model:
-            return False, "Tên mô hình cục bộ không được để trống."
+            return False, tr("Tên mô hình cục bộ không được để trống.")
         ol_bin = _lazy_attr("resolve_ollama_binary")(self.home_dir)
         if ol_bin:
             _lazy_attr("ensure_ollama_running")(self.home_dir, ol_bin)
@@ -1314,7 +1405,10 @@ class NidoHubBackend:
             restart_service=True,
             verify_live=True,
         )
-        return True, f"Đã kích hoạt mô hình Ollama cục bộ {clean_model}. {saved_msg}"
+        return True, tx(
+            f"Đã kích hoạt mô hình Ollama cục bộ {clean_model}. {saved_msg}",
+            f"Activated local Ollama model {clean_model}. {saved_msg}",
+        )
 
     def pull_and_activate_local_model(
         self,
@@ -1362,9 +1456,9 @@ class NidoHubBackend:
             except Exception:
                 stopped_user = False
         if stopped_user and not unloaded:
-            return True, "Đã dừng tiến trình Ollama của người dùng để giải phóng RAM."
+            return True, tr("Đã dừng tiến trình Ollama của người dùng để giải phóng RAM.")
         if stopped_user:
-            return ok_u, f"{msg_u} Đã dừng tiến trình Ollama cục bộ."
+            return ok_u, f"{msg_u} " + tx("Đã dừng tiến trình Ollama cục bộ.", "Stopped local Ollama daemon.")
         return ok_u, msg_u
 
     def deactivate_local_model(
@@ -1391,7 +1485,7 @@ class NidoHubBackend:
 
         if nido_pro and (full_env.get("NIDO_ACCOUNT_ACCESS_TOKEN") or full_env.get("NIDO_ACCOUNT_REFRESH_TOKEN")):
             fallback = "nido"
-            target_label = "Tài khoản Nido"
+            target_label = tr("Tài khoản Nido")
         elif (full_env.get("GEMINI_API_KEY") or "").strip():
             fallback = "gemini"
             target_label = "Google Gemini"
@@ -1405,7 +1499,11 @@ class NidoHubBackend:
             # CLI-only (e.g. Google Pro/Ultra via agy) or unconfigured:
             # clear NIDOAI_LOCAL_BASE_URL cleanly without logging out agy or nagging for API key.
             fallback = "gemini"
-            target_label = f"tài khoản {', '.join(signed_agents)}" if signed_agents else "chế độ chờ"
+            target_label = (
+                tx(f"tài khoản {', '.join(signed_agents)}", f"{', '.join(signed_agents)}")
+                if signed_agents
+                else tx("chế độ chờ", "standby")
+            )
 
         # Preserve NIDOAI_LOCAL_MODEL so re-enabling Ollama later recalls the user's model
         saved_local_model = (full_env.get("NIDOAI_LOCAL_MODEL") or "").strip()
@@ -1418,7 +1516,10 @@ class NidoHubBackend:
         )
         return (
             True,
-            f"Đã ngưng dùng Ollama và giải phóng RAM — hệ thống chuyển về {target_label}.",
+            tx(
+                f"Đã ngưng dùng Ollama và giải phóng RAM — hệ thống chuyển về {target_label}.",
+                f"Stopped Ollama and freed RAM — switched back to {target_label}.",
+            ),
         )
 
     def disconnect_agent(self, provider_id: str) -> tuple[bool, str]:
@@ -1466,7 +1567,7 @@ class NidoHubBackend:
         handle: Any = None,
         on_progress: Any = None,
     ) -> tuple[bool, str, bool]:
-        op = handle or _lazy_attr("OperationHandle")(label=f"Cấu hình máy in {queue_name}")
+        op = handle or _lazy_attr("OperationHandle")(label=tx(f"Cấu hình máy in {queue_name}", f"Configure printer {queue_name}"))
         return self.app_store._run_streaming_helper(
             ["configure-printer", "--name", queue_name, "--uri", uri, "--model", model],
             op,
@@ -1479,7 +1580,7 @@ class NidoHubBackend:
         on_progress: Any = None,
     ) -> tuple[bool, str, bool]:
         """Install recommended NVIDIA/Wi-Fi drivers via nido-pkg-helper."""
-        op = handle or _lazy_attr("OperationHandle")(label="Cài đặt trình điều khiển phần cứng")
+        op = handle or _lazy_attr("OperationHandle")(label=tr("Cài đặt trình điều khiển phần cứng"))
         return self.app_store._run_streaming_helper(
             ["install-hardware-drivers"],
             op,
@@ -1511,7 +1612,7 @@ class NidoHubBackend:
     ) -> tuple[bool, str, str]:
         tbin = self._telemetry_bin()
         if not tbin:
-            return False, "", "Không tìm thấy công cụ nido-telemetry trên hệ thống."
+            return False, "", tr("Không tìm thấy công cụ nido-telemetry trên hệ thống.")
         cmd = [sys.executable, tbin, *args] if not os.access(tbin, os.X_OK) else [tbin, *args]
         try:
             proc = subprocess.run(
@@ -1526,6 +1627,95 @@ class NidoHubBackend:
             return proc.returncode == 0, (proc.stdout or "").strip(), (proc.stderr or "").strip()
         except Exception as exc:
             return False, "", str(exc)
+
+    def get_browser_companion_status(self, root: Path = Path("/")) -> dict[str, Any]:
+        """Inspect Nido Browser Companion Native Host, AMO signature, and browser policies."""
+        host_bin = root / "usr/libexec/nido-browser-companion/nido-browser-host"
+        sync_bin = root / "usr/libexec/nido-browser-companion/nido-browser-policy-sync"
+        xpi_path = root / "usr/share/nido-browser-companion/browser-companion@nido-holdings.com.xpi"
+        ch_zip = root / "usr/share/nido-browser-companion/nido-browser-companion-chrome.zip"
+        ff_manifest = root / "usr/lib/mozilla/native-messaging-hosts/com.nidoholdings.nido_browser_host.json"
+        cr_manifest = root / "etc/chromium/native-messaging-hosts/com.nidoholdings.nido_browser_host.json"
+        gc_manifest = root / "etc/opt/chrome/native-messaging-hosts/com.nidoholdings.nido_browser_host.json"
+        ed_manifest = root / "etc/opt/edge/native-messaging-hosts/com.nidoholdings.nido_browser_host.json"
+        ff_policy = root / "etc/firefox/policies/policies.json"
+
+        installed = host_bin.is_file()
+        host_healthy = False
+        if installed and root == Path("/"):
+            try:
+                proc = subprocess.run(
+                    [str(host_bin), "--health-check"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2.0,
+                    check=False,
+                )
+                host_healthy = proc.returncode == 0
+            except Exception:
+                host_healthy = False
+        elif installed:
+            host_healthy = True
+
+        amo_signed = False
+        if xpi_path.is_file():
+            try:
+                with zipfile.ZipFile(xpi_path, "r") as zf:
+                    amo_signed = any(
+                        n == "META-INF/mozilla.rsa"
+                        or n == "META-INF/mozilla.sf"
+                        or (n.startswith("META-INF/") and (n.endswith(".rsa") or n.endswith(".sf")))
+                        for n in zf.namelist()
+                    )
+            except Exception:
+                amo_signed = False
+
+        ff_policy_synced = ff_policy.is_file()
+        if sync_bin.is_file() and root == Path("/"):
+            try:
+                psync = subprocess.run(
+                    [str(sync_bin), "--status", "--json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2.0,
+                    check=False,
+                )
+                if psync.returncode == 0 and psync.stdout.strip():
+                    sdata = json.loads(psync.stdout)
+                    if isinstance(sdata, dict):
+                        amo_signed = bool(sdata.get("amoSigned", amo_signed))
+                        ff_policy_synced = bool(sdata.get("firefoxPolicySynced", ff_policy_synced))
+            except Exception:
+                pass
+
+        chrome_manifest_ready = any(p.is_file() for p in (cr_manifest, gc_manifest, ed_manifest))
+        ff_manifest_ready = ff_manifest.is_file()
+
+        if not installed:
+            summary_vi = "Chưa cài nido-browser-companion — chạy: sudo apt install nido-browser-companion"
+            summary_en = "nido-browser-companion is not installed — run: sudo apt install nido-browser-companion"
+        else:
+            host_state_vi = "Native Host OK" if host_healthy else "Native Host lỗi"
+            host_state_en = "Native Host OK" if host_healthy else "Native Host error"
+            amo_vi = "Firefox AMO đã ký (cài tự động)" if amo_signed else "Firefox .xpi chưa ký AMO Unlisted"
+            amo_en = "Firefox AMO signed (auto-installed)" if amo_signed else "Firefox .xpi awaiting AMO Unlisted sign"
+            pol_vi = "Policy OK" if ff_policy_synced else "Chưa sync Policy"
+            pol_en = "Policy OK" if ff_policy_synced else "Policy unsynced"
+            summary_vi = f"{host_state_vi} · {amo_vi} · {pol_vi}"
+            summary_en = f"{host_state_en} · {amo_en} · {pol_en}"
+
+        return {
+            "installed": installed,
+            "hostHealthy": host_healthy,
+            "amoSigned": amo_signed,
+            "firefoxPolicySynced": ff_policy_synced,
+            "firefoxManifestReady": ff_manifest_ready,
+            "chromeManifestReady": chrome_manifest_ready,
+            "chromeBundlePath": str(ch_zip),
+            "xpiPath": str(xpi_path),
+            "summaryVi": summary_vi,
+            "summaryEn": summary_en,
+        }
 
     def get_telemetry_status(self) -> dict[str, Any]:
         mpol = self.load_managed_policy()
@@ -1579,11 +1769,11 @@ class NidoHubBackend:
 
     def preview_telemetry_heartbeat(self) -> tuple[bool, str]:
         ok, out, err = self._run_telemetry(["preview-heartbeat"], timeout=5.0)
-        return ok, (out if ok else (err or "Không tạo được bản xem trước."))
+        return ok, (out if ok else (err or tr("Không tạo được bản xem trước.")))
 
     def preview_redacted_diagnostics(self) -> tuple[bool, str]:
         ok, out, err = self._run_telemetry(["preview-diagnostics"], timeout=15.0)
-        return ok, (out if ok else (err or "Không đọc được nhật ký chẩn đoán."))
+        return ok, (out if ok else (err or tr("Không đọc được nhật ký chẩn đoán.")))
 
     def submit_os_feedback(
         self,
@@ -1616,13 +1806,16 @@ class NidoHubBackend:
                     if parsed.get("ok"):
                         return (
                             True,
-                            f"Đã gửi báo cáo thành công (mã #{fb_id}). Cảm ơn bạn đã góp ý cho NidoOS!",
+                            tx(
+                                f"Đã gửi báo cáo thành công (mã #{fb_id}). Cảm ơn bạn đã góp ý cho NidoOS!",
+                                f"Feedback submitted (ID #{fb_id}). Thank you for helping improve NidoOS!",
+                            ),
                             fb_id,
                         )
-                    return False, str(parsed.get("error") or "Không gửi được báo cáo."), fb_id
+                    return False, str(parsed.get("error") or tr("Không gửi được báo cáo.")), fb_id
             except Exception:
                 pass
-        return False, (err or "Không thể kết nối tới máy chủ phản hồi NidoOS."), ""
+        return False, (err or tr("Không thể kết nối tới máy chủ phản hồi NidoOS.")), ""
 
     def trigger_heartbeat_async(self) -> None:
         tbin = self._telemetry_bin()
@@ -1656,12 +1849,12 @@ class NidoHubBackend:
     ) -> tuple[bool, str]:
         helper = Path("/usr/libexec/nido-hub/nido-pkg-helper")
         if not helper.is_file():
-            return False, "Không tìm thấy trình hỗ trợ quản trị hệ thống."
-        argv = [str(helper), *subcmd]
+            return False, tr("Không tìm thấy trình hỗ trợ quản trị hệ thống.")
+        argv = [str(helper), "--lang", get_lang(), *subcmd]
         if hasattr(os, "geteuid") and os.geteuid() != 0:
             pkexec_bin = shutil.which("pkexec")
             if not pkexec_bin:
-                return False, "Cần quyền quản trị viên để thực hiện tác vụ này."
+                return False, tr("Cần quyền quản trị viên để thực hiện tác vụ này.")
             argv = [pkexec_bin, *argv]
         try:
             proc = subprocess.run(
@@ -1673,9 +1866,9 @@ class NidoHubBackend:
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return False, "Tác vụ quản trị mất quá nhiều thời gian — vui lòng kiểm tra lại kết nối máy chủ."
+            return False, tr("Tác vụ quản trị mất quá nhiều thời gian — vui lòng kiểm tra lại kết nối máy chủ.")
         except Exception as exc:
-            return False, f"Không thể thực thi tác vụ quản trị: {exc}"
+            return False, tx(f"Không thể thực thi tác vụ quản trị: {exc}", f"Failed to run management task: {exc}")
 
         last_done = ""
         for line in (proc.stdout or "").splitlines():
@@ -1684,11 +1877,11 @@ class NidoHubBackend:
                 if len(parts) == 5 and parts[4].strip():
                     last_done = parts[4].strip()
         if proc.returncode == 0:
-            return True, last_done or "Đã hoàn tất tác vụ quản trị."
+            return True, last_done or tr("Đã hoàn tất tác vụ quản trị.")
         if proc.returncode in (126, 127):
-            return False, "Đã hủy xác thực quyền quản trị."
+            return False, tr("Đã hủy xác thực quyền quản trị.")
         err_msg = (proc.stderr or proc.stdout or "").strip()
-        return False, (err_msg.splitlines()[-1][:180] if err_msg else "Không thể hoàn tất tác vụ quản trị.")
+        return False, (err_msg.splitlines()[-1][:180] if err_msg else tr("Không thể hoàn tất tác vụ quản trị."))
 
     def enroll_fleet_device(
         self,
@@ -1705,30 +1898,30 @@ class NidoHubBackend:
         grp = (group_hint or "").strip()
         host = (hostname or "").strip()
         if not srv.startswith("https://"):
-            return False, "Địa chỉ máy chủ tổ chức bắt buộc phải dùng kết nối an toàn HTTPS."
+            return False, tr("Địa chỉ máy chủ tổ chức bắt buộc phải dùng kết nối an toàn HTTPS.")
         if not tok or any(c.isspace() for c in tok):
-            return False, "Vui lòng nhập mã kích hoạt thiết bị hợp lệ."
+            return False, tr("Vui lòng nhập mã kích hoạt thiết bị hợp lệ.")
 
         ca_pem_clean = (ca_pem or "").strip()
         ca_clean = (ca_file_path or "").strip()
         if ca_pem_clean:
             if len(ca_pem_clean.encode("utf-8", errors="ignore")) > 65536 or "\x00" in ca_pem_clean:
-                return False, "Tệp chứng chỉ quá lớn hoặc không đúng định dạng."
+                return False, tr("Tệp chứng chỉ quá lớn hoặc không đúng định dạng.")
             if "-----BEGIN CERTIFICATE-----" not in ca_pem_clean or "-----END CERTIFICATE-----" not in ca_pem_clean:
-                return False, "Tệp chứng chỉ nội bộ không đúng định dạng PEM."
+                return False, tr("Tệp chứng chỉ nội bộ không đúng định dạng PEM.")
         elif ca_clean:
             ca_p = Path(ca_clean)
             if not ca_p.is_file():
-                return False, "Không tìm thấy tệp chứng chỉ đã chọn."
+                return False, tr("Không tìm thấy tệp chứng chỉ đã chọn.")
             try:
                 raw_bytes = ca_p.read_bytes()
             except OSError as exc:
-                return False, f"Không đọc được tệp chứng chỉ: {exc}"
+                return False, tx(f"Không đọc được tệp chứng chỉ: {exc}", f"Failed to read certificate file: {exc}")
             if len(raw_bytes) > 65536 or b"\x00" in raw_bytes:
-                return False, "Tệp chứng chỉ quá lớn hoặc không đúng định dạng."
+                return False, tr("Tệp chứng chỉ quá lớn hoặc không đúng định dạng.")
             ca_pem_clean = raw_bytes.decode("utf-8", errors="replace").strip()
             if "-----BEGIN CERTIFICATE-----" not in ca_pem_clean or "-----END CERTIFICATE-----" not in ca_pem_clean:
-                return False, "Tệp chứng chỉ nội bộ không đúng định dạng PEM."
+                return False, tr("Tệp chứng chỉ nội bộ không đúng định dạng PEM.")
 
         payload = json.dumps(
             {
@@ -1773,7 +1966,7 @@ class NidoHubBackend:
         if not self.is_ai_enabled():
             return (
                 False,
-                "Trợ lý AI đang TẮT trên NidoOS. Mở tab Cài đặt để bật lại và đăng nhập ít nhất 1 tài khoản AI trước khi chạy tác vụ.",
+                tr("Trợ lý AI đang TẮT trên NidoOS. Mở tab Cài đặt để bật lại và đăng nhập ít nhất 1 tài khoản AI trước khi chạy tác vụ."),
             )
         if os.environ.get("NIDOAGENT_ALLOW_UNCONFIGURED_TEST") == "1":
             return True, ""
@@ -1792,7 +1985,7 @@ class NidoHubBackend:
             return True, ""
         return (
             False,
-            "Chưa đăng nhập tài khoản AI hoặc chưa cấu hình nguồn AI sẵn sàng. Vào tab Cài đặt để đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT, Claude hoặc cấu hình khóa API / Ollama.",
+            tr("Chưa đăng nhập tài khoản AI hoặc chưa cấu hình nguồn AI sẵn sàng. Vào tab Cài đặt để đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT, Claude hoặc cấu hình khóa API / Ollama."),
         )
 
     def run_agent_task(
@@ -1820,7 +2013,7 @@ class NidoHubBackend:
             argv.extend(["--file", fpath])
         if out_path:
             argv.extend(["--out", out_path])
-        argv.append(prompt.strip() or "Tóm tắt nội dung và tạo báo cáo tổng hợp.")
+        argv.append(prompt.strip() or tx("Tóm tắt nội dung và tạo báo cáo tổng hợp.", "Summarize the content and generate a report."))
 
         proc = subprocess.Popen(
             argv,
@@ -1857,10 +2050,13 @@ class NidoHubBackend:
                     pass
                 return (
                     False,
-                    f"Tác vụ Trợ lý quá thời gian chờ ({int(timeout_sec)} giây) và đã được dừng an toàn.",
+                    tx(
+                        f"Tác vụ Trợ lý quá thời gian chờ ({int(timeout_sec)} giây) và đã được dừng an toàn.",
+                        f"Assistant task timed out ({int(timeout_sec)}s) and was safely stopped.",
+                    ),
                 )
             if handle is not None and getattr(handle, "cancelled", False):
-                return False, "Đã dừng tác vụ Trợ lý."
+                return False, tr("Đã dừng tác vụ Trợ lý.")
             output = (stdout or "") + ("\n" + stderr if stderr else "")
             return proc.returncode == 0, output.strip()
 
@@ -1941,10 +2137,13 @@ class NidoHubBackend:
         if timed_out:
             return (
                 False,
-                f"Tác vụ Trợ lý quá thời gian chờ ({int(timeout_sec)} giây) và đã được dừng an toàn.",
+                tx(
+                    f"Tác vụ Trợ lý quá thời gian chờ ({int(timeout_sec)} giây) và đã được dừng an toàn.",
+                    f"Assistant task timed out ({int(timeout_sec)}s) and was safely stopped.",
+                ),
             )
         if handle is not None and getattr(handle, "cancelled", False):
-            return False, "Đã dừng tác vụ Trợ lý."
+            return False, tr("Đã dừng tác vụ Trợ lý.")
         stdout_str = b"".join(stdout_chunks).decode("utf-8", errors="replace")
         stderr_str = b"".join(stderr_chunks).decode("utf-8", errors="replace")
         output = stdout_str + ("\n" + stderr_str if stderr_str.strip() else "")
@@ -1959,15 +2158,15 @@ class NidoHubBackend:
         """Return compact (label, status_level) for the active AI status pill in Trợ lý."""
         is_on = self.is_ai_enabled() if ai_on is None else bool(ai_on)
         if not is_on:
-            return "AI đang tắt", "muted"
+            return tr("AI đang tắt"), "muted"
         detail = self.get_assistant_source_detail(
             ai_on=True,
             agent_states=agent_states,
             nido_acct=nido_acct,
         )
-        if detail == "Chưa kết nối AI":
-            return "Chưa bật AI", "warn"
-        return "AI sẵn sàng", "ok"
+        if detail in {"Chưa kết nối AI", tr("Chưa kết nối AI")}:
+            return tr("Chưa bật AI"), "warn"
+        return tr("AI sẵn sàng"), "ok"
 
     def get_assistant_source_detail(
         self,
@@ -1978,7 +2177,7 @@ class NidoHubBackend:
         """Return concrete active AI source name/model for tooltips."""
         is_on = self.is_ai_enabled() if ai_on is None else bool(ai_on)
         if not is_on:
-            return "Trợ lý AI đang tắt"
+            return tr("Trợ lý AI đang tắt")
         env = self.load_env()
         primary = (env.get("NIDOAI_PRIMARY_BACKEND") or "").strip().lower()
         local_model = (env.get("NIDOAI_LOCAL_MODEL") or "").strip()
@@ -1986,7 +2185,7 @@ class NidoHubBackend:
             return f"Ollama · {local_model[:24]}"
         acct = nido_acct if isinstance(nido_acct, dict) else self.get_nido_account_status(refresh_quota=False)
         if primary == "nido" and acct.get("signedIn"):
-            return "Tài khoản Nido"
+            return tr("Tài khoản Nido")
         agents = agent_states if isinstance(agent_states, list) else _lazy_attr("read_agents_status")(self.nidoai_dir)
         signed = [
             AGENT_DISPLAY_LABELS.get(str(a.get("id", "")).lower(), str(a.get("id", "")))
@@ -1996,14 +2195,14 @@ class NidoHubBackend:
         if signed:
             return signed[0]
         if acct.get("signedIn"):
-            return "Tài khoản Nido"
+            return tr("Tài khoản Nido")
         if (env.get("GEMINI_API_KEY") or "").strip():
             return "Google Gemini"
         if (env.get("OPENAI_API_KEY") or "").strip():
             return "OpenAI"
         if (env.get("ANTHROPIC_API_KEY") or "").strip():
             return "Anthropic Claude"
-        return "Chưa kết nối AI"
+        return tr("Chưa kết nối AI")
 
     def export_text_to_office(
         self,
@@ -2127,6 +2326,19 @@ _SHORT_STATUS_PREFIXES = (
     "đã dừng ",
     "hệ thống đã cập nhật mới nhất",
     "lỗi:",
+    "folder ",
+    "not found",
+    "cannot ",
+    "failed to ",
+    "only ",
+    "switched ",
+    "turned ",
+    "opened ",
+    "locked ",
+    "prepared ",
+    "unloaded ",
+    "system is up to date",
+    "error:",
 )
 
 
@@ -2161,23 +2373,56 @@ _WEEKDAY_VI: dict[str, str] = {
     "sun": "Chủ nhật",
 }
 
+_WEEKDAY_EN: dict[str, str] = {
+    "mon": "Mon",
+    "tue": "Tue",
+    "wed": "Wed",
+    "thu": "Thu",
+    "fri": "Fri",
+    "sat": "Sat",
+    "sun": "Sun",
+}
+
 
 def format_weekday_vi(code: str) -> str:
-    """Convert short English weekday codes (Mon..Sun) to plain Vietnamese labels."""
+    """Convert short English weekday codes (Mon..Sun) to localized weekday labels."""
     clean = (code or "").strip()
+    if is_en():
+        return _WEEKDAY_EN.get(clean.lower(), clean or "Fri")
     return _WEEKDAY_VI.get(clean.lower(), clean or "Thứ 6")
 
 
 def build_assistant_starters(home_dir: Path | None = None) -> tuple[tuple[str, str], ...]:
-    """Return 6 balanced, zero-prerequisite Vietnamese starter suggestions aligned with XDG user dirs."""
+    """Return 6 balanced, zero-prerequisite starter suggestions aligned with XDG user dirs."""
     _, dl_rel = _lazy_attr("resolve_xdg_user_dir")(home_dir, "downloads")
     return (
-        ("Kiểm tra RAM & dung lượng máy", "Máy đang tốn RAM ở đâu?"),
-        (f"Sắp xếp thư mục {dl_rel} (xem trước)", f"Sắp xếp thư mục {dl_rel}"),
-        ("Kiểm tra cập nhật hệ thống", "Kiểm tra cập nhật hệ thống"),
-        ("Kiểm tra sức khỏe NidoOS", "Kiểm tra sức khỏe hệ thống"),
-        ("Xem lịch & nhắc việc hôm nay", "Xem lịch hôm nay"),
-        ("Tạo bảng Excel chi tiêu tháng này", "Tạo file Excel bảng quản lý chi tiêu tháng này gồm 5 hạng mục mẫu và mở NidoOffice"),
+        (
+            tx("Kiểm tra RAM & dung lượng máy", "Check RAM & disk usage"),
+            tx("Máy đang tốn RAM ở đâu?", "Check RAM usage"),
+        ),
+        (
+            tx(f"Sắp xếp thư mục {dl_rel} (xem trước)", f"Organize {dl_rel} folder (preview)"),
+            tx(f"Sắp xếp thư mục {dl_rel}", "Organize Downloads"),
+        ),
+        (
+            tx("Kiểm tra cập nhật hệ thống", "Check for system updates"),
+            tx("Kiểm tra cập nhật hệ thống", "Check for updates"),
+        ),
+        (
+            tx("Kiểm tra sức khỏe NidoOS", "Run NidoOS health check"),
+            tx("Kiểm tra sức khỏe hệ thống", "System health check"),
+        ),
+        (
+            tx("Xem lịch & nhắc việc hôm nay", "Check today's schedule"),
+            tx("Xem lịch hôm nay", "Check my schedule today"),
+        ),
+        (
+            tx("Tạo bảng Excel chi tiêu tháng này", "Create monthly budget spreadsheet"),
+            tx(
+                "Tạo file Excel bảng quản lý chi tiêu tháng này gồm 5 hạng mục mẫu và mở NidoOffice",
+                "Create an Excel monthly budget spreadsheet with 5 sample categories and open in NidoOffice",
+            ),
+        ),
     )
 
 
@@ -2256,7 +2501,7 @@ def build_settings_panel_argv(panel: str) -> list[str]:
         raise ValueError(f"Unsupported settings panel: {panel!r}")
     gcc = shutil.which("gnome-control-center")
     if not gcc:
-        raise FileNotFoundError("Không tìm thấy Cài đặt hệ thống (gnome-control-center).")
+        raise FileNotFoundError(tr("Không tìm thấy Cài đặt hệ thống (gnome-control-center)."))
     return [gcc, panel]
 
 
@@ -2265,8 +2510,8 @@ def launch_settings_panel(panel: str) -> tuple[bool, str]:
     try:
         argv = build_settings_panel_argv(panel)
         if _spawn_detached(argv):
-            return True, f"Đã mở Cài đặt ({panel})."
-        return False, "Không thể mở Cài đặt hệ thống (gnome-control-center)."
+            return True, tx(f"Đã mở Cài đặt ({panel}).", f"Opened Settings ({panel}).")
+        return False, tr("Không thể mở Cài đặt hệ thống (gnome-control-center).")
     except Exception as exc:
         return False, str(exc)
 
@@ -2309,18 +2554,18 @@ def can_launch_gtk() -> bool:
 
 def _format_nido_account_subtitle(acct: dict[str, Any]) -> str:
     if acct.get("signedIn"):
-        who = str(acct.get("fullName") or acct.get("email") or "Đã đăng nhập").strip()
+        who = str(acct.get("fullName") or acct.get("email") or tr("Đã đăng nhập")).strip()
         email = str(acct.get("email") or "").strip()
         if email and who != email:
             who = f"{who} ({email})"
-        plan = str(acct.get("planName") or "Miễn phí (Free)")
+        plan = tr(str(acct.get("planName") or "Miễn phí (Free)"))
         quota = acct.get("quota") if isinstance(acct.get("quota"), dict) else {}
         if acct.get("isPro") and quota:
             rem = int(quota.get("aiCreditsRemaining") or 0)
             tot = int(quota.get("aiCreditsQuota") or 0)
-            return f"{who} · {plan} (còn {rem}/{tot} lượt AI)"
+            return tx(f"{who} · {plan} (còn {rem}/{tot} lượt AI)", f"{who} · {plan} ({rem}/{tot} AI credits left)")
         return f"{who} · {plan}"
-    return "Đăng nhập một lần cho NidoOffice, NidoAgent và sao lưu cài đặt NidoOS."
+    return tr("Đăng nhập một lần cho NidoOffice, NidoAgent và sao lưu cài đặt NidoOS.")
 
 
 AGENT_DISPLAY_LABELS: dict[str, str] = {
@@ -2341,20 +2586,23 @@ def _format_other_ai_accounts_summary(states_map: dict[str, dict[str, Any]]) -> 
         if st.get("signedIn"):
             connected.append(AGENT_DISPLAY_LABELS.get(pid, pid))
     if connected:
-        return f"Đã kết nối {len(connected)} tài khoản: {', '.join(connected)}"
-    return "Tùy chọn đăng nhập bằng tài khoản Google, ChatGPT hoặc Claude."
+        return tx(
+            f"Đã kết nối {len(connected)} tài khoản: {', '.join(connected)}",
+            f"Connected {len(connected)} account(s): {', '.join(connected)}",
+        )
+    return tr("Tùy chọn đăng nhập bằng tài khoản Google, ChatGPT hoặc Claude.")
 
 
 def _format_agent_status_subtitle(spec: Any, state: dict[str, Any]) -> str:
     if state.get("signedIn"):
-        acct = state.get("accountLabel") or "Đã kết nối"
+        acct = state.get("accountLabel") or tr("Đã kết nối")
         plan = f" · {state['plan']}" if state.get("plan") else ""
-        return f"Đã kết nối: {acct}{plan}"
+        return tx(f"Đã kết nối: {acct}{plan}", f"Connected: {acct}{plan}")
     if state.get("installed"):
-        return "Đã sẵn sàng — bấm Đăng nhập để kết nối qua trình duyệt."
+        return tr("Đã sẵn sàng — bấm Đăng nhập để kết nối qua trình duyệt.")
     if getattr(spec, "download_url", ""):
-        return "Chưa cài đặt — bấm Tải về để cài đặt ứng dụng."
-    return "Chưa kết nối — bấm để cài đặt và đăng nhập qua trình duyệt."
+        return tr("Chưa cài đặt — bấm Tải về để cài đặt ứng dụng.")
+    return tr("Chưa kết nối — bấm để cài đặt và đăng nhập qua trình duyệt.")
 
 
 def _resolve_opened_package_path(raw: str | None, base_dir: str | None = None) -> Path | None:
@@ -2382,6 +2630,7 @@ def run_gtk_app(
     first_login_launch: bool = False,
     cli_argv: list[str] | None = None,
     focus_fleet: bool = False,
+    focus_browser: bool = False,
 ) -> int:
     import gi  # type: ignore
 
@@ -2424,12 +2673,14 @@ def run_gtk_app(
         return scroll, vbox
 
     def _set_badge_state(badge: Any, label_text: str, ready: bool) -> None:
-        badge.set_text(label_text)
+        disp_lbl = tr(label_text)
+        badge.set_text(disp_lbl)
         for cls in ("nido-badge-ok", "nido-badge-warn", "nido-badge-muted"):
             badge.remove_css_class(cls)
+        low_lbl = disp_lbl.lower()
         if ready:
             badge.add_css_class("nido-badge-ok")
-        elif "tắt" in label_text.lower():
+        elif "tắt" in low_lbl or low_lbl in {"off", "disabled", "ai off", "locked in exam mode", "disabled by organization policy"}:
             badge.add_css_class("nido-badge-muted")
         else:
             badge.add_css_class("nido-badge-warn")
@@ -2437,25 +2688,26 @@ def run_gtk_app(
     def _make_plain_row(row: Any, title: str, subtitle: str | None = None) -> Any:
         if hasattr(row, "set_use_markup"):
             row.set_use_markup(False)
-        row.set_title(title)
+        row.set_title(tr(title))
         if subtitle is not None and hasattr(row, "set_subtitle"):
-            row.set_subtitle(subtitle)
+            row.set_subtitle(tr(subtitle))
         return row
 
     def _make_group(title: str = "", description: str = "") -> Any:
         kwargs: dict[str, str] = {}
         if title:
-            kwargs["title"] = escape_markup(title)
+            kwargs["title"] = escape_markup(tr(title))
         if description:
-            kwargs["description"] = escape_markup(description)
+            kwargs["description"] = escape_markup(tr(description))
         return Adw.PreferencesGroup(**kwargs)
 
     def _add_toast(overlay: Any, message: str) -> None:
-        toast = Adw.Toast.new(message)
+        disp_msg = tr(message)
+        toast = Adw.Toast.new(disp_msg)
         if hasattr(toast, "set_use_markup"):
             toast.set_use_markup(False)
         else:
-            toast.set_title(escape_markup(message))
+            toast.set_title(escape_markup(disp_msg))
         overlay.add_toast(toast)
 
     class NidoHubApp(Adw.Application):
@@ -2481,6 +2733,7 @@ def run_gtk_app(
                 onboarding_mode,
                 first_login_launch,
                 focus_fleet,
+                focus_browser,
             )
 
         def do_command_line(self, command_line: Any) -> int:
@@ -2494,13 +2747,22 @@ def run_gtk_app(
                 if parsed.first_login and not backend.is_onboarding_required():
                     return 0
                 caller_cwd = command_line.get_cwd() if hasattr(command_line, "get_cwd") else None
-                pkg = _resolve_opened_package_path(parsed.package_file, base_dir=caller_cwd)
-                req_page = "apps" if pkg is not None else resolve_page_name(parsed.page)
-                req_ob = bool(
-                    pkg is None and (parsed.onboarding or (parsed.first_login and backend.is_onboarding_required()))
-                )
-                req_focus_fleet = bool(pkg is None and wants_fleet_focus(parsed.page))
-                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet)
+                uri_req = parse_nido_uri(parsed.package_file)
+                if uri_req is not None:
+                    pkg = None
+                    req_page = uri_req["page"]
+                    req_ob = bool(uri_req["onboarding"])
+                    req_focus_fleet = bool(uri_req["focus_fleet"])
+                    req_focus_browser = bool(uri_req["focus_browser"])
+                else:
+                    pkg = _resolve_opened_package_path(parsed.package_file, base_dir=caller_cwd)
+                    req_page = "apps" if pkg is not None else resolve_page_name(parsed.page)
+                    req_ob = bool(
+                        pkg is None and (parsed.onboarding or (parsed.first_login and backend.is_onboarding_required()))
+                    )
+                    req_focus_fleet = bool(pkg is None and wants_fleet_focus(parsed.page))
+                    req_focus_browser = False
+                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet, req_focus_browser)
                 self._win.present()
                 return 0
             self.do_activate()
@@ -2510,7 +2772,7 @@ def run_gtk_app(
             if self._win is not None:
                 self._win.present()
                 return
-            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet = self._initial_req
+            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet, req_focus_browser = self._initial_req
             _install_css()
             Gtk.Window.set_default_icon_name("com.nidoholdings.NidoHub")
             win = Adw.ApplicationWindow(application=self)
@@ -2586,7 +2848,7 @@ def run_gtk_app(
             if hasattr(managed_banner, "set_use_markup"):
                 managed_banner.set_use_markup(False)
             if hasattr(managed_banner, "set_button_label"):
-                managed_banner.set_button_label("Quản trị")
+                managed_banner.set_button_label(tr("Quản trị"))
                 managed_banner.connect("button-clicked", lambda _b: open_fleet_management())
 
             def _refresh_managed_banner() -> None:
@@ -2595,17 +2857,25 @@ def run_gtk_app(
                 managed_locks_init.clear()
                 managed_locks_init.update(cur_locks)
                 if cur_pol.get("managed"):
-                    org_lbl = str(cur_pol.get("orgName") or "Tổ chức / Trường học")
+                    org_lbl = str(cur_pol.get("orgName") or tr("Tổ chức / Trường học"))
                     grp_lbl = str(cur_pol.get("fleetGroup") or "").strip()
                     scope_lbl = f"{org_lbl} ({grp_lbl})" if grp_lbl else org_lbl
                     if _lazy_attr("is_exam_mode_active")(cur_pol):
                         managed_banner.set_title(
-                            f"Chế độ Thi đang bật ({scope_lbl}) — AI, NidoDrop LAN và USB lưu trữ đã bị khóa."
+                            tx(
+                                f"Chế độ Thi đang bật ({scope_lbl}) — AI, NidoDrop LAN và USB lưu trữ đã bị khóa.",
+                                f"Exam Mode active ({scope_lbl}) — AI, NidoDrop LAN, and USB storage are locked.",
+                            )
                         )
                         managed_banner.add_css_class("error")
                     else:
                         managed_banner.remove_css_class("error")
-                        managed_banner.set_title(f"Thiết bị được quản trị bởi {scope_lbl}")
+                        managed_banner.set_title(
+                            tx(
+                                f"Thiết bị được quản trị bởi {scope_lbl}",
+                                f"Managed by {scope_lbl}",
+                            )
+                        )
                     managed_banner.set_revealed(True)
                 else:
                     managed_banner.remove_css_class("error")
@@ -2636,7 +2906,7 @@ def run_gtk_app(
 
             page_hosts: dict[str, Any] = {}
             _skeleton_labels: dict[str, str] = {}
-            for page_id, tab_title, icon_name, skel_label in NAV_TABS:
+            for page_id, tab_title, icon_name, skel_label in get_nav_tabs():
                 host = Adw.Bin()
                 page_hosts[page_id] = host
                 _skeleton_labels[page_id] = skel_label
@@ -2650,11 +2920,11 @@ def run_gtk_app(
             root_stack.add_named(toolbar, "main")
 
             if req_ob_mode:
-                onboarding_host.set_child(_make_skeleton("Đang chuẩn bị trình thiết lập Trợ lý AI..."))
+                onboarding_host.set_child(_make_skeleton(tr("Đang chuẩn bị trình thiết lập Trợ lý AI...")))
                 root_stack.set_visible_child_name("onboarding")
             else:
                 page_hosts[target_initial_page].set_child(
-                    _make_skeleton(_skeleton_labels.get(target_initial_page, "Đang tải..."))
+                    _make_skeleton(_skeleton_labels.get(target_initial_page, tr("Đang tải...")))
                 )
                 root_stack.set_visible_child_name("main")
 
@@ -2690,12 +2960,12 @@ def run_gtk_app(
             ) -> None:
                 use_adw_dialog = hasattr(Adw, "Dialog")
                 if use_adw_dialog:
-                    dlg = Adw.Dialog(title="Tài khoản Nido", content_width=440, content_height=420)
+                    dlg = Adw.Dialog(title=tr("Tài khoản Nido"), content_width=440, content_height=420)
                     dlg_tb = Adw.ToolbarView()
                     dlg_hb = Adw.HeaderBar()
                     dlg_tb.add_top_bar(dlg_hb)
                 else:
-                    dlg = Adw.Window(title="Tài khoản Nido", modal=True)
+                    dlg = Adw.Window(title=tr("Tài khoản Nido"), modal=True)
                     dlg.set_transient_for(win)
                     dlg.set_default_size(440, 420)
                     dlg_tb = Adw.ToolbarView()
@@ -2706,8 +2976,8 @@ def run_gtk_app(
                 mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
                 mode_row.add_css_class("linked")
                 mode_row.set_halign(Gtk.Align.CENTER)
-                btn_mode_login = Gtk.ToggleButton(label="Đăng nhập", active=True)
-                btn_mode_reg = Gtk.ToggleButton(label="Tạo tài khoản")
+                btn_mode_login = Gtk.ToggleButton(label=tr("Đăng nhập"), active=True)
+                btn_mode_reg = Gtk.ToggleButton(label=tr("Tạo tài khoản"))
                 btn_mode_reg.set_group(btn_mode_login)
                 mode_row.append(btn_mode_login)
                 mode_row.append(btn_mode_reg)
@@ -2733,10 +3003,10 @@ def run_gtk_app(
 
                 btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 btn_bar.set_halign(Gtk.Align.END)
-                resend_btn = Gtk.Button(label="Gửi lại xác nhận")
+                resend_btn = Gtk.Button(label=tr("Gửi lại xác nhận"))
                 resend_btn.set_visible(False)
-                cancel_btn = Gtk.Button(label="Đóng")
-                submit_btn = Gtk.Button(label="Đăng nhập")
+                cancel_btn = Gtk.Button(label=tr("Đóng"))
+                submit_btn = Gtk.Button(label=tr("Đăng nhập"))
                 submit_btn.add_css_class("suggested-action")
                 submit_btn.add_css_class("pill")
                 btn_bar.append(resend_btn)
@@ -2750,7 +3020,7 @@ def run_gtk_app(
                 def _sync_mode(*_a: Any) -> None:
                     is_reg = bool(btn_mode_reg.get_active())
                     name_row.set_visible(is_reg)
-                    submit_btn.set_label("Tạo tài khoản" if is_reg else "Đăng nhập")
+                    submit_btn.set_label(tr("Tạo tài khoản") if is_reg else tr("Đăng nhập"))
                     resend_btn.set_visible(False)
                     status_lbl.set_visible(False)
 
@@ -2785,7 +3055,7 @@ def run_gtk_app(
                     pw = pass_row.get_text()
                     nm = name_row.get_text().strip()
                     submit_btn.set_sensitive(False)
-                    submit_btn.set_label("Đang xử lý...")
+                    submit_btn.set_label(tr("Đang xử lý..."))
                     status_lbl.set_visible(False)
 
                     def worker() -> None:
@@ -2803,7 +3073,7 @@ def run_gtk_app(
 
                         def done() -> bool:
                             submit_btn.set_sensitive(True)
-                            submit_btn.set_label("Tạo tài khoản" if is_reg else "Đăng nhập")
+                            submit_btn.set_label(tr("Tạo tài khoản") if is_reg else tr("Đăng nhập"))
                             if needs_confirm:
                                 status_lbl.set_text(msg_a)
                                 status_lbl.set_visible(True)
@@ -2841,17 +3111,25 @@ def run_gtk_app(
                 nido_acct: dict[str, Any] | None = None,
             ) -> str:
                 if not backend.is_ai_enabled():
-                    return "Trợ lý AI đang tắt trên NidoOS — bật công tắc bên dưới khi bạn muốn sử dụng."
+                    return tr("Trợ lý AI đang tắt trên NidoOS — bật công tắc bên dưới khi bạn muốn sử dụng.")
                 if nido_acct and nido_acct.get("signedIn") and caps.get("nidooffice_ai", {}).get("ready"):
-                    return f"Đã kết nối {nido_acct.get('email') or 'Tài khoản Nido'} ({nido_acct.get('planName', 'Nido')})."
+                    acct_lbl = nido_acct.get("email") or tr("Tài khoản Nido")
+                    plan_lbl = tr(str(nido_acct.get("planName") or "Nido"))
+                    return tx(
+                        f"Đã kết nối {acct_lbl} ({plan_lbl}).",
+                        f"Connected {acct_lbl} ({plan_lbl}).",
+                    )
                 signed = [
                     AGENT_DISPLAY_LABELS.get(str(a.get("id", "")).lower(), str(a.get("id", "")))
                     for a in agent_states_list
                     if a.get("signedIn")
                 ]
-                if signed and "chưa cấu hình" in gw_line:
+                if signed and ("chưa cấu hình" in gw_line or "no model" in gw_line.lower()):
                     names = ", ".join(signed)
-                    return f"Đã kết nối {names} cho NidoOffice và NidoAgent."
+                    return tx(
+                        f"Đã kết nối {names} cho NidoOffice và NidoAgent.",
+                        f"Connected {names} for NidoOffice and NidoAgent.",
+                    )
                 return gw_line
 
             def _apply_nido_account_main_ui(acct: dict[str, Any]) -> None:
@@ -2943,7 +3221,6 @@ def run_gtk_app(
             def _ensure_settings_built() -> None:
                 if "settings" in built_pages:
                     return
-                built_pages.add("settings")
                 # --- Page 3: Settings, AI Accounts & System Sync ---
                 ai_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
                 banner = Adw.Banner()
@@ -2951,9 +3228,9 @@ def run_gtk_app(
                     banner.set_use_markup(False)
                 ai_enabled_init = backend.is_ai_enabled()
                 gw_msg = (
-                    "Trợ lý AI đang tắt trên NidoOS — bật công tắc bên dưới khi bạn muốn sử dụng."
+                    tr("Trợ lý AI đang tắt trên NidoOS — bật công tắc bên dưới khi bạn muốn sử dụng.")
                     if not ai_enabled_init
-                    else "Đang kiểm tra trạng thái Trợ lý AI..."
+                    else tr("Đang kiểm tra trạng thái Trợ lý AI...")
                 )
                 banner.set_title(gw_msg if hasattr(banner, "set_use_markup") else escape_markup(gw_msg))
                 banner.set_revealed(not ai_enabled_init)
@@ -2971,10 +3248,10 @@ def run_gtk_app(
                 # Responsive 3-Tile Capability Section (placed after Accounts per user workflow)
                 cap_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
                 cap_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                cap_hdr_title = Gtk.Label(label="Trạng thái ứng dụng AI", xalign=0.0)
+                cap_hdr_title = Gtk.Label(label=tr("Trạng thái ứng dụng AI"), xalign=0.0)
                 cap_hdr_title.add_css_class("heading")
                 cap_hdr_sub = Gtk.Label(
-                    label="Bấm vào từng mục để xem chi tiết cấu hình.",
+                    label=tr("Bấm vào từng mục để xem chi tiết cấu hình."),
                     xalign=0.0,
                     wrap=True,
                 )
@@ -2988,7 +3265,7 @@ def run_gtk_app(
                 cap_strip.set_homogeneous(True)
                 cap_tiles: dict[str, tuple[Any, Any, Any, Any, Any]] = {}
                 short_cap_titles = {
-                    "nidobox_ocr": "Nhận diện ảnh",
+                    "nidobox_ocr": tr("Nhận diện ảnh"),
                     "nidooffice_ai": "NidoOffice",
                     "nidoagent": "NidoAgent",
                 }
@@ -3046,7 +3323,7 @@ def run_gtk_app(
                     title="Trợ lý AI",
                     description="Bật để dùng AI trong NidoOffice, NidoBox và NidoAgent; tắt để máy chạy hoàn toàn ngoại tuyến.",
                 )
-                refresh_all_btn = Gtk.Button(label="Làm mới", valign=Gtk.Align.CENTER)
+                refresh_all_btn = Gtk.Button(label=tr("Làm mới"), valign=Gtk.Align.CENTER)
                 refresh_all_btn.add_css_class("flat")
                 refresh_all_btn.connect(
                     "clicked",
@@ -3065,11 +3342,11 @@ def run_gtk_app(
                 if managed_locks_init.get("lockAiSettings"):
                     ai_master_switch.set_sensitive(False)
                     if _lazy_attr("is_exam_mode_active")(managed_pol_init):
-                        ai_master_switch.set_subtitle("Chế độ Thi đang bật — AI bị khóa bởi quản trị viên.")
+                        ai_master_switch.set_subtitle(tr("Chế độ Thi đang bật — AI bị khóa bởi quản trị viên."))
                     elif managed_pol_init.get("ai", {}).get("mode") == "managed-proxy":
-                        ai_master_switch.set_subtitle("Đang dùng AI do tổ chức quản lý.")
+                        ai_master_switch.set_subtitle(tr("Đang dùng AI do tổ chức quản lý."))
                     else:
-                        ai_master_switch.set_subtitle("Đã khóa bởi chính sách tổ chức.")
+                        ai_master_switch.set_subtitle(tr("Đã khóa bởi chính sách tổ chức."))
                 ai_control_group.add(ai_master_switch)
 
                 init_routing = _lazy_attr("describe_ai_routing_state")(
@@ -3087,7 +3364,7 @@ def run_gtk_app(
                     init_routing["subtitle"],
                 )
                 ai_routing_btn = Gtk.Button(
-                    label=init_routing["actionLabel"] or "Bật Ollama",
+                    label=init_routing["actionLabel"] or tr("Bật Ollama"),
                     valign=Gtk.Align.CENTER,
                 )
                 ai_routing_btn.set_visible(init_routing["actionKind"] != "none")
@@ -3118,7 +3395,7 @@ def run_gtk_app(
                     if nido_acct_row is not None:
                         nido_acct_row.set_subtitle(_format_nido_account_subtitle(acct))
                     if nido_auth_btn is not None:
-                        nido_auth_btn.set_label("Đăng xuất" if signed_in else "Đăng nhập")
+                        nido_auth_btn.set_label(tr("Đăng xuất") if signed_in else tr("Đăng nhập"))
                         if signed_in:
                             nido_auth_btn.remove_css_class("suggested-action")
                         else:
@@ -3143,13 +3420,13 @@ def run_gtk_app(
                         row_w, btn_w, _ = agent_rows[spec.id]
                         row_w.set_subtitle(_format_agent_status_subtitle(spec, st))
                         if st.get("signedIn"):
-                            btn_w.set_label("Đăng xuất")
+                            btn_w.set_label(tr("Đăng xuất"))
                         elif st.get("installed"):
-                            btn_w.set_label("Đăng nhập")
+                            btn_w.set_label(tr("Đăng nhập"))
                         elif getattr(spec, "download_url", ""):
-                            btn_w.set_label("Tải về")
+                            btn_w.set_label(tr("Tải về"))
                         else:
-                            btn_w.set_label("Cài & đăng nhập")
+                            btn_w.set_label(tr("Cài & đăng nhập"))
                         btn_w.set_sensitive(True)
 
                 # Group 2: Accounts & Settings Sync (Nido Account primary + collapsible secondary AI accounts & sync)
@@ -3163,16 +3440,16 @@ def run_gtk_app(
                     _format_nido_account_subtitle(initial_nido_acct),
                 )
                 nido_auth_btn = Gtk.Button(
-                    label="Đăng xuất" if initial_nido_acct.get("signedIn") else "Đăng nhập",
+                    label=tr("Đăng xuất") if initial_nido_acct.get("signedIn") else tr("Đăng nhập"),
                     valign=Gtk.Align.CENTER,
                 )
                 if not initial_nido_acct.get("signedIn"):
                     nido_auth_btn.add_css_class("suggested-action")
 
                 def _on_nido_auth_clicked(_b: Gtk.Button) -> None:
-                    if _b.get_label() == "Đăng xuất":
+                    if _b.get_label() == tr("Đăng xuất"):
                         _b.set_sensitive(False)
-                        _b.set_label("Đang đăng xuất...")
+                        _b.set_label(tr("Đang đăng xuất..."))
 
                         def worker() -> None:
                             _, msg_out = backend.logout_nido_account(restart_service=True)
@@ -3226,12 +3503,12 @@ def run_gtk_app(
                         _format_agent_status_subtitle(spec, st),
                     )
                     btn_label = (
-                        "Đăng xuất"
+                        tr("Đăng xuất")
                         if st.get("signedIn")
                         else (
-                            "Đăng nhập"
+                            tr("Đăng nhập")
                             if st.get("installed")
-                            else ("Tải về" if getattr(spec, "download_url", "") else "Cài & đăng nhập")
+                            else (tr("Tải về") if getattr(spec, "download_url", "") else tr("Cài & đăng nhập"))
                         )
                     )
                     act_btn = Gtk.Button(label=btn_label, valign=Gtk.Align.CENTER)
@@ -3239,9 +3516,9 @@ def run_gtk_app(
                     def on_agent_btn_clicked(
                         _b: Gtk.Button, pid: str = spec.id
                     ) -> None:
-                        is_logout = _b.get_label() == "Đăng xuất"
+                        is_logout = _b.get_label() == tr("Đăng xuất")
                         _b.set_sensitive(False)
-                        _b.set_label("Đang xử lý...")
+                        _b.set_label(tr("Đang xử lý..."))
 
                         def worker() -> None:
                             if is_logout:
@@ -3302,7 +3579,7 @@ def run_gtk_app(
                     "Sao lưu cài đặt ra tệp",
                     "Xuất bảng gõ tắt SenBoard, tùy chọn NidoBox và cài đặt AI (không bao gồm mật khẩu hay khóa).",
                 )
-                sync_export_btn = Gtk.Button(label="Sao lưu...", valign=Gtk.Align.CENTER)
+                sync_export_btn = Gtk.Button(label=tr("Sao lưu..."), valign=Gtk.Align.CENTER)
 
                 def _run_export_sync(dest: Path | None) -> None:
                     sync_export_btn.set_sensitive(False)
@@ -3321,7 +3598,7 @@ def run_gtk_app(
 
                 def _on_export_clicked(_b: Gtk.Button) -> None:
                     if hasattr(Gtk.FileDialog, "save"):
-                        fdlg = Gtk.FileDialog(title="Lưu bản sao lưu cài đặt NidoOS")
+                        fdlg = Gtk.FileDialog(title=tr("Lưu bản sao lưu cài đặt NidoOS"))
                         if hasattr(fdlg, "set_initial_name"):
                             fdlg.set_initial_name("nidoos-settings-backup.json")
 
@@ -3346,7 +3623,7 @@ def run_gtk_app(
                     "Khôi phục cài đặt từ tệp",
                     "Nạp lại hồ sơ cài đặt NidoOS đã sao lưu trước đó.",
                 )
-                sync_import_btn = Gtk.Button(label="Khôi phục...", valign=Gtk.Align.CENTER)
+                sync_import_btn = Gtk.Button(label=tr("Khôi phục..."), valign=Gtk.Align.CENTER)
 
                 def _run_import_sync(src: Path | None) -> None:
                     sync_import_btn.set_sensitive(False)
@@ -3367,7 +3644,7 @@ def run_gtk_app(
 
                 def _on_import_clicked(_b: Gtk.Button) -> None:
                     if hasattr(Gtk.FileDialog, "open"):
-                        fdlg = Gtk.FileDialog(title="Chọn tệp sao lưu cài đặt NidoOS")
+                        fdlg = Gtk.FileDialog(title=tr("Chọn tệp sao lưu cài đặt NidoOS"))
 
                         def _on_opened(d: Any, res: Any) -> None:
                             try:
@@ -3399,7 +3676,7 @@ def run_gtk_app(
                 if hasattr(apikey_expander, "set_expanded"):
                     apikey_expander.set_expanded(False)
 
-                model_list = Gtk.StringList.new([label for _, label in PROVIDERS])
+                model_list = Gtk.StringList.new([label for _, label in get_providers()])
                 prov_row = _make_plain_row(Adw.ComboRow(model=model_list), "Nguồn AI ưu tiên")
                 cur_prov = env.get("NIDOAI_PRIMARY_BACKEND", "gemini")
                 prov_idx = next((i for i, (k, _) in enumerate(PROVIDERS) if k == cur_prov), 0)
@@ -3411,14 +3688,14 @@ def run_gtk_app(
                     "Lấy khóa Google Gemini miễn phí",
                     "Mở Google AI Studio trên trình duyệt để tạo khóa dùng cho nhận diện ảnh và soạn thảo.",
                 )
-                get_key_btn = Gtk.Button(label="Lấy khóa", valign=Gtk.Align.CENTER)
+                get_key_btn = Gtk.Button(label=tr("Lấy khóa"), valign=Gtk.Align.CENTER)
                 get_key_btn.connect(
                     "clicked",
                     lambda _b: _add_toast(
                         toast_overlay,
-                        "Đã mở Google AI Studio trong trình duyệt."
+                        tr("Đã mở Google AI Studio trong trình duyệt.")
                         if backend.open_external_url(GEMINI_FREE_KEY_URL)
-                        else f"Mở trình duyệt truy cập: {GEMINI_FREE_KEY_URL}",
+                        else tx(f"Mở trình duyệt truy cập: {GEMINI_FREE_KEY_URL}", f"Open in browser: {GEMINI_FREE_KEY_URL}"),
                     ),
                 )
                 free_key_row.add_suffix(get_key_btn)
@@ -3451,10 +3728,10 @@ def run_gtk_app(
                 btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 btn_box.set_valign(Gtk.Align.CENTER)
 
-                save_btn = Gtk.Button(label="Lưu & kiểm tra", valign=Gtk.Align.CENTER)
+                save_btn = Gtk.Button(label=tr("Lưu & kiểm tra"), valign=Gtk.Align.CENTER)
                 save_btn.add_css_class("suggested-action")
 
-                check_btn = Gtk.Button(label="Kiểm tra kết nối", valign=Gtk.Align.CENTER)
+                check_btn = Gtk.Button(label=tr("Kiểm tra kết nối"), valign=Gtk.Align.CENTER)
                 btn_box.append(check_btn)
                 btn_box.append(save_btn)
 
@@ -3475,7 +3752,7 @@ def run_gtk_app(
                     l_url = ollama_row.get_text()
                     l_mod = local_model_row.get_text()
                     _btn.set_sensitive(False)
-                    _btn.set_label("Đang kiểm tra...")
+                    _btn.set_label(tr("Đang kiểm tra..."))
 
                     def worker() -> None:
                         saved_msg = backend.save_ai_settings(
@@ -3491,7 +3768,7 @@ def run_gtk_app(
 
                         def finish() -> bool:
                             _btn.set_sensitive(True)
-                            _btn.set_label("Lưu & kiểm tra")
+                            _btn.set_label(tr("Lưu & kiểm tra"))
                             _add_toast(toast_overlay, saved_msg[:160])
                             refresh_readiness_ui(persist_agents=False)
                             return False
@@ -3544,11 +3821,11 @@ def run_gtk_app(
                 )
                 ollama_status_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 ollama_status_btns.set_valign(Gtk.Align.CENTER)
-                ollama_unload_btn = Gtk.Button(label="Giải phóng RAM", valign=Gtk.Align.CENTER)
+                ollama_unload_btn = Gtk.Button(label=tr("Giải phóng RAM"), valign=Gtk.Align.CENTER)
                 ollama_unload_btn.add_css_class("flat")
                 ollama_unload_btn.set_visible(bool(ol_init.get("running")))
                 ollama_install_btn = Gtk.Button(
-                    label="Đã cài" if ol_init.get("installed") else "Cài Ollama",
+                    label=tr("Đã cài") if ol_init.get("installed") else tr("Cài Ollama"),
                     valign=Gtk.Align.CENTER,
                 )
                 if ol_init.get("installed"):
@@ -3567,8 +3844,8 @@ def run_gtk_app(
 
                 def on_install_ollama_clicked(_b: Gtk.Button) -> None:
                     _b.set_sensitive(False)
-                    _b.set_label("Đang cài...")
-                    _set_ol_progress(2, "Đang chuẩn bị cài đặt Ollama...")
+                    _b.set_label(tr("Đang cài..."))
+                    _set_ol_progress(2, tr("Đang chuẩn bị cài đặt Ollama..."))
 
                     def worker() -> None:
                         ok_o, msg_o = backend.install_ollama(on_progress=_set_ol_progress)
@@ -3588,10 +3865,10 @@ def run_gtk_app(
                     if active_tasks["ollama"] is not None:
                         _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
                         return
-                    ol_handle = _lazy_attr("OperationHandle")(label="Giải phóng RAM Ollama")
+                    ol_handle = _lazy_attr("OperationHandle")(label=tr("Giải phóng RAM Ollama"))
                     active_tasks["ollama"] = ol_handle
                     trigger_btn.set_sensitive(False)
-                    trigger_btn.set_label("Đang giải phóng...")
+                    trigger_btn.set_label(tr("Đang giải phóng..."))
 
                     def worker() -> None:
                         stop_usr = not bool(ollama_active_state.get("is_local_primary"))
@@ -3600,7 +3877,7 @@ def run_gtk_app(
                         def finish() -> bool:
                             active_tasks["ollama"] = None
                             trigger_btn.set_sensitive(True)
-                            trigger_btn.set_label("Giải phóng RAM")
+                            trigger_btn.set_label(tr("Giải phóng RAM"))
                             _add_toast(toast_overlay, msg_u[:150])
                             refresh_readiness_ui(persist_agents=False)
                             return False
@@ -3613,10 +3890,10 @@ def run_gtk_app(
                     if active_tasks["ollama"] is not None:
                         _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
                         return
-                    ol_handle = _lazy_attr("OperationHandle")(label="Ngưng dùng Ollama")
+                    ol_handle = _lazy_attr("OperationHandle")(label=tr("Ngưng dùng Ollama"))
                     active_tasks["ollama"] = ol_handle
                     trigger_btn.set_sensitive(False)
-                    trigger_btn.set_label("Đang chuyển...")
+                    trigger_btn.set_label(tr("Đang chuyển..."))
 
                     def worker() -> None:
                         ok_d, msg_d = backend.deactivate_local_model(restart_service=True)
@@ -3656,16 +3933,25 @@ def run_gtk_app(
                         _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
                         return
                     ol_handle = _lazy_attr("OperationHandle")(
-                        label=f"{'Kích hoạt' if already_pulled else 'Tải'} {target_mid}"
+                        label=tx(
+                            f"{'Kích hoạt' if already_pulled else 'Tải'} {target_mid}",
+                            f"{'Activate' if already_pulled else 'Pull'} {target_mid}",
+                        )
                     )
                     active_tasks["ollama"] = ol_handle
                     btn.set_sensitive(False)
-                    btn.set_label("Đang bật..." if already_pulled else "Đang tải...")
+                    btn.set_label(tr("Đang bật...") if already_pulled else tr("Đang tải..."))
                     _set_ol_progress(
                         10 if already_pulled else 4,
-                        f"Đang kết nối mô hình cục bộ {target_mid}..."
+                        tx(
+                            f"Đang kết nối mô hình cục bộ {target_mid}...",
+                            f"Connecting local model {target_mid}...",
+                        )
                         if already_pulled
-                        else f"Đang tải và bật {target_mid}...",
+                        else tx(
+                            f"Đang tải và bật {target_mid}...",
+                            f"Downloading and enabling {target_mid}...",
+                        ),
                     )
 
                     def worker() -> None:
@@ -3710,12 +3996,12 @@ def run_gtk_app(
                     ollama_rec_ids.append(mid)
                     tags: list[str] = []
                     if rec["recommended"]:
-                        tags.append("Khuyên dùng")
+                        tags.append(tr("Khuyên dùng"))
                     elif not rec["fits_hardware"]:
-                        tags.append(f"Cần từ {rec['min_ram_gb']:.0f} GB RAM")
+                        tags.append(tx(f"Cần từ {rec['min_ram_gb']:.0f} GB RAM", f"Needs {rec['min_ram_gb']:.0f}+ GB RAM"))
                     tags.append(f"~{rec['size_gb']:.1f} GB")
                     if rec["supports_vision"]:
-                        tags.append("Hỗ trợ ảnh")
+                        tags.append(tr("Hỗ trợ ảnh"))
                     m_row = _make_plain_row(
                         Adw.ActionRow(),
                         rec["label"],
@@ -3727,12 +4013,12 @@ def run_gtk_app(
                     )
                     m_suffix = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                     m_suffix.set_valign(Gtk.Align.CENTER)
-                    m_badge = Gtk.Label(label="Đang dùng", valign=Gtk.Align.CENTER)
+                    m_badge = Gtk.Label(label=tr("Đang dùng"), valign=Gtk.Align.CENTER)
                     m_badge.add_css_class("nido-status-badge")
                     m_badge.add_css_class("nido-badge-ok")
                     m_badge.set_visible(is_active)
                     m_btn = Gtk.Button(
-                        label="Ngưng dùng" if is_active else ("Kích hoạt" if is_pulled else "Tải & bật"),
+                        label=tr("Ngưng dùng") if is_active else (tr("Kích hoạt") if is_pulled else tr("Tải & bật")),
                         valign=Gtk.Align.CENTER,
                     )
                     if not is_active and (rec["recommended"] or is_pulled):
@@ -3774,9 +4060,9 @@ def run_gtk_app(
                     for cm in custom_items:
                         cm_id = str(cm["id"])
                         cm_sub = (
-                            "Đã tải trên máy · Hỗ trợ ảnh (OCR) & văn bản"
+                            tr("Đã tải trên máy · Hỗ trợ ảnh (OCR) & văn bản")
                             if cm.get("supports_vision")
-                            else "Đã tải trên máy · Xử lý văn bản & lệnh"
+                            else tr("Đã tải trên máy · Xử lý văn bản & lệnh")
                         )
                         cm_row = _make_plain_row(Adw.ActionRow(), cm_id, cm_sub)
                         cm_active = is_local_primary and (
@@ -3785,12 +4071,12 @@ def run_gtk_app(
                         )
                         cm_suffix = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                         cm_suffix.set_valign(Gtk.Align.CENTER)
-                        cm_badge = Gtk.Label(label="Đang dùng", valign=Gtk.Align.CENTER)
+                        cm_badge = Gtk.Label(label=tr("Đang dùng"), valign=Gtk.Align.CENTER)
                         cm_badge.add_css_class("nido-status-badge")
                         cm_badge.add_css_class("nido-badge-ok")
                         cm_badge.set_visible(cm_active)
                         cm_btn = Gtk.Button(
-                            label="Ngưng dùng" if cm_active else "Kích hoạt",
+                            label=tr("Ngưng dùng") if cm_active else tr("Kích hoạt"),
                             valign=Gtk.Align.CENTER,
                         )
                         if not cm_active:
@@ -3824,12 +4110,57 @@ def run_gtk_app(
                 if hasattr(system_expander, "set_expanded"):
                     system_expander.set_expanded(False)
 
+                lang_modes = ("auto", "vi", "en")
+                lang_labels = [tx("Tự động (theo hệ thống)", "Auto (System)"), "Tiếng Việt", "English"]
+                lang_pref_row = _make_plain_row(
+                    Adw.ComboRow(model=Gtk.StringList.new(lang_labels)),
+                    tx("Ngôn ngữ giao diện", "Interface language"),
+                    tx("Áp dụng sau khi khởi động lại NidoHub.", "Applies after restarting NidoHub."),
+                )
+                cur_lang_pref = get_lang_preference()
+                lang_init_idx = lang_modes.index(cur_lang_pref) if cur_lang_pref in lang_modes else 0
+                lang_pref_guard = [True]
+                lang_pref_row.set_selected(lang_init_idx)
+                lang_pref_guard[0] = False
+                lang_restart_btn = Gtk.Button(
+                    label=tr("Khởi động lại NidoHub"),
+                    valign=Gtk.Align.CENTER,
+                )
+                lang_restart_btn.add_css_class("suggested-action")
+                lang_restart_btn.set_visible(False)
+                lang_pref_row.add_suffix(lang_restart_btn)
+
+                def _on_lang_selected(_row: Any, _pspec: Any) -> None:
+                    if lang_pref_guard[0]:
+                        return
+                    sel_i = int(_row.get_selected())
+                    chosen_mode = lang_modes[sel_i] if 0 <= sel_i < len(lang_modes) else "auto"
+                    set_lang_preference(chosen_mode)
+                    lang_restart_btn.set_visible(True)
+                    _add_toast(
+                        toast_overlay,
+                        tx(
+                            "Đã lưu ngôn ngữ giao diện — bấm Khởi động lại NidoHub để áp dụng.",
+                            "Interface language saved — click Restart NidoHub to apply.",
+                        ),
+                    )
+
+                def _on_lang_restart_clicked(_b: Gtk.Button) -> None:
+                    self._restart_requested = True
+                    self._restart_page = "settings"
+                    allow_close[0] = True
+                    self.quit()
+
+                lang_pref_row.connect("notify::selected", _on_lang_selected)
+                lang_restart_btn.connect("clicked", _on_lang_restart_clicked)
+                system_expander.add_row(lang_pref_row)
+
                 goa_row = _make_plain_row(
                     Adw.ActionRow(),
                     "Email & Đám mây",
-                    "Kết nối hộp thư Geary Mail, Google Drive, OneDrive và Lịch.",
+                    "Kết nối hộp thư Hylki / Geary Mail, Google Drive, OneDrive và Lịch.",
                 )
-                goa_btn = Gtk.Button(label="Mở cài đặt", valign=Gtk.Align.CENTER)
+                goa_btn = Gtk.Button(label=tr("Mở cài đặt"), valign=Gtk.Align.CENTER)
                 goa_btn.connect("clicked", _on_open_panel, "online-accounts")
                 goa_row.add_suffix(goa_btn)
                 goa_row.set_activatable_widget(goa_btn)
@@ -3840,7 +4171,7 @@ def run_gtk_app(
                     "Người dùng máy tính",
                     "Đổi mật khẩu đăng nhập, ảnh đại diện hoặc thêm tài khoản mới.",
                 )
-                users_btn = Gtk.Button(label="Quản lý", valign=Gtk.Align.CENTER)
+                users_btn = Gtk.Button(label=tr("Quản lý"), valign=Gtk.Align.CENTER)
                 users_btn.connect("clicked", _on_open_panel, "users")
                 users_row.add_suffix(users_btn)
                 users_row.set_activatable_widget(users_btn)
@@ -3853,12 +4184,58 @@ def run_gtk_app(
                 )
                 system_expander.add_row(hw_row)
 
+                bc_init = backend.get_browser_companion_status()
+                bc_row = Adw.ActionRow()
+                bc_row.set_title(escape_markup(tx("Trình duyệt & Nido Companion", "Browser & Nido Companion")))
+                bc_row.set_subtitle(escape_markup(tx(bc_init["summaryVi"], bc_init["summaryEn"])))
+                bc_btn = Gtk.Button(label=tx("Chi tiết", "Details"), valign=Gtk.Align.CENTER)
+
+                def _on_browser_details_clicked(_b: Gtk.Button) -> None:
+                    st_bc = backend.get_browser_companion_status()
+                    details_txt = "\n".join(
+                        [
+                            f"Native Host Binary: {'OK' if st_bc['installed'] else 'MISSING'} ({'healthy' if st_bc['hostHealthy'] else 'unavailable'})",
+                            f"Firefox AMO Unlisted Signature: {'SIGNED (force_installed)' if st_bc['amoSigned'] else 'UNSIGNED (.xpi awaiting AMO sign)'}",
+                            f"Firefox Enterprise Policy: {'SYNCED (/etc/firefox/policies/policies.json)' if st_bc['firefoxPolicySynced'] else 'NOT FOUND'}",
+                            f"Firefox Native Manifest: {'READY' if st_bc['firefoxNativeManifest' if 'firefoxNativeManifest' in st_bc else 'firefoxManifestReady'] else 'MISSING'}",
+                            f"Chromium / Chrome / Edge Native Manifests: {'READY' if st_bc['chromeManifestReady'] else 'MISSING'}",
+                            "",
+                            f"Chrome / Edge / Brave unpacked bundle: {st_bc['chromeBundlePath']}",
+                            f"Firefox .xpi package: {st_bc['xpiPath']}",
+                            "",
+                            "Deep URI Schemes:",
+                            "  - nidohub://ai | nidohub://apps | nidohub://browser | nidohub://settings",
+                            "  - nidofleet://enroll",
+                            "  - nidooffice://open?path=/path/to/file.docx",
+                            "  - nidobox://drop | nidobox://cast | nidobox://ocr",
+                        ]
+                    )
+                    _show_monospace_preview_dialog(
+                        tx("Trình duyệt & Nido Companion", "Browser & Nido Companion"),
+                        details_txt,
+                    )
+
+                bc_btn.connect("clicked", _on_browser_details_clicked)
+                bc_row.add_suffix(bc_btn)
+                bc_row.set_activatable_widget(bc_btn)
+                system_expander.add_row(bc_row)
+
+                def _focus_browser_section() -> None:
+                    if hasattr(system_expander, "set_expanded"):
+                        system_expander.set_expanded(True)
+                    try:
+                        bc_row.grab_focus()
+                    except Exception:
+                        pass
+
+                ui_hooks["focus_browser"] = _focus_browser_section
+
                 reopen_ob_row = _make_plain_row(
                     Adw.ActionRow(),
                     "Trình thiết lập AI lần đầu",
                     "Mở lại màn hình hướng dẫn chọn chế độ AI và đăng nhập tài khoản.",
                 )
-                reopen_ob_btn = Gtk.Button(label="Mở hướng dẫn", valign=Gtk.Align.CENTER)
+                reopen_ob_btn = Gtk.Button(label=tr("Mở hướng dẫn"), valign=Gtk.Align.CENTER)
                 reopen_ob_btn.connect("clicked", lambda _b: _enter_onboarding_view())
                 reopen_ob_row.add_suffix(reopen_ob_btn)
                 reopen_ob_row.set_activatable_widget(reopen_ob_btn)
@@ -3879,7 +4256,7 @@ def run_gtk_app(
                     dlg = Gtk.Window(
                         transient_for=win,
                         modal=True,
-                        title=dialog_title,
+                        title=tr(dialog_title),
                     )
                     dlg.set_default_size(640, 440)
                     dlg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -3898,12 +4275,12 @@ def run_gtk_app(
                     tv.set_bottom_margin(10)
                     tv.set_left_margin(10)
                     tv.set_right_margin(10)
-                    tv.get_buffer().set_text(body_text or "(Trống)")
+                    tv.get_buffer().set_text(body_text or tr("(Trống)"))
                     dlg_scroll.set_child(tv)
                     dlg_box.append(dlg_scroll)
                     close_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
                     close_row.set_halign(Gtk.Align.END)
-                    close_btn = Gtk.Button(label="Đóng")
+                    close_btn = Gtk.Button(label=tr("Đóng"))
                     close_btn.connect("clicked", lambda _b: dlg.close())
                     close_row.append(close_btn)
                     dlg_box.append(close_row)
@@ -3973,7 +4350,7 @@ def run_gtk_app(
                     "Dữ liệu thống kê hằng ngày",
                     "Xem chính xác thông tin ẩn danh trước khi gửi đi.",
                 )
-                preview_hb_btn = Gtk.Button(label="Xem dữ liệu", valign=Gtk.Align.CENTER)
+                preview_hb_btn = Gtk.Button(label=tr("Xem dữ liệu"), valign=Gtk.Align.CENTER)
 
                 def _on_preview_hb_clicked(_b: Gtk.Button) -> None:
                     _ok_p, preview_txt = backend.preview_telemetry_heartbeat()
@@ -3991,11 +4368,11 @@ def run_gtk_app(
                 feedback_expander.set_expanded(False)
 
                 fb_categories: list[tuple[str, str]] = [
-                    ("bug", "Báo lỗi hệ thống"),
-                    ("hardware", "Tương thích phần cứng / Driver"),
-                    ("install", "Cài đặt & Kho ứng dụng"),
-                    ("feature", "Đề xuất tính năng mới"),
-                    ("other", "Góp ý khác"),
+                    ("bug", tr("Báo lỗi hệ thống")),
+                    ("hardware", tr("Tương thích phần cứng / Driver")),
+                    ("install", tr("Cài đặt & Kho ứng dụng")),
+                    ("feature", tr("Đề xuất tính năng mới")),
+                    ("other", tr("Góp ý khác")),
                 ]
                 fb_cat_row = _make_plain_row(
                     Adw.ComboRow(model=Gtk.StringList.new([lbl for _, lbl in fb_categories])),
@@ -4011,7 +4388,7 @@ def run_gtk_app(
                 fb_msg_box.set_margin_bottom(8)
                 fb_msg_box.set_margin_start(12)
                 fb_msg_box.set_margin_end(12)
-                fb_msg_lbl = Gtk.Label(label="Mô tả chi tiết lỗi hoặc góp ý", xalign=0.0)
+                fb_msg_lbl = Gtk.Label(label=tr("Mô tả chi tiết lỗi hoặc góp ý"), xalign=0.0)
                 fb_msg_lbl.add_css_class("dim-label")
                 fb_msg_scroll = Gtk.ScrolledWindow()
                 fb_msg_scroll.set_min_content_height(110)
@@ -4041,8 +4418,8 @@ def run_gtk_app(
                     "Xem trước & Gửi báo cáo",
                     "Bạn có thể kiểm tra nhật ký đã lọc trước khi gửi.",
                 )
-                fb_preview_diag_btn = Gtk.Button(label="Xem nhật ký", valign=Gtk.Align.CENTER)
-                fb_send_btn = Gtk.Button(label="Gửi báo cáo", valign=Gtk.Align.CENTER)
+                fb_preview_diag_btn = Gtk.Button(label=tr("Xem nhật ký"), valign=Gtk.Align.CENTER)
+                fb_send_btn = Gtk.Button(label=tr("Gửi báo cáo"), valign=Gtk.Align.CENTER)
                 fb_send_btn.add_css_class("suggested-action")
                 fb_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, valign=Gtk.Align.CENTER)
                 fb_btn_box.append(fb_preview_diag_btn)
@@ -4051,14 +4428,14 @@ def run_gtk_app(
 
                 def _on_fb_preview_diag(_b: Gtk.Button) -> None:
                     _b.set_sensitive(False)
-                    _b.set_label("Đang lọc nhật ký...")
+                    _b.set_label(tr("Đang lọc nhật ký..."))
 
                     def worker() -> None:
                         _ok_d, diag_txt = backend.preview_redacted_diagnostics()
 
                         def done() -> bool:
                             _b.set_sensitive(True)
-                            _b.set_label("Xem nhật ký")
+                            _b.set_label(tr("Xem nhật ký"))
                             _show_monospace_preview_dialog(
                                 "Nhật ký chẩn đoán (đã ẩn thông tin cá nhân)",
                                 diag_txt,
@@ -4084,7 +4461,7 @@ def run_gtk_app(
                         _add_toast(toast_overlay, "Vui lòng mô tả chi tiết hơn (tối thiểu 10 ký tự).")
                         return
                     _b.set_sensitive(False)
-                    _b.set_label("Đang gửi...")
+                    _b.set_label(tr("Đang gửi..."))
 
                     def worker() -> None:
                         ok_send, msg_res, _fb_id = backend.submit_os_feedback(
@@ -4097,7 +4474,7 @@ def run_gtk_app(
 
                         def done() -> bool:
                             _b.set_sensitive(True)
-                            _b.set_label("Gửi báo cáo")
+                            _b.set_label(tr("Gửi báo cáo"))
                             _add_toast(toast_overlay, msg_res[:160])
                             if ok_send:
                                 fb_subject_row.set_text("")
@@ -4141,7 +4518,7 @@ def run_gtk_app(
                 fleet_status_suffix.set_valign(Gtk.Align.CENTER)
                 fleet_badge = Gtk.Label(valign=Gtk.Align.CENTER)
                 fleet_badge.add_css_class("nido-status-badge")
-                fleet_sync_btn = Gtk.Button(label="Đồng bộ ngay", valign=Gtk.Align.CENTER)
+                fleet_sync_btn = Gtk.Button(label=tr("Đồng bộ ngay"), valign=Gtk.Align.CENTER)
                 fleet_sync_btn.add_css_class("flat")
                 fleet_status_suffix.append(fleet_badge)
                 fleet_status_suffix.append(fleet_sync_btn)
@@ -4170,7 +4547,7 @@ def run_gtk_app(
                     ftile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
                     ftile.add_css_class("nido-status-tile")
                     fhdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                    ft_lbl = Gtk.Label(label=ftitle, xalign=0.0, hexpand=True)
+                    ft_lbl = Gtk.Label(label=tr(ftitle), xalign=0.0, hexpand=True)
                     ft_lbl.set_ellipsize(3)
                     ft_lbl.add_css_class("nido-status-title")
                     fb_lbl = Gtk.Label()
@@ -4195,9 +4572,9 @@ def run_gtk_app(
                 )
                 fleet_info_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 fleet_info_btns.set_valign(Gtk.Align.CENTER)
-                fleet_console_btn = Gtk.Button(label="Mở bảng quản trị", valign=Gtk.Align.CENTER)
+                fleet_console_btn = Gtk.Button(label=tr("Mở bảng quản trị"), valign=Gtk.Align.CENTER)
                 fleet_console_btn.add_css_class("flat")
-                fleet_logs_btn = Gtk.Button(label="Nhật ký", valign=Gtk.Align.CENTER)
+                fleet_logs_btn = Gtk.Button(label=tr("Nhật ký"), valign=Gtk.Align.CENTER)
                 fleet_logs_btn.add_css_class("flat")
                 fleet_console_url_state = [""]
 
@@ -4212,9 +4589,9 @@ def run_gtk_app(
                 def _open_fleet_logs_dialog(_b: Gtk.Button | None = None) -> None:
                     use_adw_dialog = hasattr(Adw, "Dialog")
                     if use_adw_dialog:
-                        dlg_l = Adw.Dialog(title="Nhật ký đồng bộ phòng máy", content_width=620, content_height=420)
+                        dlg_l = Adw.Dialog(title=tr("Nhật ký đồng bộ phòng máy"), content_width=620, content_height=420)
                     else:
-                        dlg_l = Adw.Window(title="Nhật ký đồng bộ phòng máy", modal=True)
+                        dlg_l = Adw.Window(title=tr("Nhật ký đồng bộ phòng máy"), modal=True)
                         dlg_l.set_transient_for(win)
                         dlg_l.set_default_size(620, 420)
                     dlg_tb = Adw.ToolbarView()
@@ -4246,9 +4623,9 @@ def run_gtk_app(
 
                     btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                     btn_bar.set_halign(Gtk.Align.END)
-                    btn_ref = Gtk.Button(label="Làm mới")
-                    btn_cpy = Gtk.Button(label="Sao chép")
-                    btn_cls = Gtk.Button(label="Đóng")
+                    btn_ref = Gtk.Button(label=tr("Làm mới"))
+                    btn_cpy = Gtk.Button(label=tr("Sao chép"))
+                    btn_cls = Gtk.Button(label=tr("Đóng"))
                     btn_cls.add_css_class("suggested-action")
                     btn_bar.append(btn_ref)
                     btn_bar.append(btn_cpy)
@@ -4300,9 +4677,9 @@ def run_gtk_app(
                 )
                 fleet_quick_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 fleet_quick_btns.set_valign(Gtk.Align.CENTER)
-                fleet_import_file_btn = Gtk.Button(label="Chọn tệp JSON", valign=Gtk.Align.CENTER)
+                fleet_import_file_btn = Gtk.Button(label=tr("Chọn tệp JSON"), valign=Gtk.Align.CENTER)
                 fleet_import_file_btn.add_css_class("flat")
-                fleet_paste_cfg_btn = Gtk.Button(label="Dán mã mời", valign=Gtk.Align.CENTER)
+                fleet_paste_cfg_btn = Gtk.Button(label=tr("Dán mã mời"), valign=Gtk.Align.CENTER)
                 fleet_paste_cfg_btn.add_css_class("flat")
                 fleet_quick_btns.append(fleet_import_file_btn)
                 fleet_quick_btns.append(fleet_paste_cfg_btn)
@@ -4321,12 +4698,12 @@ def run_gtk_app(
                         fleet_inline_ca_pem[0] = ""
 
                 fleet_ca_entry.connect("changed", _on_ca_entry_changed)
-                fleet_ca_pick_btn = Gtk.Button(label="Chọn tệp", valign=Gtk.Align.CENTER)
+                fleet_ca_pick_btn = Gtk.Button(label=tr("Chọn tệp"), valign=Gtk.Align.CENTER)
                 fleet_ca_pick_btn.add_css_class("flat")
 
                 def _on_pick_ca_file(_b: Gtk.Button) -> None:
                     if hasattr(Gtk, "FileDialog") and hasattr(Gtk.FileDialog, "open"):
-                        fdlg = Gtk.FileDialog(title="Chọn tệp chứng chỉ máy chủ nội bộ")
+                        fdlg = Gtk.FileDialog(title=tr("Chọn tệp chứng chỉ máy chủ nội bộ"))
 
                         def _on_ca_picked(d: Any, res: Any) -> None:
                             try:
@@ -4353,9 +4730,9 @@ def run_gtk_app(
                 )
                 fleet_enroll_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 fleet_enroll_btns.set_valign(Gtk.Align.CENTER)
-                fleet_test_btn = Gtk.Button(label="Kiểm tra máy chủ", valign=Gtk.Align.CENTER)
+                fleet_test_btn = Gtk.Button(label=tr("Kiểm tra máy chủ"), valign=Gtk.Align.CENTER)
                 fleet_test_btn.add_css_class("flat")
-                fleet_enroll_btn = Gtk.Button(label="Kết nối máy chủ", valign=Gtk.Align.CENTER)
+                fleet_enroll_btn = Gtk.Button(label=tr("Kết nối máy chủ"), valign=Gtk.Align.CENTER)
                 fleet_enroll_btn.add_css_class("suggested-action")
                 fleet_enroll_btns.append(fleet_test_btn)
                 fleet_enroll_btns.append(fleet_enroll_btn)
@@ -4376,23 +4753,23 @@ def run_gtk_app(
                     try:
                         if cfg_q["caPem"]:
                             fleet_inline_ca_pem[0] = cfg_q["caPem"]
-                            fleet_ca_entry.set_text("(Chứng chỉ nhúng từ tệp cấu hình)")
+                            fleet_ca_entry.set_text(tr("(Chứng chỉ nhúng từ tệp cấu hình)"))
                         elif cfg_q["caFile"]:
                             fleet_inline_ca_pem[0] = ""
                             fleet_ca_entry.set_text(cfg_q["caFile"])
                     finally:
                         fleet_ca_programmatic[0] = False
                     fleet_enroll_act_row.set_subtitle(
-                        "Đã điền cấu hình — bấm Kiểm tra máy chủ hoặc Kết nối máy chủ."
+                        tr("Đã điền cấu hình — bấm Kiểm tra máy chủ hoặc Kết nối máy chủ.")
                     )
                     return True, msg_q
 
                 def _open_quick_paste_dialog(initial_text: str = "") -> None:
                     use_adw_dialog = hasattr(Adw, "Dialog")
                     if use_adw_dialog:
-                        dlg_q = Adw.Dialog(title="Dán cấu hình kết nối nhanh", content_width=520, content_height=340)
+                        dlg_q = Adw.Dialog(title=tr("Dán cấu hình kết nối nhanh"), content_width=520, content_height=340)
                     else:
-                        dlg_q = Adw.Window(title="Dán cấu hình kết nối nhanh", modal=True)
+                        dlg_q = Adw.Window(title=tr("Dán cấu hình kết nối nhanh"), modal=True)
                         dlg_q.set_transient_for(win)
                         dlg_q.set_default_size(520, 340)
                     dlg_tb = Adw.ToolbarView()
@@ -4406,7 +4783,7 @@ def run_gtk_app(
                     box_q.set_margin_end(14)
 
                     hint_q = Gtk.Label(
-                        label="Dán nội dung JSON hoặc chuỗi nidofleet://enroll?... do bộ phận IT cấp:",
+                        label=tr("Dán nội dung JSON hoặc chuỗi nidofleet://enroll?... do bộ phận IT cấp:"),
                         xalign=0.0,
                         wrap=True,
                     )
@@ -4430,8 +4807,8 @@ def run_gtk_app(
 
                     bar_q = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                     bar_q.set_halign(Gtk.Align.END)
-                    btn_cancel_q = Gtk.Button(label="Đóng")
-                    btn_apply_q = Gtk.Button(label="Áp dụng")
+                    btn_cancel_q = Gtk.Button(label=tr("Đóng"))
+                    btn_apply_q = Gtk.Button(label=tr("Áp dụng"))
                     btn_apply_q.add_css_class("suggested-action")
                     bar_q.append(btn_cancel_q)
                     bar_q.append(btn_apply_q)
@@ -4456,7 +4833,7 @@ def run_gtk_app(
 
                 def _on_import_quick_file(_b: Gtk.Button) -> None:
                     if hasattr(Gtk, "FileDialog") and hasattr(Gtk.FileDialog, "open"):
-                        fdlg = Gtk.FileDialog(title="Chọn tệp cấu hình phòng máy (JSON)")
+                        fdlg = Gtk.FileDialog(title=tr("Chọn tệp cấu hình phòng máy (JSON)"))
 
                         def _on_picked(d: Any, res: Any) -> None:
                             try:
@@ -4525,7 +4902,7 @@ def run_gtk_app(
                     "Rời khỏi tổ chức",
                     "Gỡ bỏ chính sách trường học và đưa máy về chế độ cá nhân độc lập.",
                 )
-                fleet_unenroll_btn = Gtk.Button(label="Ngắt kết nối", valign=Gtk.Align.CENTER)
+                fleet_unenroll_btn = Gtk.Button(label=tr("Ngắt kết nối"), valign=Gtk.Align.CENTER)
                 fleet_unenroll_btn.add_css_class("destructive-action")
                 fleet_unenroll_row.add_suffix(fleet_unenroll_btn)
                 fleet_admin_expander.add_row(fleet_unenroll_row)
@@ -4540,7 +4917,7 @@ def run_gtk_app(
                     exam_on = bool(fst.get("examModeActive"))
                     fleet_group.set_visible(is_inst or is_enrolled or is_managed)
 
-                    org_txt = str(fst.get("orgName") or "Tổ chức").strip()
+                    org_txt = str(fst.get("orgName") or tr("Tổ chức")).strip()
                     grp_txt = str(fst.get("fleetGroup") or "").strip()
                     scope_txt = f"{org_txt} — {grp_txt}" if grp_txt else org_txt
                     rev_num = int(fst.get("policyRevision") or 0)
@@ -4553,25 +4930,41 @@ def run_gtk_app(
                         _set_badge_state(fleet_badge, "Chế độ Thi", False)
                         reason = str(fst.get("examReason") or "").strip()
                         fleet_status_row.set_subtitle(
-                            f"{scope_txt} · {reason}" if reason else f"{scope_txt} · Đang khóa thiết bị phục vụ kỳ thi."
+                            f"{scope_txt} · {reason}"
+                            if reason
+                            else tx(
+                                f"{scope_txt} · Đang khóa thiết bị phục vụ kỳ thi.",
+                                f"{scope_txt} · Device locked for exam session.",
+                            )
                         )
                     elif is_enrolled and not sync_ok and last_err:
                         _set_badge_state(fleet_badge, "Lỗi đồng bộ", False)
-                        fleet_status_row.set_subtitle(f"{scope_txt} · Lỗi đồng bộ: {last_err[:110]}")
+                        fleet_status_row.set_subtitle(
+                            tx(
+                                f"{scope_txt} · Lỗi đồng bộ: {last_err[:110]}",
+                                f"{scope_txt} · Sync error: {last_err[:110]}",
+                            )
+                        )
                     elif is_enrolled and is_managed:
                         _set_badge_state(fleet_badge, "Đang quản trị", True)
                         fleet_status_row.set_subtitle(
-                            f"{scope_txt} · Đang áp dụng chính sách phiên bản {rev_num}."
+                            tx(
+                                f"{scope_txt} · Đang áp dụng chính sách phiên bản {rev_num}.",
+                                f"{scope_txt} · Policy revision {rev_num} applied.",
+                            )
                         )
                     elif is_enrolled:
                         _set_badge_state(fleet_badge, "Đã kết nối", True)
                         fleet_status_row.set_subtitle(
-                            f"{scope_txt} · Đã đăng ký với máy chủ quản trị."
+                            tx(
+                                f"{scope_txt} · Đã đăng ký với máy chủ quản trị.",
+                                f"{scope_txt} · Enrolled with management server.",
+                            )
                         )
                     else:
                         _set_badge_state(fleet_badge, "Chưa kết nối", False)
                         fleet_status_row.set_subtitle(
-                            "Máy đang chạy ở chế độ cá nhân độc lập."
+                            tr("Máy đang chạy ở chế độ cá nhân độc lập.")
                         )
 
                     fleet_sync_btn.set_visible(is_inst and is_enrolled)
@@ -4584,43 +4977,68 @@ def run_gtk_app(
                         ai_b, ai_d = fleet_strip_tiles["ai"]
                         if exam_on or ai_m == "disabled":
                             _set_badge_state(ai_b, "Đang tắt", False)
-                            ai_d.set_text("Bị khóa trong Chế độ Thi" if exam_on else "Tắt theo chính sách tổ chức")
+                            ai_d.set_text(
+                                tr("Bị khóa trong Chế độ Thi")
+                                if exam_on
+                                else tr("Tắt theo chính sách tổ chức")
+                            )
                         elif ai_m == "managed-proxy":
                             _set_badge_state(ai_b, "Tổ chức", True)
                             mdl = str(fst.get("aiModel") or "").strip()
-                            brk = "Sẵn sàng" if fst.get("brokerReady") else "Chờ phiên người dùng"
+                            brk = tr("Sẵn sàng") if fst.get("brokerReady") else tr("Chờ phiên người dùng")
                             ai_d.set_text(f"{mdl} · {brk}" if mdl else brk)
                         else:
                             _set_badge_state(ai_b, "Cá nhân", True)
-                            ai_d.set_text("Người dùng tự quản lý tài khoản AI")
+                            ai_d.set_text(tr("Người dùng tự quản lý tài khoản AI"))
 
                         nu_b, nu_d = fleet_strip_tiles["net_usb"]
                         net_p = str(fst.get("networkProfile") or "standard")
                         usb_m = str(fst.get("usbStorage") or "allow")
-                        usb_labels = {"allow": "USB mở", "read-only": "USB chỉ đọc", "block": "USB khóa"}
-                        net_labels = {"standard": "Chuẩn", "lab": "Phòng máy", "exam": "Phòng thi"}
+                        usb_labels = {
+                            "allow": tr("USB mở"),
+                            "read-only": tr("USB chỉ đọc"),
+                            "block": tr("USB khóa"),
+                        }
+                        net_labels = {
+                            "standard": tr("Chuẩn"),
+                            "lab": tr("Phòng máy"),
+                            "exam": tr("Phòng thi"),
+                        }
                         _set_badge_state(nu_b, net_labels.get(net_p, net_p), net_p != "exam")
-                        nu_d.set_text(f"Mạng {net_labels.get(net_p, net_p)} · {usb_labels.get(usb_m, usb_m)}")
+                        nu_lbl = net_labels.get(net_p, net_p)
+                        usb_lbl = usb_labels.get(usb_m, usb_m)
+                        nu_d.set_text(
+                            tx(
+                                f"Mạng {nu_lbl} · {usb_lbl}",
+                                f"{nu_lbl} network · {usb_lbl}",
+                            )
+                        )
 
                         rs_b, rs_d = fleet_strip_tiles["reset"]
                         sr_on = bool(fst.get("sessionResetEnabled"))
                         sr_users = list(fst.get("sessionResetUsers") or [])
                         _set_badge_state(rs_b, "Bật" if sr_on else "Đang tắt", sr_on)
+                        users_str = ", ".join(sr_users[:3])
                         rs_d.set_text(
-                            f"Tự làm sạch tài khoản {', '.join(sr_users[:3])}" if sr_on and sr_users else "Không tự đặt lại thư mục"
+                            tx(
+                                f"Tự làm sạch tài khoản {users_str}",
+                                f"Auto-clean accounts {users_str}",
+                            )
+                            if sr_on and sr_users
+                            else tr("Không tự đặt lại thư mục")
                         )
 
                     srv_u = str(fst.get("serverUrl") or "").strip()
-                    host_lbl = str(fst.get("hostname") or "").strip() or "Thiết bị hiện tại"
-                    svc_lbl = "Dịch vụ nền đang chạy" if fst.get("serviceActive") else "Dịch vụ nền chưa chạy"
+                    host_lbl = str(fst.get("hostname") or "").strip() or tr("Thiết bị hiện tại")
+                    svc_lbl = tr("Dịch vụ nền đang chạy") if fst.get("serviceActive") else tr("Dịch vụ nền chưa chạy")
                     fleet_console_url_state[0] = srv_u
                     fleet_console_btn.set_visible(srv_u.startswith("https://"))
-                    info_parts = [host_lbl, srv_u or "Nội bộ", svc_lbl]
+                    info_parts = [host_lbl, srv_u or tr("Nội bộ"), svc_lbl]
                     if sync_ts_lbl:
-                        info_parts.append(f"Đồng bộ {sync_ts_lbl}")
+                        info_parts.append(tx(f"Đồng bộ {sync_ts_lbl}", f"Synced {sync_ts_lbl}"))
                     dev_short = str(fst.get("deviceId") or "").strip()[:10]
                     if dev_short:
-                        info_parts.append(f"Mã {dev_short}")
+                        info_parts.append(tx(f"Mã {dev_short}", f"ID {dev_short}"))
                     fleet_info_row.set_subtitle(" · ".join(info_parts))
 
                     if srv_u and not fleet_server_entry.get_text().strip():
@@ -4637,7 +5055,7 @@ def run_gtk_app(
                         ai_master_switch.set_sensitive(False)
                     else:
                         ai_master_switch.set_sensitive(True)
-                        ai_master_switch.set_subtitle("Dùng chung cho toàn bộ ứng dụng NidoOS.")
+                        ai_master_switch.set_subtitle(tr("Dùng chung cho toàn bộ ứng dụng NidoOS."))
 
                 def refresh_fleet_ui() -> None:
                     def worker() -> None:
@@ -4656,7 +5074,7 @@ def run_gtk_app(
                     ca_inline = fleet_inline_ca_pem[0].strip()
                     ca_txt = "" if ca_inline else fleet_ca_entry.get_text().strip()
                     _b.set_sensitive(False)
-                    _b.set_label("Đang kiểm tra...")
+                    _b.set_label(tr("Đang kiểm tra..."))
 
                     def worker() -> None:
                         _ok_p, msg_p, _data_p = backend.probe_fleet_server(
@@ -4667,7 +5085,7 @@ def run_gtk_app(
 
                         def finish() -> bool:
                             _b.set_sensitive(True)
-                            _b.set_label("Kiểm tra máy chủ")
+                            _b.set_label(tr("Kiểm tra máy chủ"))
                             fleet_enroll_act_row.set_subtitle(msg_p[:180])
                             _add_toast(toast_overlay, msg_p[:160])
                             return False
@@ -4684,7 +5102,7 @@ def run_gtk_app(
                     ca_inline = fleet_inline_ca_pem[0].strip()
                     ca_txt = "" if ca_inline else fleet_ca_entry.get_text().strip()
                     _b.set_sensitive(False)
-                    _b.set_label("Đang kết nối...")
+                    _b.set_label(tr("Đang kết nối..."))
 
                     def worker() -> None:
                         ok_e, msg_e = backend.enroll_fleet_device(
@@ -4698,7 +5116,7 @@ def run_gtk_app(
 
                         def finish() -> bool:
                             _b.set_sensitive(True)
-                            _b.set_label("Kết nối máy chủ")
+                            _b.set_label(tr("Kết nối máy chủ"))
                             fleet_enroll_act_row.set_subtitle(msg_e[:180])
                             _add_toast(toast_overlay, msg_e[:160])
                             if ok_e:
@@ -4714,14 +5132,14 @@ def run_gtk_app(
 
                 def _on_fleet_sync_clicked(_b: Gtk.Button) -> None:
                     _b.set_sensitive(False)
-                    _b.set_label("Đang đồng bộ...")
+                    _b.set_label(tr("Đang đồng bộ..."))
 
                     def worker() -> None:
                         ok_s, msg_s = backend.sync_fleet_now()
 
                         def finish() -> bool:
                             _b.set_sensitive(True)
-                            _b.set_label("Đồng bộ ngay")
+                            _b.set_label(tr("Đồng bộ ngay"))
                             _add_toast(toast_overlay, msg_s[:160])
                             refresh_fleet_ui()
                             if ok_s:
@@ -4734,14 +5152,14 @@ def run_gtk_app(
 
                 def _do_fleet_unenroll() -> None:
                     fleet_unenroll_btn.set_sensitive(False)
-                    fleet_unenroll_btn.set_label("Đang ngắt...")
+                    fleet_unenroll_btn.set_label(tr("Đang ngắt..."))
 
                     def worker() -> None:
                         ok_u, msg_u = backend.unenroll_fleet_device()
 
                         def finish() -> bool:
                             fleet_unenroll_btn.set_sensitive(True)
-                            fleet_unenroll_btn.set_label("Ngắt kết nối")
+                            fleet_unenroll_btn.set_label(tr("Ngắt kết nối"))
                             _add_toast(toast_overlay, msg_u[:160])
                             if ok_u:
                                 refresh_fleet_ui()
@@ -4755,11 +5173,11 @@ def run_gtk_app(
                 def _on_fleet_unenroll_clicked(_b: Gtk.Button) -> None:
                     if hasattr(Adw, "AlertDialog"):
                         dlg_u = Adw.AlertDialog(
-                            heading="Ngắt kết nối khỏi tổ chức",
-                            body="Máy sẽ ngừng đồng bộ chính sách trường học và trở về chế độ cá nhân. Bạn cần nhập mật khẩu quản trị máy để xác nhận.",
+                            heading=tr("Ngắt kết nối khỏi tổ chức"),
+                            body=tr("Máy sẽ ngừng đồng bộ chính sách trường học và trở về chế độ cá nhân. Bạn cần nhập mật khẩu quản trị máy để xác nhận."),
                         )
-                        dlg_u.add_response("cancel", "Giữ nguyên")
-                        dlg_u.add_response("confirm", "Ngắt kết nối")
+                        dlg_u.add_response("cancel", tr("Giữ nguyên"))
+                        dlg_u.add_response("confirm", tr("Ngắt kết nối"))
                         dlg_u.set_response_appearance("confirm", Adw.ResponseAppearance.DESTRUCTIVE)
                         dlg_u.set_default_response("cancel")
                         dlg_u.set_close_response("cancel")
@@ -4843,15 +5261,15 @@ def run_gtk_app(
                             def done_off() -> bool:
                                 _add_toast(toast_overlay, msg_t[:150])
                                 banner.set_title(
-                                    "Trợ lý AI đang tắt trên NidoOS — bật công tắc bên dưới khi bạn muốn sử dụng."
+                                    tr("Trợ lý AI đang tắt trên NidoOS — bật công tắc bên dưới khi bạn muốn sử dụng.")
                                 )
                                 banner.set_revealed(True)
                                 for ck in ("nidobox_ocr", "nidooffice_ai", "nidoagent"):
                                     if ck in cap_tiles:
                                         _, b_lbl, s_lbl, d_lbl, tile_w = cap_tiles[ck]
                                         _set_badge_state(b_lbl, "Đang tắt", False)
-                                        s_lbl.set_text("AI đang tắt")
-                                        off_msg = "Đã tắt trên NidoOS — bật lại Trợ lý AI ở mục trên khi cần."
+                                        s_lbl.set_text(tr("AI đang tắt"))
+                                        off_msg = tr("Đã tắt trên NidoOS — bật lại Trợ lý AI ở mục trên khi cần.")
                                         d_lbl.set_text(off_msg)
                                         tile_w.set_tooltip_text(off_msg)
                                 _apply_ai_sections_visibility(False)
@@ -4870,7 +5288,7 @@ def run_gtk_app(
                                 _enter_onboarding_view(
                                     initial_states=fresh_agents,
                                     initial_nido=fresh_nido,
-                                    toast_msg=(
+                                    toast_msg=tr(
                                         "Vui lòng đăng nhập Tài khoản Nido hoặc ít nhất 1 tài khoản trợ lý "
                                         "(Google/Gemini, ChatGPT, Claude)."
                                     ),
@@ -4921,8 +5339,8 @@ def run_gtk_app(
                         _, b_lbl, s_lbl, d_lbl, tile_w = cap_tiles[ck]
                         if not ai_on_now:
                             _set_badge_state(b_lbl, "Đang tắt", False)
-                            s_lbl.set_text("AI đang tắt")
-                            off_msg = "Đã tắt trên NidoOS — bật lại Trợ lý AI ở mục trên khi cần."
+                            s_lbl.set_text(tr("AI đang tắt"))
+                            off_msg = tr("Đã tắt trên NidoOS — bật lại Trợ lý AI ở mục trên khi cần.")
                             d_lbl.set_text(off_msg)
                             tile_w.set_tooltip_text(off_msg)
                         else:
@@ -4941,7 +5359,8 @@ def run_gtk_app(
                     if not anthropic_row.get_text() and full_env.get("ANTHROPIC_API_KEY"):
                         anthropic_row.set_text(full_env["ANTHROPIC_API_KEY"])
                     p_kind = full_env.get("NIDOAI_PRIMARY_BACKEND", "gemini")
-                    p_idx = next((i for i, (k, _) in enumerate(PROVIDERS) if k == p_kind), 0)
+                    providers_now = get_providers()
+                    p_idx = next((i for i, (k, _) in enumerate(providers_now) if k == p_kind), 0)
                     prov_row.set_selected(p_idx)
                     ol_info = rep["local"]["ollama"]
                     if ollama_status_row is not None:
@@ -4949,13 +5368,13 @@ def run_gtk_app(
                     if ollama_unload_btn is not None:
                         ollama_unload_btn.set_visible(bool(ol_info.get("running")))
                         ollama_unload_btn.set_sensitive(True)
-                        ollama_unload_btn.set_label("Giải phóng RAM")
+                        ollama_unload_btn.set_label(tr("Giải phóng RAM"))
                     if ollama_install_btn is not None:
                         if ol_info.get("installed"):
                             ollama_install_btn.set_visible(False)
                         else:
                             ollama_install_btn.set_visible(True)
-                            ollama_install_btn.set_label("Cài Ollama")
+                            ollama_install_btn.set_label(tr("Cài Ollama"))
                             ollama_install_btn.set_sensitive(True)
                             ollama_install_btn.add_css_class("suggested-action")
                     installed_list = list(rep["local"].get("installedModels", []))
@@ -4993,11 +5412,11 @@ def run_gtk_app(
                         )
                         mbadge.set_visible(is_active)
                         if is_active:
-                            mbtn.set_label("Ngưng dùng")
+                            mbtn.set_label(tr("Ngưng dùng"))
                             mbtn.set_sensitive(True)
                             mbtn.remove_css_class("suggested-action")
                         else:
-                            mbtn.set_label("Kích hoạt" if is_pulled else "Tải & bật")
+                            mbtn.set_label(tr("Kích hoạt") if is_pulled else tr("Tải & bật"))
                             mbtn.set_sensitive(True)
                             if is_pulled:
                                 mbtn.add_css_class("suggested-action")
@@ -5046,11 +5465,11 @@ def run_gtk_app(
                     persist_agents=False,
                     ensure_gateway=(not onboarding_mode),
                 )
+                built_pages.add("settings")
 
             def _ensure_apps_built() -> None:
                 if "apps" in built_pages:
                     return
-                built_pages.add("apps")
                 # --- Page 2: Software Center & Updates ---
                 apps_outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
@@ -5065,11 +5484,11 @@ def run_gtk_app(
                 op_top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 op_status_lbl = Gtk.Label(label="", xalign=0.0, hexpand=True)
                 op_status_lbl.set_ellipsize(3)  # Pango.EllipsizeMode.END
-                op_cancel_btn = Gtk.Button(label="Hủy")
-                op_repair_btn = Gtk.Button(label="Khôi phục hệ thống gói")
+                op_cancel_btn = Gtk.Button(label=tr("Hủy"))
+                op_repair_btn = Gtk.Button(label=tr("Khôi phục hệ thống gói"))
                 op_repair_btn.add_css_class("destructive-action")
                 op_repair_btn.set_visible(False)
-                op_restart_btn = Gtk.Button(label="Khởi động lại NidoHub")
+                op_restart_btn = Gtk.Button(label=tr("Khởi động lại NidoHub"))
                 op_restart_btn.add_css_class("suggested-action")
                 op_restart_btn.set_visible(False)
 
@@ -5099,19 +5518,20 @@ def run_gtk_app(
 
                 apps_search_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, hexpand=True)
                 search_entry = Gtk.SearchEntry(hexpand=True)
-                search_entry.set_placeholder_text("Tìm ứng dụng...")
-                search_entry.set_tooltip_text("Nhập tên ứng dụng để lọc hoặc nhấn Enter để tìm trực tuyến")
+                search_entry.set_placeholder_text(tr("Tìm ứng dụng..."))
+                search_entry.set_tooltip_text(tr("Nhập tên ứng dụng để lọc hoặc nhấn Enter để tìm trực tuyến"))
                 cat_keys = list(_lazy_attr("CATEGORY_LABELS").keys())
-                cat_dropdown = Gtk.DropDown.new_from_strings([_lazy_attr("CATEGORY_LABELS")[k] for k in cat_keys])
+                get_cat_lbl = _lazy_attr("get_category_label")
+                cat_dropdown = Gtk.DropDown.new_from_strings([get_cat_lbl(k) for k in cat_keys])
                 apps_search_row.append(search_entry)
                 apps_search_row.append(cat_dropdown)
 
                 apps_action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 refresh_updates_btn = Gtk.Button(
                     icon_name="view-refresh-symbolic",
-                    tooltip_text="Kiểm tra bản cập nhật mới",
+                    tooltip_text=tr("Kiểm tra bản cập nhật mới"),
                 )
-                sys_update_btn = Gtk.Button(label="Cập nhật tất cả")
+                sys_update_btn = Gtk.Button(label=tr("Cập nhật tất cả"))
                 sys_update_btn.add_css_class("suggested-action")
                 if managed_locks_init.get("lockAppStore"):
                     sys_update_btn.set_sensitive(False)
@@ -5160,9 +5580,15 @@ def run_gtk_app(
                         except OSError:
                             size_label = ""
                         group_desc = (
-                            f"Tệp đã mở: {pkg_file_cur.name} ({size_label})"
+                            tx(
+                                f"Tệp đã mở: {pkg_file_cur.name} ({size_label})",
+                                f"Opened file: {pkg_file_cur.name} ({size_label})",
+                            )
                             if size_label
-                            else f"Tệp đã mở: {pkg_file_cur.name}"
+                            else tx(
+                                f"Tệp đã mở: {pkg_file_cur.name}",
+                                f"Opened file: {pkg_file_cur.name}",
+                            )
                         )
                         local_pkg_group = _make_group(
                             title="Cài đặt gói phần mềm (.deb)",
@@ -5181,10 +5607,16 @@ def run_gtk_app(
                             + (f" ({local_pkg_meta['arch']})" if local_pkg_meta.get("arch") else "")
                         )
                         local_summary = (
-                            f"Tệp cài đặt này dành cho {local_pkg_meta['arch']}, không tương thích với máy tính hiện tại ({backend.app_store.host_arch})."
+                            tx(
+                                f"Tệp cài đặt này dành cho {local_pkg_meta['arch']}, không tương thích với máy tính hiện tại ({backend.app_store.host_arch}).",
+                                f"This package targets {local_pkg_meta['arch']} and is incompatible with this device ({backend.app_store.host_arch}).",
+                            )
                             if local_pkg_arch_incompatible
                             else (
-                                f"Từ chối thay thế gói hệ thống cốt lõi ({local_pkg_name}) bằng tệp .deb cục bộ chưa ký."
+                                tx(
+                                    f"Từ chối thay thế gói hệ thống cốt lõi ({local_pkg_name}) bằng tệp .deb cục bộ chưa ký.",
+                                    f"Refused to replace core system package ({local_pkg_name}) with an unsigned local .deb.",
+                                )
                                 if local_pkg_core_blocked
                                 else str(local_pkg_meta.get("summary") or str(pkg_file_cur))
                             )
@@ -5194,7 +5626,7 @@ def run_gtk_app(
                             pkg_title,
                             local_summary,
                         )
-                        local_pkg_install_btn = Gtk.Button(label="Cài đặt", valign=Gtk.Align.CENTER)
+                        local_pkg_install_btn = Gtk.Button(label=tr("Cài đặt"), valign=Gtk.Align.CENTER)
                         local_row.add_suffix(local_pkg_install_btn)
                         local_pkg_group.add(local_row)
 
@@ -5207,12 +5639,12 @@ def run_gtk_app(
 
                         if local_pkg_meta.get("invalid") or local_pkg_arch_incompatible or local_pkg_core_blocked:
                             local_pkg_install_btn.set_sensitive(False)
-                            local_pkg_install_btn.set_label("Đã chặn")
-                            local_guard_row.set_title("Đã chặn để bảo vệ hệ thống")
+                            local_pkg_install_btn.set_label(tr("Đã chặn"))
+                            local_guard_row.set_title(tr("Đã chặn để bảo vệ hệ thống"))
                             local_guard_row.set_subtitle(local_summary)
                         else:
                             local_pkg_install_btn.set_sensitive(False)
-                            local_pkg_install_btn.set_label("Đang kiểm tra...")
+                            local_pkg_install_btn.set_label(tr("Đang kiểm tra..."))
 
                             def _check_local_deb_safety_bg(
                                 pf: Path = pkg_file_cur,
@@ -5227,22 +5659,22 @@ def run_gtk_app(
                                 def _apply_safety() -> bool:
                                     if safety["blocked"]:
                                         btn.set_sensitive(False)
-                                        btn.set_label("Đã chặn")
+                                        btn.set_label(tr("Đã chặn"))
                                         btn.remove_css_class("suggested-action")
                                         btn.remove_css_class("destructive-action")
-                                        grow.set_title("Đã chặn để bảo vệ hệ thống")
+                                        grow.set_title(tr("Đã chặn để bảo vệ hệ thống"))
                                         grow.set_subtitle(safety["reason"])
                                     else:
                                         btn.set_sensitive(True)
-                                        btn.set_label("Cài đặt")
+                                        btn.set_label(tr("Cài đặt"))
                                         if safety["isCoreOverride"]:
                                             btn.remove_css_class("suggested-action")
                                             btn.add_css_class("destructive-action")
-                                            grow.set_title("Cảnh báo gói cốt lõi")
+                                            grow.set_title(tr("Cảnh báo gói cốt lõi"))
                                         else:
                                             btn.remove_css_class("destructive-action")
                                             btn.add_css_class("suggested-action")
-                                            grow.set_title("Nguồn ngoài kho chính thức")
+                                            grow.set_title(tr("Nguồn ngoài kho chính thức"))
                                         grow.set_subtitle(safety["notice"])
                                     return False
 
@@ -5254,14 +5686,17 @@ def run_gtk_app(
                     elif pkg_file_cur.suffix.lower() == ".flatpakref":
                         local_pkg_group = _make_group(
                             title="Cài đặt ứng dụng Flatpak",
-                            description=f"Tệp đã mở: {pkg_file_cur.name}",
+                            description=tx(
+                                f"Tệp đã mở: {pkg_file_cur.name}",
+                                f"Opened file: {pkg_file_cur.name}",
+                            ),
                         )
                         local_row = _make_plain_row(
                             Adw.ActionRow(),
                             pkg_file_cur.stem,
                             "Cài đặt ứng dụng cho tài khoản hiện tại.",
                         )
-                        local_pkg_install_btn = Gtk.Button(label="Cài đặt", valign=Gtk.Align.CENTER)
+                        local_pkg_install_btn = Gtk.Button(label=tr("Cài đặt"), valign=Gtk.Align.CENTER)
                         local_pkg_install_btn.add_css_class("suggested-action")
                         local_row.add_suffix(local_pkg_install_btn)
                         local_pkg_group.add(local_row)
@@ -5343,11 +5778,17 @@ def run_gtk_app(
                                 op_repair_btn.set_visible(False)
                                 op_restart_btn.set_visible(True)
                                 op_status_lbl.set_text(
-                                    f"NidoHub đã nâng cấp lên v{after_ver} — khởi động lại để dùng phiên bản mới."
+                                    tx(
+                                        f"NidoHub đã nâng cấp lên v{after_ver} — khởi động lại để dùng phiên bản mới.",
+                                        f"NidoHub upgraded to v{after_ver} — restart to use the new version.",
+                                    )
                                 )
                                 _add_toast(
                                     toast_overlay,
-                                    f"NidoHub đã nâng cấp lên v{after_ver} — bấm Khởi động lại NidoHub để tải giao diện mới.",
+                                    tx(
+                                        f"NidoHub đã nâng cấp lên v{after_ver} — bấm Khởi động lại NidoHub để tải giao diện mới.",
+                                        f"NidoHub upgraded to v{after_ver} — click Restart NidoHub to load the new UI.",
+                                    ),
                                 )
                             else:
                                 op_status_lbl.set_text(msg_op[:160])
@@ -5358,6 +5799,8 @@ def run_gtk_app(
                             reload_catalog_view(search_entry.get_text(), online_search=False)
                             if ui_hooks.get("refresh_fleet") is not None:
                                 ui_hooks["refresh_fleet"]()
+                            if ui_hooks.get("refresh_dev_ide_tip") is not None:
+                                ui_hooks["refresh_dev_ide_tip"]()
                             if on_done is not None:
                                 on_done()
                             return False
@@ -5379,21 +5822,21 @@ def run_gtk_app(
                 op_repair_btn.connect(
                     "clicked",
                     lambda _b: start_store_operation(
-                        "Khôi phục gói APT/dpkg",
+                        tr("Khôi phục gói APT/dpkg"),
                         lambda h, cb: backend.app_store.repair_apt(handle=h, on_progress=cb),
                     ),
                 )
                 refresh_updates_btn.connect(
                     "clicked",
                     lambda _b: start_store_operation(
-                        "Kiểm tra bản cập nhật mới",
+                        tr("Kiểm tra bản cập nhật mới"),
                         lambda h, cb: backend.app_store.refresh_apt_index(handle=h, on_progress=cb),
                     ),
                 )
                 sys_update_btn.connect(
                     "clicked",
                     lambda _b: start_store_operation(
-                        "Cập nhật tất cả hệ thống và ứng dụng",
+                        tr("Cập nhật tất cả hệ thống và ứng dụng"),
                         lambda h, cb: backend.app_store.upgrade_system(handle=h, on_progress=cb),
                     ),
                 )
@@ -5402,7 +5845,7 @@ def run_gtk_app(
                         local_pkg_install_btn.connect(
                             "clicked",
                             lambda _b, pf=pkg_file_cur: start_store_operation(
-                                f"Cài đặt {pf.name}",
+                                tx(f"Cài đặt {pf.name}", f"Install {pf.name}"),
                                 lambda h, cb, p=pf: backend.app_store.install_local_deb(
                                     p, handle=h, on_progress=cb
                                 ),
@@ -5412,7 +5855,7 @@ def run_gtk_app(
                         local_pkg_install_btn.connect(
                             "clicked",
                             lambda _b, pf=pkg_file_cur: start_store_operation(
-                                f"Cài đặt {pf.name}",
+                                tx(f"Cài đặt {pf.name}", f"Install {pf.name}"),
                                 lambda h, cb, p=pf: backend.app_store.install_flatpakref(
                                     p, handle=h, on_progress=cb
                                 ),
@@ -5420,7 +5863,7 @@ def run_gtk_app(
                         )
 
                 def _build_app_row(item: dict[str, Any]) -> Any:
-                    is_sys = bool(item.get("systemApp") or item.get("source") == "nido-apt")
+                    is_sys = bool(item.get("systemApp", item.get("source") == "nido-apt"))
                     is_prot = bool(item.get("protected") or is_sys)
                     is_inst = bool(item.get("installed"))
                     has_update = bool(is_inst and item.get("updateAvailable"))
@@ -5428,18 +5871,30 @@ def run_gtk_app(
                     inst_ver = str(item.get("installedVersion") or "").strip()
                     cand_ver = str(item.get("candidateVersion") or "").strip()
 
-                    source_tag = "Hệ thống NidoOS" if is_sys else str(item.get("sourceLabel") or "")
+                    source_tag = tr("Hệ thống NidoOS") if is_sys else str(item.get("sourceLabel") or "")
                     if is_inst:
                         if has_update:
-                            ver_tag = f"Có bản mới {cand_ver}" if cand_ver else "Có bản cập nhật"
+                            ver_tag = (
+                                tx(f"Có bản mới {cand_ver}", f"Update {cand_ver}")
+                                if cand_ver
+                                else tr("Có bản cập nhật")
+                            )
                         elif inst_ver:
                             ver_tag = f"v{inst_ver}"
                         else:
-                            ver_tag = "Đã cài"
+                            ver_tag = tr("Đã cài")
                         sub = f"{source_tag} · {ver_tag} — {item['description']}"
                     else:
                         note_raw = str(item.get("archNote") or "").strip()
-                        keep_note = bool(note_raw and ("MB" in note_raw or "không" in note_raw.lower()))
+                        keep_note = bool(
+                            note_raw
+                            and (
+                                "MB" in note_raw
+                                or "không" in note_raw.lower()
+                                or "not" in note_raw.lower()
+                                or "unavail" in note_raw.lower()
+                            )
+                        )
                         extra = f" · {note_raw}" if keep_note else ""
                         sub = f"{source_tag}{extra} — {item['description']}"
 
@@ -5449,14 +5904,14 @@ def run_gtk_app(
                     btn_box_row.set_valign(Gtk.Align.CENTER)
 
                     if not is_inst:
-                        act_btn = Gtk.Button(label="Cài đặt", valign=Gtk.Align.CENTER)
+                        act_btn = Gtk.Button(label=tr("Cài đặt"), valign=Gtk.Align.CENTER)
                         act_btn.add_css_class("suggested-action")
                         if managed_locks_init.get("lockAppStore"):
                             act_btn.set_sensitive(False)
                         act_btn.connect(
                             "clicked",
                             lambda _b, target=item: start_store_operation(
-                                f"Cài đặt {target['name']}",
+                                tx(f"Cài đặt {target['name']}", f"Install {target['name']}"),
                                 lambda h, cb, t=target: backend.app_store.install_item(
                                     t, handle=h, on_progress=cb
                                 ),
@@ -5464,12 +5919,12 @@ def run_gtk_app(
                         )
                         btn_box_row.append(act_btn)
                     elif has_update:
-                        upd_btn = Gtk.Button(label="Cập nhật", valign=Gtk.Align.CENTER)
+                        upd_btn = Gtk.Button(label=tr("Cập nhật"), valign=Gtk.Align.CENTER)
                         upd_btn.add_css_class("suggested-action")
                         upd_btn.connect(
                             "clicked",
                             lambda _b, target=item: start_store_operation(
-                                f"Cập nhật {target['name']}",
+                                tx(f"Cập nhật {target['name']}", f"Update {target['name']}"),
                                 lambda h, cb, t=target: backend.app_store.install_item(
                                     t, handle=h, on_progress=cb
                                 ),
@@ -5478,7 +5933,7 @@ def run_gtk_app(
                         btn_box_row.append(upd_btn)
                     else:
                         status_pill = Gtk.Label(
-                            label="Đã mới nhất" if upd_checked else "Đã cài",
+                            label=tr("Đã mới nhất") if upd_checked else tr("Đã cài"),
                             valign=Gtk.Align.CENTER,
                         )
                         status_pill.add_css_class("nido-status-badge")
@@ -5486,20 +5941,43 @@ def run_gtk_app(
                         btn_box_row.append(status_pill)
 
                     if is_inst and item.get("id") == "nido-fleet-agent":
-                        open_fleet_btn = Gtk.Button(label="Mở", valign=Gtk.Align.CENTER)
+                        open_fleet_btn = Gtk.Button(label=tr("Mở"), valign=Gtk.Align.CENTER)
                         if not has_update:
                             open_fleet_btn.add_css_class("suggested-action")
                         open_fleet_btn.connect("clicked", lambda _b: open_fleet_management())
                         btn_box_row.append(open_fleet_btn)
+                    elif is_inst and item.get("id") == "nidoagent-desktop":
+                        open_ide_btn = Gtk.Button(label=tr("Mở"), valign=Gtk.Align.CENTER)
+                        if not has_update:
+                            open_ide_btn.add_css_class("suggested-action")
+
+                        def _launch_nidoagent_ide(_b: Gtk.Button) -> None:
+                            ide_bin = shutil.which("nidoagent-desktop") or "/usr/bin/nidoagent-desktop"
+                            if Path(ide_bin).is_file() and _spawn_detached([ide_bin]):
+                                _add_toast(
+                                    toast_overlay,
+                                    tx("Đang mở NidoAgent IDE...", "Launching NidoAgent IDE..."),
+                                )
+                            else:
+                                _add_toast(
+                                    toast_overlay,
+                                    tx(
+                                        "Không tìm thấy trình khởi chạy NidoAgent IDE.",
+                                        "Could not find the NidoAgent IDE launcher.",
+                                    ),
+                                )
+
+                        open_ide_btn.connect("clicked", _launch_nidoagent_ide)
+                        btn_box_row.append(open_ide_btn)
 
                     if is_inst and not is_prot:
-                        rem_btn = Gtk.Button(label="Gỡ", valign=Gtk.Align.CENTER)
+                        rem_btn = Gtk.Button(label=tr("Gỡ"), valign=Gtk.Align.CENTER)
                         if managed_locks_init.get("lockAppStore"):
                             rem_btn.set_sensitive(False)
                         rem_btn.connect(
                             "clicked",
                             lambda _b, target=item: start_store_operation(
-                                f"Gỡ {target['name']}",
+                                tx(f"Gỡ {target['name']}", f"Remove {target['name']}"),
                                 lambda h, cb, t=target: backend.app_store.remove_item(
                                     t, handle=h, on_progress=cb
                                 ),
@@ -5533,7 +6011,7 @@ def run_gtk_app(
                                 continue
 
                         row = _build_app_row(item)
-                        if item.get("systemApp") or item.get("source") == "nido-apt":
+                        if item.get("systemApp", item.get("source") == "nido-apt"):
                             system_apps_group.add(row)
                             rendered_sys_rows.append(row)
                         else:
@@ -5569,9 +6047,18 @@ def run_gtk_app(
 
                     # 1. NidoOS core updates
                     if buckets is None or not buckets.get("checked", True):
-                        nido_sub = "Đang kiểm tra bản cập nhật NidoOS..." if buckets is None else "Chưa thể kiểm tra kho gói NidoOS lúc này."
+                        nido_sub = (
+                            tr("Đang kiểm tra bản cập nhật NidoOS...")
+                            if buckets is None
+                            else tr("Chưa thể kiểm tra kho gói NidoOS lúc này.")
+                        )
                         nido_row = _make_plain_row(Adw.ActionRow(), "Cập nhật NidoOS", nido_sub)
-                        nido_row.add_suffix(_make_maint_pill("Đang kiểm tra" if buckets is None else "Chưa rõ", "nido-badge-muted"))
+                        nido_row.add_suffix(
+                            _make_maint_pill(
+                                tr("Đang kiểm tra") if buckets is None else tr("Chưa rõ"),
+                                "nido-badge-muted",
+                            )
+                        )
                     else:
                         nido_pkgs = buckets.get("nido", [])
                         if nido_pkgs:
@@ -5580,13 +6067,16 @@ def run_gtk_app(
                             nido_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Cập nhật NidoOS",
-                                f"Có {len(nido_pkgs)} gói NidoOS có bản mới ({sample}{more}).",
+                                tx(
+                                    f"Có {len(nido_pkgs)} gói NidoOS có bản mới ({sample}{more}).",
+                                    f"{len(nido_pkgs)} NidoOS package updates available ({sample}{more}).",
+                                ),
                             )
-                            nido_btn = Gtk.Button(label="Cập nhật NidoOS", valign=Gtk.Align.CENTER)
+                            nido_btn = Gtk.Button(label=tr("Cập nhật NidoOS"), valign=Gtk.Align.CENTER)
                             nido_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    "Cập nhật NidoOS",
+                                    tr("Cập nhật NidoOS"),
                                     lambda h, cb: backend.app_store.upgrade_scope("nido", handle=h, on_progress=cb),
                                 ),
                             )
@@ -5597,21 +6087,29 @@ def run_gtk_app(
                                 "Cập nhật NidoOS",
                                 "Các thành phần cốt lõi của NidoOS đều đang ở phiên bản mới nhất.",
                             )
-                            nido_row.add_suffix(_make_maint_pill("Đã mới nhất", "nido-badge-ok"))
+                            nido_row.add_suffix(_make_maint_pill(tr("Đã mới nhất"), "nido-badge-ok"))
                     maint_group.add(nido_row)
                     rendered_maint_rows.append(nido_row)
 
                     # 2. Ubuntu security & base system updates
                     sec_auto = bool((maint_status or {}).get("securityUpdatesAuto"))
                     sec_note = (
-                        "Vá bảo mật tự động đang bật."
+                        tr("Vá bảo mật tự động đang bật.")
                         if sec_auto
-                        else "Vá bảo mật tự động chưa bật."
+                        else tr("Vá bảo mật tự động chưa bật.")
                     )
                     if buckets is None or not buckets.get("checked", True):
-                        ub_sub = f"Đang kiểm tra bản vá bảo mật và nền tảng Ubuntu. {sec_note}"
+                        ub_sub = tx(
+                            f"Đang kiểm tra bản vá bảo mật và nền tảng Ubuntu. {sec_note}",
+                            f"Checking Ubuntu security patches and base system. {sec_note}",
+                        )
                         ub_row = _make_plain_row(Adw.ActionRow(), "Vá bảo mật & nền tảng Ubuntu", ub_sub)
-                        ub_row.add_suffix(_make_maint_pill("Đang kiểm tra" if buckets is None else "Chưa rõ", "nido-badge-muted"))
+                        ub_row.add_suffix(
+                            _make_maint_pill(
+                                tr("Đang kiểm tra") if buckets is None else tr("Chưa rõ"),
+                                "nido-badge-muted",
+                            )
+                        )
                     else:
                         ub_sec = buckets.get("ubuntuSecurity", [])
                         ub_sys = buckets.get("ubuntuSystem", [])
@@ -5621,23 +6119,26 @@ def run_gtk_app(
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Vá bảo mật & nền tảng Ubuntu",
-                                f"Có {n_sec} bản vá bảo mật và {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
+                                tx(
+                                    f"Có {n_sec} bản vá bảo mật và {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
+                                    f"{n_sec} security patches and {n_sys} Ubuntu base updates available. {sec_note}",
+                                ),
                             )
                             ub_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                             ub_btns.set_valign(Gtk.Align.CENTER)
-                            sec_btn = Gtk.Button(label="Vá bảo mật", valign=Gtk.Align.CENTER)
+                            sec_btn = Gtk.Button(label=tr("Vá bảo mật"), valign=Gtk.Align.CENTER)
                             sec_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    "Cài đặt bản vá bảo mật Ubuntu",
+                                    tr("Cài đặt bản vá bảo mật Ubuntu"),
                                     lambda h, cb: backend.app_store.upgrade_scope("security", handle=h, on_progress=cb),
                                 ),
                             )
-                            ub_btn = Gtk.Button(label="Cập nhật Ubuntu", valign=Gtk.Align.CENTER)
+                            ub_btn = Gtk.Button(label=tr("Cập nhật Ubuntu"), valign=Gtk.Align.CENTER)
                             ub_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    "Cập nhật bảo mật & nền tảng Ubuntu",
+                                    tr("Cập nhật bảo mật & nền tảng Ubuntu"),
                                     lambda h, cb: backend.app_store.upgrade_scope("ubuntu", handle=h, on_progress=cb),
                                 ),
                             )
@@ -5648,13 +6149,16 @@ def run_gtk_app(
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Vá bảo mật & nền tảng Ubuntu",
-                                f"Có {n_sec} bản vá bảo mật Ubuntu cần cài đặt. {sec_note}",
+                                tx(
+                                    f"Có {n_sec} bản vá bảo mật Ubuntu cần cài đặt. {sec_note}",
+                                    f"{n_sec} Ubuntu security patches available. {sec_note}",
+                                ),
                             )
-                            sec_btn = Gtk.Button(label="Vá bảo mật", valign=Gtk.Align.CENTER)
+                            sec_btn = Gtk.Button(label=tr("Vá bảo mật"), valign=Gtk.Align.CENTER)
                             sec_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    "Cài đặt bản vá bảo mật Ubuntu",
+                                    tr("Cài đặt bản vá bảo mật Ubuntu"),
                                     lambda h, cb: backend.app_store.upgrade_scope("security", handle=h, on_progress=cb),
                                 ),
                             )
@@ -5663,13 +6167,16 @@ def run_gtk_app(
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Vá bảo mật & nền tảng Ubuntu",
-                                f"Có {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
+                                tx(
+                                    f"Có {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
+                                    f"{n_sys} Ubuntu base system updates available. {sec_note}",
+                                ),
                             )
-                            ub_btn = Gtk.Button(label="Cập nhật Ubuntu", valign=Gtk.Align.CENTER)
+                            ub_btn = Gtk.Button(label=tr("Cập nhật Ubuntu"), valign=Gtk.Align.CENTER)
                             ub_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    "Cập nhật bảo mật & nền tảng Ubuntu",
+                                    tr("Cập nhật bảo mật & nền tảng Ubuntu"),
                                     lambda h, cb: backend.app_store.upgrade_scope("ubuntu", handle=h, on_progress=cb),
                                 ),
                             )
@@ -5678,9 +6185,12 @@ def run_gtk_app(
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Vá bảo mật & nền tảng Ubuntu",
-                                f"Hệ thống nền tảng Ubuntu đã mới nhất. {sec_note}",
+                                tx(
+                                    f"Hệ thống nền tảng Ubuntu đã mới nhất. {sec_note}",
+                                    f"Ubuntu base system is up to date. {sec_note}",
+                                ),
                             )
-                            ub_row.add_suffix(_make_maint_pill("Đã mới nhất", "nido-badge-ok"))
+                            ub_row.add_suffix(_make_maint_pill(tr("Đã mới nhất"), "nido-badge-ok"))
                     maint_group.add(ub_row)
                     rendered_maint_rows.append(ub_row)
 
@@ -5691,13 +6201,16 @@ def run_gtk_app(
                             extra_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Ứng dụng cài thêm",
-                                f"Có {n_extra} ứng dụng cài thêm có phiên bản mới.",
+                                tx(
+                                    f"Có {n_extra} ứng dụng cài thêm có phiên bản mới.",
+                                    f"{n_extra} third-party apps have updates available.",
+                                ),
                             )
-                            extra_btn = Gtk.Button(label="Cập nhật tất cả", valign=Gtk.Align.CENTER)
+                            extra_btn = Gtk.Button(label=tr("Cập nhật tất cả"), valign=Gtk.Align.CENTER)
                             extra_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    "Cập nhật tất cả hệ thống và ứng dụng",
+                                    tr("Cập nhật tất cả hệ thống và ứng dụng"),
                                     lambda h, cb: backend.app_store.upgrade_system(handle=h, on_progress=cb),
                                 ),
                             )
@@ -5711,7 +6224,7 @@ def run_gtk_app(
                                 "Cần khởi động lại máy",
                                 "Bản cập nhật nhân hệ thống mới đã được cài đặt và sẽ áp dụng sau khi khởi động lại.",
                             )
-                            rb_row.add_suffix(_make_maint_pill("Chờ khởi động lại", "nido-badge-warn"))
+                            rb_row.add_suffix(_make_maint_pill(tr("Chờ khởi động lại"), "nido-badge-warn"))
                             maint_group.add(rb_row)
                             rendered_maint_rows.append(rb_row)
 
@@ -5719,10 +6232,10 @@ def run_gtk_app(
                     def worker() -> None:
                         ms = backend.app_store.probe_system_maintenance_status()
                         buckets = backend.app_store.probe_update_buckets()
-                        fw_t = "Sẵn sàng" if ms["fwupdAvailable"] else "Chưa bật"
-                        maint_desc = (
-                            f"Tách riêng bản cập nhật NidoOS với vá bảo mật và nền tảng Ubuntu "
-                            f"({ms['hostArch']} · Phần cứng: {fw_t})."
+                        fw_t = tr("Sẵn sàng") if ms["fwupdAvailable"] else tr("Chưa bật")
+                        maint_desc = tx(
+                            f"Tách riêng bản cập nhật NidoOS với vá bảo mật và nền tảng Ubuntu ({ms['hostArch']} · Phần cứng: {fw_t}).",
+                            f"Separates NidoOS updates from Ubuntu security patches and base packages ({ms['hostArch']} · Firmware: {fw_t}).",
                         )
                         if online_search and query.strip():
                             fetched = backend.app_store.search_packages_native_first(
@@ -5765,8 +6278,8 @@ def run_gtk_app(
                     "Đang tìm máy in USB và mạng nội bộ...",
                     "Nhấn Làm mới sau khi cắm cáp USB hoặc bật Wi-Fi cho máy in.",
                 )
-                printer_refresh_btn = Gtk.Button(label="Làm mới", valign=Gtk.Align.CENTER)
-                printer_sys_btn = Gtk.Button(label="Cài đặt hệ thống", valign=Gtk.Align.CENTER)
+                printer_refresh_btn = Gtk.Button(label=tr("Làm mới"), valign=Gtk.Align.CENTER)
+                printer_sys_btn = Gtk.Button(label=tr("Cài đặt hệ thống"), valign=Gtk.Align.CENTER)
                 printer_sys_btn.connect("clicked", _on_open_panel, "printers")
                 p_hdr_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 p_hdr_btns.append(printer_refresh_btn)
@@ -5785,8 +6298,9 @@ def run_gtk_app(
                 lan_ip_row = _make_plain_row(Adw.EntryRow(), "Địa chỉ IP hoặc liên kết máy in (ví dụ: 192.168.1.50)")
                 lan_printer_expander.add_row(lan_ip_row)
 
-                adapter_keys = list(_lazy_attr("UNIVERSAL_ADAPTER_MODELS").keys())
-                adapter_labels = Gtk.StringList.new([_lazy_attr("UNIVERSAL_ADAPTER_MODELS")[k][0] for k in adapter_keys])
+                adapter_models = _lazy_attr("get_universal_adapter_models")()
+                adapter_keys = list(adapter_models.keys())
+                adapter_labels = Gtk.StringList.new([adapter_models[k][0] for k in adapter_keys])
                 lan_adapter_row = _make_plain_row(Adw.ComboRow(model=adapter_labels), "Kiểu máy in")
                 lan_adapter_row.set_selected(0)
                 lan_printer_expander.add_row(lan_adapter_row)
@@ -5796,7 +6310,7 @@ def run_gtk_app(
                     "Kết nối máy in mạng",
                     "Sử dụng trình điều khiển tiêu chuẩn có sẵn trên hệ thống.",
                 )
-                lan_add_btn = Gtk.Button(label="Thêm máy in", valign=Gtk.Align.CENTER)
+                lan_add_btn = Gtk.Button(label=tr("Thêm máy in"), valign=Gtk.Align.CENTER)
                 lan_add_btn.add_css_class("suggested-action")
                 lan_add_row.add_suffix(lan_add_btn)
                 lan_printer_expander.add_row(lan_add_row)
@@ -5818,15 +6332,17 @@ def run_gtk_app(
                             printer_dynamic_rows.clear()
 
                             if not detected:
-                                printer_status_row.set_title("Chưa tìm thấy máy in")
+                                printer_status_row.set_title(tr("Chưa tìm thấy máy in"))
                                 printer_status_row.set_subtitle(
-                                    "Cắm cáp USB hoặc mở mục Thêm máy in mạng văn phòng bên dưới."
+                                    tr("Cắm cáp USB hoặc mở mục Thêm máy in mạng văn phòng bên dưới.")
                                 )
                                 return False
 
-                            printer_status_row.set_title(f"Tìm thấy {len(detected)} máy in")
+                            printer_status_row.set_title(
+                                tx(f"Tìm thấy {len(detected)} máy in", f"Found {len(detected)} printer(s)")
+                            )
                             printer_status_row.set_subtitle(
-                                "Chọn Kết nối ngay hoặc cài trình điều khiển nếu máy yêu cầu."
+                                tr("Chọn Kết nối ngay hoặc cài trình điều khiển nếu máy yêu cầu.")
                             )
                             if lan_in_group[0]:
                                 printers_group.remove(lan_printer_expander)
@@ -5837,13 +6353,13 @@ def run_gtk_app(
                                 p_row = _make_plain_row(Adw.ActionRow(), pr.name, sub_txt)
                                 if pr.status == "needs-apt" and pr.recommended_packages:
                                     pkgs_list = list(pr.recommended_packages)
-                                    act_b = Gtk.Button(label="Cài trình điều khiển", valign=Gtk.Align.CENTER)
+                                    act_b = Gtk.Button(label=tr("Cài trình điều khiển"), valign=Gtk.Align.CENTER)
                                     act_b.add_css_class("suggested-action")
                                     act_b.connect(
                                         "clicked",
                                         lambda _b, pl=pkgs_list, pname=pr.name: (
                                             start_store_operation(
-                                                f"Cài trình điều khiển {pname}",
+                                                tx(f"Cài trình điều khiển {pname}", f"Install driver {pname}"),
                                                 lambda h, cb, p=pl: backend.app_store._run_streaming_helper(
                                                     ["install-apt", *p], h, on_progress=cb
                                                 ),
@@ -5853,14 +6369,14 @@ def run_gtk_app(
                                     )
                                     p_row.add_suffix(act_b)
                                 elif pr.status == "adapter-available" and pr.uri and pr.recommended_model:
-                                    act_b = Gtk.Button(label="Kết nối ngay", valign=Gtk.Align.CENTER)
+                                    act_b = Gtk.Button(label=tr("Kết nối ngay"), valign=Gtk.Align.CENTER)
                                     act_b.add_css_class("suggested-action")
                                     q_default = "".join(c if c.isalnum() or c in "_-" else "_" for c in pr.name).strip("_") or "NidoPrinter"
                                     act_b.connect(
                                         "clicked",
                                         lambda _b, qn=q_default[:48], u=pr.uri, m=pr.recommended_model, pn=pr.name: (
                                             start_store_operation(
-                                                f"Kết nối máy in {pn}",
+                                                tx(f"Kết nối máy in {pn}", f"Connect printer {pn}"),
                                                 lambda h, cb, q=qn, uri_v=u, mod_v=m: backend.configure_printer(
                                                     q, uri_v, mod_v, handle=h, on_progress=cb
                                                 ),
@@ -5870,7 +6386,7 @@ def run_gtk_app(
                                     )
                                     p_row.add_suffix(act_b)
                                 else:
-                                    act_b = Gtk.Button(label="Mở cài đặt", valign=Gtk.Align.CENTER)
+                                    act_b = Gtk.Button(label=tr("Mở cài đặt"), valign=Gtk.Align.CENTER)
                                     act_b.connect("clicked", _on_open_panel, "printers")
                                     p_row.add_suffix(act_b)
 
@@ -5895,7 +6411,7 @@ def run_gtk_app(
                         _add_toast(toast_overlay, str(exc))
                         return
                     start_store_operation(
-                        f"Thêm máy in {qn}",
+                        tx(f"Thêm máy in {qn}", f"Add printer {qn}"),
                         lambda h, cb: backend.configure_printer(qn, quri, qmod, handle=h, on_progress=cb),
                         on_done=_refresh_printers_ui,
                     )
@@ -5908,7 +6424,7 @@ def run_gtk_app(
                     "Trình điều khiển đồ họa & Wi-Fi",
                     "Đang kiểm tra phần cứng...",
                 )
-                hw_driver_btn = Gtk.Button(label="Kiểm tra & cài", valign=Gtk.Align.CENTER)
+                hw_driver_btn = Gtk.Button(label=tr("Kiểm tra & cài"), valign=Gtk.Align.CENTER)
                 hw_driver_row.add_suffix(hw_driver_btn)
                 printers_group.add(hw_driver_row)
 
@@ -5922,10 +6438,10 @@ def run_gtk_app(
                             hw_driver_btn.set_sensitive(True)
                             hw_driver_row.set_subtitle(info["summary"])
                             if info["needsInstall"]:
-                                hw_driver_btn.set_label("Cài driver tối ưu")
+                                hw_driver_btn.set_label(tr("Cài driver tối ưu"))
                                 hw_driver_btn.add_css_class("suggested-action")
                             else:
-                                hw_driver_btn.set_label("Kiểm tra & cài")
+                                hw_driver_btn.set_label(tr("Kiểm tra & cài"))
                                 hw_driver_btn.remove_css_class("suggested-action")
                             return False
 
@@ -5936,7 +6452,7 @@ def run_gtk_app(
                 hw_driver_btn.connect(
                     "clicked",
                     lambda _b: start_store_operation(
-                        "Cài đặt trình điều khiển phần cứng",
+                        tr("Cài đặt trình điều khiển phần cứng"),
                         lambda h, cb: backend.install_hardware_drivers(handle=h, on_progress=cb),
                         on_done=_refresh_hw_drivers_ui,
                     ),
@@ -5946,13 +6462,20 @@ def run_gtk_app(
                 _refresh_printers_ui()
                 _refresh_hw_drivers_ui()
 
+                def _focus_store_category(cat_id: str, query: str = "") -> None:
+                    search_entry.set_text(query)
+                    if cat_id in cat_keys:
+                        cat_dropdown.set_selected(cat_keys.index(cat_id))
+                    reload_catalog_view(query, online_search=False)
+
                 ui_hooks["start_store_operation"] = start_store_operation
+                ui_hooks["focus_store_category"] = _focus_store_category
                 page_hosts["apps"].set_child(apps_outer)
+                built_pages.add("apps")
 
             def _ensure_assistant_built() -> None:
                 if "assistant" in built_pages:
                     return
-                built_pages.add("assistant")
 
                 def _clear_container(container: Any) -> None:
                     try:
@@ -5981,8 +6504,8 @@ def run_gtk_app(
                 mode_switch_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
                 mode_switch_box.add_css_class("linked")
                 mode_switch_box.set_halign(Gtk.Align.START)
-                btn_mode_chat = Gtk.ToggleButton(label="Trò chuyện", active=True)
-                btn_mode_auto = Gtk.ToggleButton(label="Tự động hóa")
+                btn_mode_chat = Gtk.ToggleButton(label=tr("Trò chuyện"), active=True)
+                btn_mode_auto = Gtk.ToggleButton(label=tr("Tự động hóa"))
                 btn_mode_auto.set_group(btn_mode_chat)
                 mode_switch_box.append(btn_mode_chat)
                 mode_switch_box.append(btn_mode_auto)
@@ -6015,17 +6538,17 @@ def run_gtk_app(
                 chat_top_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 session_ids: list[str] = []
                 syncing_session_dd = [False]
-                session_model = Gtk.StringList.new(["Cuộc trò chuyện mới"])
+                session_model = Gtk.StringList.new([tr("Cuộc trò chuyện mới")])
                 session_dd = Gtk.DropDown(model=session_model)
                 session_dd.set_factory(_make_ellipsized_dd_factory(22))
                 session_dd.set_list_factory(_make_ellipsized_dd_factory(46))
                 session_dd.set_size_request(140, -1)
-                new_chat_btn = Gtk.Button(label="Mới")
-                source_pill_btn = Gtk.Button(label="Đang kiểm tra...")
+                new_chat_btn = Gtk.Button(label=tr("Mới"))
+                source_pill_btn = Gtk.Button(label=tr("Đang kiểm tra..."))
                 source_pill_btn.add_css_class("pill")
                 source_pill_btn.add_css_class("nido-status-badge")
                 source_pill_btn.add_css_class("nido-badge-muted")
-                source_pill_btn.set_tooltip_text("Mở Cài đặt AI để đổi mô hình hoặc tài khoản")
+                source_pill_btn.set_tooltip_text(tr("Mở Cài đặt AI để đổi mô hình hoặc tài khoản"))
                 chat_top_controls.append(session_dd)
                 chat_top_controls.append(new_chat_btn)
                 chat_top_controls.append(source_pill_btn)
@@ -6033,9 +6556,9 @@ def run_gtk_app(
 
                 auto_top_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 auto_top_controls.set_visible(False)
-                add_rem_btn = Gtk.Button(label="+ Nhắc việc")
+                add_rem_btn = Gtk.Button(label=tr("+ Nhắc việc"))
                 add_rem_btn.add_css_class("pill")
-                add_auto_btn = Gtk.Button(label="+ Quy trình")
+                add_auto_btn = Gtk.Button(label=tr("+ Quy trình"))
                 add_auto_btn.add_css_class("suggested-action")
                 add_auto_btn.add_css_class("pill")
                 auto_top_controls.append(add_rem_btn)
@@ -6072,12 +6595,63 @@ def run_gtk_app(
                     "Chưa kết nối tài khoản AI",
                     "Tính toán, xem lịch, đặt nhắc việc, ghi chú và mở web vẫn hoạt động trực tiếp trên máy.",
                 )
-                gate_btn = Gtk.Button(label="Mở Cài đặt", valign=Gtk.Align.CENTER)
+                gate_btn = Gtk.Button(label=tr("Mở Cài đặt"), valign=Gtk.Align.CENTER)
                 gate_btn.add_css_class("suggested-action")
                 gate_row.add_suffix(gate_btn)
                 gate_group.add(gate_row)
                 gate_group.set_visible(False)
                 agent_box.append(gate_group)
+
+                # --- Optional Developer IDE Suggestion (1 compact row, hidden once installed or dismissed) ---
+                dev_ide_dismissed = [False]
+                dev_ide_group = _make_group()
+                dev_ide_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    tx("NidoAgent IDE cho lập trình viên", "NidoAgent IDE for developers"),
+                    tx(
+                        "Môi trường viết mã đa tác nhân AI tích hợp sẵn cho NidoOS — cài tùy chọn từ Kho ứng dụng.",
+                        "Multi-agent AI coding workspace built for NidoOS — install optionally from App Store.",
+                    ),
+                )
+                dev_ide_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                dev_ide_btns.set_valign(Gtk.Align.CENTER)
+                dev_ide_store_btn = Gtk.Button(
+                    label=tx("Xem trong Kho", "View in Store"),
+                    valign=Gtk.Align.CENTER,
+                )
+                dev_ide_dismiss_btn = Gtk.Button(
+                    icon_name="window-close-symbolic",
+                    valign=Gtk.Align.CENTER,
+                    tooltip_text=tx("Ẩn gợi ý này", "Dismiss this suggestion"),
+                )
+                dev_ide_dismiss_btn.add_css_class("flat")
+                dev_ide_btns.append(dev_ide_store_btn)
+                dev_ide_btns.append(dev_ide_dismiss_btn)
+                dev_ide_row.add_suffix(dev_ide_btns)
+                dev_ide_group.add(dev_ide_row)
+
+                def _refresh_dev_ide_tip() -> None:
+                    locked = bool(backend.get_hub_locks().get("lockAppStore"))
+                    installed_ide = backend.app_store.is_deb_installed("nidoagent-desktop")
+                    dev_ide_group.set_visible(
+                        (not dev_ide_dismissed[0]) and (not locked) and (not installed_ide)
+                    )
+
+                def _open_dev_ide_in_store(_b: Gtk.Button) -> None:
+                    _ensure_page_built("apps")
+                    stack.set_visible_child_name("apps")
+                    if ui_hooks.get("focus_store_category") is not None:
+                        ui_hooks["focus_store_category"]("dev", "")
+
+                def _dismiss_dev_ide_tip(_b: Gtk.Button) -> None:
+                    dev_ide_dismissed[0] = True
+                    dev_ide_group.set_visible(False)
+
+                dev_ide_store_btn.connect("clicked", _open_dev_ide_in_store)
+                dev_ide_dismiss_btn.connect("clicked", _dismiss_dev_ide_tip)
+                ui_hooks["refresh_dev_ide_tip"] = _refresh_dev_ide_tip
+                _refresh_dev_ide_tip()
+                agent_box.append(dev_ide_group)
 
                 def _on_agent_gate_clicked(_b: Any) -> None:
                     if not backend.is_ai_enabled():
@@ -6161,12 +6735,12 @@ def run_gtk_app(
 
                 comp_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 attach_btn = Gtk.Button()
-                attach_btn.set_child(Adw.ButtonContent(icon_name="mail-attachment-symbolic", label="Đính kèm"))
-                attach_btn.set_tooltip_text("Đính kèm tài liệu (.docx, .xlsx, .pdf, .md) hoặc ảnh")
+                attach_btn.set_child(Adw.ButtonContent(icon_name="mail-attachment-symbolic", label=tr("Đính kèm")))
+                attach_btn.set_tooltip_text(tr("Đính kèm tài liệu (.docx, .xlsx, .pdf, .md) hoặc ảnh"))
                 attach_btn.add_css_class("flat")
                 attach_btn.add_css_class("nido-chip-btn")
                 paste_cb_btn = Gtk.Button(icon_name="edit-paste-symbolic")
-                paste_cb_btn.set_tooltip_text("Dán nội dung từ bộ nhớ tạm (Clipboard) vào ô nhập")
+                paste_cb_btn.set_tooltip_text(tr("Dán nội dung từ bộ nhớ tạm (Clipboard) vào ô nhập"))
                 paste_cb_btn.add_css_class("flat")
                 paste_cb_btn.add_css_class("nido-chip-btn")
 
@@ -6182,9 +6756,9 @@ def run_gtk_app(
                     _add_toast(toast_overlay, "Đã dán nội dung từ Clipboard.")
 
                 paste_cb_btn.connect("clicked", _on_paste_cb)
-                hint_full = "Gợi ý: Nhắc tôi họp lúc 15:00 · Tìm tệp báo cáo · Ghi chú · Đính kèm ảnh để nhận diện chữ"
+                hint_full = tr("Gợi ý: Nhắc tôi họp lúc 15:00 · Tìm tệp báo cáo · Ghi chú · Đính kèm ảnh để nhận diện chữ")
                 hint_lbl = Gtk.Label(
-                    label="Enter gửi · Shift+Enter xuống dòng",
+                    label=tr("Enter gửi · Shift+Enter xuống dòng"),
                     xalign=0.0,
                     hexpand=True,
                 )
@@ -6193,11 +6767,11 @@ def run_gtk_app(
                 hint_lbl.set_tooltip_text(hint_full)
                 hint_lbl.add_css_class("dim-label")
                 hint_lbl.add_css_class("caption")
-                stop_chat_btn = Gtk.Button(label="Dừng")
+                stop_chat_btn = Gtk.Button(label=tr("Dừng"))
                 stop_chat_btn.add_css_class("destructive-action")
                 stop_chat_btn.add_css_class("pill")
                 stop_chat_btn.set_visible(False)
-                send_btn = Gtk.Button(label="Gửi")
+                send_btn = Gtk.Button(label=tr("Gửi"))
                 send_btn.add_css_class("suggested-action")
                 send_btn.add_css_class("pill")
                 comp_bar.append(attach_btn)
@@ -6248,7 +6822,7 @@ def run_gtk_app(
                     sel_idx = 0
                     for i, s in enumerate(sess_list):
                         session_ids.append(str(s["id"]))
-                        labels.append(str(s.get("title") or "Cuộc trò chuyện"))
+                        labels.append(tr(str(s.get("title") or "Cuộc trò chuyện")))
                         if s["id"] == active_session_id[0]:
                             sel_idx = i
                     syncing_session_dd[0] = True
@@ -6263,18 +6837,27 @@ def run_gtk_app(
                     path_str = str(act.get("path") or "")
                     if kind == "office_doc" and path_str:
                         if not _lazy_attr("open_in_nidooffice")(path_str):
-                            _add_toast(toast_overlay, f"Đã lưu tệp tại {path_str}")
+                            _add_toast(
+                                toast_overlay,
+                                tx(f"Đã lưu tệp tại {path_str}", f"Saved file to {path_str}"),
+                            )
                     elif kind == "open_file" and path_str:
                         if path_str.endswith((".docx", ".xlsx", ".pptx", ".pdf")):
                             _lazy_attr("open_in_nidooffice")(path_str)
                         else:
                             opener = shutil.which("xdg-open") or shutil.which("open")
                             if not (opener and _spawn_detached([opener, path_str])):
-                                _add_toast(toast_overlay, f"Đường dẫn: {path_str}")
+                                _add_toast(
+                                    toast_overlay,
+                                    tx(f"Đường dẫn: {path_str}", f"Path: {path_str}"),
+                                )
                     elif kind == "open_note" and path_str:
                         opener = shutil.which("xdg-open") or shutil.which("open")
                         if not (opener and _spawn_detached([opener, path_str])):
-                            _add_toast(toast_overlay, f"Đã lưu ghi chú tại {path_str}")
+                            _add_toast(
+                                toast_overlay,
+                                tx(f"Đã lưu ghi chú tại {path_str}", f"Saved note to {path_str}"),
+                            )
                     elif kind == "open_folder" and path_str:
                         _lazy_attr("open_path_in_files")(path_str)
                     elif kind == "open_url":
@@ -6319,7 +6902,7 @@ def run_gtk_app(
                         cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
                         cbox.add_css_class("nido-confirm-card")
                         cbox.set_margin_top(6)
-                        ctitle = Gtk.Label(label=str(cact.get("title") or "Xác nhận thao tác"), xalign=0.0, wrap=True)
+                        ctitle = Gtk.Label(label=str(cact.get("title") or tr("Xác nhận thao tác")), xalign=0.0, wrap=True)
                         ctitle.add_css_class("heading")
                         csum = Gtk.Label(label=str(cact.get("summary") or ""), xalign=0.0, wrap=True)
                         csum.add_css_class("caption")
@@ -6327,10 +6910,10 @@ def run_gtk_app(
                         cbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                         cbar.set_halign(Gtk.Align.START)
 
-                        ok_b = Gtk.Button(label=str(cact.get("confirmLabel") or "Xác nhận"))
+                        ok_b = Gtk.Button(label=str(cact.get("confirmLabel") or tr("Xác nhận")))
                         ok_b.add_css_class("nido-chip-btn")
                         ok_b.add_css_class("destructive-action" if cact.get("destructive") else "suggested-action")
-                        no_b = Gtk.Button(label="Hủy")
+                        no_b = Gtk.Button(label=tr("Hủy"))
                         no_b.add_css_class("nido-chip-btn")
                         st_lbl = Gtk.Label(xalign=0.0, wrap=True)
                         st_lbl.add_css_class("caption")
@@ -6341,7 +6924,7 @@ def run_gtk_app(
                         def _on_confirm(_b: Gtk.Button, t: str = tok, ob: Any = ok_b, nb: Any = no_b, sl: Any = st_lbl, br: Any = cbar) -> None:
                             ob.set_sensitive(False)
                             nb.set_sensitive(False)
-                            ob.set_label("Đang thực hiện...")
+                            ob.set_label(tr("Đang thực hiện..."))
 
                             def _wk() -> None:
                                 res_c = backend.confirm_pending_action(t)
@@ -6349,7 +6932,7 @@ def run_gtk_app(
                                 def _dn() -> bool:
                                     ob.set_visible(False)
                                     nb.set_visible(False)
-                                    plain_msg = _lazy_attr("render_markdown_to_plain")(str(res_c.get("message") or "Đã xử lý.")).strip()
+                                    plain_msg = _lazy_attr("render_markdown_to_plain")(str(res_c.get("message") or tr("Đã xử lý."))).strip()
                                     sl.set_text(plain_msg)
                                     sl.set_visible(True)
                                     if res_c.get("openTab"):
@@ -6358,7 +6941,7 @@ def run_gtk_app(
                                         stack.set_visible_child_name(tab_id)
                                     uid = str(res_c.get("undoId") or "")
                                     if uid:
-                                        undo_b = Gtk.Button(label="Hoàn tác")
+                                        undo_b = Gtk.Button(label=tr("Hoàn tác"))
                                         undo_b.add_css_class("nido-chip-btn")
 
                                         def _on_undo(_ub: Gtk.Button, u: str = uid, ub_ref: Any = undo_b, sl2: Any = sl) -> None:
@@ -6367,7 +6950,7 @@ def run_gtk_app(
 
                                             def _apply_undo() -> bool:
                                                 ub_ref.set_visible(False)
-                                                undo_plain = _lazy_attr("render_markdown_to_plain")(str(ur.get("message") or "Đã hoàn tác.")).strip()
+                                                undo_plain = _lazy_attr("render_markdown_to_plain")(str(ur.get("message") or tr("Đã hoàn tác."))).strip()
                                                 sl2.set_text(undo_plain)
                                                 _add_toast(toast_overlay, undo_plain)
                                                 return False
@@ -6389,7 +6972,7 @@ def run_gtk_app(
                             def _apply_cancel() -> bool:
                                 ob.set_visible(False)
                                 nb.set_visible(False)
-                                sl.set_text("Đã hủy thao tác này.")
+                                sl.set_text(tr("Đã hủy thao tác này."))
                                 sl.set_visible(True)
                                 return False
 
@@ -6412,7 +6995,7 @@ def run_gtk_app(
                         cards_box.set_halign(Gtk.Align.START)
                         for act in regular_acts[:4]:
                             kind = str(act.get("kind") or "")
-                            lbl_txt = str(act.get("label") or "Mở")
+                            lbl_txt = str(act.get("label") or tr("Mở"))
                             btn = Gtk.Button(label=lbl_txt)
                             btn.add_css_class("nido-chip-btn")
                             if kind == "office_doc":
@@ -6420,7 +7003,7 @@ def run_gtk_app(
                             btn.connect("clicked", lambda _b, a=act: _run_action_card(a))
                             cards_box.append(btn)
                             if kind in {"office_doc", "open_file"} and act.get("path"):
-                                dir_btn = Gtk.Button(label="Thư mục")
+                                dir_btn = Gtk.Button(label=tr("Thư mục"))
                                 dir_btn.add_css_class("nido-chip-btn")
                                 dir_btn.connect(
                                     "clicked",
@@ -6446,8 +7029,9 @@ def run_gtk_app(
                         lbl.set_max_width_chars(62)
                         bubble.append(lbl)
                         if files:
+                            files_str = ", ".join(Path(f).name for f in files[:4])
                             f_lbl = Gtk.Label(
-                                label="Tệp: " + ", ".join(Path(f).name for f in files[:4]),
+                                label=tx(f"Tệp: {files_str}", f"Files: {files_str}"),
                                 xalign=0.0,
                                 wrap=True,
                             )
@@ -6472,7 +7056,7 @@ def run_gtk_app(
                     tbuf = tv.get_buffer()
                     disp_text = (
                         _lazy_attr("sanitize_assistant_display_text")(text)
-                        if (role == "assistant" and text and text != "Đang suy nghĩ...")
+                        if (role == "assistant" and text and text not in ("Đang suy nghĩ...", tr("Đang suy nghĩ...")))
                         else text
                     )
                     if disp_text:
@@ -6489,7 +7073,7 @@ def run_gtk_app(
                     footer.set_visible(bool(disp_text.strip()))
                     text_ref = [text]
 
-                    copy_b = Gtk.Button(label="Sao chép")
+                    copy_b = Gtk.Button(label=tr("Sao chép"))
                     copy_b.add_css_class("flat")
                     copy_b.add_css_class("nido-chip-btn")
 
@@ -6507,19 +7091,19 @@ def run_gtk_app(
                     copy_b.connect("clicked", _on_copy)
 
                     word_b = Gtk.Button(label="Word")
-                    word_b.set_tooltip_text("Xuất thành tệp Word (.docx)")
+                    word_b.set_tooltip_text(tr("Xuất thành tệp Word (.docx)"))
                     word_b.add_css_class("flat")
                     word_b.add_css_class("nido-chip-btn")
                     excel_b = Gtk.Button(label="Excel")
-                    excel_b.set_tooltip_text("Xuất thành bảng tính Excel (.xlsx)")
+                    excel_b.set_tooltip_text(tr("Xuất thành bảng tính Excel (.xlsx)"))
                     excel_b.add_css_class("flat")
                     excel_b.add_css_class("nido-chip-btn")
                     slide_b = Gtk.Button(label="Slide")
-                    slide_b.set_tooltip_text("Xuất thành bài trình chiếu PowerPoint (.pptx)")
+                    slide_b.set_tooltip_text(tr("Xuất thành bài trình chiếu PowerPoint (.pptx)"))
                     slide_b.add_css_class("flat")
                     slide_b.add_css_class("nido-chip-btn")
                     pdf_b = Gtk.Button(label="PDF")
-                    pdf_b.set_tooltip_text("Xuất thành tài liệu PDF (.pdf)")
+                    pdf_b.set_tooltip_text(tr("Xuất thành tài liệu PDF (.pdf)"))
                     pdf_b.add_css_class("flat")
                     pdf_b.add_css_class("nido-chip-btn")
 
@@ -6544,9 +7128,16 @@ def run_gtk_app(
                             def _finish_export() -> bool:
                                 _b.set_sensitive(True)
                                 if res.get("ok"):
-                                    _add_toast(toast_overlay, f"Đã tạo {res['filename']} và mở NidoOffice.")
+                                    fname = res["filename"]
+                                    _add_toast(
+                                        toast_overlay,
+                                        tx(
+                                            f"Đã tạo {fname} và mở NidoOffice.",
+                                            f"Created {fname} and opened NidoOffice.",
+                                        ),
+                                    )
                                 else:
-                                    _add_toast(toast_overlay, str(res.get("error") or "Không thể xuất tệp."))
+                                    _add_toast(toast_overlay, str(res.get("error") or tr("Không thể xuất tệp.")))
                                 return False
 
                             _ui_idle(_finish_export)
@@ -6601,10 +7192,10 @@ def run_gtk_app(
                         ico.add_css_class("dim-label")
                         ico.set_visible(not narrow_layout[0])
                         empty_ico_ref[0] = ico
-                        ttl = Gtk.Label(label="Bạn muốn làm gì hôm nay?")
+                        ttl = Gtk.Label(label=tr("Bạn muốn làm gì hôm nay?"))
                         ttl.add_css_class("title-2")
                         sub = Gtk.Label(
-                            label="Hỏi AI, tạo Word/Excel, kiểm tra máy, sắp xếp tệp hoặc đặt nhắc việc.",
+                            label=tr("Hỏi AI, tạo Word/Excel, kiểm tra máy, sắp xếp tệp hoặc đặt nhắc việc."),
                             wrap=True,
                         )
                         sub.set_justify(Gtk.Justification.CENTER)
@@ -6651,7 +7242,7 @@ def run_gtk_app(
                     if not prompt_txt and not chosen_files:
                         return
                     if not prompt_txt and chosen_files:
-                        prompt_txt = "Tóm tắt nội dung và các điểm chính trong tệp đính kèm."
+                        prompt_txt = tr("Tóm tắt nội dung và các điểm chính trong tệp đính kèm.")
 
                     if override_text is None:
                         comp_buf.set_text("")
@@ -6673,7 +7264,7 @@ def run_gtk_app(
                     _sync_session_dropdown()
                     _add_message_bubble("user", prompt_txt, files=chosen_files)
 
-                    ai_ui = _add_message_bubble("assistant", "Đang suy nghĩ...", actions=[])
+                    ai_ui = _add_message_bubble("assistant", tr("Đang suy nghĩ..."), actions=[])
                     ai_ui["footer"].set_visible(False)
 
                     agent_handle = _lazy_attr("OperationHandle")(label="NidoAgent")
@@ -6697,8 +7288,9 @@ def run_gtk_app(
                         if not is_action_blob and st_prev.startswith("```") and "\n" in st_prev:
                             after_fence = st_prev.split("\n", 1)[1].lstrip()
                             is_action_blob = after_fence.startswith('{"action"')
+                        finishing_msg = tr("Đang hoàn tất thao tác...")
                         if is_action_blob:
-                            preview = "Đang xử lý nội dung và tạo tài liệu..."
+                            preview = tr("Đang xử lý nội dung và tạo tài liệu...")
                         else:
                             low_prev = raw_prev.lower()
                             cut_positions = [
@@ -6712,10 +7304,10 @@ def run_gtk_app(
                                 if low_prev.find(marker) != -1
                             ]
                             if cut_positions:
-                                preview = raw_prev[: min(cut_positions)].strip() or "Đang hoàn tất thao tác..."
+                                preview = raw_prev[: min(cut_positions)].strip() or finishing_msg
                             else:
                                 preview = raw_prev
-                            if preview != "Đang hoàn tất thao tác...":
+                            if preview != finishing_msg:
                                 st_p = preview.lstrip()
                                 low_st_p = st_p.lower()
                                 if (low_st_p.startswith("```markdown") or low_st_p.startswith("```md")) and "\n" in st_p:
@@ -6792,7 +7384,7 @@ def run_gtk_app(
                         _b.set_sensitive(False)
 
                 def _on_pick_files(_b: Gtk.Button) -> None:
-                    dialog = Gtk.FileDialog(title="Đính kèm tài liệu hoặc ảnh")
+                    dialog = Gtk.FileDialog(title=tr("Đính kèm tài liệu hoặc ảnh"))
 
                     def on_done(dlg: Any, res: Any) -> None:
                         try:
@@ -6877,10 +7469,11 @@ def run_gtk_app(
                         if not auto_id or x.get("id") == auto_id
                     ][:12]
                     use_adw_dlg = hasattr(Adw, "Dialog")
+                    dlg_title = tx(f"Nhật ký · {title}", f"Logs · {title}")
                     dlg = (
-                        Adw.Dialog(title=f"Nhật ký · {title}", content_width=480, content_height=360)
+                        Adw.Dialog(title=dlg_title, content_width=480, content_height=360)
                         if use_adw_dlg
-                        else Adw.Window(title=f"Nhật ký · {title}", modal=True)
+                        else Adw.Window(title=dlg_title, modal=True)
                     )
                     if not use_adw_dlg:
                         dlg.set_transient_for(win)
@@ -6893,7 +7486,7 @@ def run_gtk_app(
                         grp.add(_make_plain_row(Adw.ActionRow(), "Chưa có lượt chạy nào", "Bấm 'Chạy ngay' để thử quy trình này."))
                     else:
                         for entry in logs:
-                            st_icon = "Hoàn tất" if entry.get("ok") else "Lỗi"
+                            st_icon = tr("Hoàn tất") if entry.get("ok") else tr("Lỗi")
                             at_str = str(entry.get("at") or "")[:19].replace("T", " ")
                             r = _make_plain_row(
                                 Adw.ActionRow(),
@@ -6902,7 +7495,7 @@ def run_gtk_app(
                             )
                             out_p = str(entry.get("outputPath") or "")
                             if out_p and Path(out_p).is_file():
-                                open_b = Gtk.Button(label="Mở tệp", valign=Gtk.Align.CENTER)
+                                open_b = Gtk.Button(label=tr("Mở tệp"), valign=Gtk.Align.CENTER)
                                 open_b.add_css_class("flat")
                                 open_b.connect(
                                     "clicked",
@@ -6954,8 +7547,8 @@ def run_gtk_app(
                                 dt_str = datetime.datetime.fromisoformat(str(rem.get("fireAt") or "")).strftime("%H:%M · %d/%m/%Y")
                             except ValueError:
                                 dt_str = str(rem.get("fireAt") or "")
-                            rr = _make_plain_row(Adw.ActionRow(), str(rem.get("title") or "Nhắc việc"), dt_str)
-                            del_b = Gtk.Button(label="Xóa", valign=Gtk.Align.CENTER)
+                            rr = _make_plain_row(Adw.ActionRow(), str(rem.get("title") or tr("Nhắc việc")), dt_str)
+                            del_b = Gtk.Button(label=tr("Xóa"), valign=Gtk.Align.CENTER)
                             del_b.add_css_class("flat")
                             del_b.connect(
                                 "clicked",
@@ -6978,23 +7571,33 @@ def run_gtk_app(
                     for rule in rules:
                         ttype = str(rule.get("triggerType") or "manual")
                         if ttype == "daily":
-                            sched_lbl = f"Hằng ngày · {rule.get('triggerTime', '08:00')}"
+                            t_val = rule.get("triggerTime", "08:00")
+                            sched_lbl = tx(f"Hằng ngày · {t_val}", f"Daily · {t_val}")
                         elif ttype == "weekly":
-                            sched_lbl = f"Hằng tuần ({format_weekday_vi(str(rule.get('triggerWeekday', 'Fri')))}) · {rule.get('triggerTime', '17:00')}"
+                            wd_val = format_weekday_vi(str(rule.get("triggerWeekday", "Fri")))
+                            t_val = rule.get("triggerTime", "17:00")
+                            sched_lbl = tx(
+                                f"Hằng tuần ({wd_val}) · {t_val}",
+                                f"Weekly ({wd_val}) · {t_val}",
+                            )
                         elif ttype == "folder":
-                            sched_lbl = f"Theo dõi thư mục · {rule.get('watchPath') or _lazy_attr('default_ocr_watch_path')(backend.home_dir)}"
+                            w_val = rule.get("watchPath") or _lazy_attr("default_ocr_watch_path")(backend.home_dir)
+                            sched_lbl = tx(
+                                f"Theo dõi thư mục · {w_val}",
+                                f"Folder watch · {w_val}",
+                            )
                         else:
-                            sched_lbl = "Chạy thủ công"
+                            sched_lbl = tr("Chạy thủ công")
                         desc = str(rule.get("description") or "").strip()
                         sub_txt = f"{sched_lbl} — {desc}" if desc else sched_lbl
                         ar = _make_plain_row(Adw.ActionRow(), str(rule.get("title") or rule["id"]), sub_txt)
 
-                        run_now_b = Gtk.Button(label="Chạy ngay", valign=Gtk.Align.CENTER)
+                        run_now_b = Gtk.Button(label=tr("Chạy ngay"), valign=Gtk.Align.CENTER)
                         run_now_b.add_css_class("flat")
 
                         def _on_run_rule(_b: Gtk.Button, rid: str = str(rule["id"]), ttl: str = str(rule.get("title") or "")) -> None:
                             _b.set_sensitive(False)
-                            _b.set_label("Đang chạy...")
+                            _b.set_label(tr("Đang chạy..."))
 
                             def wk() -> None:
                                 out_r = _lazy_attr("run_automation_by_id")(
@@ -7003,7 +7606,7 @@ def run_gtk_app(
 
                                 def dn() -> bool:
                                     _b.set_sensitive(True)
-                                    _b.set_label("Chạy ngay")
+                                    _b.set_label(tr("Chạy ngay"))
                                     _add_toast(toast_overlay, f"{ttl}: {out_r.get('summary', '')[:120]}")
                                     return False
 
@@ -7013,7 +7616,7 @@ def run_gtk_app(
 
                         run_now_b.connect("clicked", _on_run_rule)
 
-                        log_b = Gtk.Button(label="Nhật ký", valign=Gtk.Align.CENTER)
+                        log_b = Gtk.Button(label=tr("Nhật ký"), valign=Gtk.Align.CENTER)
                         log_b.add_css_class("flat")
                         log_b.connect("clicked", lambda _b, rid=str(rule["id"]), ttl=str(rule.get("title") or ""): _open_logs_dialog(rid, ttl))
 
@@ -7031,7 +7634,7 @@ def run_gtk_app(
                         ar.add_suffix(run_now_b)
                         ar.add_suffix(log_b)
                         if not rule.get("builtin"):
-                            rm_b = Gtk.Button(label="Xóa", valign=Gtk.Align.CENTER)
+                            rm_b = Gtk.Button(label=tr("Xóa"), valign=Gtk.Align.CENTER)
                             rm_b.add_css_class("flat")
                             rm_b.connect(
                                 "clicked",
@@ -7056,9 +7659,9 @@ def run_gtk_app(
                 def _open_new_reminder_dialog(_b: Any) -> None:
                     use_adw_dlg = hasattr(Adw, "Dialog")
                     dlg = (
-                        Adw.Dialog(title="Thêm nhắc việc", content_width=420, content_height=340)
+                        Adw.Dialog(title=tr("Thêm nhắc việc"), content_width=420, content_height=340)
                         if use_adw_dlg
-                        else Adw.Window(title="Thêm nhắc việc", modal=True)
+                        else Adw.Window(title=tr("Thêm nhắc việc"), modal=True)
                     )
                     if not use_adw_dlg:
                         dlg.set_transient_for(win)
@@ -7069,7 +7672,7 @@ def run_gtk_app(
                     grp = _make_group(title="Thông tin nhắc việc")
                     title_e = _make_plain_row(Adw.EntryRow(), "Nội dung")
                     when_e = _make_plain_row(Adw.EntryRow(), "Thời gian")
-                    when_e.set_text("sau 30 phút")
+                    when_e.set_text(tr("sau 30 phút"))
                     cal_sw_row = _make_plain_row(Adw.SwitchRow(), "Thêm vào Lịch GNOME", "Hiển thị trong ứng dụng Lịch của NidoOS")
                     cal_sw_row.set_active(True)
                     grp.add(title_e)
@@ -7081,8 +7684,8 @@ def run_gtk_app(
                     err_l.set_visible(False)
                     bd.append(err_l)
                     bbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
-                    c_btn = Gtk.Button(label="Hủy")
-                    s_btn = Gtk.Button(label="Lưu")
+                    c_btn = Gtk.Button(label=tr("Hủy"))
+                    s_btn = Gtk.Button(label=tr("Lưu"))
                     s_btn.add_css_class("suggested-action")
                     s_btn.add_css_class("pill")
                     c_btn.connect("clicked", lambda _x: dlg.close())
@@ -7090,18 +7693,21 @@ def run_gtk_app(
                     def _save_rem(_x: Any) -> None:
                         dt, _ = _lazy_attr("parse_reminder_datetime")(when_e.get_text())
                         if dt is None:
-                            err_l.set_text("Hãy nhập dạng: 'sau 30 phút', 'lúc 15:30', 'ngày mai 9h' hoặc 'YYYY-MM-DD HH:MM'.")
+                            err_l.set_text(
+                                tr("Hãy nhập dạng: 'sau 30 phút', 'lúc 15:30', 'ngày mai 9h' hoặc 'YYYY-MM-DD HH:MM'.")
+                            )
                             err_l.set_visible(True)
                             return
                         res = _lazy_attr("schedule_reminder")(
                             backend.home_dir,
-                            title_e.get_text().strip() or "Nhắc việc",
+                            title_e.get_text().strip() or tr("Nhắc việc"),
                             dt,
                             add_to_calendar=bool(cal_sw_row.get_active()),
                         )
                         dlg.close()
                         _refresh_automations_ui()
-                        _add_toast(toast_overlay, f"Đã hẹn lúc {res['formattedTime']}")
+                        fmt_t = res["formattedTime"]
+                        _add_toast(toast_overlay, tx(f"Đã hẹn lúc {fmt_t}", f"Scheduled for {fmt_t}"))
 
                     s_btn.connect("clicked", _save_rem)
                     bbar.append(c_btn)
@@ -7118,9 +7724,9 @@ def run_gtk_app(
                 def _open_new_automation_dialog(_b: Any) -> None:
                     use_adw_dlg = hasattr(Adw, "Dialog")
                     dlg = (
-                        Adw.Dialog(title="Tạo quy trình tự động", content_width=460, content_height=480)
+                        Adw.Dialog(title=tr("Tạo quy trình tự động"), content_width=460, content_height=480)
                         if use_adw_dlg
-                        else Adw.Window(title="Tạo quy trình tự động", modal=True)
+                        else Adw.Window(title=tr("Tạo quy trình tự động"), modal=True)
                     )
                     if not use_adw_dlg:
                         dlg.set_transient_for(win)
@@ -7130,7 +7736,12 @@ def run_gtk_app(
                     sc, bd = _make_scrolled_canvas(max_width=440)
                     grp = _make_group(title="Cấu hình quy trình")
                     name_e = _make_plain_row(Adw.EntryRow(), "Tên quy trình")
-                    triggers = [("manual", "Chạy thủ công"), ("daily", "Hằng ngày"), ("weekly", "Hằng tuần"), ("folder", "Theo dõi thư mục")]
+                    triggers = [
+                        ("manual", tr("Chạy thủ công")),
+                        ("daily", tr("Hằng ngày")),
+                        ("weekly", tr("Hằng tuần")),
+                        ("folder", tr("Theo dõi thư mục")),
+                    ]
                     trig_row = _make_plain_row(Adw.ComboRow(model=Gtk.StringList.new([t[1] for t in triggers])), "Kích hoạt")
                     time_e = _make_plain_row(Adw.EntryRow(), "Giờ chạy (HH:MM)")
                     time_e.set_text("08:30")
@@ -7141,12 +7752,12 @@ def run_gtk_app(
                     watch_e.set_visible(False)
                     prompt_e = _make_plain_row(Adw.EntryRow(), "Yêu cầu xử lý cho AI")
                     outs = [
-                        ("notify", "Thông báo màn hình"),
-                        ("note", "Lưu ghi chú (.md)"),
-                        ("docx", "Xuất Word (.docx)"),
-                        ("xlsx", "Xuất Excel (.xlsx)"),
-                        ("pptx", "Xuất Slide (.pptx)"),
-                        ("pdf", "Xuất PDF (.pdf)"),
+                        ("notify", tr("Thông báo màn hình")),
+                        ("note", tr("Lưu ghi chú (.md)")),
+                        ("docx", tr("Xuất Word (.docx)")),
+                        ("xlsx", tr("Xuất Excel (.xlsx)")),
+                        ("pptx", tr("Xuất Slide (.pptx)")),
+                        ("pdf", tr("Xuất PDF (.pdf)")),
                     ]
                     out_row = _make_plain_row(Adw.ComboRow(model=Gtk.StringList.new([o[1] for o in outs])), "Định dạng xuất")
 
@@ -7161,8 +7772,8 @@ def run_gtk_app(
                     bd.append(grp)
 
                     bbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.END)
-                    c_btn = Gtk.Button(label="Hủy")
-                    s_btn = Gtk.Button(label="Lưu & Bật")
+                    c_btn = Gtk.Button(label=tr("Hủy"))
+                    s_btn = Gtk.Button(label=tr("Lưu & Bật"))
                     s_btn.add_css_class("suggested-action")
                     s_btn.add_css_class("pill")
                     c_btn.connect("clicked", lambda _x: dlg.close())
@@ -7173,7 +7784,7 @@ def run_gtk_app(
                         _lazy_attr("save_automation")(
                             backend.home_dir,
                             {
-                                "title": name_e.get_text().strip() or "Quy trình mới",
+                                "title": name_e.get_text().strip() or tr("Quy trình mới"),
                                 "triggerType": tk,
                                 "triggerTime": time_e.get_text().strip() or "08:30",
                                 "watchPath": watch_e.get_text().strip() or default_ocr_dir,
@@ -7218,21 +7829,26 @@ def run_gtk_app(
                     usable = bool(ai_on and agent_ready)
                     gate_group.set_visible(not usable)
                     if not ai_on:
-                        gate_row.set_title("Trợ lý AI đang tắt trên NidoOS")
+                        gate_row.set_title(tr("Trợ lý AI đang tắt trên NidoOS"))
                         gate_row.set_subtitle(
-                            "Tính toán, lịch, nhắc việc, ghi chú và mở web vẫn hoạt động bình thường. Bật AI để trò chuyện và tạo tài liệu thông minh."
+                            tr("Tính toán, lịch, nhắc việc, ghi chú và mở web vẫn hoạt động bình thường. Bật AI để trò chuyện và tạo tài liệu thông minh.")
                         )
-                        gate_btn.set_label("Bật Trợ lý AI")
+                        gate_btn.set_label(tr("Bật Trợ lý AI"))
                     elif not agent_ready:
-                        gate_row.set_title("Chưa đăng nhập tài khoản AI")
+                        gate_row.set_title(tr("Chưa đăng nhập tài khoản AI"))
                         gate_row.set_subtitle(
-                            "Công cụ cục bộ vẫn sẵn sàng. Đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT hoặc Ollama để dùng AI."
+                            tr("Công cụ cục bộ vẫn sẵn sàng. Đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT hoặc Ollama để dùng AI.")
                         )
-                        gate_btn.set_label("Mở Cài đặt")
+                        gate_btn.set_label(tr("Mở Cài đặt"))
                     pill_label, pill_level = backend.get_assistant_source_pill(ai_on=ai_on)
                     pill_detail = backend.get_assistant_source_detail(ai_on=ai_on)
                     source_pill_btn.set_label(pill_label)
-                    source_pill_btn.set_tooltip_text(f"{pill_detail} — Bấm để mở Cài đặt AI")
+                    source_pill_btn.set_tooltip_text(
+                        tx(
+                            f"{pill_detail} — Bấm để mở Cài đặt AI",
+                            f"{pill_detail} — Click to open AI Settings",
+                        )
+                    )
                     for cls in ("nido-badge-ok", "nido-badge-warn", "nido-badge-muted"):
                         source_pill_btn.remove_css_class(cls)
                     source_pill_btn.add_css_class(f"nido-badge-{pill_level}")
@@ -7259,17 +7875,17 @@ def run_gtk_app(
                 agent_clamp = _wrap_clamped(agent_box, max_width=860)
                 agent_clamp.set_vexpand(True)
                 page_hosts["assistant"].set_child(agent_clamp)
+                built_pages.add("assistant")
 
             def _ensure_onboarding_built() -> None:
                 if "onboarding" in built_pages:
                     return
-                built_pages.add("onboarding")
                 # --- Dedicated Mandatory AI Onboarding Gate ---
                 ob_toolbar = Adw.ToolbarView()
                 ob_header = Adw.HeaderBar()
                 ob_title = Adw.WindowTitle(
-                    title="Thiết lập Trợ lý AI",
-                    subtitle="Bật hoặc tắt AI và kết nối ít nhất 1 tài khoản khi bật",
+                    title=tr("Thiết lập Trợ lý AI"),
+                    subtitle=tr("Bật hoặc tắt AI và kết nối ít nhất 1 tài khoản khi bật"),
                 )
                 ob_header.set_title_widget(ob_title)
                 ob_toolbar.add_top_bar(ob_header)
@@ -7313,7 +7929,8 @@ def run_gtk_app(
                 ob_agent_rows: dict[str, tuple[Any, Gtk.Button, Any]] = {}
                 ob_env = backend.load_env_file_only()
                 ob_cur_prov = ob_env.get("NIDOAI_PRIMARY_BACKEND", "gemini")
-                ob_prov_idx = next((i for i, (k, _) in enumerate(PROVIDERS) if k == ob_cur_prov), 0)
+                ob_providers = get_providers()
+                ob_prov_idx = next((i for i, (k, _) in enumerate(ob_providers) if k == ob_cur_prov), 0)
                 ob_init_report = backend.get_cached_ai_readiness_report()
                 ob_init_states_list = list(ob_init_report.get("agents") or [])
                 ob_init_states_map = {e["id"]: e for e in ob_init_states_list}
@@ -7328,7 +7945,7 @@ def run_gtk_app(
                     "Tài khoản Nido (Khuyên dùng)",
                     _format_nido_account_subtitle(ob_latest_nido[0]),
                 )
-                ob_nido_btn = Gtk.Button(label="Đăng nhập / Đăng ký", valign=Gtk.Align.CENTER)
+                ob_nido_btn = Gtk.Button(label=tr("Đăng nhập / Đăng ký"), valign=Gtk.Align.CENTER)
                 ob_nido_row.add_suffix(ob_nido_btn)
 
                 ob_check_row = _make_plain_row(
@@ -7336,7 +7953,7 @@ def run_gtk_app(
                     "Trạng thái kết nối",
                     "Đang kiểm tra tài khoản đã đăng nhập...",
                 )
-                ob_check_btn = Gtk.Button(label="Kiểm tra lại", valign=Gtk.Align.CENTER)
+                ob_check_btn = Gtk.Button(label=tr("Kiểm tra lại"), valign=Gtk.Align.CENTER)
                 ob_check_row.add_suffix(ob_check_btn)
 
                 # Onboarding Group 2: Optional API Key (collapsed by default inside ExpanderRow)
@@ -7352,7 +7969,7 @@ def run_gtk_app(
                 ob_apikey_expander.set_expanded(False)
                 ob_apikey_group.add(ob_apikey_expander)
 
-                ob_prov_model = Gtk.StringList.new([label for _, label in PROVIDERS])
+                ob_prov_model = Gtk.StringList.new([label for _, label in ob_providers])
                 ob_prov_row = _make_plain_row(Adw.ComboRow(model=ob_prov_model), "Nhà cung cấp ưu tiên")
                 ob_prov_row.set_selected(ob_prov_idx)
                 ob_apikey_expander.add_row(ob_prov_row)
@@ -7362,14 +7979,17 @@ def run_gtk_app(
                     "Lấy khóa Google Gemini miễn phí",
                     "Mở Google AI Studio trên trình duyệt nếu bạn muốn tạo khóa dự phòng",
                 )
-                ob_get_key_btn = Gtk.Button(label="Mở AI Studio", valign=Gtk.Align.CENTER)
+                ob_get_key_btn = Gtk.Button(label=tr("Mở AI Studio"), valign=Gtk.Align.CENTER)
                 ob_get_key_btn.connect(
                     "clicked",
                     lambda _b: _add_toast(
                         ob_toast_overlay,
                         "Đã mở Google AI Studio trong trình duyệt."
                         if backend.open_external_url(GEMINI_FREE_KEY_URL)
-                        else f"Mở trình duyệt truy cập: {GEMINI_FREE_KEY_URL}",
+                        else tx(
+                            f"Mở trình duyệt truy cập: {GEMINI_FREE_KEY_URL}",
+                            f"Open in browser: {GEMINI_FREE_KEY_URL}",
+                        ),
                     ),
                 )
                 ob_free_key_row.add_suffix(ob_get_key_btn)
@@ -7445,7 +8065,7 @@ def run_gtk_app(
 
                 ob_action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
                 ob_action_row.set_halign(Gtk.Align.END)
-                ob_finish_btn = Gtk.Button(label="Hoàn tất & Bắt đầu dùng NidoOS")
+                ob_finish_btn = Gtk.Button(label=tr("Hoàn tất & Bắt đầu dùng NidoOS"))
                 ob_finish_btn.add_css_class("suggested-action")
                 ob_finish_btn.add_css_class("pill")
                 ob_action_row.append(ob_finish_btn)
@@ -7474,17 +8094,17 @@ def run_gtk_app(
                         + (
                             ", ".join(gate["signedInLabels"])
                             if gate["signedInLabels"]
-                            else "Chưa có tài khoản nào được kết nối."
+                            else tr("Chưa có tài khoản nào được kết nối.")
                         )
                     )
 
                     ob_nido_row.set_subtitle(_format_nido_account_subtitle(nido_now))
                     if nido_now.get("signedIn"):
-                        ob_nido_btn.set_label("Đã kết nối ✓")
+                        ob_nido_btn.set_label(tr("Đã kết nối ✓"))
                         ob_nido_btn.remove_css_class("suggested-action")
                         ob_nido_btn.set_sensitive(True)
                     else:
-                        ob_nido_btn.set_label("Đăng nhập / Đăng ký")
+                        ob_nido_btn.set_label(tr("Đăng nhập / Đăng ký"))
                         ob_nido_btn.add_css_class("suggested-action")
                         ob_nido_btn.set_sensitive(True)
 
@@ -7495,27 +8115,27 @@ def run_gtk_app(
                         row_w, btn_w, _ = ob_agent_rows[spec.id]
                         row_w.set_subtitle(_format_agent_status_subtitle(spec, st))
                         if st.get("signedIn"):
-                            btn_w.set_label("Đã kết nối ✓")
+                            btn_w.set_label(tr("Đã kết nối ✓"))
                             btn_w.remove_css_class("suggested-action")
                             btn_w.set_sensitive(True)
                         elif st.get("installed"):
-                            btn_w.set_label("Đăng nhập ngay")
+                            btn_w.set_label(tr("Đăng nhập ngay"))
                             btn_w.add_css_class("suggested-action")
                             btn_w.set_sensitive(True)
                         else:
-                            btn_w.set_label("Kết nối ngay")
+                            btn_w.set_label(tr("Kết nối ngay"))
                             btn_w.add_css_class("suggested-action")
                             btn_w.set_sensitive(True)
 
                     if not ai_on:
-                        ob_finish_btn.set_label("Hoàn tất & Vào màn hình chính")
+                        ob_finish_btn.set_label(tr("Hoàn tất & Vào màn hình chính"))
                         ob_finish_btn.set_sensitive(True)
                     elif gate["canComplete"]:
-                        ob_finish_btn.set_label("Hoàn tất & Bắt đầu dùng NidoOS")
+                        ob_finish_btn.set_label(tr("Hoàn tất & Bắt đầu dùng NidoOS"))
                         ob_finish_btn.set_sensitive(True)
                         _stop_ob_poll()
                     else:
-                        ob_finish_btn.set_label("Hoàn tất (Cần ≥ 1 tài khoản AI)")
+                        ob_finish_btn.set_label(tr("Hoàn tất (Cần ≥ 1 tài khoản AI)"))
                         ob_finish_btn.set_sensitive(False)
 
                 ob_poll_in_flight = [False]
@@ -7573,7 +8193,7 @@ def run_gtk_app(
                     ob_latest_nido[0] = acct_now
                     _apply_nido_account_main_ui(acct_now)
                     if acct_now.get("signedIn"):
-                        nido_idx = next((idx for idx, (k, _) in enumerate(PROVIDERS) if k == "nido"), -1)
+                        nido_idx = next((idx for idx, (k, _) in enumerate(get_providers()) if k == "nido"), -1)
                         if nido_idx >= 0:
                             ob_prov_row.set_selected(nido_idx)
                     _update_onboarding_ui()
@@ -7581,7 +8201,13 @@ def run_gtk_app(
                 def _on_ob_nido_clicked(_b: Gtk.Button) -> None:
                     if ob_latest_nido[0].get("signedIn"):
                         email_txt = str(ob_latest_nido[0].get("email") or "Nido").strip()
-                        _add_toast(ob_toast_overlay, f"Tài khoản Nido ({email_txt}) đã đăng nhập sẵn sàng!")
+                        _add_toast(
+                            ob_toast_overlay,
+                            tx(
+                                f"Tài khoản Nido ({email_txt}) đã đăng nhập sẵn sàng!",
+                                f"Nido Account ({email_txt}) is signed in and ready!",
+                            ),
+                        )
                         return
                     _open_nido_account_dialog(_on_ob_nido_signed_in, ob_toast_overlay)
 
@@ -7595,18 +8221,22 @@ def run_gtk_app(
                         _format_agent_row_title(spec),
                         _format_agent_status_subtitle(spec, st),
                     )
-                    ob_btn = Gtk.Button(label="Kết nối ngay", valign=Gtk.Align.CENTER)
+                    ob_btn = Gtk.Button(label=tr("Kết nối ngay"), valign=Gtk.Align.CENTER)
 
                     def on_ob_agent_clicked(_b: Gtk.Button, pid: str = spec.id) -> None:
                         cur_st = next((x for x in ob_latest_states if x.get("id") == pid), {})
                         if cur_st.get("signedIn"):
+                            agent_lbl = REQUIRED_AGENT_LABELS.get(pid, pid)
                             _add_toast(
                                 ob_toast_overlay,
-                                f"{REQUIRED_AGENT_LABELS.get(pid, pid)} đã đăng nhập sẵn sàng!",
+                                tx(
+                                    f"{agent_lbl} đã đăng nhập sẵn sàng!",
+                                    f"{agent_lbl} is signed in and ready!",
+                                ),
                             )
                             return
                         _b.set_sensitive(False)
-                        _b.set_label("Đang mở đăng nhập...")
+                        _b.set_label(tr("Đang mở đăng nhập..."))
 
                         def worker() -> None:
                             ok_c, msg_c = backend.connect_agent(pid)
@@ -7645,12 +8275,13 @@ def run_gtk_app(
                     stats_on = bool(ob_stats_switch.get_active())
                     crash_on = bool(ob_crash_switch.get_active())
                     sel = ob_prov_row.get_selected()
-                    kind = PROVIDERS[sel][0] if 0 <= sel < len(PROVIDERS) else "gemini"
+                    ob_prov_list = get_providers()
+                    kind = ob_prov_list[sel][0] if 0 <= sel < len(ob_prov_list) else "gemini"
                     g_key = ob_gemini_row.get_text()
                     o_key = ob_openai_row.get_text()
                     a_key = ob_anthropic_row.get_text()
                     _b.set_sensitive(False)
-                    _b.set_label("Đang hoàn tất thiết lập...")
+                    _b.set_label(tr("Đang hoàn tất thiết lập..."))
 
                     def worker() -> None:
                         fresh = backend.probe_agent_accounts(persist=True) if ai_on else []
@@ -7751,17 +8382,35 @@ def run_gtk_app(
 
                 ui_hooks["on_enter_onboarding"] = _on_enter_onboarding
                 onboarding_host.set_child(ob_toolbar)
+                built_pages.add("onboarding")
 
             def _ensure_page_built(page_name: str | None) -> None:
                 canonical = resolve_page_name(page_name)
-                if canonical == "assistant":
-                    _ensure_assistant_built()
-                elif canonical == "apps":
-                    _ensure_apps_built()
-                elif canonical == "settings":
-                    _ensure_settings_built()
-                    if ui_hooks.get("refresh_fleet") is not None:
-                        ui_hooks["refresh_fleet"]()
+                try:
+                    if canonical == "assistant":
+                        _ensure_assistant_built()
+                    elif canonical == "apps":
+                        _ensure_apps_built()
+                    elif canonical == "settings":
+                        _ensure_settings_built()
+                        if ui_hooks.get("refresh_fleet") is not None:
+                            ui_hooks["refresh_fleet"]()
+                except Exception as exc:
+                    traceback.print_exc(file=sys.stderr)
+                    built_pages.discard(canonical)
+                    host = page_hosts.get(canonical)
+                    if host is not None:
+                        retry_btn = Gtk.Button(label=tx("Thử lại", "Retry"), halign=Gtk.Align.CENTER)
+                        retry_btn.add_css_class("suggested-action")
+                        retry_btn.add_css_class("pill")
+                        retry_btn.connect("clicked", lambda _b, c=canonical: _ensure_page_built(c))
+                        status_page = Adw.StatusPage(
+                            icon_name="dialog-error-symbolic",
+                            title=tx("Không thể tải trang này", "Could not load this page"),
+                            description=str(exc),
+                        )
+                        status_page.set_child(retry_btn)
+                        host.set_child(status_page)
 
             def _cleanup_active_window_tasks() -> None:
                 window_closed[0] = True
@@ -7794,14 +8443,14 @@ def run_gtk_app(
                 if store_h is not None and not getattr(store_h, "safe_to_cancel", True):
                     if hasattr(Adw, "AlertDialog"):
                         dlg_pkg = Adw.AlertDialog(
-                            heading="Đang cài đặt gói hệ thống",
-                            body=(
+                            heading=tr("Đang cài đặt gói hệ thống"),
+                            body=tr(
                                 "Hệ thống đang ghi gói phần mềm (dpkg). Đóng cửa sổ lúc này có thể "
                                 "che mất thanh tiến trình; tác vụ gói vẫn tiếp tục hoàn tất an toàn."
                             ),
                         )
-                        dlg_pkg.add_response("wait", "Đợi hoàn tất")
-                        dlg_pkg.add_response("close", "Đóng cửa sổ")
+                        dlg_pkg.add_response("wait", tr("Đợi hoàn tất"))
+                        dlg_pkg.add_response("close", tr("Đóng cửa sổ"))
                         dlg_pkg.set_default_response("wait")
                         dlg_pkg.set_close_response("wait")
 
@@ -7831,14 +8480,14 @@ def run_gtk_app(
 
                 if hasattr(Adw, "AlertDialog"):
                     dlg = Adw.AlertDialog(
-                        heading="Chưa hoàn tất thiết lập AI",
-                        body=(
+                        heading=tr("Chưa hoàn tất thiết lập AI"),
+                        body=tr(
                             "Chế độ AI yêu cầu đăng nhập Tài khoản Nido hoặc ít nhất 1 tài khoản trợ lý "
                             "(Google/Gemini, ChatGPT, Claude) hoặc chọn Tắt AI trước khi vào màn hình chính."
                         ),
                     )
-                    dlg.add_response("stay", "Quay lại thiết lập")
-                    dlg.add_response("disable", "Tắt AI & Thoát")
+                    dlg.add_response("stay", tr("Quay lại thiết lập"))
+                    dlg.add_response("disable", tr("Tắt AI & Thoát"))
                     dlg.set_default_response("stay")
                     dlg.set_close_response("stay")
                     if hasattr(Adw, "ResponseAppearance"):
@@ -7862,6 +8511,7 @@ def run_gtk_app(
                 req_pkg: Path | None,
                 req_ob: bool,
                 req_focus_fleet_flag: bool = False,
+                req_focus_browser_flag: bool = False,
             ) -> None:
                 if req_ob:
                     _enter_onboarding_view()
@@ -7876,6 +8526,8 @@ def run_gtk_app(
                 stack.set_visible_child_name(req_page)
                 if req_focus_fleet_flag and ui_hooks.get("focus_fleet") is not None:
                     ui_hooks["focus_fleet"]()
+                elif req_focus_browser_flag and ui_hooks.get("focus_browser") is not None:
+                    ui_hooks["focus_browser"]()
 
             self._reopen_handler = _handle_reopen
             win.connect("close-request", on_window_close_request)
@@ -7893,6 +8545,8 @@ def run_gtk_app(
                     _ensure_page_built(target_initial_page)
                     if req_focus_fleet and ui_hooks.get("focus_fleet") is not None:
                         ui_hooks["focus_fleet"]()
+                    elif req_focus_browser and ui_hooks.get("focus_browser") is not None:
+                        ui_hooks["focus_browser"]()
                 return False
 
             GLib.idle_add(_populate_initial_view)
@@ -8026,12 +8680,21 @@ def main() -> int:
     if not can_launch_gtk():
         return 0
 
-    opened_pkg = _resolve_opened_package_path(args.package_file)
-    start_page = "apps" if opened_pkg is not None else resolve_page_name(args.page)
-    focus_fleet = bool(opened_pkg is None and wants_fleet_focus(args.page))
-    open_onboarding = bool(
-        opened_pkg is None and (args.onboarding or (args.first_login and backend.is_onboarding_required()))
-    )
+    uri_req = parse_nido_uri(args.package_file)
+    if uri_req is not None:
+        opened_pkg = None
+        start_page = uri_req["page"]
+        focus_fleet = bool(uri_req["focus_fleet"])
+        focus_browser = bool(uri_req["focus_browser"])
+        open_onboarding = bool(uri_req["onboarding"])
+    else:
+        opened_pkg = _resolve_opened_package_path(args.package_file)
+        start_page = "apps" if opened_pkg is not None else resolve_page_name(args.page)
+        focus_fleet = bool(opened_pkg is None and wants_fleet_focus(args.page))
+        focus_browser = False
+        open_onboarding = bool(
+            opened_pkg is None and (args.onboarding or (args.first_login and backend.is_onboarding_required()))
+        )
     return run_gtk_app(
         backend,
         start_page,
@@ -8040,6 +8703,7 @@ def main() -> int:
         first_login_launch=bool(args.first_login),
         cli_argv=sys.argv,
         focus_fleet=focus_fleet,
+        focus_browser=focus_browser,
     )
 
 

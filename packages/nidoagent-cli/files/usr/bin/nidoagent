@@ -7,16 +7,31 @@ case "$SELF_REAL" in
   *) SYSTEM_INSTALLED=0 ;;
 esac
 
-FULL_BIN="/opt/NidoAgent/resources/bin/nidoagent"
-if [ -x "$FULL_BIN" ] && [ "${NIDOAGENT_STANDALONE:-0}" != "1" ]; then
-  if [ "$SYSTEM_INSTALLED" -eq 1 ]; then
-    OWNER_UID="$(stat -c '%u' "$FULL_BIN" 2>/dev/null || echo 1)"
-    BAD_PERM="$(find "$FULL_BIN" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null || true)"
-    if [ "$OWNER_UID" = "0" ] && [ -z "$BAD_PERM" ]; then
-      exec "$FULL_BIN" "$@"
+# Only delegate IDE-specific commands to the optional NidoAgent Desktop CLI so core
+# NidoOS CLI workflows (`ask`, `chat`, `status`, `capabilities`, `account`, `skills`, `history`)
+# remain owned by nidoagent-cli + nidoai-gateway even after nidoagent-desktop is installed.
+IDE_SUBCMD=0
+case "${1:-}" in
+  open|serve|worktree|repo|terminal|browser|emulator|orchestration|computer|plugin|pair|project|automation|artifact|connector|speech|vm|environment|profile|ports|claude-teams|agent|agent-teams-tmux|ide)
+    IDE_SUBCMD=1
+    ;;
+esac
+
+if [ "$IDE_SUBCMD" -eq 1 ] && [ "${NIDOAGENT_STANDALONE:-0}" != "1" ]; then
+  IDE_BIN="/opt/NidoAgent/resources/bin/orca-ide"
+  if [ -x "$IDE_BIN" ]; then
+    if [ "${1:-}" = "ide" ]; then
+      shift
     fi
-  else
-    exec "$FULL_BIN" "$@"
+    if [ "$SYSTEM_INSTALLED" -eq 1 ]; then
+      OWNER_UID="$(stat -c '%u' "$IDE_BIN" 2>/dev/null || echo 1)"
+      BAD_PERM="$(find "$IDE_BIN" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null || true)"
+      if [ "$OWNER_UID" = "0" ] && [ -z "$BAD_PERM" ]; then
+        exec "$IDE_BIN" "$@"
+      fi
+    else
+      exec "$IDE_BIN" "$@"
+    fi
   fi
 fi
 

@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF_REAL="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+case "$SELF_REAL" in
+  /usr/bin/*) SYSTEM_INSTALLED=1 ;;
+  *) SYSTEM_INSTALLED=0 ;;
+esac
+
+SYSTEM_RUNTIME_INSTALLER="/usr/lib/nidoagent-desktop/install-runtime.sh"
+if [ "$SYSTEM_INSTALLED" -eq 1 ]; then
+  RUNTIME_INSTALLER="$SYSTEM_RUNTIME_INSTALLER"
+else
+  RUNTIME_INSTALLER="${NIDOAGENT_RUNTIME_INSTALLER:-$SYSTEM_RUNTIME_INSTALLER}"
+fi
+
+case "${1:-}" in
+  --version|-V)
+    if [ -f /opt/NidoAgent/.installed-version ]; then
+      printf 'NidoAgent Desktop %s\n' "$(cat /opt/NidoAgent/.installed-version)"
+      exit 0
+    fi
+    if [ -x "$RUNTIME_INSTALLER" ]; then
+      exec "$RUNTIME_INSTALLER" --check
+    fi
+    echo "NidoAgent Desktop (runtime not installed)" >&2
+    exit 1
+    ;;
+  --check-update)
+    shift
+    exec "$RUNTIME_INSTALLER" --check "$@"
+    ;;
+  --update)
+    shift
+    if [ "$(id -u)" -eq 0 ]; then
+      exec "$RUNTIME_INSTALLER" "$@"
+    elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v pkexec >/dev/null 2>&1; then
+      exec pkexec "$SYSTEM_RUNTIME_INSTALLER" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+      exec sudo "$SYSTEM_RUNTIME_INSTALLER" "$@"
+    else
+      echo "nidoagent-desktop --update requires root privileges (pkexec or sudo)." >&2
+      exit 1
+    fi
+    ;;
+  --cli)
+    shift
+    CLI_SHIM="${NIDOAGENT_IDE_CLI:-/opt/NidoAgent/resources/bin/orca-ide}"
+    if [ -x "$CLI_SHIM" ]; then
+      exec "$CLI_SHIM" "$@"
+    fi
+    echo "NidoAgent IDE CLI not found at ${CLI_SHIM}" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$SYSTEM_INSTALLED" -eq 1 ]; then
+  BIN="/opt/NidoAgent/orca-ide"
+  if [ ! -x "$BIN" ] && [ -x /opt/NidoAgent/nidoagent ]; then
+    BIN="/opt/NidoAgent/nidoagent"
+  fi
+else
+  BIN="${NIDOAGENT_BIN:-/opt/NidoAgent/orca-ide}"
+  if [ ! -x "$BIN" ] && [ -x /opt/NidoAgent/nidoagent ]; then
+    BIN="/opt/NidoAgent/nidoagent"
+  fi
+fi
+
+# Inspect NidoOS managed policy (Exam Mode blocks AI coding IDEs cleanly)
+_nido_policy_state() {
+  local mp_file="/etc/ubuntu-nido/managed-policy.json"
+  if [ ! -e "$mp_file" ] && [ -n "${NIDO_TEST_MANAGED_POLICY:-}" ]; then
+    mp_file="${NIDO_TEST_MANAGED_POLICY}"
+  fi
+  if [ -f "$mp_file" ] && command -v python3 >/dev/null 2>&1; then
+    python3 - "$mp_file" <<'PY' 2>/dev/null || printf 'ok\n'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    print("ok")
+    sys.exit(0)
+if isinstance(d, dict) and d.get("managed"):
+    if bool((d.get("examMode") or {}).get("active", False)):
+        print("exam")
+        sys.exit(0)
+    ai_m = str((d.get("ai") or {}).get("mode") or "user-managed").lower()
+    if ai_m == "disabled":
+        print("ai-disabled")
+        sys.exit(0)
+print("ok")
+PY
+    return 0
+  fi
+  if [ -f /etc/ubuntu-nido/ai-disabled ]; then
+    printf 'ai-disabled\n'
+    return 0
+  fi
+  printf 'ok\n'
+}
+
+POLICY_STATE="$(_nido_policy_state)"
+if [ "$POLICY_STATE" = "exam" ]; then
+  MSG="NidoAgent IDE tạm khóa vì thiết bị đang ở Chế độ Thi."
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1; then
+    zenity --warning --title="NidoAgent IDE" --text="$MSG" --width=440 >/dev/null 2>&1 || true
+  else
+    printf '%s\n' "$MSG" >&2
+  fi
+  exit 1
+fi
+
+# Detect virtual/software-GPU VMs (same allowlist as nidooffice-desktop)
+_nido_is_software_gpu_vm() {
+  if [ "${NIDOAGENT_ENABLE_GPU:-0}" = "1" ]; then
+    return 1
+  fi
+  local vm_type=""
+  if [ "${NIDO_VM_VIRT_TYPE+set}" = "set" ]; then
+    vm_type="$NIDO_VM_VIRT_TYPE"
+  elif command -v systemd-detect-virt >/dev/null 2>&1; then
+    vm_type="$(systemd-detect-virt --vm 2>/dev/null || true)"
+  fi
+  if [ -z "$vm_type" ] || [ "$vm_type" = "none" ]; then
+    return 1
+  fi
+  local drm_dir="${NIDO_DRM_SYSFS:-/sys/class/drm}"
+  local uev drv
+  for uev in "${drm_dir}"/card*/device/uevent; do
+    [ -f "$uev" ] || continue
+    drv="$(awk -F= '$1 == "DRIVER" { print $2; exit }' "$uev" 2>/dev/null || true)"
+    case "$drv" in
+      i915|xe|amdgpu|radeon|nvidia|nouveau|apple|asahi|msm|panfrost|panthor|etnaviv|vc4|v3d)
+        return 1
+        ;;
+    esac
+  done
+  return 0
+}
+
+export NIDO_OS_MANAGED="${NIDO_OS_MANAGED:-1}"
+export NIDO_DISABLE_AUTO_UPDATE="${NIDO_DISABLE_AUTO_UPDATE:-1}"
+export NIDO_OS_SKILLS_DIR="${NIDO_OS_SKILLS_DIR:-/usr/share/ubuntu-nido/skills}"
+export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+
+if [ -z "${NIDO_RUSTRAK_BIN:-}" ] && [ -x /usr/libexec/nido-rustrak/rustrak ]; then
+  export NIDO_RUSTRAK_BIN="/usr/libexec/nido-rustrak/rustrak"
+fi
+
+if [ "$POLICY_STATE" = "ai-disabled" ]; then
+  export NIDO_OS_AI_DISABLED=1
+  export NIDOAI_TEXT_GEN_DISABLED=1
+fi
+
+EXTRA_ARGS=()
+
+HAS_GPU_FLAG=0
+for arg in "$@"; do
+  case "$arg" in
+    --disable-gpu|--enable-gpu|--use-gl=*) HAS_GPU_FLAG=1; break ;;
+  esac
+done
+if [ "$HAS_GPU_FLAG" -eq 0 ] && _nido_is_software_gpu_vm; then
+  EXTRA_ARGS+=(--disable-gpu)
+fi
+
+FORCE_X11=0
+case "${ELECTRON_OZONE_PLATFORM_HINT}" in
+  x11|X11) FORCE_X11=1 ;;
+esac
+for arg in "$@"; do
+  case "$arg" in
+    --ozone-platform=x11|--ozone-platform-hint=x11) FORCE_X11=1 ;;
+  esac
+done
+
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ "$FORCE_X11" -eq 0 ]; then
+  HAS_IME=0
+  HAS_TI_VER=0
+  for arg in "$@"; do
+    case "$arg" in
+      --enable-wayland-ime) HAS_IME=1 ;;
+      --wayland-text-input-version=*) HAS_TI_VER=1 ;;
+    esac
+  done
+  [ "$HAS_IME" -eq 0 ] && EXTRA_ARGS+=(--enable-wayland-ime)
+  [ "$HAS_TI_VER" -eq 0 ] && EXTRA_ARGS+=(--wayland-text-input-version=3)
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+  HAS_NO_SANDBOX=0
+  for arg in "$@"; do
+    if [ "$arg" = "--no-sandbox" ]; then
+      HAS_NO_SANDBOX=1
+      break
+    fi
+  done
+  [ "$HAS_NO_SANDBOX" -eq 0 ] && EXTRA_ARGS+=(--no-sandbox)
+elif [ "$POLICY_STATE" = "ok" ] && command -v systemctl >/dev/null 2>&1; then
+  NIDO_CFG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/ubuntu-nido"
+  NIDO_AI_DIR="${NIDOAI_HOME:-${HOME}/.nidoai}"
+  if [ -f "${NIDO_CFG_DIR}/ai-policy.json" ] \
+    && ! grep -Eq '"aiEnabled"[[:space:]]*:[[:space:]]*false' "${NIDO_CFG_DIR}/ai-policy.json" 2>/dev/null \
+    && ! grep -Eq '^NIDOAI_ENABLED=(0|false|off|no)$' "${NIDO_AI_DIR}/.env.local" 2>/dev/null; then
+    if ! systemctl --user is-active --quiet nidoai-gateway.service 2>/dev/null; then
+      systemctl --user start --no-block nidoai-gateway.service >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
+exec "$BIN" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} "$@"

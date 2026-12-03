@@ -9,7 +9,7 @@ import { runDoctor } from './doctor/doctor.js';
 import { startGatewayServer } from './gateway/server.js';
 import { getRuntimeDiscoveryPath, readRuntimeDiscovery, resolveNidoAiStateDir, } from './runtime-discovery.js';
 
-const GATEWAY_VERSION = '0.2.5';
+const GATEWAY_VERSION = '0.2.7';
 let gatewayCrashReported = false;
 function reportGatewayCrash(err) {
     if (gatewayCrashReported)

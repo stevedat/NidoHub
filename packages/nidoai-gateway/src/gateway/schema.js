@@ -7,11 +7,19 @@ export const SUPPORTED_CHAT_COMPLETION_FIELDS = [
     'top_p',
     'stop',
     'stream',
+    'stream_options',
+    'store',
     'response_format',
+    'tools',
+    'tool_choice',
+    'parallel_tool_calls',
+    'reasoning_effort',
 ];
 const ALLOWED_FIELD_SET = new Set(SUPPORTED_CHAT_COMPLETION_FIELDS);
-const ALLOWED_ROLES = new Set(['system', 'user', 'assistant']);
+const ALLOWED_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool']);
 const ALLOWED_RESPONSE_FORMATS = new Set(['text', 'json_object']);
+const ALLOWED_REASONING_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
+const ALLOWED_TOOL_CHOICES = new Set(['none', 'auto', 'required']);
 const ALLOWED_IMAGE_DETAILS = new Set(['auto', 'low', 'high']);
 const ALLOWED_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
 export function hasMultimodalContent(messages) {
@@ -196,6 +204,150 @@ function validateContentParts(rawParts, msgIndex, role) {
     }
     return { ok: true, parts };
 }
+function validateToolCallsArray(rawToolCalls, msgIndex) {
+    if (!Array.isArray(rawToolCalls) || rawToolCalls.length === 0) {
+        return {
+            ok: false,
+            status: 400,
+            error: {
+                type: 'invalid_request_error',
+                code: 'invalid_payload',
+                message: `messages[${msgIndex}].tool_calls must be a non-empty array.`,
+                supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+            },
+        };
+    }
+    const sanitized = [];
+    for (let j = 0; j < rawToolCalls.length; j++) {
+        const tc = rawToolCalls[j];
+        if (typeof tc !== 'object' || tc === null || Array.isArray(tc)) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `messages[${msgIndex}].tool_calls[${j}] must be an object.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        if (typeof tc.id !== 'string' || !tc.id.trim()) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `messages[${msgIndex}].tool_calls[${j}].id must be a non-empty string.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        if (tc.type !== 'function' || typeof tc.function !== 'object' || tc.function === null || Array.isArray(tc.function)) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `messages[${msgIndex}].tool_calls[${j}] must have type 'function' and a function object.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        if (typeof tc.function.name !== 'string' || !tc.function.name.trim() || typeof tc.function.arguments !== 'string') {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `messages[${msgIndex}].tool_calls[${j}].function must include non-empty string 'name' and string 'arguments'.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        sanitized.push({
+            id: tc.id,
+            type: 'function',
+            function: {
+                name: tc.function.name,
+                arguments: tc.function.arguments,
+            },
+        });
+    }
+    return { ok: true, tool_calls: sanitized };
+}
+
+function validateToolsDefinitions(rawTools) {
+    if (!Array.isArray(rawTools)) {
+        return {
+            ok: false,
+            status: 400,
+            error: {
+                type: 'invalid_request_error',
+                code: 'invalid_payload',
+                message: "'tools' must be an array of function tool definitions.",
+                supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+            },
+        };
+    }
+    const sanitized = [];
+    for (let i = 0; i < rawTools.length; i++) {
+        const entry = rawTools[i];
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry) ||
+            entry.type !== 'function' || typeof entry.function !== 'object' ||
+            entry.function === null || Array.isArray(entry.function)) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `tools[${i}] must be { type: 'function', function: { name, ... } }.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        const fn = entry.function;
+        if (typeof fn.name !== 'string' || !fn.name.trim()) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `tools[${i}].function.name must be a non-empty string.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        const cleanFn = { name: fn.name };
+        if (typeof fn.description === 'string')
+            cleanFn.description = fn.description;
+        if (fn.parameters !== undefined) {
+            if (typeof fn.parameters !== 'object' || fn.parameters === null || Array.isArray(fn.parameters)) {
+                return {
+                    ok: false,
+                    status: 400,
+                    error: {
+                        type: 'invalid_request_error',
+                        code: 'invalid_payload',
+                        message: `tools[${i}].function.parameters must be a JSON Schema object.`,
+                        supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                    },
+                };
+            }
+            cleanFn.parameters = fn.parameters;
+        }
+        if (typeof fn.strict === 'boolean')
+            cleanFn.strict = fn.strict;
+        sanitized.push({ type: 'function', function: cleanFn });
+    }
+    return { ok: true, tools: sanitized };
+}
+
 export function validateChatCompletionRequest(body) {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) {
         return {
@@ -218,7 +370,7 @@ export function validateChatCompletionRequest(body) {
             error: {
                 type: 'invalid_request_error',
                 code: 'unsupported_field',
-                message: `Unsupported request field(s): ${unsupportedFields.join(', ')}. NidoAI supports text, JSON, and image_url chat completions.`,
+                message: `Unsupported request field(s): ${unsupportedFields.join(', ')}. NidoAI supports text, JSON, image_url, and tool-calling chat completions.`,
                 unsupportedFields,
                 supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
             },
@@ -252,7 +404,8 @@ export function validateChatCompletionRequest(body) {
             };
         }
         const msgObj = msg;
-        const extraMsgKeys = Object.keys(msgObj).filter((k) => k !== 'role' && k !== 'content');
+        const allowedMsgKeys = new Set(['role', 'content', 'name', 'tool_calls', 'tool_call_id']);
+        const extraMsgKeys = Object.keys(msgObj).filter((k) => !allowedMsgKeys.has(k));
         if (extraMsgKeys.length > 0) {
             return {
                 ok: false,
@@ -260,7 +413,7 @@ export function validateChatCompletionRequest(body) {
                 error: {
                     type: 'invalid_request_error',
                     code: 'unsupported_field',
-                    message: `Unsupported field(s) in messages[${i}]: ${extraMsgKeys.join(', ')}. Only 'role' and 'content' are supported.`,
+                    message: `Unsupported field(s) in messages[${i}]: ${extraMsgKeys.join(', ')}.`,
                     unsupportedFields: extraMsgKeys.map((k) => `messages.${k}`),
                     supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
                 },
@@ -273,13 +426,72 @@ export function validateChatCompletionRequest(body) {
                 error: {
                     type: 'invalid_request_error',
                     code: 'invalid_payload',
-                    message: `messages[${i}].role must be one of: system, user, assistant.`,
+                    message: `messages[${i}].role must be one of: system, user, assistant, tool.`,
                     supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
                 },
             };
         }
-        if (typeof msgObj.content === 'string') {
-            if (msgObj.content.length === 0) {
+        if (msgObj.name !== undefined && typeof msgObj.name !== 'string') {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `messages[${i}].name must be a string.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        let validatedToolCalls;
+        if (msgObj.tool_calls !== undefined) {
+            if (msgObj.role !== 'assistant') {
+                return {
+                    ok: false,
+                    status: 400,
+                    error: {
+                        type: 'invalid_request_error',
+                        code: 'invalid_payload',
+                        message: `messages[${i}].tool_calls is only valid on 'assistant' messages.`,
+                        supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                    },
+                };
+            }
+            const tcCheck = validateToolCallsArray(msgObj.tool_calls, i);
+            if (!tcCheck.ok)
+                return tcCheck;
+            validatedToolCalls = tcCheck.tool_calls;
+        }
+        if (msgObj.tool_call_id !== undefined && msgObj.role !== 'tool') {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `messages[${i}].tool_call_id is only valid on 'tool' messages.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        if (msgObj.role === 'tool' && (typeof msgObj.tool_call_id !== 'string' || !msgObj.tool_call_id.trim())) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: `messages[${i}].tool_call_id must be a non-empty string for 'tool' messages.`,
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        let normalizedContent;
+        if ((msgObj.content === null || msgObj.content === undefined) && validatedToolCalls) {
+            normalizedContent = null;
+        }
+        else if (typeof msgObj.content === 'string') {
+            if (msgObj.content.length === 0 && !validatedToolCalls && msgObj.role !== 'tool') {
                 return {
                     ok: false,
                     status: 400,
@@ -291,19 +503,13 @@ export function validateChatCompletionRequest(body) {
                     },
                 };
             }
-            validatedMessages.push({
-                role: msgObj.role,
-                content: msgObj.content,
-            });
+            normalizedContent = msgObj.content;
         }
         else if (Array.isArray(msgObj.content)) {
             const partCheck = validateContentParts(msgObj.content, i, msgObj.role);
             if (!partCheck.ok)
                 return partCheck;
-            validatedMessages.push({
-                role: msgObj.role,
-                content: partCheck.parts,
-            });
+            normalizedContent = partCheck.parts;
         }
         else {
             return {
@@ -317,6 +523,13 @@ export function validateChatCompletionRequest(body) {
                 },
             };
         }
+        validatedMessages.push({
+            role: msgObj.role === 'developer' ? 'system' : msgObj.role,
+            content: normalizedContent,
+            ...(typeof msgObj.name === 'string' && msgObj.name ? { name: msgObj.name } : {}),
+            ...(validatedToolCalls ? { tool_calls: validatedToolCalls } : {}),
+            ...(typeof msgObj.tool_call_id === 'string' ? { tool_call_id: msgObj.tool_call_id } : {}),
+        });
     }
     if (record.response_format !== undefined) {
         if (typeof record.response_format !== 'object' ||
@@ -361,6 +574,65 @@ export function validateChatCompletionRequest(body) {
                 type: 'invalid_request_error',
                 code: 'invalid_payload',
                 message: "'stream' must be a boolean.",
+                supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+            },
+        };
+    }
+    let validatedStreamOptions;
+    if (record.stream_options !== undefined) {
+        if (typeof record.stream_options !== 'object' ||
+            record.stream_options === null ||
+            Array.isArray(record.stream_options)) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: "'stream_options' must be an object.",
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        const so = record.stream_options;
+        const extraSoKeys = Object.keys(so).filter((k) => k !== 'include_usage');
+        if (extraSoKeys.length > 0) {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'unsupported_field',
+                    message: `Unsupported field(s) in stream_options: ${extraSoKeys.join(', ')}.`,
+                    unsupportedFields: extraSoKeys.map((k) => `stream_options.${k}`),
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        if (so.include_usage !== undefined && typeof so.include_usage !== 'boolean') {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: "'stream_options.include_usage' must be a boolean.",
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+        validatedStreamOptions = {
+            ...(typeof so.include_usage === 'boolean' ? { include_usage: so.include_usage } : {}),
+        };
+    }
+    if (record.store !== undefined && typeof record.store !== 'boolean') {
+        return {
+            ok: false,
+            status: 400,
+            error: {
+                type: 'invalid_request_error',
+                code: 'invalid_payload',
+                message: "'store' must be a boolean.",
                 supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
             },
         };
@@ -417,6 +689,82 @@ export function validateChatCompletionRequest(body) {
             }
         }
     }
+    let validatedTools;
+    if (record.tools !== undefined) {
+        const toolsCheck = validateToolsDefinitions(record.tools);
+        if (!toolsCheck.ok)
+            return toolsCheck;
+        validatedTools = toolsCheck.tools;
+    }
+    if (record.tool_choice !== undefined) {
+        if (typeof record.tool_choice === 'string') {
+            if (!ALLOWED_TOOL_CHOICES.has(record.tool_choice)) {
+                return {
+                    ok: false,
+                    status: 400,
+                    error: {
+                        type: 'invalid_request_error',
+                        code: 'invalid_payload',
+                        message: "'tool_choice' string must be 'none', 'auto', or 'required'.",
+                        supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                    },
+                };
+            }
+        }
+        else if (typeof record.tool_choice === 'object' && record.tool_choice !== null && !Array.isArray(record.tool_choice)) {
+            if (record.tool_choice.type !== 'function' ||
+                typeof record.tool_choice.function?.name !== 'string' ||
+                !record.tool_choice.function.name.trim()) {
+                return {
+                    ok: false,
+                    status: 400,
+                    error: {
+                        type: 'invalid_request_error',
+                        code: 'invalid_payload',
+                        message: "'tool_choice' object must be { type: 'function', function: { name } }.",
+                        supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                    },
+                };
+            }
+        }
+        else {
+            return {
+                ok: false,
+                status: 400,
+                error: {
+                    type: 'invalid_request_error',
+                    code: 'invalid_payload',
+                    message: "'tool_choice' must be 'none', 'auto', 'required', or { type: 'function', function: { name } }.",
+                    supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+                },
+            };
+        }
+    }
+    if (record.parallel_tool_calls !== undefined && typeof record.parallel_tool_calls !== 'boolean') {
+        return {
+            ok: false,
+            status: 400,
+            error: {
+                type: 'invalid_request_error',
+                code: 'invalid_payload',
+                message: "'parallel_tool_calls' must be a boolean.",
+                supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+            },
+        };
+    }
+    if (record.reasoning_effort !== undefined &&
+        (typeof record.reasoning_effort !== 'string' || !ALLOWED_REASONING_EFFORTS.has(record.reasoning_effort))) {
+        return {
+            ok: false,
+            status: 400,
+            error: {
+                type: 'invalid_request_error',
+                code: 'invalid_payload',
+                message: "'reasoning_effort' must be 'low', 'medium', or 'high'.",
+                supportedFields: SUPPORTED_CHAT_COMPLETION_FIELDS,
+            },
+        };
+    }
     return {
         ok: true,
         data: {
@@ -432,12 +780,22 @@ export function validateChatCompletionRequest(body) {
                 ? { stop: record.stop }
                 : {}),
             ...(typeof record.stream === 'boolean' ? { stream: record.stream } : {}),
+            ...(validatedStreamOptions !== undefined ? { stream_options: validatedStreamOptions } : {}),
+            ...(typeof record.store === 'boolean' ? { store: record.store } : {}),
             ...(record.response_format !== undefined
                 ? {
                     response_format: {
                         type: record.response_format.type,
                     },
                 }
+                : {}),
+            ...(validatedTools !== undefined ? { tools: validatedTools } : {}),
+            ...(record.tool_choice !== undefined ? { tool_choice: record.tool_choice } : {}),
+            ...(typeof record.parallel_tool_calls === 'boolean'
+                ? { parallel_tool_calls: record.parallel_tool_calls }
+                : {}),
+            ...(typeof record.reasoning_effort === 'string'
+                ? { reasoning_effort: record.reasoning_effort }
                 : {}),
         },
     };

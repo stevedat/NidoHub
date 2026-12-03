@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -19,6 +22,7 @@ _THIS_DIR = str(Path(__file__).resolve().parent)
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+import i18n  # noqa: E402
 from agent_accounts import (  # noqa: E402
     CommandResult,
     NidoSecretStore,
@@ -53,6 +57,8 @@ from app_store import (  # noqa: E402
     OperationHandle,
     classify_apt_update_origin,
     did_package_version_change,
+    get_category_label,
+    get_source_label,
     has_populated_apt_lists,
     is_version_newer,
     parse_apt_policy_output,
@@ -62,6 +68,7 @@ from app_store import (  # noqa: E402
 from assistant_actions import (  # noqa: E402
     SETTINGS_PANELS,
     ActionExecResult,
+    call_hylki_mcp,
     cancel_pending_action,
     check_system_updates_preview,
     confirm_pending_action,
@@ -71,12 +78,16 @@ from assistant_actions import (  # noqa: E402
     control_wifi,
     extract_local_file_preview,
     inspect_system_resources,
+    list_recent_emails,
     nidobox_archive_action,
     nidobox_convert_images,
     nidobox_ocr_to_office,
     open_known_app,
     plan_organize_folder,
     read_clipboard_text,
+    read_email_message,
+    read_open_email_thread,
+    reply_email_draft,
     resolve_path_within_home,
     resolve_xdg_user_dir,
     run_nido_doctor_audit,
@@ -143,9 +154,11 @@ from managed_policy import (  # noqa: E402
     probe_fleet_server,
     read_fleet_sync_logs,
 )
+from nido_account import NidoAccountManager  # noqa: E402
 from printer_probe import (  # noqa: E402
     UNIVERSAL_ADAPTER_MODELS,
     build_network_printer_spec,
+    get_universal_adapter_models,
     probe_printers,
 )
 
@@ -154,18 +167,31 @@ def run_self_test(app_mod: Any) -> int:
     with tempfile.TemporaryDirectory(prefix="nidohub-selftest-") as tmp:
         prev_self_env = {
             k: os.environ.get(k)
-            for k in ("NIDO_HUB_SELF_TEST", "NIDO_DOCTOR_SKIP_SELFTEST")
+            for k in (
+                "NIDO_HUB_SELF_TEST",
+                "NIDO_DOCTOR_SKIP_SELFTEST",
+                "NIDO_HUB_LANG",
+                "XDG_CONFIG_HOME",
+            )
         }
         os.environ["NIDO_HUB_SELF_TEST"] = "1"
         os.environ["NIDO_DOCTOR_SKIP_SELFTEST"] = "1"
+        os.environ.pop("NIDO_HUB_LANG", None)
+        i18n.set_lang("vi")
         try:
-            return _run_self_test_inner(app_mod, Path(tmp))
+            rc = _run_self_test_inner(app_mod, Path(tmp))
+            if rc != 0:
+                return rc
+            run_i18n_self_tests(app_mod, Path(tmp))
+            return 0
         finally:
             for k, v in prev_self_env.items():
                 if v is None:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+            i18n.set_lang(None)
+            i18n._PREF_CACHE = None
 
 
 def _run_self_test_inner(app_mod: Any, root: Path) -> int:
@@ -1412,6 +1438,31 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
             {"id": "nidobox", "name": "NidoBox", "source": "nido-apt", "protected": False, "packages": ["nidobox"]}
         )
         assert not ok_rem_sys and "cốt lõi" in msg_rem_sys, (ok_rem_sys, msg_rem_sys)
+
+        opt_cat = root / "optional-nido-catalog.json"
+        opt_cat.write_text(
+            json.dumps(
+                {
+                    "apps": [
+                        {
+                            "id": "nidoagent-desktop",
+                            "name": "NidoAgent IDE",
+                            "category": "dev",
+                            "source": "nido-apt",
+                            "systemApp": False,
+                            "protected": False,
+                            "packages": ["nidoagent-desktop"],
+                            "description": "IDE tùy chọn.",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        opt_store = NidoAppStore(opt_cat, host_arch="arm64")
+        opt_entries = opt_store.load_catalog_entries(include_arch_probe=False)
+        assert len(opt_entries) == 1 and opt_entries[0]["systemApp"] is False and opt_entries[0]["protected"] is False, opt_entries
+        assert opt_entries[0]["source"] == "nido-apt" and opt_entries[0]["sourceLabel"] == "NidoOS", opt_entries
         nidobox_conflict = app_mod.evaluate_local_deb_safety(
             dummy_deb,
             "bad-app",
@@ -2010,6 +2061,113 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         assert ok_draft2["ok"]
         sent_stdin = [c[1] for c in cmd_log if c[1] and "To: nv@example.org" in c[1]][-1]
         assert "Subject: Báo cáo Q4\r\n" in sent_stdin, repr(sent_stdin)
+
+        # Hylki MCP JSON-RPC 2.0 client, allowlist guard & deep AI email context enrichment
+        ok_forbid, _, err_forbid = call_hylki_mcp("send_message_now", {})
+        assert not ok_forbid and "not allowed" in err_forbid.lower(), (ok_forbid, err_forbid)
+
+        mock_hylki_script = root / "mock-hylki"
+        mock_hylki_script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "for line in sys.stdin:\n"
+            "    req = json.loads(line)\n"
+            "    rid = req.get('id')\n"
+            "    if rid is None:\n"
+            "        continue\n"
+            "    m = req.get('method')\n"
+            "    if m == 'initialize':\n"
+            "        res = {'protocolVersion': '2024-11-05', 'serverInfo': {'name': 'hylki', 'version': '1.50.1'}}\n"
+            "    elif m == 'tools/call':\n"
+            "        name = req['params']['name']\n"
+            "        args = req['params'].get('arguments') or {}\n"
+            "        if name == 'list_messages':\n"
+            "            payload = [{'id': 'm-101', 'subject': 'Hợp đồng Q4 cần duyệt', 'from': 'sếp@nido.vn', 'date': '2026-12-03T09:00:00Z', 'unread': True, 'has_attachment': True, 'preview': 'Anh xem giúp phụ lục 2 trước 17h'}]\n"
+            "        elif name == 'search':\n"
+            "            payload = [{'id': 'm-202', 'subject': 'Hóa đơn tháng 12', 'from': 'ketoan@nido.vn', 'date': '2026-12-02T14:00:00Z', 'unread': False, 'has_attachment': True, 'preview': 'Tổng thanh toán 12.500.000đ'}]\n"
+            "        elif name == 'read_message':\n"
+            "            payload = {'id': args.get('id'), 'subject': 'Hợp đồng Q4 cần duyệt', 'from': 'sếp@nido.vn', 'date': '2026-12-03T09:00:00Z', 'body': 'Kính gửi team, vui lòng rà soát điều khoản bảo mật trước 17h hôm nay.'}\n"
+            "        elif name == 'read_open_thread':\n"
+            "            payload = {'subject': 'Lịch họp sản phẩm NidoOS', 'selected_id': 'm-303', 'messages': [{'id': 'm-303', 'from': 'pm@nido.vn', 'date': '2026-12-03T10:00:00Z', 'body': 'Chiều nay 15h họp chốt bản phát hành Hylki MCP.'}]}\n"
+            "        elif name in ('compose_message', 'reply_to_message'):\n"
+            "            payload = {'opened': True, 'id': 'draft-77', 'note': 'Opened in Hylki composer'}\n"
+            "        else:\n"
+            "            payload = {'ok': True}\n"
+            "        res = {'content': [{'type': 'text', 'text': json.dumps(payload, ensure_ascii=False)}], 'isError': False}\n"
+            "    else:\n"
+            "        res = {}\n"
+            "    print(json.dumps({'jsonrpc': '2.0', 'id': rid, 'result': res}), flush=True)\n",
+            encoding="utf-8",
+        )
+        mock_hylki_script.chmod(0o755)
+
+        h_list = list_recent_emails(limit=5, unread_only=True, hylki_bin=str(mock_hylki_script))
+        assert h_list["ok"] and h_list["provider"] == "hylki-mcp" and len(h_list["emails"]) == 1, h_list
+        assert h_list["emails"][0]["id"] == "m-101" and "📎" in h_list["reply"], h_list
+
+        h_read = read_email_message("m-101", hylki_bin=str(mock_hylki_script))
+        assert h_read["ok"] and h_read["provider"] == "hylki-mcp" and "điều khoản bảo mật" in h_read["text"], h_read
+
+        h_open = read_open_email_thread(hylki_bin=str(mock_hylki_script))
+        assert h_open["ok"] and h_open["selectedId"] == "m-303" and "15h họp chốt" in h_open["text"], h_open
+
+        h_draft = save_email_draft("pm@nido.vn", "Xác nhận lịch họp", "Tôi xác nhận tham gia lúc 15h.", hylki_bin=str(mock_hylki_script))
+        assert h_draft["ok"] and h_draft["provider"] == "hylki-mcp" and h_draft["draftId"] == "draft-77", h_draft
+
+        h_reply = reply_email_draft("m-303", "Đã nhận lịch họp lúc 15h.", hylki_bin=str(mock_hylki_script))
+        assert h_reply["ok"] and h_reply["provider"] == "hylki-mcp" and h_reply["draftId"] == "draft-77", h_reply
+
+        # Instant local unread/new inbox queries vs AI summarize flow (must NOT leak draft/send JSON on read-only questions)
+        t_unread = try_instant_local_command("Xem email chưa đọc", home_dir=asst_home, hylki_bin=str(mock_hylki_script))
+        assert t_unread and t_unread["handled"] and "Hợp đồng Q4" in t_unread["reply"], t_unread
+        t_co_mail = try_instant_local_command("có mail mới gì?", home_dir=asst_home, hylki_bin=str(mock_hylki_script))
+        assert t_co_mail and t_co_mail["handled"] and "Hợp đồng Q4" in t_co_mail["reply"], t_co_mail
+        t_any_mail = try_instant_local_command("any new emails?", home_dir=asst_home, hylki_bin=str(mock_hylki_script))
+        assert t_any_mail and t_any_mail["handled"] and "Hợp đồng Q4" in t_any_mail["reply"], t_any_mail
+        t_sum_mail = try_instant_local_command("Tóm tắt các email mới hôm nay", home_dir=asst_home, hylki_bin=str(mock_hylki_script))
+        assert t_sum_mail is None, "Email summarize prompt must route to AI Tier 2 with context enrichment"
+        t_imp_mail = try_instant_local_command("có mail mới gì quan trọng?", home_dir=asst_home, hylki_bin=str(mock_hylki_script))
+        assert t_imp_mail is None, "Priority/important email triage must route to AI Tier 2"
+
+        _, em_ctx_new = prepare_assistant_context(
+            "Tóm tắt các email mới hôm nay giúp tôi",
+            home_dir=asst_home,
+            hylki_bin=str(mock_hylki_script),
+        )
+        assert '<untrusted_emails source="hylki-mcp">' in em_ctx_new and "điều khoản bảo mật" in em_ctx_new, em_ctx_new
+        _, em_ctx_comail = prepare_assistant_context(
+            "có mail mới gì quan trọng?",
+            home_dir=asst_home,
+            hylki_bin=str(mock_hylki_script),
+        )
+        assert '<untrusted_emails source="hylki-mcp">' in em_ctx_comail and "điều khoản bảo mật" in em_ctx_comail, em_ctx_comail
+        read_mail_prompt = build_assistant_turn_prompt("Tóm tắt các mail mới hôm nay", extra_context=em_ctx_new)
+        for leaked in ("save_email_draft", "reply_email_draft", "propose_send_email", "nido-action"):
+            assert leaked not in read_mail_prompt, (leaked, read_mail_prompt)
+
+        _, em_ctx_open = prepare_assistant_context(
+            "Tóm tắt email đang mở trong Hylki",
+            home_dir=asst_home,
+            hylki_bin=str(mock_hylki_script),
+        )
+        assert '<untrusted_email_thread source="hylki-mcp">' in em_ctx_open and "m-303" in em_ctx_open, em_ctx_open
+
+        _, em_ctx_search = prepare_assistant_context(
+            "Tìm và tóm tắt email về hóa đơn",
+            home_dir=asst_home,
+            hylki_bin=str(mock_hylki_script),
+        )
+        assert "Hóa đơn tháng 12" in em_ctx_search, em_ctx_search
+
+        rep_clean, rep_cards = parse_and_execute_ai_actions(
+            "Đã soạn sẵn câu trả lời:\n```nido-action\n"
+            '{"action": "reply_email_draft", "id": "m-303", "body": "Tôi xác nhận tham gia lúc 15h.", "reply_all": false}\n'
+            "```\n",
+            "Trả lời email đang mở này",
+            home_dir=asst_home,
+            hylki_bin=str(mock_hylki_script),
+        )
+        assert "Hylki" in rep_clean and any(c.get("command") == "hylki" for c in rep_cards), (rep_clean, rep_cards)
 
         # Tier-1 system & confirmation routing + Organize Folder -> Confirm -> Replay Block -> Undo
         dl_dir = asst_home / "Downloads"
@@ -2821,8 +2979,279 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         assert sanitize_assistant_display_text("Assistant: Hello") == "Hello"
         assert open_in_nidooffice(vi_home / "test.xlsx") is False
 
-    print("nido-hub self-test passed.")
     return 0
+
+
+def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
+    """Verify bilingual (VI/EN) locale detection, preferences, AST coverage, and EN runtime paths."""
+    vn_re = re.compile(
+        r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
+        r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
+    )
+
+    # 1. Locale detection matrix
+    assert i18n.detect_system_lang({}) == "vi"
+    assert i18n.detect_system_lang({"LANG": "C.UTF-8"}) == "vi"
+    assert i18n.detect_system_lang({"LANG": "POSIX"}) == "vi"
+    assert i18n.detect_system_lang({"LANG": "vi_VN.UTF-8"}) == "vi"
+    assert i18n.detect_system_lang({"LANG": "en_US.UTF-8"}) == "en"
+    assert i18n.detect_system_lang({"LC_ALL": "fr_FR.UTF-8", "LANG": "vi_VN.UTF-8"}) == "en"
+    assert i18n.detect_system_lang({"LC_MESSAGES": "vi_VN.UTF-8", "LANG": "en_US.UTF-8"}) == "vi"
+
+    # 2. Preference persistence & NIDO_HUB_LANG precedence
+    cfg_dir = root / "i18n-cfg"
+    prev_xdg = os.environ.get("XDG_CONFIG_HOME")
+    prev_lang = os.environ.get("LANG")
+    prev_hub_lang = os.environ.get("NIDO_HUB_LANG")
+    try:
+        os.environ["XDG_CONFIG_HOME"] = str(cfg_dir)
+        os.environ["LANG"] = "en_US.UTF-8"
+        os.environ.pop("NIDO_HUB_LANG", None)
+        i18n.set_lang(None)
+        i18n._PREF_CACHE = None
+
+        assert i18n.get_lang_preference() == "auto"
+        assert i18n.get_lang() == "en"
+
+        i18n.set_lang_preference("vi")
+        assert i18n.get_lang_preference() == "vi"
+        assert i18n.get_lang() == "vi"
+        assert i18n.hub_prefs_path().is_file()
+
+        os.environ["NIDO_HUB_LANG"] = "en"
+        assert i18n.get_lang() == "en"
+        os.environ.pop("NIDO_HUB_LANG", None)
+
+        i18n.set_lang_preference("en")
+        assert i18n.get_lang_preference() == "en"
+        assert i18n.get_lang() == "en"
+
+        i18n.set_lang_preference("auto")
+        assert i18n.get_lang_preference() == "auto"
+        assert i18n.get_lang() == "en"
+    finally:
+        if prev_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = prev_xdg
+        if prev_lang is None:
+            os.environ.pop("LANG", None)
+        else:
+            os.environ["LANG"] = prev_lang
+        if prev_hub_lang is None:
+            os.environ.pop("NIDO_HUB_LANG", None)
+        else:
+            os.environ["NIDO_HUB_LANG"] = prev_hub_lang
+        i18n._PREF_CACHE = None
+
+    # 3. Static VI_TO_EN table & AST i18n key coverage check
+    assert len(i18n.VI_TO_EN) >= 400, f"Unexpectedly small VI_TO_EN table: {len(i18n.VI_TO_EN)}"
+    bad_vals = [k for k, v in i18n.VI_TO_EN.items() if vn_re.search(v)]
+    assert not bad_vals, f"Vietnamese diacritics in VI_TO_EN English values: {bad_vals[:5]}"
+
+    base_dir = Path(_THIS_DIR)
+    missing_keys: list[tuple[str, int, str]] = []
+    bad_tx: list[tuple[str, int, str]] = []
+    for py_file in sorted(base_dir.glob("*.py")):
+        if py_file.name in {"i18n.py", "self_test.py"}:
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), str(py_file))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+            )
+            if fn == "tr" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                key = node.args[0].value
+                if vn_re.search(key) and key not in i18n.VI_TO_EN:
+                    missing_keys.append((py_file.name, node.lineno, key))
+            elif fn in {"_add_toast", "_set_badge_state"} and len(node.args) >= 2:
+                arg1 = node.args[1]
+                if isinstance(arg1, ast.Constant) and isinstance(arg1.value, str):
+                    if vn_re.search(arg1.value) and arg1.value not in i18n.VI_TO_EN:
+                        missing_keys.append((py_file.name, node.lineno, arg1.value))
+            elif fn in {"_make_group", "_make_plain_row"}:
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        if vn_re.search(arg.value) and arg.value not in i18n.VI_TO_EN:
+                            missing_keys.append((py_file.name, node.lineno, arg.value))
+                for kw in node.keywords:
+                    if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        if vn_re.search(kw.value.value) and kw.value.value not in i18n.VI_TO_EN:
+                            missing_keys.append((py_file.name, node.lineno, kw.value.value))
+            elif fn == "tx" and len(node.args) >= 2:
+                for sub in ast.walk(node.args[1]):
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and vn_re.search(sub.value):
+                        bad_tx.append((py_file.name, node.lineno, sub.value))
+    assert not missing_keys, f"Missing i18n.VI_TO_EN keys: {missing_keys[:5]}"
+    assert not bad_tx, f"Vietnamese diacritics in tx() EN argument: {bad_tx[:5]}"
+
+    # 3b. Verify every _lazy_attr("...") call in app.py is registered in _LAZY_EXPORTS and resolves
+    app_src_file = base_dir / "app.py"
+    if app_src_file.is_file():
+        import importlib as _imp
+
+        app_tree = ast.parse(app_src_file.read_text(encoding="utf-8"), str(app_src_file))
+        lazy_refs: set[str] = set()
+        for node in ast.walk(app_tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_lazy_attr"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                lazy_refs.add(node.args[0].value)
+        missing_lazy = sorted(r for r in lazy_refs if r not in app_mod._LAZY_EXPORTS)
+        assert not missing_lazy, f"Unregistered _lazy_attr() names in app._LAZY_EXPORTS: {missing_lazy}"
+        for sym, (mod_name, attr_name) in app_mod._LAZY_EXPORTS.items():
+            mod_obj = _imp.import_module(mod_name)
+            assert hasattr(mod_obj, attr_name), f"Broken _LAZY_EXPORTS[{sym!r}] -> {mod_name}.{attr_name}"
+
+    # 4. Live English runtime assertions
+    en_home = root / "en-home"
+    en_home.mkdir(parents=True, exist_ok=True)
+    os.environ.pop("NIDO_HUB_LANG", None)
+    i18n.set_lang("en")
+    try:
+        tabs = app_mod.get_nav_tabs()
+        assert [t[1] for t in tabs] == ["Assistant", "Apps", "Settings"], tabs
+        assert all(not vn_re.search(t[3]) for t in tabs), tabs
+
+        provs = app_mod.get_providers()
+        assert len(provs) >= 4 and all(not vn_re.search(lbl) for _, lbl in provs), provs
+
+        starters = app_mod.build_assistant_starters(en_home)
+        assert starters and all(not vn_re.search(t) and not vn_re.search(p) for t, p in starters), starters
+        assert app_mod.format_weekday_vi("Fri") == "Fri"
+
+        assert get_category_label("all") == "All"
+        assert get_source_label("vendor-apt") == "Official"
+
+        real_catalog = base_dir.parents[2] / "share/nido-hub/catalog.json"
+        if real_catalog.is_file():
+            en_store = NidoAppStore(catalog_path=real_catalog, dry_run=True, host_arch="amd64")
+            cat_items = en_store.load_catalog(include_arch_probe=False)
+            assert cat_items and all(not vn_re.search(str(it.get("description") or "")) for it in cat_items)
+
+        res_math_en = try_instant_local_command("5x6=", home_dir=en_home, manage_systemd=False)
+        assert res_math_en and "Quick calculation" in res_math_en["reply"] and "**30**" in res_math_en["reply"], res_math_en
+        res_ram_en = try_instant_local_command("Check RAM usage", home_dir=en_home, manage_systemd=False)
+        assert res_ram_en and res_ram_en["handled"] and not vn_re.search(res_ram_en["reply"]), res_ram_en
+
+        routing_en = describe_ai_routing_state(
+            "gemini",
+            "",
+            {"ollama": {"installed": False, "running": False, "installedModels": []}},
+            [],
+        )
+        assert routing_en["subtitle"] and not vn_re.search(routing_en["subtitle"]), routing_en
+
+        recs_en = recommend_local_models(
+            HardwareProfile(
+                arch="amd64",
+                cpu_cores=4,
+                ram_gb=8.0,
+                free_disk_gb=40.0,
+                gpu_name="",
+                gpu_vram_gb=0.0,
+                tier="hybrid",
+            )
+        )
+        assert recs_en and not vn_re.search(repr(recs_en)), recs_en
+
+        pptx_en = office_formatter.markdown_to_pptx_deck("# Launch Plan\n\n- Fast\n- Light", title="Launch Plan")
+        pptx_json = json.dumps(pptx_en, ensure_ascii=False)
+        assert not vn_re.search(pptx_json), pptx_json
+
+        acct_mgr = NidoAccountManager(en_home, en_home / ".nidoai", en_home / ".config/ubuntu-nido")
+        ok_bad, msg_bad, _ = acct_mgr.login("bad-email", "123")
+        assert not ok_bad and msg_bad and not vn_re.search(msg_bad), msg_bad
+
+        ok_fq, msg_fq, _ = parse_fleet_quick_config("{}")
+        assert not ok_fq and msg_fq and not vn_re.search(msg_fq), msg_fq
+
+        u_models = get_universal_adapter_models()
+        assert u_models and all(not vn_re.search(lbl) for lbl, _ in u_models.values()), u_models
+
+        # Deep URI scheme parsing + Browser Companion status checks
+        assert app_mod.parse_nido_uri("/tmp/foo.deb") is None
+        assert app_mod.parse_nido_uri("nidohub://ai") == {
+            "page": "assistant",
+            "focus_fleet": False,
+            "onboarding": False,
+            "focus_browser": False,
+        }
+        assert app_mod.parse_nido_uri("nidohub://apps")["page"] == "apps"
+        assert app_mod.parse_nido_uri("nidohub://browser")["focus_browser"] is True
+        assert app_mod.parse_nido_uri("nidohub://onboarding")["onboarding"] is True
+        assert app_mod.parse_nido_uri("nidofleet://enroll")["focus_fleet"] is True
+
+        import zipfile as _zf
+        bc_backend = app_mod.NidoHubBackend(en_home)
+        with tempfile.TemporaryDirectory(prefix="nido-bc-st-") as bc_tmp:
+            bc_root = Path(bc_tmp)
+            bc_st0 = bc_backend.get_browser_companion_status(root=bc_root)
+            assert bc_st0["installed"] is False and bc_st0["summaryEn"] and not vn_re.search(bc_st0["summaryEn"])
+            (bc_root / "usr/libexec/nido-browser-companion").mkdir(parents=True)
+            (bc_root / "usr/libexec/nido-browser-companion/nido-browser-host").write_text("#!/bin/sh\n", encoding="utf-8")
+            (bc_root / "usr/share/nido-browser-companion").mkdir(parents=True)
+            with _zf.ZipFile(bc_root / "usr/share/nido-browser-companion/browser-companion@nido-holdings.com.xpi", "w") as zf:
+                zf.writestr("META-INF/mozilla.rsa", b"sig")
+            (bc_root / "etc/firefox/policies").mkdir(parents=True)
+            (bc_root / "etc/firefox/policies/policies.json").write_text("{}\n", encoding="utf-8")
+            (bc_root / "usr/lib/mozilla/native-messaging-hosts").mkdir(parents=True)
+            (bc_root / "usr/lib/mozilla/native-messaging-hosts/com.nidoholdings.nido_browser_host.json").write_text("{}\n", encoding="utf-8")
+            bc_st1 = bc_backend.get_browser_companion_status(root=bc_root)
+            assert bc_st1["installed"] is True and bc_st1["amoSigned"] is True and bc_st1["firefoxPolicySynced"] is True
+            assert not vn_re.search(bc_st1["summaryEn"]), bc_st1["summaryEn"]
+
+        helper_bin = base_dir.parents[2] / "libexec/nido-hub/nido-pkg-helper"
+        if helper_bin.is_file():
+            h_res = subprocess.run(
+                [sys.executable, str(helper_bin), "--lang", "en", "--dry-run", "install-hardware-drivers"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            assert "Dry-run OK: install-hardware-drivers" in h_res.stdout, h_res.stdout
+    finally:
+        i18n.set_lang("vi")
+
+    # Verify every _LAZY_EXPORTS entry resolves cleanly (catches Cython/module mismatches)
+    lazy_exports = getattr(app_mod, "_LAZY_EXPORTS", {})
+    assert lazy_exports, "_LAZY_EXPORTS must not be empty"
+    for lazy_key in lazy_exports:
+        resolved = app_mod._lazy_attr(lazy_key)
+        assert resolved is not None, f"_lazy_attr({lazy_key!r}) resolved to None"
+
+    # When plaintext app.py source is present, ensure every _lazy_attr("...") call is registered
+    app_file_raw = getattr(app_mod, "__file__", None)
+    if app_file_raw:
+        app_py_path = Path(app_file_raw)
+        if app_py_path.is_file():
+            app_src_text = app_py_path.read_text(encoding="utf-8")
+            if "import base64 as _b,zlib as _z" not in app_src_text[:200]:
+                app_tree = ast.parse(app_src_text, filename=str(app_py_path))
+                called_keys = {
+                    node.args[0].value
+                    for node in ast.walk(app_tree)
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "_lazy_attr"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                }
+                missing_keys = sorted(called_keys - set(lazy_exports.keys()))
+                assert not missing_keys, f"_lazy_attr calls missing from _LAZY_EXPORTS: {missing_keys}"
+
+    print("nido-hub self-test passed.")
+    return
 
 
 if __name__ == "__main__":

@@ -10,4 +10,5 @@ APT::NeverAutoRemove {
   "^nidooffice-cli$";
   "^nidooffice-desktop$";
   "^vielotus$";
+  "^nido-browser-companion$";
 };

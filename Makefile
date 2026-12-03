@@ -1,4 +1,4 @@
-.PHONY: help assets packages ime-bridge apt-repo dev-apt dev-apt-deploy release-apt release-apt-deploy release-apt-native release-apt-native-deploy apt-check-expiry apt-renew-metadata check security-audit native-packages native-packages-amd64 native-packages-arm64 iso iso-arm64 iso-arm64-fast docker-iso clean
+.PHONY: help assets packages ime-bridge browser-companion apt-repo dev-apt dev-apt-deploy release-apt release-apt-deploy release-apt-native release-apt-native-deploy apt-check-expiry apt-renew-metadata check security-audit native-packages native-packages-amd64 native-packages-arm64 iso iso-arm64 iso-arm64-fast docker-iso clean
 
 UBUNTU_VERSION     ?= 26.04
 NIDO_VERSION       ?= 0.2.1
@@ -42,6 +42,9 @@ packages: assets
 
 ime-bridge:
 	APT_GPG_KEY="$(APT_GPG_KEY)" bash scripts/build_ime_bridge.sh --arch all --out-dir packages/vendor
+
+browser-companion:
+	APT_GPG_KEY="$(APT_GPG_KEY)" bash scripts/build_browser_companion.sh --arch all --out-dir packages/vendor
 
 apt-repo: packages
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
@@ -104,7 +107,7 @@ native-packages-arm64:
 
 release-apt-native:
 	DEB_VERSION_SUFFIX="" bash packages/build-all.sh
-	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.5_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.5_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.31_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.31_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.5_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.5_amd64.deb ]; then \
+	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.7_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.7_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.37_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.2.37_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.9_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.9_amd64.deb ]; then \
 		APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
 	fi
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+_lc="${NIDO_HUB_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-vi}}}}"
+_is_en=0
+if [[ "$_lc" == "en" ]] || [[ -n "$_lc" && "$_lc" != vi* && "$_lc" != C* && "$_lc" != POSIX* ]]; then
+  _is_en=1
+fi
+
 declare -a SELECTED_FILES=()
 
 if [[ -n "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]]; then
@@ -12,17 +18,23 @@ elif [[ "$#" -gt 0 ]]; then
 fi
 
 if [[ "${#SELECTED_FILES[@]}" -eq 0 ]]; then
-  command -v zenity >/dev/null 2>&1 && zenity --error --title="NidoBox" --text="Không có tệp nén nào được chọn."
+  _msg_none="Không có tệp nén nào được chọn."
+  [[ "$_is_en" -eq 1 ]] && _msg_none="No archive file selected."
+  command -v zenity >/dev/null 2>&1 && zenity --error --title="NidoBox" --text="$_msg_none"
   exit 1
 fi
 
 if OUTPUT="$(/usr/bin/nidobox --extract "${SELECTED_FILES[@]}" 2>&1)"; then
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send "NidoBox" "Đã giải nén an toàn ${#SELECTED_FILES[@]} tệp nén (giữ nguyên dấu Tiếng Việt)."
+    _msg_ok="Đã giải nén an toàn ${#SELECTED_FILES[@]} tệp nén (giữ nguyên dấu Tiếng Việt)."
+    [[ "$_is_en" -eq 1 ]] && _msg_ok="Safely extracted ${#SELECTED_FILES[@]} archive(s) with full UTF-8 filename preservation."
+    notify-send "NidoBox" "$_msg_ok"
   fi
 else
   if command -v zenity >/dev/null 2>&1; then
-    zenity --error --title="NidoBox — Lỗi giải nén" --text="$OUTPUT" --width=480
+    _err_title="NidoBox — Lỗi giải nén"
+    [[ "$_is_en" -eq 1 ]] && _err_title="NidoBox — Extraction Error"
+    zenity --error --title="$_err_title" --text="$OUTPUT" --width=480
   else
     printf '%s\n' "$OUTPUT" >&2
   fi

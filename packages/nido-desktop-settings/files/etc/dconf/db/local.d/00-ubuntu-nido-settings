@@ -35,21 +35,24 @@ picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
 picture-options='zoom'
 
 [org/gnome/shell]
-favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop', 'org.gnome.Ptyxis.desktop']
+favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop']
 
 [org/gnome/desktop/app-folders]
 folder-children=['System', 'Utilities', 'Media']
 
 [org/gnome/desktop/app-folders/folders/System]
-name='Hệ thống'
-apps=['org.gnome.DiskUtility.desktop', 'org.gnome.SystemMonitor.desktop', 'net.nokyan.Resources.desktop', 'org.gnome.Logs.desktop', 'org.gnome.PowerStats.desktop', 'org.gnome.baobab.desktop', 'org.gnome.seahorse.Application.desktop', 'gparted.desktop', 'gnome-language-selector.desktop', 'gnome-session-properties.desktop', 'system-config-printer.desktop', 'nm-connection-editor.desktop']
+name='NidoOS-System.directory'
+translate=true
+apps=['org.gnome.Ptyxis.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.DiskUtility.desktop', 'org.gnome.SystemMonitor.desktop', 'net.nokyan.Resources.desktop', 'org.gnome.Logs.desktop', 'org.gnome.PowerStats.desktop', 'org.gnome.baobab.desktop', 'org.gnome.seahorse.Application.desktop', 'gparted.desktop', 'gnome-language-selector.desktop', 'gnome-session-properties.desktop', 'system-config-printer.desktop', 'nm-connection-editor.desktop']
 
 [org/gnome/desktop/app-folders/folders/Utilities]
-name='Tiện ích'
+name='NidoOS-Utilities.directory'
+translate=true
 apps=['org.gnome.Calculator.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Characters.desktop', 'org.gnome.font-viewer.desktop', 'org.gnome.Evince.desktop', 'org.gnome.Papers.desktop', 'simple-scan.desktop', 'org.gnome.FileRoller.desktop', 'org.gnome.clocks.desktop', 'org.gnome.Weather.desktop', 'org.gnome.Calendar.desktop', 'org.gnome.Contacts.desktop']
 
 [org/gnome/desktop/app-folders/folders/Media]
-name='Đa phương tiện'
+name='NidoOS-Media.directory'
+translate=true
 apps=['org.gnome.Showtime.desktop', 'org.gnome.Totem.desktop', 'org.gnome.Loupe.desktop', 'org.gnome.eog.desktop', 'org.gnome.Snapshot.desktop', 'org.gnome.Cheese.desktop']
 
 [org/gnome/shell/extensions/dash-to-dock]
@@ -95,6 +98,6 @@ command='/usr/local/bin/nidoagent-quicklaunch'
 binding='<Super><Shift>a'
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom1]
-name='NidoBox Chụp & OCR'
+name='NidoBox Capture & OCR'
 command='/usr/bin/nidobox --capture'
 binding='<Super><Shift>s'

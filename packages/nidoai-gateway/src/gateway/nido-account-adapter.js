@@ -820,6 +820,24 @@ export async function executeNidoAccountUpstreamCall(params) {
         };
     }
 
+    if (Array.isArray(reqData.tools) && reqData.tools.length > 0) {
+        return {
+            ok: false,
+            emittedStreamBytes: false,
+            retriableForFailover: true,
+            status: 422,
+            model,
+            ttftMs: 0,
+            totalMs: Math.round(performance.now() - requestStartMs),
+            errorPayload: {
+                error: {
+                    type: 'unsupported_tools_backend',
+                    message: 'Nido Account text proxy does not support tool calling; failing over to configured tool-capable backend.',
+                },
+            },
+        };
+    }
+
     const prompt = buildNidoPromptFromMessages(reqData.messages, reqData.response_format);
     if (!prompt) {
         return {

@@ -9,6 +9,6 @@ Icon=com.nidoholdings.NidoHub
 StartupWMClass=com.nidoholdings.NidoHub
 Terminal=false
 Categories=System;Settings;PackageManager;Utility;
-MimeType=application/vnd.debian.binary-package;application/x-deb;application/vnd.flatpak.ref;
+MimeType=application/vnd.debian.binary-package;application/x-deb;application/vnd.flatpak.ref;x-scheme-handler/nidohub;x-scheme-handler/nidofleet;
 StartupNotify=false
 Keywords=AI;Nido;Assistant;Agent;Settings;Printer;Welcome;Update;Software;Store;Apps;DEB;Flatpak;

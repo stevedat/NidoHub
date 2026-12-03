@@ -178,4 +178,35 @@ PY
   fi
 fi
 
+# Resolve optional nidooffice:// URI deep-link into a safe local document path
+case "${1:-}" in
+  nidooffice://*)
+    RESOLVED_URI_PATH=""
+    if command -v python3 >/dev/null 2>&1; then
+      RESOLVED_URI_PATH="$(
+        python3 - "$1" <<'PY' 2>/dev/null || true
+import os, sys, urllib.parse
+from pathlib import Path
+
+raw = sys.argv[1]
+parsed = urllib.parse.urlparse(raw)
+if parsed.scheme.lower() == "nidooffice":
+    qs = urllib.parse.parse_qs(parsed.query)
+    cand = (qs.get("path") or qs.get("file") or [""])[0]
+    if not cand and parsed.netloc == "open" and parsed.path and parsed.path != "/":
+        cand = urllib.parse.unquote(parsed.path)
+    if cand and ".." not in Path(cand).parts:
+        real = Path(os.path.expanduser(cand)).resolve()
+        if real.is_file():
+            print(str(real))
+PY
+      )"
+    fi
+    shift
+    if [ -n "$RESOLVED_URI_PATH" ]; then
+      set -- "$RESOLVED_URI_PATH" "$@"
+    fi
+    ;;
+esac
+
 exec "$BIN" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} "$@"

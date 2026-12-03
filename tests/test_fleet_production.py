@@ -696,10 +696,98 @@ def run_suite_2_3_4_5_6_tls_and_concurrency() -> None:
     print("   [PASS] Suites 2–6")
 
 
+def run_suite_7_browser_policies() -> None:
+    print("7. Testing Firefox & Chromium managed browser policies (Standard + Exam Mode)...")
+    sys.path.insert(0, str(ROOT_DIR / "packages/nido-fleet-agent/files/usr/lib/nido-fleet-agent"))
+    from policy_applier import PolicyApplier
+
+    with tempfile.TemporaryDirectory(prefix="nido-browser-pol-") as tmp_str:
+        root = Path(tmp_str)
+        applier = PolicyApplier(root_dir=root, dry_run=True)
+
+        # Standard mode: ImportEnterpriseRoots + telemetry off, devtools allowed
+        res_std = applier.apply(
+            {
+                "managed": True,
+                "ai": {"mode": "user-managed"},
+                "examMode": {"active": False},
+                "network": {"profile": "standard"},
+            },
+            apply_packages=False,
+        )
+        assert res_std["ok"] is True
+        ff_std = json.loads((root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8"))["policies"]
+        assert ff_std["Certificates"]["ImportEnterpriseRoots"] is True
+        assert ff_std["DisableTelemetry"] is True
+        assert "DisableDeveloperTools" not in ff_std
+        ch_std = json.loads((root / "etc/chromium/policies/managed/nido-fleet.json").read_text(encoding="utf-8"))
+        assert ch_std["MetricsReportingEnabled"] is False
+        assert "DeveloperToolsAvailability" not in ch_std
+
+        # Base policy merge + AMO-signed XPI force_installed auto-detection
+        import zipfile
+        bc_dir = root / "usr/share/nido-browser-companion"
+        bc_dir.mkdir(parents=True, exist_ok=True)
+        (bc_dir / "firefox-policy-base.json").write_text(
+            json.dumps(
+                {
+                    "policies": {
+                        "GenerativeAI": {"Enabled": False, "Chatbot": False},
+                        "DontCheckDefaultBrowser": True,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        with zipfile.ZipFile(bc_dir / "browser-companion@nido-holdings.com.xpi", "w") as zf:
+            zf.writestr("manifest.json", "{}")
+            zf.writestr("META-INF/mozilla.rsa", b"sig")
+
+        res_merged = applier.apply(
+            {
+                "managed": True,
+                "ai": {"mode": "user-managed"},
+                "examMode": {"active": False},
+                "network": {"profile": "standard"},
+            },
+            apply_packages=False,
+        )
+        assert res_merged["ok"] is True
+        ff_merged = json.loads((root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8"))["policies"]
+        assert ff_merged["GenerativeAI"]["Enabled"] is False
+        assert ff_merged["DontCheckDefaultBrowser"] is True
+        assert ff_merged["ExtensionSettings"]["browser-companion@nido-holdings.com"]["installation_mode"] == "force_installed"
+
+        # Exam Mode: DevTools/Private/Extensions locked + domain allowlist enforced + companion force_installed
+        res_exam = applier.apply(
+            {
+                "managed": True,
+                "ai": {"mode": "managed-proxy"},
+                "examMode": {"active": True, "reason": "Final Exam"},
+                "network": {"profile": "exam", "examAllowDomains": ["exam.truong.edu.vn"]},
+            },
+            apply_packages=False,
+        )
+        assert res_exam["ok"] is True and res_exam["examModeActive"] is True
+        ff_exam = json.loads((root / "etc/firefox/policies/policies.json").read_text(encoding="utf-8"))["policies"]
+        assert ff_exam["DisableDeveloperTools"] is True
+        assert ff_exam["DisablePrivateBrowsing"] is True
+        assert ff_exam["ExtensionSettings"]["*"]["installation_mode"] == "blocked"
+        assert ff_exam["ExtensionSettings"]["browser-companion@nido-holdings.com"]["installation_mode"] == "force_installed"
+        assert ff_exam["WebsiteFilter"]["Exceptions"] == ["*://exam.truong.edu.vn/*"]
+        ch_exam = json.loads((root / "etc/chromium/policies/managed/nido-fleet.json").read_text(encoding="utf-8"))
+        assert ch_exam["DeveloperToolsAvailability"] == 2
+        assert ch_exam["IncognitoModeAvailability"] == 1
+        assert ch_exam["URLBlocklist"] == ["*"]
+        assert ch_exam["URLAllowlist"] == ["exam.truong.edu.vn"]
+    print("   [PASS] Suite 7 (Browser Policies)")
+
+
 def main() -> int:
     run_suite_1_core_tamper_and_permissions()
     run_suite_2_3_4_5_6_tls_and_concurrency()
-    print("✅ All 6 Hardened Fleet & Lab Pre-Pilot Verification Suites Passed (HTTPS TLS + 0600 Broker + Atomic Concurrency)!")
+    run_suite_7_browser_policies()
+    print("✅ All 7 Hardened Fleet & Lab Pre-Pilot Verification Suites Passed (HTTPS TLS + 0600 Broker + Browser Policies)!")
     return 0
 
 

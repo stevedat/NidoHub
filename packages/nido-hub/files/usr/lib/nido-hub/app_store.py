@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from i18n import get_lang, is_en, tx
+
 SOURCE_PRIORITY = {
     "nido-apt": 0,
     "vendor-apt": 1,
@@ -50,6 +52,14 @@ SOURCE_LABELS = {
     "webapp": "Ứng dụng Web",
 }
 
+SOURCE_LABELS_EN = {
+    "nido-apt": "NidoOS",
+    "vendor-apt": "Official",
+    "ubuntu-apt": "System",
+    "flatpak": "Flathub",
+    "webapp": "Web App",
+}
+
 CATEGORY_LABELS = {
     "all": "Tất cả",
     "nido": "Hệ thống NidoOS",
@@ -59,6 +69,28 @@ CATEGORY_LABELS = {
     "social": "Giao tiếp",
     "system": "Hệ thống",
 }
+
+CATEGORY_LABELS_EN = {
+    "all": "All",
+    "nido": "NidoOS System",
+    "browser": "Browsers",
+    "dev": "Developer",
+    "media": "Media",
+    "social": "Communication",
+    "system": "System",
+}
+
+
+def get_source_label(source: str) -> str:
+    if is_en():
+        return SOURCE_LABELS_EN.get(source, SOURCE_LABELS.get(source, source))
+    return SOURCE_LABELS.get(source, source)
+
+
+def get_category_label(category: str) -> str:
+    if is_en():
+        return CATEGORY_LABELS_EN.get(category, CATEGORY_LABELS.get(category, category))
+    return CATEGORY_LABELS.get(category, category)
 
 PKG_HELPER_DEFAULT = Path("/usr/libexec/nido-hub/nido-pkg-helper")
 VENDORS_DEFAULT = Path("/usr/share/nido-hub/vendors.json")
@@ -294,14 +326,14 @@ WEBAPP_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 def validate_webapp_spec(webapp_id: str, url: str) -> tuple[str, str]:
     wid = str(webapp_id or "").strip().lower()
     if not WEBAPP_ID_RE.match(wid):
-        raise ValueError(f"Mã ứng dụng web không hợp lệ: {webapp_id!r}")
+        raise ValueError(tx(f"Mã ứng dụng web không hợp lệ: {webapp_id!r}", f"Invalid web app ID: {webapp_id!r}"))
     clean_url = str(url or "").strip()
     if (
         not clean_url.startswith("https://")
         or len(clean_url) <= 8
         or any(c.isspace() or ord(c) < 32 for c in clean_url)
     ):
-        raise ValueError(f"Địa chỉ ứng dụng web không hợp lệ: {url!r}")
+        raise ValueError(tx(f"Địa chỉ ứng dụng web không hợp lệ: {url!r}", f"Invalid web app URL: {url!r}"))
     return wid, clean_url
 
 
@@ -344,7 +376,7 @@ def render_webapp_launcher(webapp_id: str, url: str) -> str:
 def render_webapp_desktop_entry(webapp_id: str, name: str, description: str, exec_path: str) -> str:
     wid = webapp_id.strip().lower()
     if not WEBAPP_ID_RE.match(wid):
-        raise ValueError(f"Mã ứng dụng web không hợp lệ: {webapp_id!r}")
+        raise ValueError(tx(f"Mã ứng dụng web không hợp lệ: {webapp_id!r}", f"Invalid web app ID: {webapp_id!r}"))
     safe_name = str(name or wid).replace("\n", " ").replace("\r", " ").strip()
     safe_desc = str(description or safe_name).replace("\n", " ").replace("\r", " ").strip()
     safe_exec = str(exec_path).replace("\n", " ").replace("\r", " ").strip()
@@ -485,7 +517,10 @@ class OperationHandle:
             if not self._safe_to_cancel:
                 return (
                     False,
-                    "Đang ghi gói hệ thống (dpkg commit) — không thể hủy giữa chừng để bảo toàn hệ điều hành.",
+                    tx(
+                        "Đang ghi gói hệ thống (dpkg commit) — không thể hủy giữa chừng để bảo toàn hệ điều hành.",
+                        "System packages are being committed — cancellation is disabled to protect your OS.",
+                    ),
                 )
             self._cancelled = True
             proc = self._proc
@@ -518,7 +553,7 @@ class OperationHandle:
                     proc.terminate()
                 except OSError:
                     pass
-        return True, "Đã gửi tín hiệu hủy thao tác an toàn."
+        return True, tx("Đã gửi tín hiệu hủy thao tác an toàn.", "Sent safe cancellation request.")
 
 
 class NidoAppStore:
@@ -758,13 +793,16 @@ class NidoAppStore:
         vendors = self.load_vendors()
         vendor = vendors.get(vendor_id)
         if not vendor:
-            return False, f"Không tìm thấy định nghĩa kho hãng '{vendor_id}'"
+            return False, tx(f"Không tìm thấy định nghĩa kho hãng '{vendor_id}'", f"Repository definition not found for '{vendor_id}'")
 
         declared_vendor_arches = vendor.get("supportedArches")
         if is_declared_arch_supported(declared_vendor_arches, self.host_arch) is False:
             res: tuple[bool | None, str] = (
                 False,
-                f"Kho {vendor['name']} hiện hỗ trợ: {', '.join(str(a) for a in declared_vendor_arches)} (không có {self.host_arch})",
+                tx(
+                    f"Kho {vendor['name']} hiện hỗ trợ: {', '.join(str(a) for a in declared_vendor_arches)} (không có {self.host_arch})",
+                    f"{vendor['name']} repository supports: {', '.join(str(a) for a in declared_vendor_arches)} (not {self.host_arch})",
+                ),
             )
             self._arch_cache[cache_key] = (now, res[0], res[1])
             return res
@@ -777,17 +815,20 @@ class NidoAppStore:
             raw = self.url_fetcher(release_url, 6.0).decode("utf-8", errors="replace")
             arches = parse_release_architectures(raw)
             if not arches:
-                res = (None, "Chưa xác định được danh sách kiến trúc từ Release")
+                res = (None, tx("Chưa xác định được danh sách kiến trúc từ Release", "Could not determine supported architectures from Release"))
             elif self.host_arch in arches or "all" in arches:
-                res = (True, f"Hỗ trợ native {self.host_arch} (xác minh từ Release)")
+                res = (True, tx(f"Hỗ trợ native {self.host_arch} (xác minh từ Release)", f"Supports {self.host_arch} natively"))
             else:
                 res = (
                     False,
-                    f"Kho {vendor['name']} hiện hỗ trợ: {', '.join(sorted(arches))} (không có {self.host_arch})",
+                    tx(
+                        f"Kho {vendor['name']} hiện hỗ trợ: {', '.join(sorted(arches))} (không có {self.host_arch})",
+                        f"{vendor['name']} repository supports: {', '.join(sorted(arches))} (not {self.host_arch})",
+                    ),
                 )
         except Exception:
             # Offline or unreachable: never falsely block an architecture
-            res = (None, "Chưa kiểm tra trực tuyến (sẽ kiểm tra lại khi cài)")
+            res = (None, tx("Chưa kiểm tra trực tuyến (sẽ kiểm tra lại khi cài)", "Not checked online yet (will verify on install)"))
 
         self._arch_cache[cache_key] = (now, res[0], res[1])
         return res
@@ -810,16 +851,19 @@ class NidoAppStore:
                 if self.flatpak_arch in arches:
                     dl_mb = round(int(data.get("download_size", 0)) / (1024 * 1024))
                     size_note = f" (~{dl_mb} MB)" if dl_mb > 0 else ""
-                    res = (True, f"Hỗ trợ {self.flatpak_arch} trên Flathub{size_note}")
+                    res = (True, tx(f"Hỗ trợ {self.flatpak_arch} trên Flathub{size_note}", f"Available for {self.flatpak_arch} on Flathub{size_note}"))
                 else:
                     res = (
                         False,
-                        f"Flathub hiện chỉ có bản {', '.join(str(a) for a in arches)} (chưa có {self.flatpak_arch})",
+                        tx(
+                            f"Flathub hiện chỉ có bản {', '.join(str(a) for a in arches)} (chưa có {self.flatpak_arch})",
+                            f"Flathub currently provides {', '.join(str(a) for a in arches)} (not {self.flatpak_arch})",
+                        ),
                     )
             else:
-                res = (None, "Chưa rõ kiến trúc Flathub")
+                res = (None, tx("Chưa rõ kiến trúc Flathub", "Flathub architectures unknown"))
         except Exception:
-            res = (None, "Chưa kiểm tra trực tuyến Flathub")
+            res = (None, tx("Chưa kiểm tra trực tuyến Flathub", "Flathub online check skipped"))
 
         self._arch_cache[cache_key] = (now, res[0], res[1])
         return res
@@ -841,30 +885,30 @@ class NidoAppStore:
     def check_item_arch_support(self, item: dict[str, Any]) -> tuple[bool | None, str]:
         source = item.get("source", "nido-apt")
         live_ok: bool | None = None
-        live_note = f"Kiến trúc hệ thống: {self.host_arch}"
+        live_note = tx(f"Kiến trúc hệ thống: {self.host_arch}", f"System architecture: {self.host_arch}")
         if source == "vendor-apt" and item.get("vendorId"):
             live_ok, live_note = self.probe_vendor_arch_support(str(item["vendorId"]))
         elif source == "flatpak" and item.get("flatpakId"):
             live_ok, live_note = self.probe_flathub_arch_support(str(item["flatpakId"]))
         elif source == "webapp":
-            return True, "Ứng dụng web tương thích mọi kiến trúc"
+            return True, tx("Ứng dụng web tương thích mọi kiến trúc", "Web app works on all architectures")
         elif source in ("ubuntu-apt", "nido-apt"):
             pkgs = item.get("packages", [])
             if pkgs:
                 avail = self.probe_apt_candidate_available(str(pkgs[0]), source=source)
                 if avail is True:
-                    live_ok, live_note = True, f"Có sẵn gói .deb native cho {self.host_arch}"
+                    live_ok, live_note = True, tx(f"Có sẵn gói .deb native cho {self.host_arch}", f"Native package available for {self.host_arch}")
                 elif avail is False:
-                    live_ok, live_note = False, f"Không tìm thấy gói .deb trên APT cho {self.host_arch}"
+                    live_ok, live_note = False, tx(f"Không tìm thấy gói .deb trên APT cho {self.host_arch}", f"No package found in repository for {self.host_arch}")
                 else:
-                    live_ok, live_note = None, f"Chưa đồng bộ chỉ mục APT cục bộ (kiến trúc: {self.host_arch})"
+                    live_ok, live_note = None, tx(f"Chưa đồng bộ chỉ mục APT cục bộ (kiến trúc: {self.host_arch})", f"Local package index not synced yet ({self.host_arch})")
 
         if live_ok is not None:
             return live_ok, live_note
 
         declared_ok = is_declared_arch_supported(item.get("arches"), self.host_arch)
         if declared_ok is False:
-            return False, f"Không hỗ trợ kiến trúc {self.host_arch}"
+            return False, tx(f"Không hỗ trợ kiến trúc {self.host_arch}", f"Does not support {self.host_arch}")
         return live_ok, live_note
 
     def load_catalog_entries(
@@ -927,22 +971,25 @@ class NidoAppStore:
                     declared_ok = is_declared_arch_supported(declared_arches, self.host_arch)
                     if declared_ok is False:
                         arch_supported = False
-                        arch_note = f"Không hỗ trợ kiến trúc {self.host_arch}"
+                        arch_note = tx(f"Không hỗ trợ kiến trúc {self.host_arch}", f"Does not support {self.host_arch}")
 
             if hide_unsupported and arch_supported is False and not installed:
                 continue
 
-            is_system_app = bool(entry.get("systemApp", source == "nido-apt"))
-            is_protected = bool(entry.get("protected", False) or is_system_app or source == "nido-apt")
+            is_core_pkg = any(p in NIDO_CORE_PACKAGE_NAMES for p in pkgs)
+            is_system_app = bool(entry.get("systemApp", source == "nido-apt")) or is_core_pkg
+            is_protected = bool(entry.get("protected", False) or is_system_app or is_core_pkg)
+            disp_name = str((entry.get("nameEn") if is_en() and entry.get("nameEn") else entry.get("name")) or "")
+            disp_desc = str((entry.get("descriptionEn") if is_en() and entry.get("descriptionEn") else entry.get("description")) or "")
 
             items.append(
                 {
                     "id": str(entry.get("id", "")),
-                    "name": str(entry.get("name", "")),
-                    "description": str(entry.get("description", "")),
+                    "name": disp_name,
+                    "description": disp_desc,
                     "category": str(entry.get("category", "system")),
                     "source": source,
-                    "sourceLabel": SOURCE_LABELS.get(source, source),
+                    "sourceLabel": get_source_label(source),
                     "vendorId": vendor_id,
                     "packages": pkgs,
                     "flatpakId": flatpak_id,
@@ -1098,18 +1145,24 @@ class NidoAppStore:
                         if hide_unsupported and arch_ok is False and not is_installed:
                             continue
                         arch_note = (
-                            f"Hỗ trợ {self.flatpak_arch} trên Flathub"
+                            tx(
+                                f"Hỗ trợ {self.flatpak_arch} trên Flathub",
+                                f"Available for {self.flatpak_arch} on Flathub",
+                            )
                             if arch_ok
-                            else f"Flathub chỉ hỗ trợ {', '.join(str(a) for a in arches)}"
+                            else tx(
+                                f"Flathub chỉ hỗ trợ {', '.join(str(a) for a in arches)}",
+                                f"Flathub supports {', '.join(str(a) for a in arches)} only",
+                            )
                         )
                     results.append(
                         {
                             "id": f"flatpak-{app_id}",
                             "name": str(hit.get("name") or app_id),
-                            "description": str(hit.get("summary") or "Ứng dụng từ Flathub"),
+                            "description": str(hit.get("summary") or tx("Ứng dụng từ Flathub", "Application from Flathub")),
                             "category": "social",
                             "source": "flatpak",
-                            "sourceLabel": SOURCE_LABELS["flatpak"],
+                            "sourceLabel": get_source_label("flatpak"),
                             "vendorId": "",
                             "packages": [],
                             "flatpakId": app_id,
@@ -1153,12 +1206,13 @@ class NidoAppStore:
 
     def build_privileged_command(self, helper_args: list[str]) -> list[str]:
         helper = str(self.pkg_helper_path)
+        full_args = ["--lang", get_lang(), *helper_args]
         if os.geteuid() == 0:
-            return [helper, *helper_args]
+            return [helper, *full_args]
         pkexec = shutil.which("pkexec")
         if not pkexec:
-            raise RuntimeError("Cần Polkit (pkexec) để thực hiện thao tác quản trị gói.")
-        return [pkexec, helper, *helper_args]
+            raise RuntimeError(tx("Cần Polkit (pkexec) để thực hiện thao tác quản trị gói.", "Administrator authentication helper is required for package management."))
+        return [pkexec, helper, *full_args]
 
     def _run_streaming_helper(
         self,
@@ -1204,9 +1258,9 @@ class NidoAppStore:
 
         rc = proc.wait()
         if handle.cancelled:
-            return False, "Đã hủy thao tác cài đặt/cập nhật.", False
+            return False, tx("Đã hủy thao tác cài đặt/cập nhật.", "Install or update canceled."), False
         if rc == 0:
-            return True, last_msg or "Hoàn tất thành công.", False
+            return True, last_msg or tx("Hoàn tất thành công.", "Completed successfully."), False
 
         joined_err = " | ".join(list(error_lines)[-3:]) if error_lines else last_msg
         low = joined_err.lower()
@@ -1214,14 +1268,17 @@ class NidoAppStore:
             k in low for k in ("dpkg was interrupted", "unmet dependencies", "dpkg --configure", "broken packages")
         )
         if rc in (126, 127) and "dismissed" in low:
-            return False, "Đã hủy xác thực quản trị Polkit.", False
+            return False, tx("Đã hủy xác thực quản trị Polkit.", "Administrator authentication canceled."), False
         if "textual authentication agent" in low or "no polkit authentication agent" in low:
             return (
                 False,
-                "Không tìm thấy hộp thoại xác thực Polkit trong phiên hiện tại (hãy mở NidoHub từ biểu tượng trên Dock/Menu ứng dụng).",
+                tx(
+                    "Không tìm thấy hộp thoại xác thực Polkit trong phiên hiện tại (hãy mở NidoHub từ biểu tượng trên Dock/Menu ứng dụng).",
+                    "Authentication prompt unavailable in this session (launch NidoHub from the Dock or App Grid).",
+                ),
                 False,
             )
-        return False, joined_err or f"Thao tác gói thất bại (mã lỗi {rc}).", needs_repair
+        return False, joined_err or tx(f"Thao tác gói thất bại (mã lỗi {rc}).", f"Package operation failed (exit code {rc})."), needs_repair
 
     def invalidate_caches(self) -> None:
         self._flatpak_updates_cache = None
@@ -1243,14 +1300,14 @@ class NidoAppStore:
         handle: OperationHandle | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
-        op = handle or OperationHandle(label=f"Cài đặt {item.get('name', '')}")
+        op = handle or OperationHandle(label=tx(f"Cài đặt {item.get('name', '')}", f"Install {item.get('name', '')}"))
         source = item.get("source", "nido-apt")
 
         if source == "vendor-apt":
             vendor_id = str(item.get("vendorId", "")).strip()
             pkgs = [str(p) for p in item.get("packages", []) if p]
             if not vendor_id or not pkgs:
-                return False, "Thiếu thông tin kho hãng hoặc tên gói.", False
+                return False, tx("Thiếu thông tin kho hãng hoặc tên gói.", "Missing repository or package information."), False
             ok_arch, arch_note = self.probe_vendor_arch_support(vendor_id)
             if ok_arch is False:
                 return False, arch_note, False
@@ -1261,7 +1318,7 @@ class NidoAppStore:
         if source in ("nido-apt", "ubuntu-apt"):
             pkgs = [str(p) for p in item.get("packages", []) if p]
             if not pkgs:
-                return False, "Danh sách gói trống.", False
+                return False, tx("Danh sách gói trống.", "Package list is empty."), False
             return self._run_mutating_helper(
                 ["install-apt", *pkgs], op, on_progress=on_progress
             )
@@ -1269,7 +1326,7 @@ class NidoAppStore:
         if source == "flatpak":
             app_id = str(item.get("flatpakId", "")).strip()
             if not app_id or not re.match(r"^[A-Za-z0-9_.-]+$", app_id):
-                return False, f"Mã ứng dụng Flatpak không hợp lệ: {app_id!r}", False
+                return False, tx(f"Mã ứng dụng Flatpak không hợp lệ: {app_id!r}", f"Invalid Flatpak app ID: {app_id!r}"), False
             ok_arch, arch_note = self.probe_flathub_arch_support(app_id)
             if ok_arch is False:
                 return False, arch_note, False
@@ -1290,7 +1347,7 @@ class NidoAppStore:
             color = str(item.get("webappColor") or "#0D9488")
             glyph = str(item.get("webappGlyph") or name[:1] or "W")
             if on_progress:
-                on_progress(35, f"Đang tạo lối tắt ứng dụng web {name}...", False)
+                on_progress(35, tx(f"Đang tạo lối tắt ứng dụng web {name}...", f"Creating web app shortcut for {name}..."), False)
             icon_dir = self.home_dir / ".local/share/icons/hicolor/scalable/apps"
             bin_dir = self.home_dir / ".local/bin"
             apps_dir = self.home_dir / ".local/share/applications"
@@ -1315,10 +1372,10 @@ class NidoAppStore:
                 subprocess.run([upd_db, str(apps_dir)], capture_output=True, check=False)
             self.invalidate_caches()
             if on_progress:
-                on_progress(100, f"Đã cài đặt ứng dụng web {name}.", False)
-            return True, f"Đã cài đặt ứng dụng web {name}.", False
+                on_progress(100, tx(f"Đã cài đặt ứng dụng web {name}.", f"Installed web app {name}."), False)
+            return True, tx(f"Đã cài đặt ứng dụng web {name}.", f"Installed web app {name}."), False
 
-        return False, f"Nguồn cài đặt không hỗ trợ: {source}", False
+        return False, tx(f"Nguồn cài đặt không hỗ trợ: {source}", f"Unsupported install source: {source}"), False
 
     def remove_item(
         self,
@@ -1326,15 +1383,27 @@ class NidoAppStore:
         handle: OperationHandle | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
-        op = handle or OperationHandle(label=f"Gỡ {item.get('name', '')}")
-        if item.get("protected") or item.get("systemApp") or item.get("source") == "nido-apt":
-            return False, "Không thể gỡ thành phần cốt lõi của hệ thống.", False
+        op = handle or OperationHandle(label=tx(f"Gỡ {item.get('name', '')}", f"Remove {item.get('name', '')}"))
+        pkgs_rem = [str(p) for p in item.get("packages", []) if p]
+        is_core_pkg = any(p in NIDO_CORE_PACKAGE_NAMES for p in pkgs_rem)
+        explicit_optional = (
+            item.get("systemApp") is False
+            and item.get("protected") is False
+            and not is_core_pkg
+        )
+        if not explicit_optional and (
+            item.get("protected")
+            or item.get("systemApp")
+            or item.get("source") == "nido-apt"
+            or is_core_pkg
+        ):
+            return False, tx("Không thể gỡ thành phần cốt lõi của hệ thống.", "Core system components cannot be removed."), False
 
         source = item.get("source", "nido-apt")
         if source == "webapp":
             wid = str(item.get("webappId", "")).strip().lower()
             if not WEBAPP_ID_RE.match(wid):
-                return False, f"Mã ứng dụng web không hợp lệ: {item.get('webappId')!r}", False
+                return False, tx(f"Mã ứng dụng web không hợp lệ: {item.get('webappId')!r}", f"Invalid web app ID: {item.get('webappId')!r}"), False
             apps_dir = self.home_dir / ".local/share/applications"
             targets = (
                 apps_dir / f"nido-webapp-{wid}.desktop",
@@ -1350,16 +1419,16 @@ class NidoAppStore:
             self.invalidate_caches()
             name = str(item.get("name") or wid)
             if on_progress:
-                on_progress(100, f"Đã gỡ {name}.", False)
-            return True, f"Đã gỡ {name}.", False
+                on_progress(100, tx(f"Đã gỡ {name}.", f"Removed {name}."), False)
+            return True, tx(f"Đã gỡ {name}.", f"Removed {name}."), False
         if source == "flatpak":
             app_id = str(item.get("flatpakId", "")).strip()
             fp = shutil.which("flatpak")
             if not fp:
-                return False, "Chưa cài đặt Flatpak.", False
+                return False, tx("Chưa cài đặt Flatpak.", "Flatpak is not installed."), False
             op.set_safe_to_cancel(False)
             if on_progress:
-                on_progress(35, f"Đang gỡ ứng dụng Flatpak {app_id}...", False)
+                on_progress(35, tx(f"Đang gỡ ứng dụng Flatpak {app_id}...", f"Removing Flatpak app {app_id}..."), False)
             res = subprocess.run(
                 [fp, "uninstall", "--user", "-y", "--noninteractive", app_id],
                 capture_output=True,
@@ -1369,9 +1438,9 @@ class NidoAppStore:
             if res.returncode == 0:
                 self.invalidate_caches()
                 if on_progress:
-                    on_progress(100, f"Đã gỡ {app_id}.", False)
-                return True, f"Đã gỡ thành công {item.get('name', app_id)}.", False
-            return False, (res.stderr or res.stdout or "Lỗi gỡ Flatpak").strip(), False
+                    on_progress(100, tx(f"Đã gỡ {app_id}.", f"Removed {app_id}."), False)
+                return True, tx(f"Đã gỡ thành công {item.get('name', app_id)}.", f"Removed {item.get('name', app_id)}."), False
+            return False, (res.stderr or res.stdout or tx("Lỗi gỡ Flatpak", "Flatpak removal failed")).strip(), False
 
         pkgs = [str(p) for p in item.get("packages", []) if p]
         return self._run_mutating_helper(["remove-apt", *pkgs], op, on_progress=on_progress)
@@ -1385,7 +1454,14 @@ class NidoAppStore:
         fp = shutil.which("flatpak")
         if not fp:
             if on_progress:
-                on_progress(5, "Cần cài nền tảng Flatpak lần đầu (chỉ ~2 MB, không kèm app rác)...", True)
+                on_progress(
+                    5,
+                    tx(
+                        "Cần cài nền tảng Flatpak lần đầu (chỉ ~2 MB, không kèm app rác)...",
+                        "Setting up Flatpak runtime for first use (~2 MB)...",
+                    ),
+                    True,
+                )
             ok_fp, msg_fp, needs_rep = self._run_streaming_helper(
                 ["ensure-flathub"], op, on_progress=on_progress
             )
@@ -1393,7 +1469,7 @@ class NidoAppStore:
                 return False, msg_fp, needs_rep
             fp = shutil.which("flatpak")
             if not fp:
-                return False, "Không tìm thấy lệnh flatpak sau khi cài đặt.", False
+                return False, tx("Không tìm thấy lệnh flatpak sau khi cài đặt.", "flatpak command not found after installation."), False
 
         # Register user-scoped Flathub remote without needing root
         subprocess.run(
@@ -1404,7 +1480,7 @@ class NidoAppStore:
         )
 
         if on_progress:
-            on_progress(15, f"Đang tải và cài đặt {app_id} từ Flathub (--user)...", True)
+            on_progress(15, tx(f"Đang tải và cài đặt {app_id} từ Flathub (--user)...", f"Downloading and installing {app_id} from Flathub..."), True)
         proc = subprocess.Popen(
             [fp, "install", "--user", "-y", "--noninteractive", "flathub", app_id],
             stdout=subprocess.PIPE,
@@ -1428,19 +1504,19 @@ class NidoAppStore:
 
         rc = proc.wait()
         if op.cancelled:
-            return False, "Đã hủy tải ứng dụng Flathub.", False
+            return False, tx("Đã hủy tải ứng dụng Flathub.", "Flathub download canceled."), False
         if rc == 0:
             if on_progress:
-                on_progress(100, f"Đã cài đặt {app_id} từ Flathub.", False)
-            return True, f"Đã cài đặt thành công {app_id} (Flathub).", False
-        return False, (" | ".join(list(last_lines)[-2:]) or f"Lỗi cài Flatpak (mã {rc})"), False
+                on_progress(100, tx(f"Đã cài đặt {app_id} từ Flathub.", f"Installed {app_id} from Flathub."), False)
+            return True, tx(f"Đã cài đặt thành công {app_id} (Flathub).", f"Installed {app_id} from Flathub."), False
+        return False, (" | ".join(list(last_lines)[-2:]) or tx(f"Lỗi cài Flatpak (mã {rc})", f"Flatpak install failed (code {rc})")), False
 
     def refresh_apt_index(
         self,
         handle: OperationHandle | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
-        op = handle or OperationHandle(label="Kiểm tra bản cập nhật mới")
+        op = handle or OperationHandle(label=tx("Kiểm tra bản cập nhật mới", "Check for Updates"))
         return self._run_mutating_helper(["refresh-apt"], op, on_progress=on_progress)
 
     def upgrade_scope(
@@ -1450,11 +1526,11 @@ class NidoAppStore:
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
         if scope not in ("nido", "ubuntu", "security"):
-            return False, f"Phạm vi cập nhật không hợp lệ: {scope!r}", False
+            return False, tx(f"Phạm vi cập nhật không hợp lệ: {scope!r}", f"Invalid update scope: {scope!r}"), False
         labels = {
-            "nido": "Cập nhật NidoOS",
-            "security": "Cài đặt bản vá bảo mật Ubuntu",
-            "ubuntu": "Cập nhật bảo mật & nền tảng Ubuntu",
+            "nido": tx("Cập nhật NidoOS", "Update NidoOS"),
+            "security": tx("Cài đặt bản vá bảo mật Ubuntu", "Install Ubuntu Security Patches"),
+            "ubuntu": tx("Cập nhật bảo mật & nền tảng Ubuntu", "Update Ubuntu Security & Base System"),
         }
         op = handle or OperationHandle(label=labels[scope])
         return self._run_mutating_helper(["upgrade-scope", scope], op, on_progress=on_progress)
@@ -1464,7 +1540,7 @@ class NidoAppStore:
         handle: OperationHandle | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
-        op = handle or OperationHandle(label="Cập nhật hệ thống")
+        op = handle or OperationHandle(label=tx("Cập nhật hệ thống", "System Update"))
         ok, msg, needs_rep = self._run_mutating_helper(["upgrade-apt"], op, on_progress=on_progress)
         if not ok:
             return False, msg, needs_rep
@@ -1472,7 +1548,7 @@ class NidoAppStore:
         fp = shutil.which("flatpak")
         if fp:
             if on_progress:
-                on_progress(92, "Đang kiểm tra cập nhật ứng dụng Flatpak...", True)
+                on_progress(92, tx("Đang kiểm tra cập nhật ứng dụng Flatpak...", "Checking for Flatpak app updates..."), True)
             subprocess.run(
                 [fp, "update", "--user", "-y", "--noninteractive"],
                 capture_output=True,
@@ -1481,8 +1557,8 @@ class NidoAppStore:
             )
             self.invalidate_caches()
         if on_progress:
-            on_progress(100, "Hệ thống đã được cập nhật mới nhất.", False)
-        return True, "Đã cập nhật xong các gói APT và Flatpak.", False
+            on_progress(100, tx("Hệ thống đã được cập nhật mới nhất.", "Your system is up to date."), False)
+        return True, tx("Đã cập nhật xong các gói APT và Flatpak.", "Updated all system and Flatpak packages."), False
 
     def probe_update_buckets(
         self,
@@ -1526,14 +1602,14 @@ class NidoAppStore:
         handle: OperationHandle | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> tuple[bool, str, bool]:
-        op = handle or OperationHandle(label="Khôi phục APT")
+        op = handle or OperationHandle(label=tx("Khôi phục APT", "Repair Packages"))
         return self._run_streaming_helper(["repair-apt"], op, on_progress=on_progress)
 
     def inspect_local_deb(self, deb_path: Path) -> dict[str, Any]:
         """Read Debian package metadata without root privileges."""
         resolved = deb_path.expanduser().resolve()
         if not resolved.is_file() or resolved.suffix.lower() != ".deb":
-            raise ValueError(f"Không tìm thấy tệp .deb hợp lệ: {resolved}")
+            raise ValueError(tx(f"Không tìm thấy tệp .deb hợp lệ: {resolved}", f"Valid .deb file not found: {resolved}"))
         dpkg_deb = shutil.which("dpkg-deb")
         if not dpkg_deb:
             return {
@@ -1550,7 +1626,7 @@ class NidoAppStore:
             check=False,
         )
         if res.returncode != 0:
-            raise ValueError(f"Tệp .deb bị hỏng hoặc không hợp lệ: {resolved.name}")
+            raise ValueError(tx(f"Tệp .deb bị hỏng hoặc không hợp lệ: {resolved.name}", f"Corrupted or invalid .deb file: {resolved.name}"))
         fields: dict[str, str] = {}
         for line in res.stdout.splitlines():
             if ":" in line and not line.startswith(" "):
@@ -1572,8 +1648,8 @@ class NidoAppStore:
     ) -> tuple[bool, str, bool]:
         resolved = deb_path.expanduser().resolve()
         if not resolved.is_file() or resolved.suffix.lower() != ".deb":
-            return False, f"Tệp gói .deb không hợp lệ: {resolved}", False
-        op = handle or OperationHandle(label=f"Cài đặt {resolved.name}")
+            return False, tx(f"Tệp gói .deb không hợp lệ: {resolved}", f"Invalid .deb package file: {resolved}"), False
+        op = handle or OperationHandle(label=tx(f"Cài đặt {resolved.name}", f"Install {resolved.name}"))
         return self._run_mutating_helper(
             ["install-local-deb", str(resolved)], op, on_progress=on_progress
         )
@@ -1586,8 +1662,8 @@ class NidoAppStore:
     ) -> tuple[bool, str, bool]:
         resolved = ref_path.expanduser().resolve()
         if not resolved.is_file():
-            return False, f"Không tìm thấy tệp Flatpak: {resolved}", False
-        op = handle or OperationHandle(label=f"Cài đặt {resolved.name}")
+            return False, tx(f"Không tìm thấy tệp Flatpak: {resolved}", f"Flatpak file not found: {resolved}"), False
+        op = handle or OperationHandle(label=tx(f"Cài đặt {resolved.name}", f"Install {resolved.name}"))
         fp = shutil.which("flatpak")
         if not fp:
             ok_fp, msg_fp, needs_rep = self._run_streaming_helper(
@@ -1597,9 +1673,9 @@ class NidoAppStore:
                 return False, msg_fp, needs_rep
             fp = shutil.which("flatpak")
             if not fp:
-                return False, "Không tìm thấy lệnh flatpak sau khi cài đặt.", False
+                return False, tx("Không tìm thấy lệnh flatpak sau khi cài đặt.", "flatpak command not found after installation."), False
         if on_progress:
-            on_progress(20, f"Đang cài đặt {resolved.name} qua Flatpak (--user)...", True)
+            on_progress(20, tx(f"Đang cài đặt {resolved.name} qua Flatpak (--user)...", f"Installing {resolved.name} via Flatpak..."), True)
         proc = subprocess.Popen(
             [fp, "install", "--user", "-y", "--noninteractive", "--from", str(resolved)],
             stdout=subprocess.PIPE,
@@ -1621,12 +1697,12 @@ class NidoAppStore:
                 on_progress(min(98, max(20, pct)), line[:150], True)
         rc = proc.wait()
         if op.cancelled:
-            return False, "Đã hủy cài đặt tệp Flatpak.", False
+            return False, tx("Đã hủy cài đặt tệp Flatpak.", "Flatpak installation canceled."), False
         if rc == 0:
             if on_progress:
-                on_progress(100, f"Đã cài đặt xong {resolved.name}.", False)
-            return True, f"Đã cài đặt thành công {resolved.name} (Flatpak).", False
-        return False, (" | ".join(last_lines[-2:]) or f"Lỗi cài Flatpak (mã {rc})"), False
+                on_progress(100, tx(f"Đã cài đặt xong {resolved.name}.", f"Installed {resolved.name}."), False)
+            return True, tx(f"Đã cài đặt thành công {resolved.name} (Flatpak).", f"Installed {resolved.name} via Flatpak."), False
+        return False, (" | ".join(last_lines[-2:]) or tx(f"Lỗi cài Flatpak (mã {rc})", f"Flatpak install failed (code {rc})")), False
 
     def probe_system_maintenance_status(self) -> dict[str, Any]:
         """Inspect upstream Ubuntu security updates & fwupd firmware independently of NidoHub."""

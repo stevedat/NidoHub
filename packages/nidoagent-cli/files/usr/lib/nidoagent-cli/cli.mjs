@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.5';
+const VERSION = '0.2.9';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -440,6 +440,8 @@ function readSanitizedNidoAccount() {
 function collectCapabilities() {
   const officeCliPath = whichBinary(process.env.NIDOOFFICE_BIN || 'nidooffice');
   const nidoboxPath = whichBinary('nidobox');
+  const nidocutCliPath = whichBinary(process.env.NIDOCUT_BIN || 'nidocut');
+  const nidocutMcpPath = whichBinary(process.env.NIDOCUT_MCP_BIN || 'nidocut-mcp');
   const tesseractPath = whichBinary('tesseract');
   const signedInMap = new Map(readSignedInAgentClis().map((a) => [a.id, a]));
   const agents = {};
@@ -480,10 +482,21 @@ function collectCapabilities() {
         Boolean(whichBinary('vielotus-setup')),
       vielotusZeroUnderline: fs.existsSync('/usr/lib/ibus/nido-ibus-vielotus'),
     },
-    email: {
-      geary: Boolean(whichBinary('geary')),
-      himalaya: Boolean(whichBinary('himalaya')),
-    },
+    email: (() => {
+      const hylkiPath = whichBinary('hylki');
+      const xdgRuntime = (process.env.XDG_RUNTIME_DIR || '').trim();
+      const mcpSock =
+        xdgRuntime &&
+        (fs.existsSync(path.join(xdgRuntime, 'hylki', 'mcp.sock')) ||
+          fs.existsSync(path.join(xdgRuntime, 'app', 'co.hyprlab.Hylki', 'mcp.sock')));
+      return {
+        hylki: Boolean(hylkiPath),
+        ...(hylkiPath ? { hylkiPath } : {}),
+        hylkiMcpSocket: Boolean(mcpSock),
+        geary: Boolean(whichBinary('geary')),
+        himalaya: Boolean(whichBinary('himalaya')),
+      };
+    })(),
     nidoAccount: {
       signedIn: nidoAccount.signedIn,
       ...(nidoAccount.email ? { email: nidoAccount.email } : {}),
@@ -497,6 +510,13 @@ function collectCapabilities() {
       imagemagick: Boolean(whichBinary('magick') || whichBinary('convert')),
       pandoc: Boolean(whichBinary('pandoc')),
       inkscape: Boolean(whichBinary('inkscape')),
+    },
+    video: {
+      nidocut: Boolean(nidocutCliPath),
+      ...(nidocutCliPath ? { cliPath: nidocutCliPath } : {}),
+      mcp: Boolean(nidocutMcpPath),
+      ...(nidocutMcpPath ? { mcpPath: nidocutMcpPath } : {}),
+      app: fs.existsSync('/Applications/NidoCut.app'),
     },
     skills: {
       dir: skillsDir,
@@ -2818,11 +2838,34 @@ async function cmdChat(args = []) {
     warmAgy.ensureStarted();
   }
 
+  let systemPrompt = 'Bạn là NidoAgent — trợ lý điều phối công việc trên NidoOS. Trả lời rõ ràng, hữu ích.';
+  const nidoCutPromptFile = (process.env.NIDOCUT_SYSTEM_PROMPT_FILE || '').trim();
+  if (nidoCutPromptFile && fs.existsSync(nidoCutPromptFile)) {
+    try {
+      const stat = fs.statSync(nidoCutPromptFile);
+      if (stat.isFile() && stat.size > 0 && stat.size <= 65_536) {
+        const extraPrompt = fs.readFileSync(nidoCutPromptFile, 'utf8').trim();
+        if (extraPrompt) {
+          systemPrompt += `\n\n${extraPrompt}`;
+        }
+      }
+    } catch {
+      // ignore unreadable external prompt file
+    }
+  }
+  const nidoCutMcpBin = (process.env.NIDOCUT_MCP_EXECUTABLE || '').trim();
+  const nidoCutSkillsDir = (process.env.NIDOCUT_SKILLS_DIR || '').trim();
+  if (nidoCutMcpBin || nidoCutSkillsDir) {
+    const meta = [];
+    if (nidoCutMcpBin) meta.push(`NidoCut MCP executable: ${nidoCutMcpBin}`);
+    if (nidoCutSkillsDir) meta.push(`NidoCut skills directory: ${nidoCutSkillsDir}`);
+    systemPrompt += `\n\n[NidoCut Host Context]\n${meta.join('\n')}`;
+  }
+
   const messages = [
     {
       role: 'system',
-      content:
-        'Bạn là NidoAgent — trợ lý điều phối công việc trên NidoOS. Trả lời rõ ràng, hữu ích.',
+      content: systemPrompt,
     },
     ...restoredMessages,
   ];

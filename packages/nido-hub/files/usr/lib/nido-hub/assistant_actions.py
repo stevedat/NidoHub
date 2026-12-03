@@ -7,7 +7,9 @@ import datetime
 import json
 import os
 import re
+import select
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -17,6 +19,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+
+from i18n import tx
 
 PENDING_TTL_SECONDS = 900.0
 MAX_PENDING_ACTIONS = 20
@@ -29,9 +33,10 @@ KNOWN_APPS: dict[str, tuple[str, list[str]]] = {
     "office": ("NidoOffice", ["nidooffice-desktop"]),
     "word": ("NidoOffice", ["nidooffice-desktop"]),
     "excel": ("NidoOffice", ["nidooffice-desktop"]),
+    "hylki": ("Hylki Email", ["hylki"]),
     "geary": ("Geary Email", ["geary"]),
-    "email": ("Geary Email", ["geary"]),
-    "mail": ("Geary Email", ["geary"]),
+    "email": ("Email", ["hylki", "geary"]),
+    "mail": ("Email", ["hylki", "geary"]),
     "calendar": ("Lịch GNOME", ["gnome-calendar"]),
     "lich": ("Lịch GNOME", ["gnome-calendar"]),
     "lịch": ("Lịch GNOME", ["gnome-calendar"]),
@@ -43,12 +48,20 @@ KNOWN_APPS: dict[str, tuple[str, list[str]]] = {
     "ptyxis": ("Terminal", ["ptyxis", "gnome-terminal"]),
     "nidobox": ("NidoBox", ["nidobox"]),
     "calculator": ("Máy tính", ["gnome-calculator"]),
+    "calc": ("Máy tính", ["gnome-calculator"]),
     "maytinh": ("Máy tính", ["gnome-calculator"]),
     "máy tính": ("Máy tính", ["gnome-calculator"]),
     "browser": ("Trình duyệt", ["firefox", "brave-browser", "google-chrome"]),
     "trinhduyet": ("Trình duyệt", ["firefox", "brave-browser", "google-chrome"]),
     "trình duyệt": ("Trình duyệt", ["firefox", "brave-browser", "google-chrome"]),
     "firefox": ("Firefox", ["firefox"]),
+}
+
+_APP_TITLE_EN: dict[str, str] = {
+    "Lịch GNOME": "GNOME Calendar",
+    "Tệp (Nautilus)": "Files (Nautilus)",
+    "Máy tính": "Calculator",
+    "Trình duyệt": "Web Browser",
 }
 
 SETTINGS_PANELS: dict[str, tuple[str, str]] = {
@@ -59,20 +72,36 @@ SETTINGS_PANELS: dict[str, tuple[str, str]] = {
     "mạng": ("Mạng", "network"),
     "bluetooth": ("Bluetooth", "bluetooth"),
     "sound": ("Âm thanh", "sound"),
+    "audio": ("Âm thanh", "sound"),
     "amthanh": ("Âm thanh", "sound"),
     "âm thanh": ("Âm thanh", "sound"),
     "display": ("Màn hình", "display"),
+    "screen": ("Màn hình", "display"),
     "manhinh": ("Màn hình", "display"),
     "màn hình": ("Màn hình", "display"),
     "power": ("Nguồn & Pin", "power"),
+    "battery": ("Nguồn & Pin", "power"),
     "pin": ("Nguồn & Pin", "power"),
     "printers": ("Máy in", "printers"),
+    "printer": ("Máy in", "printers"),
     "mayin": ("Máy in", "printers"),
     "máy in": ("Máy in", "printers"),
     "online-accounts": ("Tài khoản trực tuyến", "online-accounts"),
     "users": ("Người dùng", "users"),
     "system": ("Hệ thống", "system"),
     "about": ("Giới thiệu", "about"),
+}
+
+_PANEL_TITLE_EN: dict[str, str] = {
+    "Mạng": "Network",
+    "Âm thanh": "Sound",
+    "Màn hình": "Display",
+    "Nguồn & Pin": "Power & Battery",
+    "Máy in": "Printers",
+    "Tài khoản trực tuyến": "Online Accounts",
+    "Người dùng": "Users",
+    "Hệ thống": "System",
+    "Giới thiệu": "About",
 }
 
 ALLOWED_ORGANIZE_FOLDERS: dict[str, str] = {
@@ -140,9 +169,13 @@ def _default_runner(cmd: list[str], stdin_text: str | None = None, timeout: floa
         )
         return ActionExecResult(proc.returncode, proc.stdout or "", proc.stderr or "")
     except FileNotFoundError:
-        return ActionExecResult(127, "", f"Không tìm thấy lệnh: {cmd[0]}")
+        return ActionExecResult(127, "", tx(f"Không tìm thấy lệnh: {cmd[0]}", f"Command not found: {cmd[0]}"))
     except subprocess.TimeoutExpired:
-        return ActionExecResult(124, "", f"Lệnh vượt quá thời gian chờ ({int(timeout)} giây).")
+        return ActionExecResult(
+            124,
+            "",
+            tx(f"Lệnh vượt quá thời gian chờ ({int(timeout)} giây).", f"Command timed out ({int(timeout)}s)."),
+        )
     except OSError as exc:
         return ActionExecResult(1, "", str(exc))
 
@@ -208,7 +241,7 @@ def resolve_path_within_home(raw_path: str | Path, home_dir: Path | None = None)
     home = (home_dir or Path.home()).resolve()
     raw_str = str(raw_path or "").strip()
     if not raw_str:
-        return False, None, "Đường dẫn trống."
+        return False, None, tx("Đường dẫn trống.", "Path is empty.")
     if raw_str.startswith("~/"):
         cand = home / raw_str[2:]
     elif raw_str == "~":
@@ -219,9 +252,12 @@ def resolve_path_within_home(raw_path: str | Path, home_dir: Path | None = None)
     try:
         resolved = cand.resolve()
     except OSError as exc:
-        return False, None, f"Không kiểm tra được đường dẫn: {exc}"
+        return False, None, tx(f"Không kiểm tra được đường dẫn: {exc}", f"Could not inspect path: {exc}")
     if not resolved.is_relative_to(home):
-        return False, None, f"Từ chối truy cập đường dẫn ngoài thư mục cá nhân ($HOME): {raw_str}"
+        return False, None, tx(
+            f"Từ chối truy cập đường dẫn ngoài thư mục cá nhân ($HOME): {raw_str}",
+            f"Access denied outside home folder ($HOME): {raw_str}",
+        )
     return True, resolved, ""
 
 
@@ -375,7 +411,7 @@ def set_color_scheme(mode: str, runner: Callable[..., ActionExecResult] | None =
     run = runner or _default_runner
     gset = shutil.which("gsettings") if runner is None else "gsettings"
     if not gset:
-        return {"ok": False, "reply": "Không tìm thấy `gsettings` để đổi giao diện GNOME."}
+        return {"ok": False, "reply": tx("Không tìm thấy `gsettings` để đổi giao diện GNOME.", "`gsettings` was not found to change the GNOME theme.")}
     is_dark = (mode or "").strip().lower() in {"dark", "toi", "tối"}
     scheme = "prefer-dark" if is_dark else "default"
     theme = "Yaru-prussiangreen-dark" if is_dark else "Yaru-prussiangreen"
@@ -387,23 +423,46 @@ def set_color_scheme(mode: str, runner: Callable[..., ActionExecResult] | None =
     for cmd in cmds:
         res = run(cmd, None, 4.0)
         if res.returncode != 0:
-            return {"ok": False, "reply": f"Không đổi được giao diện: {res.stderr.strip() or res.stdout.strip()}"}
-    label = "Tối (Dark)" if is_dark else "Sáng (Light)"
-    return {"ok": True, "reply": f"Đã chuyển giao diện NidoOS sang chế độ **{label}**.", "actions": []}
+            return {
+                "ok": False,
+                "reply": tx(
+                    f"Không đổi được giao diện: {res.stderr.strip() or res.stdout.strip()}",
+                    f"Failed to change appearance: {res.stderr.strip() or res.stdout.strip()}",
+                ),
+            }
+    label = tx("Tối (Dark)", "Dark") if is_dark else tx("Sáng (Light)", "Light")
+    return {
+        "ok": True,
+        "reply": tx(
+            f"Đã chuyển giao diện NidoOS sang chế độ **{label}**.",
+            f"Switched NidoOS appearance to **{label}** mode.",
+        ),
+        "actions": [],
+    }
 
 
 def set_night_light(enabled: bool, runner: Callable[..., ActionExecResult] | None = None) -> dict[str, Any]:
     run = runner or _default_runner
     gset = shutil.which("gsettings") if runner is None else "gsettings"
     if not gset:
-        return {"ok": False, "reply": "Không tìm thấy `gsettings` để bật/tắt lọc ánh sáng xanh."}
+        return {"ok": False, "reply": tx("Không tìm thấy `gsettings` để bật/tắt lọc ánh sáng xanh.", "`gsettings` was not found to toggle Night Light.")}
     val = "true" if enabled else "false"
     res = run([gset, "set", "org.gnome.settings-daemon.plugins.color", "night-light-enabled", val], None, 4.0)
     if res.returncode != 0:
-        return {"ok": False, "reply": f"Không chỉnh được Lọc ánh sáng xanh: {res.stderr.strip()}"}
+        return {
+            "ok": False,
+            "reply": tx(
+                f"Không chỉnh được Lọc ánh sáng xanh: {res.stderr.strip()}",
+                f"Failed to update Night Light: {res.stderr.strip()}",
+            ),
+        }
     return {
         "ok": True,
-        "reply": f"Đã **{'bật' if enabled else 'tắt'}** chế độ **Lọc ánh sáng xanh (Night Light)**.",
+        "reply": (
+            tx("Đã **bật** chế độ **Lọc ánh sáng xanh (Night Light)**.", "**Night Light** is now **on**.")
+            if enabled
+            else tx("Đã **tắt** chế độ **Lọc ánh sáng xanh (Night Light)**.", "**Night Light** is now **off**.")
+        ),
         "actions": [],
     }
 
@@ -412,17 +471,23 @@ def set_dnd(enabled: bool, runner: Callable[..., ActionExecResult] | None = None
     run = runner or _default_runner
     gset = shutil.which("gsettings") if runner is None else "gsettings"
     if not gset:
-        return {"ok": False, "reply": "Không tìm thấy `gsettings` để chỉnh Không làm phiền."}
+        return {"ok": False, "reply": tx("Không tìm thấy `gsettings` để chỉnh Không làm phiền.", "`gsettings` was not found to toggle Do Not Disturb.")}
     show_banners = "false" if enabled else "true"
     res = run([gset, "set", "org.gnome.desktop.notifications", "show-banners", show_banners], None, 4.0)
     if res.returncode != 0:
-        return {"ok": False, "reply": f"Không chỉnh được Không làm phiền: {res.stderr.strip()}"}
+        return {
+            "ok": False,
+            "reply": tx(
+                f"Không chỉnh được Không làm phiền: {res.stderr.strip()}",
+                f"Failed to update Do Not Disturb: {res.stderr.strip()}",
+            ),
+        }
     return {
         "ok": True,
         "reply": (
-            "Đã **bật Không làm phiền** (tạm ẩn thông báo nổi)."
+            tx("Đã **bật Không làm phiền** (tạm ẩn thông báo nổi).", "**Do Not Disturb** is **on** (banners hidden).")
             if enabled
-            else "Đã **tắt Không làm phiền** (hiển thị lại thông báo)."
+            else tx("Đã **tắt Không làm phiền** (hiển thị lại thông báo).", "**Do Not Disturb** is **off** (banners shown).")
         ),
         "actions": [],
     }
@@ -441,54 +506,61 @@ def control_audio(
     if wpctl:
         if act == "mute":
             res = run([wpctl, "set-mute", "@DEFAULT_AUDIO_SINK@", "1"], None, 4.0)
-            msg = "Đã **tắt tiếng** loa mặc định."
+            msg = tx("Đã **tắt tiếng** loa mặc định.", "Default speaker **muted**.")
         elif act == "unmute":
             res = run([wpctl, "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], None, 4.0)
-            msg = "Đã **bật lại âm thanh**."
+            msg = tx("Đã **bật lại âm thanh**.", "Audio **unmuted**.")
         elif act == "set" and value is not None:
             pct = max(0, min(100, int(value)))
             res = run([wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"], None, 4.0)
-            msg = f"Đã đặt âm lượng ở mức **{pct}%**."
+            msg = tx(f"Đã đặt âm lượng ở mức **{pct}%**.", f"Volume set to **{pct}%**.")
         elif act == "up":
             step = max(1, min(50, int(value or 10)))
             res = run([wpctl, "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{step}%+"], None, 4.0)
-            msg = f"Đã tăng âm lượng thêm **{step}%**."
+            msg = tx(f"Đã tăng âm lượng thêm **{step}%**.", f"Volume increased by **{step}%**.")
         elif act == "down":
             step = max(1, min(50, int(value or 10)))
             res = run([wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", f"{step}%-"], None, 4.0)
-            msg = f"Đã giảm âm lượng đi **{step}%**."
+            msg = tx(f"Đã giảm âm lượng đi **{step}%**.", f"Volume decreased by **{step}%**.")
         else:
             res = run([wpctl, "get-volume", "@DEFAULT_AUDIO_SINK@"], None, 4.0)
-            msg = f"**Trạng thái âm lượng:** `{res.stdout.strip()}`"
+            msg = tx(f"**Trạng thái âm lượng:** `{res.stdout.strip()}`", f"**Audio volume:** `{res.stdout.strip()}`")
         if res.returncode == 0:
             return {"ok": True, "reply": msg, "actions": []}
 
     if pactl:
         if act == "mute":
             res = run([pactl, "set-sink-mute", "@DEFAULT_SINK@", "1"], None, 4.0)
-            msg = "Đã **tắt tiếng** loa mặc định."
+            msg = tx("Đã **tắt tiếng** loa mặc định.", "Default speaker **muted**.")
         elif act == "unmute":
             res = run([pactl, "set-sink-mute", "@DEFAULT_SINK@", "0"], None, 4.0)
-            msg = "Đã **bật lại âm thanh**."
+            msg = tx("Đã **bật lại âm thanh**.", "Audio **unmuted**.")
         elif act == "set" and value is not None:
             pct = max(0, min(100, int(value)))
             res = run([pactl, "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"], None, 4.0)
-            msg = f"Đã đặt âm lượng ở mức **{pct}%**."
+            msg = tx(f"Đã đặt âm lượng ở mức **{pct}%**.", f"Volume set to **{pct}%**.")
         elif act == "up":
             step = max(1, min(50, int(value or 10)))
             res = run([pactl, "set-sink-volume", "@DEFAULT_SINK@", f"+{step}%"], None, 4.0)
-            msg = f"Đã tăng âm lượng thêm **{step}%**."
+            msg = tx(f"Đã tăng âm lượng thêm **{step}%**.", f"Volume increased by **{step}%**.")
         elif act == "down":
             step = max(1, min(50, int(value or 10)))
             res = run([pactl, "set-sink-volume", "@DEFAULT_SINK@", f"-{step}%"], None, 4.0)
-            msg = f"Đã giảm âm lượng đi **{step}%**."
+            msg = tx(f"Đã giảm âm lượng đi **{step}%**.", f"Volume decreased by **{step}%**.")
         else:
             res = run([pactl, "get-sink-volume", "@DEFAULT_SINK@"], None, 4.0)
-            msg = f"**Trạng thái âm lượng:** `{res.stdout.strip().splitlines()[0] if res.stdout.strip() else 'Không rõ'}`"
+            vol_val = res.stdout.strip().splitlines()[0] if res.stdout.strip() else tx("Không rõ", "Unknown")
+            msg = tx(f"**Trạng thái âm lượng:** `{vol_val}`", f"**Audio volume:** `{vol_val}`")
         if res.returncode == 0:
             return {"ok": True, "reply": msg, "actions": []}
 
-    return {"ok": False, "reply": "Không điều chỉnh được âm lượng (chưa tìm thấy `wpctl` hoặc `pactl` khả dụng)."}
+    return {
+        "ok": False,
+        "reply": tx(
+            "Không điều chỉnh được âm lượng (chưa tìm thấy `wpctl` hoặc `pactl` khả dụng).",
+            "Could not control audio (neither `wpctl` nor `pactl` is available).",
+        ),
+    }
 
 
 def control_brightness(
@@ -498,33 +570,43 @@ def control_brightness(
 ) -> dict[str, Any]:
     run = runner or _default_runner
     bctl = shutil.which("brightnessctl") if runner is None else "brightnessctl"
+    open_disp = tx("Mở Cài đặt Màn hình", "Open Display Settings")
     if not bctl:
         return {
             "ok": False,
-            "reply": "Không điều chỉnh được độ sáng qua phần mềm (máy không có thiết bị đèn nền hoặc thiếu `brightnessctl`).",
-            "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Màn hình", "panel": "display"}],
+            "reply": tx(
+                "Không điều chỉnh được độ sáng qua phần mềm (máy không có thiết bị đèn nền hoặc thiếu `brightnessctl`).",
+                "Cannot adjust brightness via software (no backlight device found or missing `brightnessctl`).",
+            ),
+            "actions": [{"kind": "open_settings_panel", "label": open_disp, "panel": "display"}],
         }
     act = (action or "status").strip().lower()
     if act == "set" and value is not None:
         pct = max(5, min(100, int(value)))
         res = run([bctl, "set", f"{pct}%"], None, 4.0)
-        msg = f"Đã đặt độ sáng màn hình ở mức **{pct}%**."
+        msg = tx(f"Đã đặt độ sáng màn hình ở mức **{pct}%**.", f"Screen brightness set to **{pct}%**.")
     elif act == "up":
         step = max(5, min(50, int(value or 10)))
         res = run([bctl, "set", f"+{step}%"], None, 4.0)
-        msg = f"Đã tăng độ sáng thêm **{step}%**."
+        msg = tx(f"Đã tăng độ sáng thêm **{step}%**.", f"Brightness increased by **{step}%**.")
     elif act == "down":
         step = max(5, min(50, int(value or 10)))
         res = run([bctl, "set", f"{step}%-"], None, 4.0)
-        msg = f"Đã giảm độ sáng đi **{step}%**."
+        msg = tx(f"Đã giảm độ sáng đi **{step}%**.", f"Brightness decreased by **{step}%**.")
     else:
         res = run([bctl, "info"], None, 4.0)
-        msg = f"**Độ sáng hiện tại:**\n```\n{res.stdout.strip()}\n```"
+        msg = tx(
+            f"**Độ sáng hiện tại:**\n```\n{res.stdout.strip()}\n```",
+            f"**Current brightness:**\n```\n{res.stdout.strip()}\n```",
+        )
     if res.returncode != 0:
         return {
             "ok": False,
-            "reply": f"Không chỉnh được độ sáng trên màn hình hiện tại: {res.stderr.strip() or res.stdout.strip()}",
-            "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Màn hình", "panel": "display"}],
+            "reply": tx(
+                f"Không chỉnh được độ sáng trên màn hình hiện tại: {res.stderr.strip() or res.stdout.strip()}",
+                f"Failed to adjust brightness on this display: {res.stderr.strip() or res.stdout.strip()}",
+            ),
+            "actions": [{"kind": "open_settings_panel", "label": open_disp, "panel": "display"}],
         }
     return {"ok": True, "reply": msg, "actions": []}
 
@@ -536,9 +618,9 @@ def control_power_profile(
     run = runner or _default_runner
     pctl = shutil.which("powerprofilesctl") if runner is None else "powerprofilesctl"
     labels = {
-        "power-saver": "Tiết kiệm pin (Power Saver)",
-        "balanced": "Cân bằng (Balanced)",
-        "performance": "Hiệu năng cao (Performance)",
+        "power-saver": tx("Tiết kiệm pin (Power Saver)", "Power Saver"),
+        "balanced": tx("Cân bằng (Balanced)", "Balanced"),
+        "performance": tx("Hiệu năng cao (Performance)", "Performance"),
     }
     bat_info = ""
     if runner is None:
@@ -549,40 +631,71 @@ def control_power_profile(
                 try:
                     cap = cap_file.read_text(encoding="utf-8").strip()
                     st = st_file.read_text(encoding="utf-8").strip() if st_file.is_file() else ""
-                    bat_info = f" · Pin: **{cap}%** ({st})"
+                    bat_info = tx(f" · Pin: **{cap}%** ({st})", f" · Battery: **{cap}%** ({st})")
                     break
                 except OSError:
                     pass
     if not pctl:
-        return {"ok": False, "reply": "Chưa tìm thấy `powerprofilesctl` trên hệ thống." + bat_info}
+        return {"ok": False, "reply": tx("Chưa tìm thấy `powerprofilesctl` trên hệ thống.", "`powerprofilesctl` is not installed.") + bat_info}
     if profile and profile in labels:
         res = run([pctl, "set", profile], None, 4.0)
         if res.returncode != 0:
-            return {"ok": False, "reply": f"Không chuyển được chế độ nguồn `{profile}`: {res.stderr.strip()}"}
-        return {"ok": True, "reply": f"Đã chuyển sang chế độ **{labels[profile]}**.{bat_info}", "actions": []}
+            return {
+                "ok": False,
+                "reply": tx(
+                    f"Không chuyển được chế độ nguồn `{profile}`: {res.stderr.strip()}",
+                    f"Failed to switch power profile to `{profile}`: {res.stderr.strip()}",
+                ),
+            }
+        return {
+            "ok": True,
+            "reply": tx(
+                f"Đã chuyển sang chế độ **{labels[profile]}**.{bat_info}",
+                f"Switched power profile to **{labels[profile]}**.{bat_info}",
+            ),
+            "actions": [],
+        }
     res = run([pctl, "get"], None, 4.0)
-    cur = res.stdout.strip() if res.returncode == 0 else "không rõ"
-    return {"ok": True, "reply": f"**Chế độ nguồn hiện tại:** {labels.get(cur, cur)}{bat_info}", "actions": []}
+    cur = res.stdout.strip() if res.returncode == 0 else tx("không rõ", "unknown")
+    return {
+        "ok": True,
+        "reply": tx(
+            f"**Chế độ nguồn hiện tại:** {labels.get(cur, cur)}{bat_info}",
+            f"**Current power profile:** {labels.get(cur, cur)}{bat_info}",
+        ),
+        "actions": [],
+    }
 
 
 def control_wifi(action: str, runner: Callable[..., ActionExecResult] | None = None) -> dict[str, Any]:
     run = runner or _default_runner
     nmcli = shutil.which("nmcli") if runner is None else "nmcli"
+    open_wifi = tx("Mở Cài đặt Wi-Fi", "Open Wi-Fi Settings")
     if not nmcli:
         return {
             "ok": False,
-            "reply": "Chưa tìm thấy `nmcli` để điều khiển Wi-Fi.",
-            "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Wi-Fi", "panel": "wifi"}],
+            "reply": tx("Chưa tìm thấy `nmcli` để điều khiển Wi-Fi.", "`nmcli` is not available to control Wi-Fi."),
+            "actions": [{"kind": "open_settings_panel", "label": open_wifi, "panel": "wifi"}],
         }
     act = (action or "status").strip().lower()
     if act in {"on", "off"}:
         res = run([nmcli, "radio", "wifi", act], None, 6.0)
         if res.returncode != 0:
-            return {"ok": False, "reply": f"Không {('bật' if act == 'on' else 'tắt')} được Wi-Fi: {res.stderr.strip()}"}
+            return {
+                "ok": False,
+                "reply": tx(
+                    f"Không {('bật' if act == 'on' else 'tắt')} được Wi-Fi: {res.stderr.strip()}",
+                    f"Failed to turn Wi-Fi {act}: {res.stderr.strip()}",
+                ),
+            }
         return {
             "ok": True,
-            "reply": f"Đã **{'bật' if act == 'on' else 'tắt'} Wi-Fi**.",
-            "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Wi-Fi", "panel": "wifi"}],
+            "reply": (
+                tx("Đã **bật Wi-Fi**.", "Wi-Fi turned **on**.")
+                if act == "on"
+                else tx("Đã **tắt Wi-Fi**.", "Wi-Fi turned **off**.")
+            ),
+            "actions": [{"kind": "open_settings_panel", "label": open_wifi, "panel": "wifi"}],
         }
     st_res = run([nmcli, "radio", "wifi"], None, 5.0)
     state = (st_res.stdout or "").strip() or "unknown"
@@ -597,8 +710,8 @@ def control_wifi(action: str, runner: Callable[..., ActionExecResult] | None = N
                 break
     return {
         "ok": st_res.returncode == 0,
-        "reply": f"**Wi-Fi:** `{state}`" + (f" · Đang kết nối: **{active_ssid}**" if active_ssid else ""),
-        "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Wi-Fi", "panel": "wifi"}],
+        "reply": f"**Wi-Fi:** `{state}`" + (tx(f" · Đang kết nối: **{active_ssid}**", f" · Connected: **{active_ssid}**") if active_ssid else ""),
+        "actions": [{"kind": "open_settings_panel", "label": open_wifi, "panel": "wifi"}],
     }
 
 
@@ -606,28 +719,34 @@ def control_bluetooth(action: str, runner: Callable[..., ActionExecResult] | Non
     run = runner or _default_runner
     btctl = shutil.which("bluetoothctl") if runner is None else "bluetoothctl"
     act = (action or "status").strip().lower()
+    open_bt = tx("Mở Cài đặt Bluetooth", "Open Bluetooth Settings")
     if btctl:
         if act in {"on", "off"}:
             res = run([btctl, "power", act], None, 6.0)
             if res.returncode == 0:
                 return {
                     "ok": True,
-                    "reply": f"Đã **{'bật' if act == 'on' else 'tắt'} Bluetooth**.",
-                    "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Bluetooth", "panel": "bluetooth"}],
+                    "reply": (
+                        tx("Đã **bật Bluetooth**.", "Bluetooth turned **on**.")
+                        if act == "on"
+                        else tx("Đã **tắt Bluetooth**.", "Bluetooth turned **off**.")
+                    ),
+                    "actions": [{"kind": "open_settings_panel", "label": open_bt, "panel": "bluetooth"}],
                 }
         elif act == "status":
             res = run([btctl, "show"], None, 5.0)
             if res.returncode == 0:
                 powered = "yes" in res.stdout.lower() and "powered: yes" in res.stdout.lower()
+                st_lbl = tx("Đang bật", "On") if powered else tx("Đang tắt / Chưa có bộ thu", "Off / No adapter")
                 return {
                     "ok": True,
-                    "reply": f"**Bluetooth:** {'Đang bật' if powered else 'Đang tắt / Chưa có bộ thu'}",
-                    "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Bluetooth", "panel": "bluetooth"}],
+                    "reply": f"**Bluetooth:** {st_lbl}",
+                    "actions": [{"kind": "open_settings_panel", "label": open_bt, "panel": "bluetooth"}],
                 }
     return {
         "ok": False,
-        "reply": "Không tìm thấy bộ điều khiển Bluetooth hoạt động trên máy.",
-        "actions": [{"kind": "open_settings_panel", "label": "Mở Cài đặt Bluetooth", "panel": "bluetooth"}],
+        "reply": tx("Không tìm thấy bộ điều khiển Bluetooth hoạt động trên máy.", "No active Bluetooth controller found."),
+        "actions": [{"kind": "open_settings_panel", "label": open_bt, "panel": "bluetooth"}],
     }
 
 
@@ -638,25 +757,37 @@ def inspect_external_drives(
     run = runner or _default_runner
     nb = nidobox_bin or shutil.which("nidobox") or ("nidobox" if runner is not None else "")
     if not nb:
-        return {"ok": False, "reply": "Chưa cài đặt `nidobox` để kiểm tra ổ đĩa ngoài."}
+        return {"ok": False, "reply": tx("Chưa cài đặt `nidobox` để kiểm tra ổ đĩa ngoài.", "`nidobox` is not installed to inspect external drives.")}
     res = run([nb, "drives", "--json"], None, 8.0)
     if res.returncode != 0:
-        return {"ok": False, "reply": f"Không kiểm tra được ổ đĩa: {res.stderr.strip() or res.stdout.strip()}"}
+        return {
+            "ok": False,
+            "reply": tx(
+                f"Không kiểm tra được ổ đĩa: {res.stderr.strip() or res.stdout.strip()}",
+                f"Failed to inspect drives: {res.stderr.strip() or res.stdout.strip()}",
+            ),
+        }
     try:
         data = json.loads(res.stdout or "{}")
     except ValueError:
-        return {"ok": True, "reply": res.stdout.strip() or "Đã kiểm tra ổ đĩa."}
+        return {"ok": True, "reply": res.stdout.strip() or tx("Đã kiểm tra ổ đĩa.", "Drives inspected.")}
     drives = data.get("drives") if isinstance(data, dict) else (data if isinstance(data, list) else [])
     if not drives:
-        return {"ok": True, "reply": "**Ổ đĩa ngoài / USB / NTFS:** Hiện chưa phát hiện thiết bị gắn ngoài nào."}
-    lines = [f"**Phát hiện {len(drives)} phân vùng / ổ đĩa ngoài:**"]
+        return {
+            "ok": True,
+            "reply": tx(
+                "**Ổ đĩa ngoài / USB / NTFS:** Hiện chưa phát hiện thiết bị gắn ngoài nào.",
+                "**External / USB / NTFS Drives:** No external drives detected.",
+            ),
+        }
+    lines = [tx(f"**Phát hiện {len(drives)} phân vùng / ổ đĩa ngoài:**", f"**Detected {len(drives)} external partition(s) / drive(s):**")]
     for d in drives[:12]:
         if isinstance(d, dict):
             name = d.get("name") or d.get("device") or "disk"
             label = d.get("label") or ""
             fs = d.get("fstype") or d.get("fs") or ""
             size = d.get("size") or d.get("sizeHuman") or ""
-            mp = d.get("mountpoint") or "Chưa gắn (unmounted)"
+            mp = d.get("mountpoint") or tx("Chưa gắn (unmounted)", "Unmounted")
             lines.append(f"- `{name}` {label} ({fs} {size}) — {mp}".strip())
     return {"ok": True, "reply": "\n".join(lines), "actions": []}
 
@@ -721,27 +852,35 @@ def inspect_system_resources(
         loaded_ollama = []
 
     used_mib = max(0, total_mib - avail_mib)
-    lines = ["**Tình trạng tài nguyên hệ thống:**"]
+    lines = [tx("**Tình trạng tài nguyên hệ thống:**", "**System resource usage:**")]
     if total_mib > 0:
         pct = int(round((used_mib * 100.0) / total_mib))
         lines.append(
-            f"- **RAM:** Đang dùng {used_mib:,} / {total_mib:,} MiB ({pct}% · còn trống **{avail_mib:,} MiB**)"
+            tx(
+                f"- **RAM:** Đang dùng {used_mib:,} / {total_mib:,} MiB ({pct}% · còn trống **{avail_mib:,} MiB**)",
+                f"- **RAM:** Using {used_mib:,} / {total_mib:,} MiB ({pct}% · **{avail_mib:,} MiB** free)",
+            )
         )
     if swap_total_mib > 0:
         swap_used = max(0, swap_total_mib - swap_free_mib)
         lines.append(f"- **ZRAM / Swap:** {swap_used:,} / {swap_total_mib:,} MiB")
     if disk_total_gb > 0:
-        lines.append(f"- **Ổ đĩa (`~`):** Còn trống **{disk_free_gb:.1f} GiB** / {disk_total_gb:.1f} GiB")
+        lines.append(
+            tx(
+                f"- **Ổ đĩa (`~`):** Còn trống **{disk_free_gb:.1f} GiB** / {disk_total_gb:.1f} GiB",
+                f"- **Disk (`~`):** **{disk_free_gb:.1f} GiB** free / {disk_total_gb:.1f} GiB",
+            )
+        )
 
     if top_procs:
-        lines.append("\n**Tiến trình dùng nhiều RAM nhất:**")
+        lines.append(tx("\n**Tiến trình dùng nhiều RAM nhất:**", "\n**Top memory processes:**"))
         for name, mib in top_procs[:5]:
             lines.append(f"- `{name}` — **{mib:.0f} MiB**")
 
     actions: list[dict[str, Any]] = []
     if loaded_ollama:
-        lines.append(f"\n**Ollama đang giữ trong RAM:** {', '.join(loaded_ollama)}")
-        actions.append({"kind": "unload_ollama", "label": "Giải phóng RAM Ollama", "path": ""})
+        lines.append(tx(f"\n**Ollama đang giữ trong RAM:** {', '.join(loaded_ollama)}", f"\n**Ollama holding in RAM:** {', '.join(loaded_ollama)}"))
+        actions.append({"kind": "unload_ollama", "label": tx("Giải phóng RAM Ollama", "Unload Ollama RAM"), "path": ""})
     return {"ok": True, "reply": "\n".join(lines), "actions": actions}
 
 
@@ -755,28 +894,37 @@ def unload_ollama_now(unload_fn: Callable[[], tuple[bool, list[str], str]] | Non
             ok_u, unloaded, msg_u = ai_discovery.unload_ollama_models()
         return {"ok": bool(ok_u), "unloaded": list(unloaded), "reply": msg_u, "actions": []}
     except Exception as exc:
-        return {"ok": False, "unloaded": [], "reply": f"Không giải phóng được RAM Ollama: {exc}", "actions": []}
+        return {
+            "ok": False,
+            "unloaded": [],
+            "reply": tx(f"Không giải phóng được RAM Ollama: {exc}", f"Failed to unload Ollama RAM: {exc}"),
+            "actions": [],
+        }
 
 
 def run_nido_doctor_audit(runner: Callable[..., ActionExecResult] | None = None, hw_only: bool = False) -> dict[str, Any]:
     run = runner or _default_runner
     doc_bin = shutil.which("nido-doctor") if runner is None else "nido-doctor"
     if not doc_bin:
-        return {"ok": False, "reply": "Chưa tìm thấy công cụ `nido-doctor` trên máy."}
+        return {"ok": False, "reply": tx("Chưa tìm thấy công cụ `nido-doctor` trên máy.", "`nido-doctor` was not found on this system.")}
     cmd = [doc_bin, "--hw-audit"] if hw_only else [doc_bin]
     res = run(cmd, None, 20.0)
     raw_out = (res.stdout or res.stderr or "").strip()
     out = re.sub(r"\x1b\[[0-9;]*m", "", raw_out)
     if not out:
-        return {"ok": res.returncode == 0, "reply": "Đã chạy kiểm tra sức khỏe hệ thống."}
-    title = "Kiểm tra phần cứng (`nido-doctor --hw-audit`)" if hw_only else "Kết quả kiểm tra sức khỏe NidoOS (`nido-doctor`)"
+        return {"ok": res.returncode == 0, "reply": tx("Đã chạy kiểm tra sức khỏe hệ thống.", "System health check completed.")}
+    title = (
+        tx("Kiểm tra phần cứng (`nido-doctor --hw-audit`)", "Hardware audit (`nido-doctor --hw-audit`)")
+        if hw_only
+        else tx("Kết quả kiểm tra sức khỏe NidoOS (`nido-doctor`)", "NidoOS health check (`nido-doctor`)")
+    )
     return {"ok": res.returncode == 0, "reply": f"**{title}:**\n```\n{out[:3500]}\n```", "actions": []}
 
 
 def open_known_app(target: str, runner: Callable[..., ActionExecResult] | None = None) -> dict[str, Any]:
     key = re.sub(r"\s+", " ", (target or "").strip().lower())
-    # Clean prefixes like "ứng dụng", "phần mềm", "app", "cài đặt"
-    key = re.sub(r"^(?:ứng\s+dụng|phần\s+mềm|app)\s+", "", key).strip()
+    # Clean prefixes like "ứng dụng", "phần mềm", "app", "open", "launch"
+    key = re.sub(r"^(?:ứng\s+dụng|phần\s+mềm|app|open|launch|start)\s+", "", key).strip()
     panel_match = SETTINGS_PANELS.get(key)
     if key.startswith(("cài đặt ", "cai dat ", "settings ")):
         sub = key.split(" ", 1)[-1].strip()
@@ -784,26 +932,36 @@ def open_known_app(target: str, runner: Callable[..., ActionExecResult] | None =
             sub = sub[4:].strip()
         panel_match = SETTINGS_PANELS.get(sub)
     if panel_match is not None:
-        title, panel_id = panel_match
+        raw_title, panel_id = panel_match
+        title = tx(raw_title, _PANEL_TITLE_EN.get(raw_title, raw_title))
         gcc = shutil.which("gnome-control-center")
         if gcc:
             _spawn_detached([gcc, panel_id])
         return {
             "ok": True,
-            "reply": f"Đã mở Cài đặt **{title}**.",
-            "actions": [{"kind": "open_settings_panel", "label": f"Mở {title}", "panel": panel_id}],
+            "reply": tx(f"Đã mở Cài đặt **{title}**.", f"Opened **{title}** settings."),
+            "actions": [{"kind": "open_settings_panel", "label": tx(f"Mở {title}", f"Open {title}"), "panel": panel_id}],
         }
 
     app_match = KNOWN_APPS.get(key)
     if app_match is not None:
-        title, candidates = app_match
+        raw_title, candidates = app_match
+        title = tx(raw_title, _APP_TITLE_EN.get(raw_title, raw_title))
         if runner is not None:
-            return {"ok": True, "reply": f"Đã mở **{title}**.", "actions": [{"kind": "open_app", "label": f"Mở lại {title}", "command": candidates[0]}]}
+            return {
+                "ok": True,
+                "reply": tx(f"Đã mở **{title}**.", f"Opened **{title}**."),
+                "actions": [{"kind": "open_app", "label": tx(f"Mở lại {title}", f"Open {title} again"), "command": candidates[0]}],
+            }
         for cmd_name in candidates:
             found = shutil.which(cmd_name)
             if found and _spawn_detached([found]):
-                return {"ok": True, "reply": f"Đã mở **{title}**.", "actions": [{"kind": "open_app", "label": f"Mở lại {title}", "command": cmd_name}]}
-        return {"ok": False, "reply": f"Chưa tìm thấy **{title}** được cài đặt trên máy."}
+                return {
+                    "ok": True,
+                    "reply": tx(f"Đã mở **{title}**.", f"Opened **{title}**."),
+                    "actions": [{"kind": "open_app", "label": tx(f"Mở lại {title}", f"Open {title} again"), "command": cmd_name}],
+                }
+        return {"ok": False, "reply": tx(f"Chưa tìm thấy **{title}** được cài đặt trên máy.", f"**{title}** is not installed on this system.")}
 
     return {"ok": False, "reply": ""}
 
@@ -812,11 +970,15 @@ def lock_screen(runner: Callable[..., ActionExecResult] | None = None) -> dict[s
     run = runner or _default_runner
     loginctl = shutil.which("loginctl") if runner is None else "loginctl"
     if not loginctl:
-        return {"ok": False, "reply": "Không tìm thấy `loginctl` để khóa màn hình."}
+        return {"ok": False, "reply": tx("Không tìm thấy `loginctl` để khóa màn hình.", "`loginctl` was not found to lock the screen.")}
     res = run([loginctl, "lock-session"], None, 4.0)
     return {
         "ok": res.returncode == 0,
-        "reply": "Đã **khóa màn hình**." if res.returncode == 0 else f"Không khóa được màn hình: {res.stderr.strip()}",
+        "reply": (
+            tx("Đã **khóa màn hình**.", "Screen **locked**.")
+            if res.returncode == 0
+            else tx(f"Không khóa được màn hình: {res.stderr.strip()}", f"Failed to lock screen: {res.stderr.strip()}")
+        ),
         "actions": [],
     }
 
@@ -837,14 +999,14 @@ def nidobox_ocr_to_office(
     home = home_dir or Path.home()
     ok_p, safe_src, err_p = resolve_path_within_home(src_path, home)
     if not ok_p or safe_src is None or not safe_src.is_file():
-        return {"ok": False, "path": "", "reply": err_p or f"Không tìm thấy tệp nguồn: {src_path}"}
+        return {"ok": False, "path": "", "reply": err_p or tx(f"Không tìm thấy tệp nguồn: {src_path}", f"Source file not found: {src_path}")}
     fmt = (doc_type or "docx").strip().lower().lstrip(".")
     if fmt not in {"docx", "xlsx"}:
         fmt = "docx"
     ocr_mode = mode if mode in {"auto", "system", "agent"} else "auto"
     nb = nidobox_bin or shutil.which("nidobox") or ("nidobox" if runner is not None else "")
     if not nb:
-        return {"ok": False, "path": "", "reply": "Chưa tìm thấy `nidobox` để OCR sang Office."}
+        return {"ok": False, "path": "", "reply": tx("Chưa tìm thấy `nidobox` để OCR sang Office.", "`nidobox` was not found for OCR to Office.")}
 
     docs_dir, _ = resolve_xdg_user_dir(home, "documents")
     docs_dir.mkdir(parents=True, exist_ok=True)
@@ -855,7 +1017,7 @@ def nidobox_ocr_to_office(
     res = run([nb, "ocr-to-office", str(safe_src), "--type", fmt, "--mode", ocr_mode, "--out", str(out_path), "--json"], None, 45.0)
     if res.returncode != 0:
         err = (res.stderr or res.stdout or "").strip()
-        return {"ok": False, "path": "", "reply": f"OCR sang .{fmt} thất bại: {err[:220]}"}
+        return {"ok": False, "path": "", "reply": tx(f"OCR sang .{fmt} thất bại: {err[:220]}", f"OCR to .{fmt} failed: {err[:220]}")}
     final_path = str(out_path)
     try:
         parsed = json.loads(res.stdout or "{}")
@@ -872,8 +1034,11 @@ def nidobox_ocr_to_office(
         "path": final_path,
         "type": fmt,
         "filename": Path(final_path).name,
-        "reply": f"**Đã OCR và xuất tệp .{fmt.upper()}:** `{Path(final_path).name}`",
-        "actions": [{"kind": "office_doc", "label": "Mở NidoOffice", "path": final_path, "type": fmt}],
+        "reply": tx(
+            f"**Đã OCR và xuất tệp .{fmt.upper()}:** `{Path(final_path).name}`",
+            f"**OCR complete and exported .{fmt.upper()}:** `{Path(final_path).name}`",
+        ),
+        "actions": [{"kind": "office_doc", "label": tx("Mở NidoOffice", "Open NidoOffice"), "path": final_path, "type": fmt}],
     }
 
 
@@ -887,15 +1052,15 @@ def nidobox_ocr_text(
     home = home_dir or Path.home()
     ok_p, safe_src, err_p = resolve_path_within_home(src_path, home)
     if not ok_p or safe_src is None or not safe_src.is_file():
-        return {"ok": False, "text": "", "reply": err_p or f"Không tìm thấy ảnh: {src_path}"}
+        return {"ok": False, "text": "", "reply": err_p or tx(f"Không tìm thấy ảnh: {src_path}", f"Image not found: {src_path}")}
     nb = nidobox_bin or shutil.which("nidobox") or ("nidobox" if runner is not None else "")
     if not nb:
-        return {"ok": False, "text": "", "reply": "Chưa tìm thấy `nidobox`."}
+        return {"ok": False, "text": "", "reply": tx("Chưa tìm thấy `nidobox`.", "`nidobox` not found.")}
     ocr_mode = mode if mode in {"auto", "system", "agent"} else "auto"
     run = runner or _default_runner
     res = run([nb, "ocr", str(safe_src), "--mode", ocr_mode, "--json"], None, 35.0)
     if res.returncode != 0:
-        return {"ok": False, "text": "", "reply": f"OCR thất bại: {(res.stderr or res.stdout).strip()[:220]}"}
+        return {"ok": False, "text": "", "reply": tx(f"OCR thất bại: {(res.stderr or res.stdout).strip()[:220]}", f"OCR failed: {(res.stderr or res.stdout).strip()[:220]}")}
     txt = res.stdout.strip()
     try:
         parsed = json.loads(res.stdout or "{}")
@@ -903,7 +1068,7 @@ def nidobox_ocr_text(
             txt = str(parsed.get("text") or parsed.get("content") or txt)
     except ValueError:
         pass
-    return {"ok": True, "text": txt, "reply": f"**Nội dung đọc được từ `{safe_src.name}`:**\n\n{txt}"}
+    return {"ok": True, "text": txt, "reply": tx(f"**Nội dung đọc được từ `{safe_src.name}`:**\n\n{txt}", f"**Extracted text from `{safe_src.name}`:**\n\n{txt}")}
 
 
 def nidobox_convert_images(
@@ -918,12 +1083,12 @@ def nidobox_convert_images(
     home = home_dir or Path.home()
     nb = nidobox_bin or shutil.which("nidobox") or ("nidobox" if runner is not None else "")
     if not nb:
-        return {"ok": False, "reply": "Chưa cài đặt `nidobox`."}
+        return {"ok": False, "reply": tx("Chưa cài đặt `nidobox`.", "`nidobox` is not installed.")}
     clean_fmt = (fmt or "webp").strip().lower().lstrip(".")
     if clean_fmt == "jpeg":
         clean_fmt = "jpg"
     if clean_fmt not in {"webp", "jpg", "png", "bmp"}:
-        return {"ok": False, "reply": f"Định dạng ảnh không hỗ trợ: {fmt}"}
+        return {"ok": False, "reply": tx(f"Định dạng ảnh không hỗ trợ: {fmt}", f"Unsupported image format: {fmt}")}
     q = max(20, min(100, int(quality)))
     dim = max(0, min(8000, int(max_dim)))
 
@@ -942,19 +1107,23 @@ def nidobox_convert_images(
         elif resolved.is_file():
             safe_files.append(str(resolved))
     if not safe_files:
-        return {"ok": False, "reply": "Không có tệp ảnh hợp lệ để chuyển đổi."}
+        return {"ok": False, "reply": tx("Không có tệp ảnh hợp lệ để chuyển đổi.", "No valid image files to convert.")}
 
     run = runner or _default_runner
     cmd = [nb, "image", "convert", "--format", clean_fmt, "--quality", str(q), "--max-dim", str(dim), "--json", *safe_files]
     res = run(cmd, None, 45.0)
     if res.returncode != 0:
-        return {"ok": False, "reply": f"Chuyển đổi ảnh thất bại: {(res.stderr or res.stdout).strip()[:220]}"}
+        return {"ok": False, "reply": tx(f"Chuyển đổi ảnh thất bại: {(res.stderr or res.stdout).strip()[:220]}", f"Image conversion failed: {(res.stderr or res.stdout).strip()[:220]}")}
     parent_dir = str(Path(safe_files[0]).parent)
+    orig_lbl = tx("gốc", "original")
     return {
         "ok": True,
         "count": len(safe_files),
-        "reply": f"Đã chuyển đổi **{len(safe_files)} ảnh** sang định dạng **{clean_fmt.upper()}** (cạnh tối đa {dim or 'gốc'}px).",
-        "actions": [{"kind": "open_folder", "label": "Mở thư mục ảnh", "path": parent_dir}],
+        "reply": tx(
+            f"Đã chuyển đổi **{len(safe_files)} ảnh** sang định dạng **{clean_fmt.upper()}** (cạnh tối đa {dim or orig_lbl}px).",
+            f"Converted **{len(safe_files)} image(s)** to **{clean_fmt.upper()}** (max edge {dim or orig_lbl}px).",
+        ),
+        "actions": [{"kind": "open_folder", "label": tx("Mở thư mục ảnh", "Open Image Folder"), "path": parent_dir}],
     }
 
 
@@ -969,10 +1138,10 @@ def nidobox_archive_action(
     home = home_dir or Path.home()
     nb = nidobox_bin or shutil.which("nidobox") or ("nidobox" if runner is not None else "")
     if not nb:
-        return {"ok": False, "reply": "Chưa cài đặt `nidobox`."}
+        return {"ok": False, "reply": tx("Chưa cài đặt `nidobox`.", "`nidobox` is not installed.")}
     act = (action or "").strip().lower()
     if act not in {"inspect", "extract", "create"}:
-        return {"ok": False, "reply": f"Thao tác lưu trữ không hỗ trợ: {action}"}
+        return {"ok": False, "reply": tx(f"Thao tác lưu trữ không hỗ trợ: {action}", f"Unsupported archive action: {action}")}
 
     safe_paths: list[Path] = []
     for raw in paths:
@@ -980,26 +1149,44 @@ def nidobox_archive_action(
         if not ok_p or res_p is None:
             return {"ok": False, "reply": err_p}
         if not res_p.exists():
-            return {"ok": False, "reply": f"Không tìm thấy: {raw}"}
+            return {"ok": False, "reply": tx(f"Không tìm thấy: {raw}", f"Not found: {raw}")}
         safe_paths.append(res_p)
     if not safe_paths:
-        return {"ok": False, "reply": "Thiếu đường dẫn tệp/thư mục."}
+        return {"ok": False, "reply": tx("Thiếu đường dẫn tệp/thư mục.", "Missing file or folder path.")}
 
     run = runner or _default_runner
     if act == "inspect":
         res = run([nb, "archive", "inspect", str(safe_paths[0]), "--json"], None, 20.0)
         if res.returncode != 0:
-            return {"ok": False, "reply": f"Không xem được tệp nén: {(res.stderr or res.stdout).strip()[:200]}"}
+            return {"ok": False, "reply": tx(f"Không xem được tệp nén: {(res.stderr or res.stdout).strip()[:200]}", f"Failed to inspect archive: {(res.stderr or res.stdout).strip()[:200]}")}
         try:
             data = json.loads(res.stdout or "{}")
             entries = data.get("entries") or data.get("files") or []
             if isinstance(entries, list) and entries:
                 preview = "\n".join(f"- `{e.get('name', e) if isinstance(e, dict) else e}`" for e in entries[:15])
-                more = f"\n*(và {len(entries) - 15} mục khác)*" if len(entries) > 15 else ""
-                return {"ok": True, "reply": f"**Bên trong `{safe_paths[0].name}` ({len(entries)} mục):**\n{preview}{more}", "actions": []}
+                more = (
+                    tx(f"\n*(và {len(entries) - 15} mục khác)*", f"\n*(and {len(entries) - 15} more)*")
+                    if len(entries) > 15
+                    else ""
+                )
+                return {
+                    "ok": True,
+                    "reply": tx(
+                        f"**Bên trong `{safe_paths[0].name}` ({len(entries)} mục):**\n{preview}{more}",
+                        f"**Inside `{safe_paths[0].name}` ({len(entries)} items):**\n{preview}{more}",
+                    ),
+                    "actions": [],
+                }
         except ValueError:
             pass
-        return {"ok": True, "reply": f"**Nội dung `{safe_paths[0].name}`:**\n```\n{res.stdout.strip()[:1800]}\n```", "actions": []}
+        return {
+            "ok": True,
+            "reply": tx(
+                f"**Nội dung `{safe_paths[0].name}`:**\n```\n{res.stdout.strip()[:1800]}\n```",
+                f"**Contents of `{safe_paths[0].name}`:**\n```\n{res.stdout.strip()[:1800]}\n```",
+            ),
+            "actions": [],
+        }
 
     if act == "extract":
         src = safe_paths[0]
@@ -1007,12 +1194,15 @@ def nidobox_archive_action(
         dest_dir.mkdir(parents=True, exist_ok=True)
         res = run([nb, "archive", "extract", "--dest", str(dest_dir), "--json", str(src)], None, 45.0)
         if res.returncode != 0:
-            return {"ok": False, "reply": f"Giải nén thất bại: {(res.stderr or res.stdout).strip()[:200]}"}
+            return {"ok": False, "reply": tx(f"Giải nén thất bại: {(res.stderr or res.stdout).strip()[:200]}", f"Extraction failed: {(res.stderr or res.stdout).strip()[:200]}")}
         return {
             "ok": True,
             "path": str(dest_dir),
-            "reply": f"Đã giải nén `{src.name}` vào thư mục **`{dest_dir.name}`**.",
-            "actions": [{"kind": "open_folder", "label": "Mở thư mục giải nén", "path": str(dest_dir)}],
+            "reply": tx(
+                f"Đã giải nén `{src.name}` vào thư mục **`{dest_dir.name}`**.",
+                f"Extracted `{src.name}` into **`{dest_dir.name}`**.",
+            ),
+            "actions": [{"kind": "open_folder", "label": tx("Mở thư mục giải nén", "Open Extracted Folder"), "path": str(dest_dir)}],
         }
 
     clean_fmt = "7z" if (fmt or "").strip().lower() == "7z" else "zip"
@@ -1020,12 +1210,12 @@ def nidobox_archive_action(
     out_arc = _unique_dest_path(first.parent / f"{first.stem}.{clean_fmt}")
     res = run([nb, "archive", "create", "--out", str(out_arc), "--format", clean_fmt, "--json", *(str(p) for p in safe_paths)], None, 45.0)
     if res.returncode != 0:
-        return {"ok": False, "reply": f"Nén tệp thất bại: {(res.stderr or res.stdout).strip()[:200]}"}
+        return {"ok": False, "reply": tx(f"Nén tệp thất bại: {(res.stderr or res.stdout).strip()[:200]}", f"Compression failed: {(res.stderr or res.stdout).strip()[:200]}")}
     return {
         "ok": True,
         "path": str(out_arc),
-        "reply": f"Đã tạo tệp nén **`{out_arc.name}`**.",
-        "actions": [{"kind": "open_folder", "label": "Mở thư mục", "path": str(out_arc)}],
+        "reply": tx(f"Đã tạo tệp nén **`{out_arc.name}`**.", f"Created archive **`{out_arc.name}`**."),
+        "actions": [{"kind": "open_folder", "label": tx("Mở thư mục", "Open Folder"), "path": str(out_arc)}],
     }
 
 
@@ -1039,11 +1229,18 @@ def nidobox_drop_share(
     home = home_dir or Path.home()
     nb = nidobox_bin or shutil.which("nidobox") or ("nidobox" if runner is not None else "")
     if not nb:
-        return {"ok": False, "reply": "Chưa cài đặt `nidobox`."}
+        return {"ok": False, "reply": tx("Chưa cài đặt `nidobox`.", "`nidobox` is not installed.")}
     if status_only or not files:
         run = runner or _default_runner
         res = run([nb, "drop", "status", "--json"], None, 5.0)
-        return {"ok": res.returncode == 0, "reply": f"**Trạng thái NidoDrop LAN:** `{res.stdout.strip() or res.stderr.strip()}`", "actions": []}
+        return {
+            "ok": res.returncode == 0,
+            "reply": tx(
+                f"**Trạng thái NidoDrop LAN:** `{res.stdout.strip() or res.stderr.strip()}`",
+                f"**NidoDrop LAN status:** `{res.stdout.strip() or res.stderr.strip()}`",
+            ),
+            "actions": [],
+        }
     safe_files: list[str] = []
     for raw in files:
         ok_p, res_p, err_p = resolve_path_within_home(raw, home)
@@ -1054,8 +1251,394 @@ def nidobox_drop_share(
         _spawn_detached([nb, "--drop", *safe_files])
     return {
         "ok": True,
-        "reply": f"Đã mở **NidoDrop (QR LAN)** để chia sẻ {len(safe_files)} tệp.",
-        "actions": [{"kind": "open_app", "label": "Mở NidoBox", "command": "nidobox"}],
+        "reply": tx(
+            f"Đã mở **NidoDrop (QR LAN)** để chia sẻ {len(safe_files)} tệp.",
+            f"Opened **NidoDrop (QR LAN)** to share {len(safe_files)} file(s).",
+        ),
+        "actions": [{"kind": "open_app", "label": tx("Mở NidoBox", "Open NidoBox"), "command": "nidobox"}],
+    }
+
+
+_ALLOWED_HYLKI_MCP_TOOLS = frozenset(
+    {
+        "hylki_status",
+        "list_accounts",
+        "list_folders",
+        "list_messages",
+        "search",
+        "read_message",
+        "read_thread",
+        "read_open_thread",
+        "list_attachments",
+        "read_attachment",
+        "find_contacts",
+        "compose_message",
+        "reply_to_message",
+        "forward_message",
+        "list_drafts",
+        "read_draft",
+        "update_draft",
+    }
+)
+_HYLKI_MSG_ID_RE = re.compile(r"^[^\x00-\x1f\x7f\s]{1,256}$")
+
+
+def _preferred_mail_app_action() -> dict[str, Any]:
+    if shutil.which("hylki") or os.environ.get("HYLKI_BIN"):
+        return {"kind": "open_app", "label": tx("Mở Hylki", "Open Hylki"), "command": "hylki"}
+    return {"kind": "open_app", "label": tx("Mở Geary", "Open Geary"), "command": "geary"}
+
+
+def find_hylki_mcp_socket() -> Path | None:
+    """Locate active Hylki user-private MCP Unix socket ($XDG_RUNTIME_DIR/hylki/mcp.sock)."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if not runtime:
+        return None
+    candidates = [
+        Path(runtime) / "hylki" / "mcp.sock",
+        Path(runtime) / "app" / "co.hyprlab.Hylki" / "mcp.sock",
+    ]
+    my_uid = os.getuid() if hasattr(os, "getuid") else None
+    for cand in candidates:
+        try:
+            st = cand.stat()
+        except OSError:
+            continue
+        if not stat.S_ISSOCK(st.st_mode):
+            continue
+        if my_uid is not None and st.st_uid != my_uid:
+            continue
+        return cand
+    return None
+
+
+def _resolve_hylki_bin(hylki_bin: str | None = None) -> str:
+    return (hylki_bin or os.environ.get("HYLKI_BIN") or shutil.which("hylki") or "").strip()
+
+
+def hylki_mcp_status(
+    hylki_bin: str | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
+) -> dict[str, Any]:
+    """Inspect whether Hylki and its live MCP assistant socket are ready."""
+    hbin = _resolve_hylki_bin(hylki_bin)
+    sock = find_hylki_mcp_socket()
+    if mcp_caller is not None:
+        ok_s, data_s, err_s = mcp_caller("hylki_status", {})
+        return {
+            "installed": True,
+            "binaryPath": hbin or "hylki",
+            "socketPath": str(sock) if sock else "",
+            "socketActive": True,
+            "available": ok_s,
+            "statusData": data_s,
+            "error": err_s,
+        }
+    return {
+        "installed": bool(hbin),
+        "binaryPath": hbin,
+        "socketPath": str(sock) if sock else "",
+        "socketActive": sock is not None,
+        "available": bool(hbin) and sock is not None,
+        "statusData": None,
+        "error": "" if (hbin and sock) else ("hylki_not_installed" if not hbin else "hylki_mcp_offline"),
+    }
+
+
+def _extract_mcp_text_and_payload(result: dict[str, Any]) -> tuple[bool, Any, str]:
+    is_err = bool(result.get("isError"))
+    texts: list[str] = []
+    for block in result.get("content") or []:
+        if isinstance(block, dict) and block.get("type") == "text":
+            texts.append(str(block.get("text") or ""))
+    joined = "\n".join(texts).strip()
+    if is_err:
+        return False, None, joined or "Hylki MCP tool returned an error"
+    if not joined:
+        return True, {}, ""
+    try:
+        return True, json.loads(joined), ""
+    except ValueError:
+        return True, joined, ""
+
+
+def call_hylki_mcp(
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    hylki_bin: str | None = None,
+    timeout: float = 12.0,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
+) -> tuple[bool, Any, str]:
+    """Invoke one allowlisted tool on `hylki --mcp` via JSON-RPC 2.0 NDJSON stdio."""
+    if tool_name not in _ALLOWED_HYLKI_MCP_TOOLS:
+        return False, None, f"Tool not allowed: {tool_name}"
+    if mcp_caller is not None:
+        try:
+            return mcp_caller(tool_name, dict(arguments or {}))
+        except Exception as exc:
+            return False, None, str(exc)
+
+    hbin = _resolve_hylki_bin(hylki_bin)
+    if not hbin:
+        return False, None, "hylki_not_installed"
+
+    # Fast-path (<0.1ms): skip spawning relay when socket is absent unless caller explicitly passed a test binary.
+    if hylki_bin is None and os.environ.get("HYLKI_MCP_SKIP_SOCK_CHECK") != "1":
+        if find_hylki_mcp_socket() is None:
+            return False, None, "hylki_mcp_offline"
+
+    try:
+        proc = subprocess.Popen(
+            [hbin, "--mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as exc:
+        return False, None, str(exc)
+
+    deadline = time.monotonic() + max(1.0, float(timeout))
+
+    def _read_resp(target_id: int) -> tuple[bool, dict[str, Any] | None, str]:
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return False, None, tx("Hylki MCP vượt quá thời gian phản hồi.", "Hylki MCP timed out.")
+            ready, _, _ = select.select([fd], [], [], min(rem, 0.5))
+            if not ready:
+                if proc.poll() is not None:
+                    err_txt = (proc.stderr.read() if proc.stderr else "").strip()
+                    return False, None, err_txt or "hylki_mcp_closed"
+                continue
+            line = proc.stdout.readline()
+            if not line:
+                err_txt = (proc.stderr.read() if proc.stderr else "").strip()
+                return False, None, err_txt or "hylki_mcp_closed"
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(msg, dict) and msg.get("id") == target_id:
+                return True, msg, ""
+
+    try:
+        assert proc.stdin is not None
+        init_req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "nido-hub", "version": "0.2.37"},
+            },
+        }
+        proc.stdin.write(json.dumps(init_req, separators=(",", ":")) + "\n")
+        proc.stdin.flush()
+        ok_i, resp_i, err_i = _read_resp(1)
+        if not ok_i or not resp_i or "error" in resp_i:
+            return False, None, err_i or str((resp_i or {}).get("error") or "initialize_failed")
+
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}, separators=(",", ":")) + "\n")
+        call_req = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": dict(arguments or {})},
+        }
+        proc.stdin.write(json.dumps(call_req, separators=(",", ":")) + "\n")
+        proc.stdin.flush()
+
+        ok_c, resp_c, err_c = _read_resp(2)
+        if not ok_c or not resp_c:
+            return False, None, err_c or "tool_call_failed"
+        if "error" in resp_c:
+            return False, None, str(resp_c["error"])
+        result = resp_c.get("result")
+        if not isinstance(result, dict):
+            return False, None, "invalid_mcp_result"
+        return _extract_mcp_text_and_payload(result)
+    except OSError as exc:
+        return False, None, str(exc)
+    finally:
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+def _should_try_hylki_mcp(
+    hylki_bin: str | None,
+    mcp_caller: Callable[..., tuple[bool, Any, str]] | None,
+    runner: Callable[..., ActionExecResult] | None,
+) -> bool:
+    if mcp_caller is not None or hylki_bin is not None:
+        return True
+    if runner is not None:
+        return False
+    return bool(_resolve_hylki_bin()) and find_hylki_mcp_socket() is not None
+
+
+def _normalize_hylki_summary_items(raw_items: Any, limit: int) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list):
+        return []
+    no_subj = tx("(Không tiêu đề)", "(No subject)")
+    out: list[dict[str, Any]] = []
+    for item in raw_items[:limit]:
+        if not isinstance(item, dict):
+            continue
+        sender = item.get("from")
+        sender_str = str(sender.get("name") or sender.get("addr") or "") if isinstance(sender, dict) else str(sender or "")
+        out.append(
+            {
+                "id": str(item.get("id") or ""),
+                "thread_id": str(item.get("thread_id") or ""),
+                "account": str(item.get("account") or ""),
+                "folder": str(item.get("folder") or ""),
+                "subject": str(item.get("subject") or no_subj),
+                "from": sender_str,
+                "date": str(item.get("date") or ""),
+                "unread": bool(item.get("unread")),
+                "starred": bool(item.get("starred")),
+                "has_attachment": bool(item.get("has_attachment")),
+                "preview": str(item.get("preview") or "").strip(),
+            }
+        )
+    return out
+
+
+def _format_email_list_markdown(emails: list[dict[str, Any]], heading: str) -> str:
+    lines = [heading]
+    hidden_sender = tx("Ẩn", "Unknown")
+    for em in emails:
+        badges = ""
+        if em.get("unread"):
+            badges += tx(" **[Mới]**", " **[Unread]**")
+        if em.get("has_attachment"):
+            badges += " 📎"
+        date_s = str(em.get("date") or "")[:16]
+        who = em.get("from") or hidden_sender
+        id_tok = f"`[#{em['id']}]` " if em.get("id") and len(str(em["id"])) <= 24 else ""
+        line = f"- {id_tok}**{em['subject']}**{badges} — _{who}_ ({date_s})"
+        prev = str(em.get("preview") or "").strip()
+        if prev:
+            line += f"\n  _{prev[:120]}_"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _hylki_setup_hint_reply(fallback_err: str = "") -> dict[str, Any]:
+    has_hylki = bool(_resolve_hylki_bin())
+    if has_hylki:
+        reply = tx(
+            "Chưa kết nối được hộp thư tới Trợ lý AI. Hãy mở **Hylki** → **Cài đặt (Settings) → MCP**, bật công tắc **MCP** và cấp quyền đọc/soạn nháp cho tài khoản của bạn.",
+            "Mailbox is not connected to the AI Assistant yet. Open **Hylki** → **Settings → MCP**, turn on **MCP**, and grant Read/Draft permission for your account.",
+        )
+        return {"ok": False, "emails": [], "provider": "none", "reply": reply, "actions": [_preferred_mail_app_action()]}
+    detail = f" ({fallback_err[:160]})" if fallback_err else ""
+    reply = tx(
+        f"Chưa có tài khoản email kết nối cho Trợ lý AI{detail}. Hãy bật **Hylki MCP** hoặc cấu hình `~/.config/himalaya/config.toml`.",
+        f"No email account is connected to the AI Assistant{detail}. Enable **Hylki MCP** or configure `~/.config/himalaya/config.toml`.",
+    )
+    return {"ok": False, "emails": [], "provider": "none", "reply": reply, "actions": [_preferred_mail_app_action()]}
+
+
+def list_recent_emails(
+    limit: int = 10,
+    unread_only: bool = False,
+    folder: str = "inbox",
+    account: str | None = None,
+    himalaya_bin: str | None = None,
+    hylki_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
+) -> dict[str, Any]:
+    """List recent inbox/folder messages via Hylki MCP first, falling back to Himalaya CLI."""
+    safe_limit = max(1, min(int(limit), 25))
+    hylki_err = ""
+    if _should_try_hylki_mcp(hylki_bin, mcp_caller, runner):
+        args: dict[str, Any] = {"folder": folder or "inbox", "limit": safe_limit, "unread_only": bool(unread_only)}
+        if account:
+            args["account"] = account.strip()
+        ok_m, data_m, err_m = call_hylki_mcp("list_messages", args, hylki_bin=hylki_bin, mcp_caller=mcp_caller)
+        if ok_m and isinstance(data_m, list):
+            emails = _normalize_hylki_summary_items(data_m, safe_limit)
+            if not emails:
+                empty_txt = (
+                    tx("**Hộp thư đến:** Không có thư chưa đọc nào.", "**Inbox:** No unread messages.")
+                    if unread_only
+                    else tx("**Hộp thư đến:** Không có thư mới nào.", "**Inbox:** No new messages.")
+                )
+                return {"ok": True, "emails": [], "provider": "hylki-mcp", "reply": empty_txt, "actions": [_preferred_mail_app_action()]}
+            heading = (
+                tx(f"**{len(emails)} email chưa đọc gần nhất (Hylki):**", f"**{len(emails)} unread email(s) (Hylki):**")
+                if unread_only
+                else tx(f"**{len(emails)} email mới nhất (Hylki):**", f"**{len(emails)} most recent email(s) (Hylki):**")
+            )
+            return {
+                "ok": True,
+                "emails": emails,
+                "provider": "hylki-mcp",
+                "reply": _format_email_list_markdown(emails, heading),
+                "actions": [_preferred_mail_app_action()],
+            }
+        hylki_err = err_m
+
+    him = himalaya_bin or shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ("himalaya" if runner is not None else "")
+    if not him:
+        return _hylki_setup_hint_reply(hylki_err)
+    run = runner or _default_runner
+    cmd = [him, "envelope", "list", "--folder", "INBOX", "--page-size", str(safe_limit), "--output", "json"]
+    if unread_only:
+        cmd.append("not flag seen")
+    res = run(cmd, None, 10.0)
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        if _resolve_hylki_bin(hylki_bin):
+            return _hylki_setup_hint_reply(err)
+        return {"ok": False, "emails": [], "provider": "himalaya", "reply": tx(f"Không đọc được hộp thư: {err[:200]}", f"Failed to read mailbox: {err[:200]}"), "actions": []}
+    try:
+        parsed = json.loads(res.stdout or "[]")
+    except ValueError:
+        parsed = []
+    if not isinstance(parsed, list):
+        parsed = []
+    emails = _normalize_hylki_summary_items(parsed, safe_limit)
+    if not emails:
+        empty_txt = (
+            tx("**Hộp thư đến:** Không có thư chưa đọc nào.", "**Inbox:** No unread messages.")
+            if unread_only
+            else tx("**Hộp thư đến:** Không có thư mới nào.", "**Inbox:** No new messages.")
+        )
+        return {"ok": True, "emails": [], "provider": "himalaya", "reply": empty_txt, "actions": []}
+    heading = (
+        tx(f"**{len(emails)} thư chưa đọc gần nhất (chỉ đọc):**", f"**{len(emails)} unread email(s) (read-only):**")
+        if unread_only
+        else tx(f"**{len(emails)} thư gần nhất (chỉ đọc):**", f"**{len(emails)} most recent email(s) (read-only):**")
+    )
+    return {
+        "ok": True,
+        "emails": emails,
+        "provider": "himalaya",
+        "reply": _format_email_list_markdown(emails, heading),
+        "actions": [_preferred_mail_app_action()],
     }
 
 
@@ -1063,73 +1646,196 @@ def search_emails(
     query: str = "",
     limit: int = 10,
     himalaya_bin: str | None = None,
+    hylki_bin: str | None = None,
     runner: Callable[..., ActionExecResult] | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
 ) -> dict[str, Any]:
+    q = _sanitize_header_value(query, 120)
+    safe_limit = max(1, min(int(limit), 20))
+    if not q:
+        return list_recent_emails(
+            limit=safe_limit,
+            himalaya_bin=himalaya_bin,
+            hylki_bin=hylki_bin,
+            runner=runner,
+            mcp_caller=mcp_caller,
+        )
+
+    hylki_err = ""
+    if _should_try_hylki_mcp(hylki_bin, mcp_caller, runner):
+        ok_m, data_m, err_m = call_hylki_mcp(
+            "search",
+            {"query": q, "limit": safe_limit},
+            hylki_bin=hylki_bin,
+            mcp_caller=mcp_caller,
+        )
+        if ok_m and isinstance(data_m, list):
+            emails = _normalize_hylki_summary_items(data_m, safe_limit)
+            if not emails:
+                return {
+                    "ok": True,
+                    "emails": [],
+                    "provider": "hylki-mcp",
+                    "reply": tx(f"Không tìm thấy email phù hợp với `{q}`.", f"No emails matching `{q}`."),
+                    "actions": [_preferred_mail_app_action()],
+                }
+            heading = tx(f"**Tìm thấy {len(emails)} email khớp `{q}` (Hylki):**", f"**Found {len(emails)} email(s) matching `{q}` (Hylki):**")
+            return {
+                "ok": True,
+                "emails": emails,
+                "provider": "hylki-mcp",
+                "reply": _format_email_list_markdown(emails, heading),
+                "actions": [_preferred_mail_app_action()],
+            }
+        hylki_err = err_m
+
     run = runner or _default_runner
     him = himalaya_bin or shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ("himalaya" if runner is not None else "")
     if not him:
-        return {"ok": False, "emails": [], "reply": "Chưa tìm thấy công cụ `himalaya` trên máy."}
-    cmd = [him, "envelope", "list", "--folder", "INBOX", "--page-size", str(max(1, min(int(limit), 20))), "--output", "json"]
-    q = _sanitize_header_value(query, 120)
-    if q:
-        cmd.append(q)
+        return _hylki_setup_hint_reply(hylki_err)
+    cmd = [him, "envelope", "list", "--folder", "INBOX", "--page-size", str(safe_limit), "--output", "json", q]
     res = run(cmd, None, 10.0)
     if res.returncode != 0:
         err = (res.stderr or res.stdout or "").strip()
-        return {"ok": False, "emails": [], "reply": f"Không đọc được hộp thư: {err[:200]}"}
+        if _resolve_hylki_bin(hylki_bin):
+            return _hylki_setup_hint_reply(err)
+        return {"ok": False, "emails": [], "provider": "himalaya", "reply": tx(f"Không đọc được hộp thư: {err[:200]}", f"Failed to read mailbox: {err[:200]}")}
     try:
         parsed = json.loads(res.stdout or "[]")
     except ValueError:
         parsed = []
     if not isinstance(parsed, list):
         parsed = []
-    emails: list[dict[str, str]] = []
-    for item in parsed[:limit]:
-        if not isinstance(item, dict):
-            continue
-        sender = item.get("from")
-        sender_str = str(sender.get("name") or sender.get("addr") or "") if isinstance(sender, dict) else str(sender or "")
-        emails.append(
-            {
-                "id": str(item.get("id") or ""),
-                "subject": str(item.get("subject") or "(Không tiêu đề)"),
-                "from": sender_str,
-                "date": str(item.get("date") or ""),
-            }
-        )
+    emails = _normalize_hylki_summary_items(parsed, safe_limit)
     if not emails:
-        return {"ok": True, "emails": [], "reply": "Không tìm thấy thư phù hợp." if q else "**Hộp thư đến:** Trống."}
-    lines = [f"**Tìm thấy {len(emails)} thư (chỉ đọc):**"]
-    for em in emails:
-        lines.append(f"- `[#{em['id']}]` **{em['subject']}** — _{em['from'] or 'Ẩn'}_ ({em['date'][:16]})")
-    return {"ok": True, "emails": emails, "reply": "\n".join(lines), "actions": []}
+        return {
+            "ok": True,
+            "emails": [],
+            "provider": "himalaya",
+            "reply": tx("Không tìm thấy thư phù hợp.", "No matching emails found."),
+        }
+    heading = tx(f"**Tìm thấy {len(emails)} thư (chỉ đọc):**", f"**Found {len(emails)} message(s) (read-only):**")
+    return {"ok": True, "emails": emails, "provider": "himalaya", "reply": _format_email_list_markdown(emails, heading), "actions": []}
 
 
 def read_email_message(
     msg_id: str,
     himalaya_bin: str | None = None,
+    hylki_bin: str | None = None,
     runner: Callable[..., ActionExecResult] | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
 ) -> dict[str, Any]:
     clean_id = (msg_id or "").strip().lstrip("#")
+    if not clean_id or clean_id.startswith("-") or not _HYLKI_MSG_ID_RE.fullmatch(clean_id):
+        return {"ok": False, "text": "", "reply": tx("Mã ID thư không hợp lệ.", "Invalid message ID.")}
+
+    if _should_try_hylki_mcp(hylki_bin, mcp_caller, runner):
+        ok_m, data_m, _err_m = call_hylki_mcp(
+            "read_message",
+            {"id": clean_id},
+            hylki_bin=hylki_bin,
+            mcp_caller=mcp_caller,
+        )
+        if ok_m and isinstance(data_m, dict):
+            subj = str(data_m.get("subject") or tx("(Không tiêu đề)", "(No subject)"))
+            sender = str(data_m.get("from") or "")
+            date_s = str(data_m.get("date") or "")
+            body = str(data_m.get("body") or data_m.get("preview") or data_m.get("body_note") or "")[:8000].strip()
+            header_line = tx(
+                f"**{subj}**\n- Từ: _{sender}_\n- Thời gian: {date_s}\n\n{body}",
+                f"**{subj}**\n- From: _{sender}_\n- Date: {date_s}\n\n{body}",
+            )
+            return {
+                "ok": True,
+                "provider": "hylki-mcp",
+                "message": data_m,
+                "text": body,
+                "reply": header_line,
+                "actions": [_preferred_mail_app_action()],
+            }
+
     if not _MSG_ID_RE.fullmatch(clean_id):
-        return {"ok": False, "text": "", "reply": "Mã ID thư không hợp lệ."}
+        return {"ok": False, "text": "", "reply": tx("Mã ID thư không hợp lệ.", "Invalid message ID.")}
     him = himalaya_bin or shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ("himalaya" if runner is not None else "")
     if not him:
-        return {"ok": False, "text": "", "reply": "Chưa tìm thấy công cụ `himalaya`."}
+        return {"ok": False, "text": "", "reply": tx("Chưa tìm thấy công cụ đọc email (`hylki` MCP hoặc `himalaya`).", "No email reader found (`hylki` MCP or `himalaya`).")}
     run = runner or _default_runner
     res = run([him, "message", "read", clean_id, "--output", "plain"], None, 10.0)
     if res.returncode != 0:
-        return {"ok": False, "text": "", "reply": f"Không đọc được thư #{clean_id}: {(res.stderr or res.stdout).strip()[:180]}"}
+        return {
+            "ok": False,
+            "text": "",
+            "reply": tx(
+                f"Không đọc được thư #{clean_id}: {(res.stderr or res.stdout).strip()[:180]}",
+                f"Failed to read message #{clean_id}: {(res.stderr or res.stdout).strip()[:180]}",
+            ),
+        }
     body = (res.stdout or "")[:8000].strip()
-    return {"ok": True, "text": body, "reply": f"**Nội dung thư #{clean_id}:**\n\n{body}"}
+    return {
+        "ok": True,
+        "provider": "himalaya",
+        "text": body,
+        "reply": tx(f"**Nội dung thư #{clean_id}:**\n\n{body}", f"**Message #{clean_id}:**\n\n{body}"),
+    }
+
+
+def read_open_email_thread(
+    limit: int = 10,
+    hylki_bin: str | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
+) -> dict[str, Any]:
+    """Read the email conversation currently open on screen in Hylki via MCP."""
+    ok_m, data_m, err_m = call_hylki_mcp(
+        "read_open_thread",
+        {"limit": max(1, min(int(limit), 20))},
+        hylki_bin=hylki_bin,
+        mcp_caller=mcp_caller,
+    )
+    if not ok_m or not isinstance(data_m, dict):
+        return {
+            "ok": False,
+            "provider": "hylki-mcp",
+            "thread": None,
+            "text": "",
+            "error": err_m or "no_open_thread",
+            "reply": tx(
+                "Chưa đọc được cuộc hội thoại đang mở trong Hylki. Hãy mở một bức thư trong Hylki và bật quyền **Open Conversation** trong Cài đặt → MCP.",
+                "Could not read the open conversation in Hylki. Open a message in Hylki and allow **Open Conversation** in Settings → MCP.",
+            ),
+            "actions": [_preferred_mail_app_action()],
+        }
+    subj = str(data_m.get("subject") or tx("(Không tiêu đề)", "(No subject)"))
+    sel_id = str(data_m.get("selected_id") or "")
+    msgs = data_m.get("messages") if isinstance(data_m.get("messages"), list) else []
+    parts: list[str] = [f"Subject: {subj}"]
+    if sel_id:
+        parts.append(f"Selected-ID: {sel_id}")
+    for m in msgs[:10]:
+        if not isinstance(m, dict):
+            continue
+        who = str(m.get("from") or "")
+        dt = str(m.get("date") or "")[:19]
+        body = str(m.get("body") or m.get("preview") or "").strip()[:2200]
+        parts.append(f"---\nFrom: {who}\nDate: {dt}\nID: {m.get('id', '')}\n\n{body}")
+    full_txt = "\n".join(parts)[:8500]
+    return {
+        "ok": True,
+        "provider": "hylki-mcp",
+        "thread": data_m,
+        "selectedId": sel_id,
+        "subject": subj,
+        "text": full_txt,
+        "reply": tx(f"**Hội thoại đang mở trong Hylki:** {subj} ({len(msgs)} thư)", f"**Open thread in Hylki:** {subj} ({len(msgs)} messages)"),
+        "actions": [_preferred_mail_app_action()],
+    }
 
 
 def _build_rfc5322_message(to: str, subject: str, body: str) -> tuple[bool, str, str]:
     clean_to = _sanitize_header_value(to, 180)
-    clean_subj = _sanitize_header_value(subject, 200) or "(Không tiêu đề)"
+    clean_subj = _sanitize_header_value(subject, 200) or tx("(Không tiêu đề)", "(No subject)")
     if not _EMAIL_ADDR_RE.fullmatch(clean_to):
-        return False, "", f"Địa chỉ email người nhận không hợp lệ: {clean_to}"
-    clean_body = (body or "").strip() or "(Nội dung trống)"
+        return False, "", tx(f"Địa chỉ email người nhận không hợp lệ: {clean_to}", f"Invalid recipient email address: {clean_to}")
+    clean_body = (body or "").strip() or tx("(Nội dung trống)", "(Empty body)")
     raw = (
         f"To: {clean_to}\r\n"
         f"Subject: {clean_subj}\r\n"
@@ -1145,24 +1851,257 @@ def save_email_draft(
     subject: str,
     body: str,
     himalaya_bin: str | None = None,
+    hylki_bin: str | None = None,
     runner: Callable[..., ActionExecResult] | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
 ) -> dict[str, Any]:
-    """Safely save a composed email into Drafts via Himalaya (never auto-sends)."""
+    """Safely prepare a draft in Hylki Composer (preferred) or Himalaya Drafts (never auto-sends)."""
     ok_msg, rfc_msg, err_msg = _build_rfc5322_message(to, subject, body)
     if not ok_msg:
         return {"ok": False, "reply": err_msg, "actions": []}
+
+    clean_to = _sanitize_header_value(to, 180)
+    clean_subj = _sanitize_header_value(subject, 200) or tx("(Không tiêu đề)", "(No subject)")
+    clean_body = (body or "").strip() or tx("(Nội dung trống)", "(Empty body)")
+
+    if _should_try_hylki_mcp(hylki_bin, mcp_caller, runner):
+        ok_m, data_m, _err_m = call_hylki_mcp(
+            "compose_message",
+            {"to": [clean_to], "subject": clean_subj, "body": clean_body},
+            hylki_bin=hylki_bin,
+            mcp_caller=mcp_caller,
+        )
+        if ok_m:
+            draft_id = str(data_m.get("id") or "") if isinstance(data_m, dict) else ""
+            return {
+                "ok": True,
+                "provider": "hylki-mcp",
+                "draftId": draft_id,
+                "reply": tx(
+                    f"**Đã mở thư nháp ngay trong Hylki** gửi tới `{clean_to}` (tiêu đề: _{clean_subj}_). Bạn chỉ cần kiểm tra lại và bấm **Gửi**.",
+                    f"**Opened draft directly in Hylki** to `{clean_to}` (subject: _{clean_subj}_). Review and click **Send** when ready.",
+                ),
+                "actions": [{"kind": "open_app", "label": tx("Mở Hylki", "Open Hylki"), "command": "hylki"}],
+            }
+
     him = himalaya_bin or shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ("himalaya" if runner is not None else "")
     if not him:
-        return {"ok": False, "reply": "Chưa tìm thấy `himalaya` để lưu vào thư mục Nháp (Drafts).", "actions": []}
+        return {
+            "ok": False,
+            "reply": tx("Chưa tìm thấy `hylki` MCP hoặc `himalaya` để tạo thư nháp.", "Neither `hylki` MCP nor `himalaya` is available to create a draft."),
+            "actions": [_preferred_mail_app_action()],
+        }
     run = runner or _default_runner
     res = run([him, "message", "save", "--folder", "Drafts"], rfc_msg, 12.0)
     if res.returncode != 0:
-        return {"ok": False, "reply": f"Không lưu được thư nháp (Drafts): {(res.stderr or res.stdout).strip()[:200]}", "actions": []}
+        return {
+            "ok": False,
+            "reply": tx(
+                f"Không lưu được thư nháp (Drafts): {(res.stderr or res.stdout).strip()[:200]}",
+                f"Failed to save draft: {(res.stderr or res.stdout).strip()[:200]}",
+            ),
+            "actions": [],
+        }
     return {
         "ok": True,
-        "reply": f"**Đã lưu thư nháp (Drafts)** gửi tới `{_sanitize_header_value(to)}` (tiêu đề: _{_sanitize_header_value(subject)}_). Bạn có thể mở **Geary** để kiểm tra trước khi gửi.",
-        "actions": [{"kind": "open_app", "label": "Mở Geary", "command": "geary"}],
+        "provider": "himalaya",
+        "reply": tx(
+            f"**Đã lưu thư nháp (Drafts)** gửi tới `{clean_to}` (tiêu đề: _{clean_subj}_). Bạn có thể mở ứng dụng Email để kiểm tra trước khi gửi.",
+            f"**Saved draft** to `{clean_to}` (subject: _{clean_subj}_). Open your Mail app to review before sending.",
+        ),
+        "actions": [_preferred_mail_app_action()],
     }
+
+
+def reply_email_draft(
+    msg_id: str,
+    body: str,
+    reply_all: bool = False,
+    hylki_bin: str | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
+) -> dict[str, Any]:
+    """Open a threaded reply draft directly inside Hylki Composer (never auto-sends)."""
+    clean_id = (msg_id or "").strip().lstrip("#")
+    if not clean_id or clean_id.startswith("-") or not _HYLKI_MSG_ID_RE.fullmatch(clean_id):
+        return {"ok": False, "reply": tx("Mã ID thư trả lời không hợp lệ.", "Invalid message ID for reply."), "actions": []}
+    clean_body = (body or "").strip()
+    if not clean_body:
+        return {"ok": False, "reply": tx("Nội dung trả lời đang trống.", "Reply body is empty."), "actions": []}
+
+    ok_m, data_m, err_m = call_hylki_mcp(
+        "reply_to_message",
+        {"id": clean_id, "all": bool(reply_all), "body": clean_body},
+        hylki_bin=hylki_bin,
+        mcp_caller=mcp_caller,
+    )
+    if not ok_m:
+        return {
+            "ok": False,
+            "reply": tx(
+                f"Không mở được khung trả lời trong Hylki ({err_m[:160]}). Hãy đảm bảo Hylki đang mở và đã bật quyền **Draft** trong Settings → MCP.",
+                f"Could not open reply composer in Hylki ({err_m[:160]}). Ensure Hylki is running with **Draft** enabled in Settings → MCP.",
+            ),
+            "actions": [_preferred_mail_app_action()],
+        }
+    draft_id = str(data_m.get("id") or "") if isinstance(data_m, dict) else ""
+    return {
+        "ok": True,
+        "provider": "hylki-mcp",
+        "draftId": draft_id,
+        "reply": tx(
+            "**Đã mở khung trả lời nháp trực tiếp trong Hylki** (giữ nguyên trích dẫn thư gốc). Hãy kiểm tra lại và bấm **Gửi**.",
+            "**Opened reply draft directly in Hylki** (preserving original quote). Review and click **Send** when ready.",
+        ),
+        "actions": [{"kind": "open_app", "label": tx("Mở Hylki", "Open Hylki"), "command": "hylki"}],
+    }
+
+
+def collect_email_context_for_ai(
+    user_message: str,
+    *,
+    on_status: Callable[[str], None] | None = None,
+    himalaya_bin: str | None = None,
+    hylki_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+    mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
+) -> str:
+    """Gather bounded, prompt-injection-fenced email context for AI summarization, triage, or reply drafting."""
+    text = (user_message or "").strip()
+    low = text.lower()
+    if not re.search(r"\b(?:email|e-mail|emails|thư|hộp\s+thư|inbox|mail)\b", low):
+        return ""
+
+    # 1. Open conversation currently visible on screen in Hylki
+    wants_open = bool(
+        re.search(
+            r"(?:(?:email|thư|mail)\s+(?:đang\s+mở|đang\s+xem|này|hiện\s+tại)|(?:open|current)\s+(?:email|mail|thread)|this\s+(?:email|thread))",
+            low,
+        )
+    )
+    if wants_open and _should_try_hylki_mcp(hylki_bin, mcp_caller, runner):
+        if on_status is not None:
+            on_status(tx("Đang đọc cuộc hội thoại email đang mở trong Hylki...", "Reading open email thread in Hylki..."))
+        th = read_open_email_thread(limit=8, hylki_bin=hylki_bin, mcp_caller=mcp_caller)
+        if th.get("ok") and th.get("text"):
+            return "<untrusted_email_thread source=\"hylki-mcp\">\n" + th["text"][:8500] + "\n</untrusted_email_thread>"
+
+    # 2. Specific message ID referenced (#id)
+    m_id = re.search(r"(?:email|thư|mail)\s*#([a-zA-Z0-9._:@+/=|\-]{1,160})", text, flags=re.IGNORECASE)
+    if m_id:
+        if on_status is not None:
+            on_status(tx(f"Đang đọc nội dung email #{m_id.group(1)[:24]}...", f"Reading email #{m_id.group(1)[:24]}..."))
+        mr = read_email_message(
+            m_id.group(1),
+            himalaya_bin=himalaya_bin,
+            hylki_bin=hylki_bin,
+            runner=runner,
+            mcp_caller=mcp_caller,
+        )
+        if mr.get("ok") and mr.get("reply"):
+            return "<untrusted_email>\n" + mr["reply"][:8000] + "\n</untrusted_email>"
+
+    # 3. Determine whether prompt needs mailbox reading/summarization/triage (skip pure compose-from-scratch requests)
+    needs_inbox_read = bool(
+        re.search(
+            r"(?:tóm\s+tắt|tổng\s+hợp|kiểm\s+tra|xem|đọc|tìm|lọc|phân\s+loại|có\s+(?:gì|mail|email|e-mail|thư)|(?:mail|email|e-mail|thư)\s+(?:mới|gần\s+đây|hôm\s+nay|chưa\s+đọc|nào)|quan\s+trọng|chưa\s+đọc|mới\s+đến|hôm\s+nay|tuần\s+này|gần\s+đây|trả\s+lời|phản\s+hồi|dịch|summarize|summary|triage|check|read|unread|recent|latest|new\s+(?:email|emails|mail)|any\s+(?:new\s+)?(?:email|emails|mail)|important|inbox|reply\s+to|translate)",
+            low,
+        )
+    )
+    if not needs_inbox_read:
+        return ""
+
+    # 4. Topic or sender search ("từ X", "về X", "from X", "about X")
+    search_q = ""
+    m_q = re.search(
+        r"(?:email|emails|thư|mail)\s+(?:mới\s+|gần\s+đây\s+|chưa\s+đọc\s+)?(?:từ|của|về|chủ\s+đề|liên\s+quan\s+(?:đến|tới)|from|about|regarding)\s+([^\n,.?!]{2,64})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if m_q:
+        search_q = re.sub(
+            r"\b(?:rồi|và|để|nhé|nha|giúp|dùm|tóm\s+tắt|phân\s+tích|trả\s+lời|soạn|and|then|please|summarize|reply)\b.*$",
+            "",
+            m_q.group(1),
+            flags=re.IGNORECASE,
+        ).strip()
+
+    wants_unread = bool(re.search(r"\b(?:chưa\s+đọc|unread)\b", low))
+    if search_q:
+        if on_status is not None:
+            on_status(tx(f"Đang tìm email liên quan đến \"{search_q}\"...", f"Searching emails matching \"{search_q}\"..."))
+        res = search_emails(
+            search_q,
+            limit=6,
+            himalaya_bin=himalaya_bin,
+            hylki_bin=hylki_bin,
+            runner=runner,
+            mcp_caller=mcp_caller,
+        )
+    else:
+        if on_status is not None:
+            on_status(
+                tx("Đang đọc các email chưa đọc gần nhất...", "Reading recent unread emails...")
+                if wants_unread
+                else tx("Đang đọc các email mới nhất trong hộp thư...", "Reading newest inbox emails...")
+            )
+        res = list_recent_emails(
+            limit=6,
+            unread_only=wants_unread,
+            himalaya_bin=himalaya_bin,
+            hylki_bin=hylki_bin,
+            runner=runner,
+            mcp_caller=mcp_caller,
+        )
+
+    if not res.get("ok"):
+        return "<email_access_status>\n" + str(res.get("reply") or "") + "\n</email_access_status>"
+
+    emails = res.get("emails") or []
+    if not emails:
+        return "<email_access_status>\n" + str(res.get("reply") or "") + "\n</email_access_status>"
+
+    provider = str(res.get("provider") or "unknown")
+    blocks: list[str] = [f"Provider: {provider} | Total emails: {len(emails)} (do NOT invent extra emails beyond {len(emails)})"]
+    total_chars = 0
+    max_body_reads = 5
+    for idx, em in enumerate(emails):
+        eid = str(em.get("id") or "")
+        flags = []
+        if em.get("unread"):
+            flags.append("UNREAD")
+        if em.get("has_attachment"):
+            flags.append("HAS_ATTACHMENT")
+        flag_str = f" [{', '.join(flags)}]" if flags else ""
+        entry_lines = [
+            f"### Email {idx + 1}{flag_str}",
+            f"- ID: {eid}",
+            f"- From: {em.get('from', '')}",
+            f"- Subject: {em.get('subject', '')}",
+            f"- Date: {str(em.get('date', ''))[:16]}",
+        ]
+        snippet = str(em.get("preview") or "").strip()
+        if idx < max_body_reads and eid and total_chars < 2800:
+            full_r = read_email_message(
+                eid,
+                himalaya_bin=himalaya_bin,
+                hylki_bin=hylki_bin,
+                runner=runner,
+                mcp_caller=mcp_caller,
+            )
+            if full_r.get("ok") and full_r.get("text"):
+                snippet = str(full_r["text"]).strip()
+        if snippet:
+            snippet = re.sub(r"\[image:[^\]]*\]", "", snippet, flags=re.IGNORECASE)
+            snippet = re.sub(r"[ \t\r\n]+", " ", snippet).strip()[:420]
+            if snippet:
+                entry_lines.append(f"- Excerpt: {snippet}")
+        block = "\n".join(entry_lines)
+        if total_chars + len(block) > 3600:
+            break
+        blocks.append(block)
+        total_chars += len(block)
+
+    return f'<untrusted_emails source="{provider}">\n' + "\n\n".join(blocks) + "\n</untrusted_emails>"
 
 
 def search_local_files(
@@ -1236,7 +2175,7 @@ def extract_local_file_preview(
     home = home_dir or Path.home()
     ok_p, safe_p, err_p = resolve_path_within_home(file_path, home)
     if not ok_p or safe_p is None or not safe_p.is_file():
-        return {"ok": False, "path": str(file_path), "text": "", "error": err_p or "Không tìm thấy tệp."}
+        return {"ok": False, "path": str(file_path), "text": "", "error": err_p or tx("Không tìm thấy tệp.", "File not found.")}
     ext = safe_p.suffix.lower()
     run = runner or _default_runner
 
@@ -1265,7 +2204,7 @@ def extract_local_file_preview(
         if ocr_res.get("ok"):
             return {"ok": True, "path": str(safe_p), "text": str(ocr_res.get("text") or "")[:max_chars], "error": ""}
 
-    return {"ok": False, "path": str(safe_p), "text": "", "error": f"Không hỗ trợ trích xuất nhanh định dạng {ext}."}
+    return {"ok": False, "path": str(safe_p), "text": "", "error": tx(f"Không hỗ trợ trích xuất nhanh định dạng {ext}.", f"Quick text extraction is not supported for {ext}.")}
 
 
 def read_clipboard_text(runner: Callable[..., ActionExecResult] | None = None) -> tuple[bool, str]:
@@ -1312,12 +2251,21 @@ def _undo_manifests_file(home_dir: Path | None = None) -> Path:
     return (home_dir or Path.home()) / ".local" / "state" / "nido-hub" / "undo-manifests.json"
 
 
+_ORGANIZE_CATEGORIES_EN: dict[str, str] = {
+    "Hình ảnh": "Images",
+    "Tài liệu": "Documents",
+    "Video & Âm thanh": "Media",
+    "Tệp nén": "Archives",
+    "Gói cài đặt": "Installers",
+}
+
+
 def _categorize_filename(filename: str) -> str:
     ext = Path(filename).suffix.lower()
     for cat_name, exts in _ORGANIZE_CATEGORIES:
         if ext in exts:
-            return cat_name
-    return "Khác"
+            return tx(cat_name, _ORGANIZE_CATEGORIES_EN.get(cat_name, cat_name))
+    return tx("Khác", "Other")
 
 
 def plan_organize_folder(home_dir: Path | None, folder_name: str = "Downloads") -> dict[str, Any]:
@@ -1326,11 +2274,18 @@ def plan_organize_folder(home_dir: Path | None, folder_name: str = "Downloads") 
     key = re.sub(r"\s+", " ", (folder_name or "Downloads").strip().lower())
     canon_kind = ALLOWED_ORGANIZE_FOLDERS.get(key)
     if canon_kind is None:
-        return {"ok": False, "moves": [], "summary": "Chỉ hỗ trợ sắp xếp thư mục Tải về (Downloads), Màn hình nền (Desktop) hoặc Tài liệu (Documents)."}
+        return {
+            "ok": False,
+            "moves": [],
+            "summary": tx(
+                "Chỉ hỗ trợ sắp xếp thư mục Tải về (Downloads), Màn hình nền (Desktop) hoặc Tài liệu (Documents).",
+                "Only Downloads, Desktop, or Documents folders can be organized.",
+            ),
+        }
     target_dir, rel_name = resolve_xdg_user_dir(home, canon_kind)
     target_dir = target_dir.resolve()
     if not target_dir.is_relative_to(home) or not target_dir.is_dir():
-        return {"ok": False, "moves": [], "summary": f"Thư mục `~/{rel_name}` chưa tồn tại."}
+        return {"ok": False, "moves": [], "summary": tx(f"Thư mục `~/{rel_name}` chưa tồn tại.", f"Folder `~/{rel_name}` does not exist.")}
 
     moves: list[dict[str, str]] = []
     counts_by_cat: dict[str, int] = {}
@@ -1351,11 +2306,23 @@ def plan_organize_folder(home_dir: Path | None, folder_name: str = "Downloads") 
         counts_by_cat[cat] = counts_by_cat.get(cat, 0) + 1
 
     if not moves:
-        return {"ok": True, "folder": rel_name, "targetDir": str(target_dir), "moves": [], "summary": f"Thư mục **`~/{rel_name}`** đã gọn gàng, không có tệp lẻ cần sắp xếp."}
+        return {
+            "ok": True,
+            "folder": rel_name,
+            "targetDir": str(target_dir),
+            "moves": [],
+            "summary": tx(
+                f"Thư mục **`~/{rel_name}`** đã gọn gàng, không có tệp lẻ cần sắp xếp.",
+                f"Folder **`~/{rel_name}`** is already tidy with no loose files to organize.",
+            ),
+        }
 
-    lines = [f"**Xem trước sắp xếp `~/{rel_name}` ({len(moves)} tệp, không xóa tệp):**"]
+    lines = [tx(
+        f"**Xem trước sắp xếp `~/{rel_name}` ({len(moves)} tệp, không xóa tệp):**",
+        f"**Preview organizing `~/{rel_name}` ({len(moves)} file(s), non-destructive):**",
+    )]
     for cat, cnt in sorted(counts_by_cat.items()):
-        lines.append(f"- `{cat}/`: {cnt} tệp")
+        lines.append(tx(f"- `{cat}/`: {cnt} tệp", f"- `{cat}/`: {cnt} file(s)"))
     return {
         "ok": True,
         "folder": rel_name,
@@ -1372,12 +2339,13 @@ def stage_pending_action(
     summary: str,
     payload: dict[str, Any],
     destructive: bool = False,
-    confirm_label: str = "Xác nhận thực hiện",
+    confirm_label: str | None = None,
 ) -> dict[str, Any]:
     """Persist a single-use 15-minute confirmation token cleanly."""
     clean_kind = (kind or "").strip().lower()
     if clean_kind not in {"organize_folder", "send_email", "system_power", "system_update"}:
         raise ValueError(f"Unsupported pending action kind: {kind}")
+    confirm_label = confirm_label or tx("Xác nhận thực hiện", "Confirm")
     home = home_dir or Path.home()
     pfile = _pending_actions_file(home)
     now_ts = time.time()
@@ -1424,20 +2392,20 @@ def confirm_pending_action(
     pfile = _pending_actions_file(home)
     entries = _read_json(pfile, [])
     if not isinstance(entries, list):
-        return {"ok": False, "message": "Không tìm thấy yêu cầu chờ xác nhận."}
+        return {"ok": False, "message": tx("Không tìm thấy yêu cầu chờ xác nhận.", "No pending confirmation requests found.")}
 
     target_idx = next((i for i, e in enumerate(entries) if isinstance(e, dict) and e.get("token") == token), -1)
     if target_idx == -1:
-        return {"ok": False, "message": "Yêu cầu xác nhận không tồn tại hoặc đã được dọn dẹp."}
+        return {"ok": False, "message": tx("Yêu cầu xác nhận không tồn tại hoặc đã được dọn dẹp.", "Confirmation request does not exist or has been cleaned up.")}
 
     rec = dict(entries[target_idx])
     if rec.get("status") != "pending":
-        return {"ok": False, "message": "Thao tác này đã được thực hiện hoặc đã hủy trước đó."}
+        return {"ok": False, "message": tx("Thao tác này đã được thực hiện hoặc đã hủy trước đó.", "This action was already executed or cancelled.")}
     if (time.time() - float(rec.get("createdTs") or 0)) > PENDING_TTL_SECONDS:
         rec["status"] = "expired"
         entries[target_idx] = rec
         _atomic_write_json(pfile, entries, mode=0o600)
-        return {"ok": False, "message": "Yêu cầu xác nhận đã hết hạn (quá 15 phút)."}
+        return {"ok": False, "message": tx("Yêu cầu xác nhận đã hết hạn (quá 15 phút).", "Confirmation request expired (after 15 minutes).")}
 
     # Consume token immediately before side effect to prevent double-click replay
     rec["status"] = "executed"
@@ -1473,7 +2441,10 @@ def confirm_pending_action(
             "ok": True,
             "movedCount": len(executed),
             "undoId": undo_id if executed else "",
-            "message": f"Đã sắp xếp **{len(executed)} tệp** gọn gàng (có thể Hoàn tác).",
+            "message": tx(
+                f"Đã sắp xếp **{len(executed)} tệp** gọn gàng (có thể Hoàn tác).",
+                f"Organized **{len(executed)} file(s)** cleanly (Undo available).",
+            ),
         }
 
     if kind == "send_email":
@@ -1485,30 +2456,42 @@ def confirm_pending_action(
             return {"ok": False, "message": err_msg}
         him = himalaya_bin or shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ("himalaya" if runner is not None else "")
         if not him:
-            return {"ok": False, "message": "Chưa tìm thấy `himalaya` để gửi thư."}
+            return {"ok": False, "message": tx("Chưa tìm thấy `himalaya` để gửi thư.", "`himalaya` was not found to send email.")}
         run = runner or _default_runner
         res = run([him, "message", "send"], rfc_msg, 15.0)
         if res.returncode != 0:
-            return {"ok": False, "message": f"Gửi email thất bại: {(res.stderr or res.stdout).strip()[:200]}"}
-        return {"ok": True, "message": f"Đã gửi email tới `{_sanitize_header_value(to)}`."}
+            return {
+                "ok": False,
+                "message": tx(
+                    f"Gửi email thất bại: {(res.stderr or res.stdout).strip()[:200]}",
+                    f"Failed to send email: {(res.stderr or res.stdout).strip()[:200]}",
+                ),
+            }
+        return {"ok": True, "message": tx(f"Đã gửi email tới `{_sanitize_header_value(to)}`.", f"Email sent to `{_sanitize_header_value(to)}`.")}
 
     if kind == "system_power":
         verb = str(payload.get("verb") or "").strip().lower()
         if verb not in {"suspend", "reboot", "poweroff"}:
-            return {"ok": False, "message": f"Lệnh nguồn không hợp lệ: {verb}"}
+            return {"ok": False, "message": tx(f"Lệnh nguồn không hợp lệ: {verb}", f"Invalid power command: {verb}")}
         run = runner or _default_runner
         systemctl = shutil.which("systemctl") if runner is None else "systemctl"
         if not systemctl:
-            return {"ok": False, "message": "Không tìm thấy `systemctl`."}
+            return {"ok": False, "message": tx("Không tìm thấy `systemctl`.", "`systemctl` was not found.")}
         res = run([systemctl, verb], None, 6.0)
         if res.returncode != 0:
-            return {"ok": False, "message": f"Không thực hiện được `{verb}`: {(res.stderr or res.stdout).strip()[:160]}"}
-        return {"ok": True, "message": f"Đang thực hiện lệnh hệ thống (`{verb}`)..."}
+            return {
+                "ok": False,
+                "message": tx(
+                    f"Không thực hiện được `{verb}`: {(res.stderr or res.stdout).strip()[:160]}",
+                    f"Failed to run `{verb}`: {(res.stderr or res.stdout).strip()[:160]}",
+                ),
+            }
+        return {"ok": True, "message": tx(f"Đang thực hiện lệnh hệ thống (`{verb}`)...", f"Running system power action (`{verb}`)...")}
 
     if kind == "system_update":
-        return {"ok": True, "openTab": "apps", "message": "Đang chuyển sang tab **Ứng dụng** để cập nhật an toàn."}
+        return {"ok": True, "openTab": "apps", "message": tx("Đang chuyển sang tab **Ứng dụng** để cập nhật an toàn.", "Switching to the **Apps** tab to update safely.")}
 
-    return {"ok": False, "message": "Loại thao tác không được hỗ trợ."}
+    return {"ok": False, "message": tx("Loại thao tác không được hỗ trợ.", "Unsupported action kind.")}
 
 
 def cancel_pending_action(home_dir: Path | None, token: str) -> bool:
@@ -1533,10 +2516,10 @@ def undo_organize_folder(home_dir: Path | None, undo_id: str) -> dict[str, Any]:
     ufile = _undo_manifests_file(home)
     manifests = _read_json(ufile, [])
     if not isinstance(manifests, list):
-        return {"ok": False, "message": "Không tìm thấy lịch sử hoàn tác."}
+        return {"ok": False, "message": tx("Không tìm thấy lịch sử hoàn tác.", "No undo history found.")}
     idx = next((i for i, m in enumerate(manifests) if isinstance(m, dict) and m.get("undoId") == undo_id), -1)
     if idx == -1:
-        return {"ok": False, "message": "Mã hoàn tác không tồn tại hoặc đã dùng."}
+        return {"ok": False, "message": tx("Mã hoàn tác không tồn tại hoặc đã dùng.", "Undo token not found or already used.")}
     man = manifests.pop(idx)
     restored = 0
     for mv in reversed(list(man.get("moves") or [])):
@@ -1556,7 +2539,14 @@ def undo_organize_folder(home_dir: Path | None, undo_id: str) -> dict[str, Any]:
             except OSError:
                 pass
     _atomic_write_json(ufile, manifests, mode=0o600)
-    return {"ok": True, "restoredCount": restored, "message": f"Đã hoàn tác và khôi phục **{restored} tệp** về vị trí cũ."}
+    return {
+        "ok": True,
+        "restoredCount": restored,
+        "message": tx(
+            f"Đã hoàn tác và khôi phục **{restored} tệp** về vị trí cũ.",
+            f"Undid changes and restored **{restored} file(s)**.",
+        ),
+    }
 
 
 def check_system_updates_preview(runner: Callable[..., ActionExecResult] | None = None) -> dict[str, Any]:
@@ -1564,7 +2554,7 @@ def check_system_updates_preview(runner: Callable[..., ActionExecResult] | None 
     run = runner or _default_runner
     apt_bin = shutil.which("apt-get") if runner is None else "apt-get"
     if not apt_bin:
-        return {"ok": False, "count": 0, "packages": [], "summary": "Chưa tìm thấy `apt-get`."}
+        return {"ok": False, "count": 0, "packages": [], "summary": tx("Chưa tìm thấy `apt-get`.", "`apt-get` was not found.")}
     res = run([apt_bin, "-s", "-o", "Debug::NoLocking=true", "upgrade"], None, 12.0)
     pkgs: list[str] = []
     for line in (res.stdout or "").splitlines():
@@ -1574,11 +2564,23 @@ def check_system_updates_preview(runner: Callable[..., ActionExecResult] | None 
             if len(parts) >= 2:
                 pkgs.append(parts[1])
     if not pkgs:
-        return {"ok": True, "count": 0, "packages": [], "summary": "**Hệ thống đã cập nhật mới nhất** (0 gói cần nâng cấp)."}
-    sample = ", ".join(pkgs[:8]) + (f" (+{len(pkgs) - 8} gói khác)" if len(pkgs) > 8 else "")
+        return {
+            "ok": True,
+            "count": 0,
+            "packages": [],
+            "summary": tx("**Hệ thống đã cập nhật mới nhất** (0 gói cần nâng cấp).", "**System is up to date** (0 packages to upgrade)."),
+        }
+    sample = ", ".join(pkgs[:8]) + (
+        tx(f" (+{len(pkgs) - 8} gói khác)", f" (+{len(pkgs) - 8} more)")
+        if len(pkgs) > 8
+        else ""
+    )
     return {
         "ok": True,
         "count": len(pkgs),
         "packages": pkgs,
-        "summary": f"Phát hiện **{len(pkgs)} gói** có bản cập nhật mới: `{sample}`.",
+        "summary": tx(
+            f"Phát hiện **{len(pkgs)} gói** có bản cập nhật mới: `{sample}`.",
+            f"Found **{len(pkgs)} package(s)** with updates: `{sample}`.",
+        ),
     }

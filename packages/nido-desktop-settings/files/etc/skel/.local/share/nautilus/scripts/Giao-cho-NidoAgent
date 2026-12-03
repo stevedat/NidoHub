@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+_lc="${NIDO_HUB_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-vi}}}}"
+_is_en=0
+if [[ "$_lc" == "en" ]] || [[ -n "$_lc" && "$_lc" != vi* && "$_lc" != C* && "$_lc" != POSIX* ]]; then
+  _is_en=1
+fi
+
 declare -a SELECTED_FILES=()
 
 if [[ -n "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]]; then
@@ -12,17 +18,26 @@ elif [[ "$#" -gt 0 ]]; then
 fi
 
 if [[ "${#SELECTED_FILES[@]}" -eq 0 ]]; then
-  command -v zenity >/dev/null 2>&1 && zenity --error --title="NidoAgent" --text="Không có tệp nào được chọn."
+  _msg_none="Không có tệp nào được chọn."
+  [[ "$_is_en" -eq 1 ]] && _msg_none="No file selected."
+  command -v zenity >/dev/null 2>&1 && zenity --error --title="NidoAgent" --text="$_msg_none"
   exit 1
 fi
 
 DEFAULT_PROMPT="Tóm tắt nội dung và trích xuất các thông tin quan trọng từ tệp này."
+_ask_title="Giao việc cho NidoAgent"
+_ask_text="Đã chọn ${#SELECTED_FILES[@]} tệp. Nhập yêu cầu xử lý:"
+if [[ "$_is_en" -eq 1 ]]; then
+  DEFAULT_PROMPT="Summarize the contents and extract key takeaways from this file."
+  _ask_title="Ask NidoAgent"
+  _ask_text="Selected ${#SELECTED_FILES[@]} file(s). Enter your task:"
+fi
 PROMPT="$DEFAULT_PROMPT"
 
 if command -v zenity >/dev/null 2>&1; then
   PROMPT="$(zenity --entry \
-    --title="Giao việc cho NidoAgent" \
-    --text="Đã chọn ${#SELECTED_FILES[@]} tệp. Nhập yêu cầu xử lý:" \
+    --title="$_ask_title" \
+    --text="$_ask_text" \
     --entry-text="$DEFAULT_PROMPT" \
     --width=520)" || exit 0
 fi
@@ -35,14 +50,18 @@ for f in "${SELECTED_FILES[@]}"; do
 done
 
 if [[ "${#FILE_ARGS[@]}" -eq 0 ]]; then
-  command -v zenity >/dev/null 2>&1 && zenity --warning --title="NidoAgent" --text="Chỉ hỗ trợ phân tích trực tiếp tệp tin thông thường."
+  _msg_reg="Chỉ hỗ trợ phân tích trực tiếp tệp tin thông thường."
+  [[ "$_is_en" -eq 1 ]] && _msg_reg="Only regular files can be analyzed directly."
+  command -v zenity >/dev/null 2>&1 && zenity --warning --title="NidoAgent" --text="$_msg_reg"
   exit 0
 fi
 
 if OUTPUT="$(nidoagent ask "${FILE_ARGS[@]}" "$PROMPT" 2>&1)"; then
   if command -v zenity >/dev/null 2>&1; then
+    _res_title="Kết quả từ NidoAgent"
+    [[ "$_is_en" -eq 1 ]] && _res_title="NidoAgent Result"
     zenity --text-info \
-      --title="Kết quả từ NidoAgent" \
+      --title="$_res_title" \
       --width=720 --height=480 \
       <<< "$OUTPUT"
   else
@@ -50,7 +69,9 @@ if OUTPUT="$(nidoagent ask "${FILE_ARGS[@]}" "$PROMPT" 2>&1)"; then
   fi
 else
   if command -v zenity >/dev/null 2>&1; then
-    zenity --error --title="NidoAgent gặp lỗi" --text="$OUTPUT" --width=500
+    _err_title="NidoAgent gặp lỗi"
+    [[ "$_is_en" -eq 1 ]] && _err_title="NidoAgent Error"
+    zenity --error --title="$_err_title" --text="$OUTPUT" --width=500
   else
     printf '%s\n' "$OUTPUT" >&2
   fi
