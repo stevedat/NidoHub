@@ -558,7 +558,7 @@ def check_agent_kb(
     else:
         issues.append(f"expected >=7 Kho A manifests, got {manifests}")
 
-    home = home_dir or _resolve_effective_home()
+    home = home_dir or _resolve_desktop_user_home()
     mem_file = home / ".config/ubuntu-nido/user-memory.json"
     if mem_file.exists():
         mode = mem_file.stat().st_mode & 0o777
@@ -1448,6 +1448,8 @@ def run_self_test() -> int:
         assert kb_ok.status == "PASS" and "manifests=7" in kb_ok.detail, kb_ok
         kb_mem.chmod(0o644)
         assert check_agent_kb(root=kb_root, home_dir=kb_home).status == "WARN"
+        kb_default_home = check_agent_kb(root=kb_root)
+        assert kb_default_home.status in ("PASS", "WARN") and "manifests=7" in kb_default_home.detail, kb_default_home
 
         # Disk space check
         disk_res = check_disk_space(str(root))
