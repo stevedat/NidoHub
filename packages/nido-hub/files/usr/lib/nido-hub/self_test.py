@@ -3000,13 +3000,15 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
 
     # 2. Preference persistence & NIDO_HUB_LANG precedence
     cfg_dir = root / "i18n-cfg"
-    prev_xdg = os.environ.get("XDG_CONFIG_HOME")
-    prev_lang = os.environ.get("LANG")
-    prev_hub_lang = os.environ.get("NIDO_HUB_LANG")
+    prev_env = {
+        k: os.environ.get(k)
+        for k in ("XDG_CONFIG_HOME", "LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG", "NIDO_HUB_LANG")
+    }
     try:
         os.environ["XDG_CONFIG_HOME"] = str(cfg_dir)
+        for k in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "NIDO_HUB_LANG"):
+            os.environ.pop(k, None)
         os.environ["LANG"] = "en_US.UTF-8"
-        os.environ.pop("NIDO_HUB_LANG", None)
         i18n.set_lang(None)
         i18n._PREF_CACHE = None
 
@@ -3030,18 +3032,11 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
         assert i18n.get_lang_preference() == "auto"
         assert i18n.get_lang() == "en"
     finally:
-        if prev_xdg is None:
-            os.environ.pop("XDG_CONFIG_HOME", None)
-        else:
-            os.environ["XDG_CONFIG_HOME"] = prev_xdg
-        if prev_lang is None:
-            os.environ.pop("LANG", None)
-        else:
-            os.environ["LANG"] = prev_lang
-        if prev_hub_lang is None:
-            os.environ.pop("NIDO_HUB_LANG", None)
-        else:
-            os.environ["NIDO_HUB_LANG"] = prev_hub_lang
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
         i18n._PREF_CACHE = None
 
     # 3. Static VI_TO_EN table & AST i18n key coverage check
