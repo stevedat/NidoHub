@@ -140,13 +140,13 @@ from pathlib import Path
 
 dist = Path(sys.argv[1])
 expected = [
-    "nidoai-gateway_0.2.9_all.deb",
+    "nidoai-gateway_0.2.10_all.deb",
     "nidoagent-cli_0.2.11_all.deb",
     "nido-desktop-settings_0.2.38_all.deb",
-    "nido-hub_0.3.3_all.deb",
+    "nido-hub_0.3.4_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.1-5_all.deb",
-    "nido-desktop_0.2.44_all.deb",
+    "nido-desktop_0.2.45_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -202,7 +202,7 @@ for fname in expected:
         names = [m.name for m in tf.getmembers()]
         leaked = [n for n in names if n.endswith("/.env") or n.endswith("/.env.local") or n == "./.env" or n == "./.env.local"]
         assert not leaked, f"{fname}: SECRET LEAKED: {leaked}"
-        if fname == "nidoai-gateway_0.2.9_all.deb":
+        if fname == "nidoai-gateway_0.2.10_all.deb":
             assert "./usr/lib/nidoai/src/cli.mjs" in names, f"{fname}: missing pure JS cli.mjs entry"
             assert "./usr/lib/nidoai/src/gateway/anthropic-adapter.js" in names, f"{fname}: missing unified anthropic-adapter.js"
             assert "./usr/lib/nidoai/src/gateway/nido-account-adapter.js" in names, f"{fname}: missing nido-account-adapter.js"
@@ -332,7 +332,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.3.3_all.deb":
+        elif fname == "nido-hub_0.3.4_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/i18n.py",
                 "./usr/lib/nido-hub/agent_accounts.py",
@@ -363,6 +363,8 @@ for fname in expected:
             assert "Unified Nido Account (SSO), AI quota inspection" not in acct_py, (
                 f"{fname}: Stage 1 Python hardening did not strip docstring in nido_account.py"
             )
+            aa_member = tf.getmember("./etc/apparmor.d/nido-pkg-helper")
+            assert aa_member.mtime > 1700000000, f"{fname}: AppArmor profile must have real mtime (got {aa_member.mtime}), never epoch 0"
             hub_desk = tf.extractfile("./usr/share/applications/com.nidoholdings.NidoHub.desktop").read().decode("utf-8")
             assert "x-scheme-handler/nidohub" in hub_desk, f"{fname}: missing x-scheme-handler/nidohub"
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
@@ -370,7 +372,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.44_all.deb":
+        elif fname == "nido-desktop_0.2.45_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -384,7 +386,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.38)", "nido-hub (>= 0.3.3)", "nidoagent-cli (>= 0.2.11)", "nidoai-gateway (>= 0.2.9)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.1-4)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "nido-browser-companion (>= 0.1.0)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.38)", "nido-hub (>= 0.3.4)", "nidoagent-cli (>= 0.2.11)", "nidoai-gateway (>= 0.2.10)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.1-4)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "nido-browser-companion (>= 0.1.0)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -572,7 +574,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.3.3+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.3.4+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -581,9 +583,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.3.3\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.3"
+assert "Version: 0.3.4\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.4"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.3.3+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.3.4+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -613,10 +615,10 @@ extract_root = sandbox / "rootfs"
 extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
-    "nidoai-gateway_0.2.9_all.deb",
+    "nidoai-gateway_0.2.10_all.deb",
     "nidoagent-cli_0.2.11_all.deb",
     "nido-desktop-settings_0.2.38_all.deb",
-    "nido-hub_0.3.3_all.deb",
+    "nido-hub_0.3.4_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.1-5_all.deb",
 ):
@@ -2372,8 +2374,18 @@ biv_txt = (root / "scripts/build_installer_vi.sh").read_text(encoding="utf-8")
 assert "ubuntu('NidoOS')," in biv_txt and '"brandName"' in biv_txt, "build_installer_vi.sh must patch ubuntu_flavor to NidoOS and stamp brandName"
 assert "skipCodecsAndDrivers" in biv_txt and "model.setInstallCodecs(false)" in biv_txt, "build_installer_vi.sh must skip CodecsAndDriversPage cleanly"
 aa_helper = (root / "packages/nido-hub/files/etc/apparmor.d/nido-pkg-helper").read_text(encoding="utf-8")
+assert "/usr/libexec/nido-hub/ r," in aa_helper, "AppArmor profile for nido-pkg-helper must permit /usr/libexec/nido-hub/ r"
+assert "/usr/bin/apt-mark PUx," in aa_helper, "AppArmor profile for nido-pkg-helper must permit /usr/bin/apt-mark PUx"
 assert "/usr/bin/ubuntu-drivers PUx," in aa_helper, "AppArmor profile for nido-pkg-helper must permit /usr/bin/ubuntu-drivers PUx"
 assert "/usr/bin/nido-fleet PUx," in aa_helper, "AppArmor profile for nido-pkg-helper must permit /usr/bin/nido-fleet PUx"
+for _aa_post in (
+    root / "packages/nido-hub/DEBIAN/postinst",
+    root / "packages/nidoai-gateway/DEBIAN/postinst",
+    root / "packages/nidooffice-desktop/files/usr/lib/nidooffice-desktop/install-runtime.sh",
+    root / "packages/nidoagent-desktop/files/usr/lib/nidoagent-desktop/install-runtime.sh",
+):
+    _aa_txt = _aa_post.read_text(encoding="utf-8")
+    assert "apparmor_parser -r -T -W" in _aa_txt, f"{_aa_post} must force fresh AppArmor cache rebuild with -r -T -W"
 dr_res = subprocess.run(
     [sys.executable, str(root / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper"), "--dry-run", "install-hardware-drivers"],
     check=True,

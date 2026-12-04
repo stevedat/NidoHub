@@ -51,7 +51,9 @@ PY
 fi
 
 if [ -d /sys/kernel/security/apparmor ] && [ -f /etc/apparmor.d/nido-pkg-helper ] && command -v apparmor_parser >/dev/null 2>&1; then
-  apparmor_parser -r /etc/apparmor.d/nido-pkg-helper >/dev/null 2>&1 || true
+  touch /etc/apparmor.d/nido-pkg-helper >/dev/null 2>&1 || true
+  rm -f /var/cache/apparmor/*/nido-pkg-helper /etc/apparmor.d/cache/nido-pkg-helper >/dev/null 2>&1 || true
+  apparmor_parser -r -T -W /etc/apparmor.d/nido-pkg-helper >/dev/null 2>&1 || true
 fi
 
 if [ "${1:-}" = "configure" ] && command -v python3 >/dev/null 2>&1 && [ -d /usr/lib/nido-hub ]; then

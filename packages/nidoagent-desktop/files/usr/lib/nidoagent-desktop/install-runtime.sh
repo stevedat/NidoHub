@@ -446,7 +446,9 @@ if [ ! -f /usr/share/icons/hicolor/256x256/apps/nidoagent.png ] && [ -f "${NIDOA
 fi
 
 if [ -d /sys/kernel/security/apparmor ] && [ -f /etc/apparmor.d/nidoagent ] && command -v apparmor_parser >/dev/null 2>&1; then
-  apparmor_parser -r /etc/apparmor.d/nidoagent >/dev/null 2>&1 || true
+  touch /etc/apparmor.d/nidoagent >/dev/null 2>&1 || true
+  rm -f /var/cache/apparmor/*/nidoagent /etc/apparmor.d/cache/nidoagent >/dev/null 2>&1 || true
+  apparmor_parser -r -T -W /etc/apparmor.d/nidoagent >/dev/null 2>&1 || true
 fi
 
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then

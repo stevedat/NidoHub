@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         if args.target in ("hub", "all"):
             compile_modules_to_so(hub_lib, repo / "packages/nido-hub/stage", modules=HUB_CORE_MODULES, dry_run=True)
-            target_label = args.out_deb or args.stage_only or (repo / f"packages/dist/native/nido-hub_0.3.3_{args.arch}.deb")
+            target_label = args.out_deb or args.stage_only or (repo / f"packages/dist/native/nido-hub_0.3.4_{args.arch}.deb")
             print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> {target_label}")
         if args.target in ("fleet", "all"):
             compile_modules_to_so(

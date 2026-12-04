@@ -21,11 +21,13 @@ profile nido-pkg-helper /usr/libexec/nido-hub/nido-pkg-helper {
   network unix stream,
   unix,
 
+  /usr/libexec/nido-hub/ r,
   /usr/libexec/nido-hub/nido-pkg-helper r,
   /usr/bin/python3* ix,
   /usr/share/nido-hub/vendors.json r,
   /etc/os-release r,
   /usr/lib/os-release r,
+  /run/systemd/system/ r,
   @{PROC}/@{pid}/** r,
 
   # Package management & printer utilities invoked via explicit argv

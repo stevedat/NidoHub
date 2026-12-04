@@ -851,18 +851,21 @@ def main(argv: list[str] | None = None) -> int:
             auto_before: set[str] = set()
             apt_mark = shutil.which("apt-mark")
             if apt_mark:
-                am_res = subprocess.run(
-                    [apt_mark, "showauto"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    env=sim_env,
-                    timeout=15,
-                )
-                if am_res.returncode == 0:
-                    auto_before = {
-                        ln.split(":", 1)[0].strip() for ln in (am_res.stdout or "").splitlines() if ln.strip()
-                    }
+                try:
+                    am_res = subprocess.run(
+                        [apt_mark, "showauto"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=sim_env,
+                        timeout=15,
+                    )
+                    if am_res.returncode == 0:
+                        auto_before = {
+                            ln.split(":", 1)[0].strip() for ln in (am_res.stdout or "").splitlines() if ln.strip()
+                        }
+                except (OSError, subprocess.SubprocessError):
+                    pass
 
             rc = _run_apt_streaming(
                 build_scoped_upgrade_cmd(targets),
@@ -874,14 +877,17 @@ def main(argv: list[str] | None = None) -> int:
                 if apt_mark:
                     restore_auto = [p for p in targets if p in auto_before]
                     if restore_auto:
-                        subprocess.run(
-                            [apt_mark, "auto", *restore_auto],
-                            capture_output=True,
-                            text=True,
-                            check=False,
-                            env=sim_env,
-                            timeout=15,
-                        )
+                        try:
+                            subprocess.run(
+                                [apt_mark, "auto", *restore_auto],
+                                capture_output=True,
+                                text=True,
+                                check=False,
+                                env=sim_env,
+                                timeout=15,
+                            )
+                        except (OSError, subprocess.SubprocessError):
+                            pass
                 done_msgs = {
                     "nido": _tx("Đã cập nhật xong các gói NidoOS.", "Updated NidoOS packages."),
                     "security": _tx("Đã cài đặt xong các bản vá bảo mật Ubuntu.", "Installed Ubuntu security updates."),

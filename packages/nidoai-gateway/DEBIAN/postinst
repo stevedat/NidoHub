@@ -12,7 +12,9 @@ if [ -d /etc/systemd/user ]; then
 fi
 
 if [ -d /sys/kernel/security/apparmor ] && [ -f /etc/apparmor.d/nidoai-gateway ] && command -v apparmor_parser >/dev/null 2>&1; then
-  apparmor_parser -r /etc/apparmor.d/nidoai-gateway >/dev/null 2>&1 || true
+  touch /etc/apparmor.d/nidoai-gateway >/dev/null 2>&1 || true
+  rm -f /var/cache/apparmor/*/nidoai-gateway /etc/apparmor.d/cache/nidoai-gateway >/dev/null 2>&1 || true
+  apparmor_parser -r -T -W /etc/apparmor.d/nidoai-gateway >/dev/null 2>&1 || true
 fi
 
 if command -v systemctl >/dev/null 2>&1; then

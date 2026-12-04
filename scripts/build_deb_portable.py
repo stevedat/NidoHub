@@ -18,11 +18,31 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 MAINTAINER_SCRIPTS = {"preinst", "postinst", "prerm", "postrm", "config"}
 REQUIRED_CONTROL_FIELDS = {"Package", "Version", "Architecture", "Maintainer", "Description"}
 SKIP_NAMES = {".DS_Store", "__pycache__"}
+
+
+def _resolve_build_mtime() -> int:
+    """Return a valid POSIX timestamp (honoring SOURCE_DATE_EPOCH when set).
+
+    Never stamp files with 0 (1970-01-01): Linux mtime-based caches such as
+    /var/cache/apparmor/* compare cache mtime against profile mtime on boot, so
+    epoch-0 package files cause apparmor.service to load stale cached profiles
+    after upgrades.
+    """
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return int(time.time())
 
 
 def parse_control_fields(control_text: str) -> dict[str, str]:
@@ -106,7 +126,9 @@ def _build_tar_from_dir(
     force_exec_names: set[str] | None = None,
     compression: str = "gz",
     arch: str = "all",
+    build_mtime: int | None = None,
 ) -> bytes:
+    mtime = _resolve_build_mtime() if build_mtime is None else build_mtime
     tar_buf = io.BytesIO()
     with tarfile.open(fileobj=tar_buf, mode="w", format=tarfile.GNU_FORMAT) as tf:
         root_info = tarfile.TarInfo(name="./")
@@ -116,7 +138,7 @@ def _build_tar_from_dir(
         root_info.gid = 0
         root_info.uname = "root"
         root_info.gname = "root"
-        root_info.mtime = 0
+        root_info.mtime = mtime
         tf.addfile(root_info)
 
         entries: list[Path] = []
@@ -137,7 +159,7 @@ def _build_tar_from_dir(
             ti.gid = 0
             ti.uname = "root"
             ti.gname = "root"
-            ti.mtime = 0
+            ti.mtime = mtime
 
             if entry.is_symlink():
                 ti.type = tarfile.SYMTYPE
@@ -168,15 +190,15 @@ def _build_tar_from_dir(
             return lzma.compress(raw_tar, format=lzma.FORMAT_XZ, filters=filters)
         return lzma.compress(raw_tar, format=lzma.FORMAT_XZ, preset=9)
     out = io.BytesIO()
-    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as gz:
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=mtime) as gz:
         gz.write(raw_tar)
     return out.getvalue()
 
 
-def _ar_member(name: str, payload: bytes) -> bytes:
+def _ar_member(name: str, payload: bytes, build_mtime: int = 0) -> bytes:
     if len(name) > 16:
         raise ValueError(f"ar member name exceeds 16 chars: {name}")
-    header = f"{name:<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(payload):<10}`\n".encode("ascii")
+    header = f"{name:<16}{build_mtime:<12}{0:<6}{0:<6}{100644:<8}{len(payload):<10}`\n".encode("ascii")
     if len(header) != 60:
         raise AssertionError(f"Expected 60-byte ar header, got {len(header)}")
     pad = b"\n" if (len(payload) % 2) == 1 else b""
@@ -315,7 +337,13 @@ def build_deb(
             return
 
         # Portable pure-Python Debian 2.0 archive
-        control_tar = _build_tar_from_dir(stage / "DEBIAN", force_exec_names=MAINTAINER_SCRIPTS, compression="gz")
+        build_mtime = _resolve_build_mtime()
+        control_tar = _build_tar_from_dir(
+            stage / "DEBIAN",
+            force_exec_names=MAINTAINER_SCRIPTS,
+            compression="gz",
+            build_mtime=build_mtime,
+        )
         data_stage = Path(tmp) / "data"
         data_stage.mkdir(parents=True, exist_ok=True)
         for child in stage.iterdir():
@@ -331,14 +359,15 @@ def build_deb(
             force_exec_names=None,
             compression=compression,
             arch=fields.get("Architecture", "all"),
+            build_mtime=build_mtime,
         )
         data_member = "data.tar.xz" if compression == "xz" else "data.tar.gz"
 
         deb_bytes = (
             b"!<arch>\n"
-            + _ar_member("debian-binary", b"2.0\n")
-            + _ar_member("control.tar.gz", control_tar)
-            + _ar_member(data_member, data_tar)
+            + _ar_member("debian-binary", b"2.0\n", build_mtime=build_mtime)
+            + _ar_member("control.tar.gz", control_tar, build_mtime=build_mtime)
+            + _ar_member(data_member, data_tar, build_mtime=build_mtime)
         )
         output_path.write_bytes(deb_bytes)
 

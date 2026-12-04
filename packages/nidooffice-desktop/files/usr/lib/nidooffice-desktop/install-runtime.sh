@@ -547,7 +547,9 @@ for sys_mf in (
 PY
 
 if [ -d /sys/kernel/security/apparmor ] && [ -f /etc/apparmor.d/nidooffice ] && command -v apparmor_parser >/dev/null 2>&1; then
-  apparmor_parser -r /etc/apparmor.d/nidooffice >/dev/null 2>&1 || true
+  touch /etc/apparmor.d/nidooffice >/dev/null 2>&1 || true
+  rm -f /var/cache/apparmor/*/nidooffice /etc/apparmor.d/cache/nidooffice >/dev/null 2>&1 || true
+  apparmor_parser -r -T -W /etc/apparmor.d/nidooffice >/dev/null 2>&1 || true
 fi
 
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
