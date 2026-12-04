@@ -78,20 +78,18 @@
     ]
   },
   "onboarding": {
-    "when": "not email.hylkiMcpSocket and email.himalayaAccounts == 0",
-    "summaryVi": "Máy chưa kết nối tài khoản email hoặc chưa bật Hylki MCP.",
-    "summaryEn": "No email account or Hylki MCP socket is active yet.",
+    "when": "not email.hylkiMcpSocket and not email.hylkiAccounts and email.himalayaAccounts == 0",
+    "summaryVi": "Máy chưa đăng nhập tài khoản email nào trong Hylki.",
+    "summaryEn": "No email account is configured in Hylki yet.",
     "stepsVi": [
-      "Mở ứng dụng Hylki từ thanh Dock hoặc chạy `hylki`.",
+      "Mở ứng dụng Hylki từ thanh Dock hoặc bấm Mở Hylki.",
       "Vào Cài đặt → Thêm tài khoản email (Google, Microsoft 365 hoặc IMAP/SMTP).",
-      "Vào Cài đặt → MCP → Bật máy chủ MCP cục bộ và cấp quyền Đọc / Soạn nháp cho tài khoản cần dùng.",
-      "Nếu dùng chế độ dòng lệnh không giao diện, chạy `himalaya account configure` để cấu hình ~/.config/himalaya/config.toml."
+      "Sau khi đăng nhập, dịch vụ nền NidoOS sẽ tự động bật kết nối MCP cho Trợ lý."
     ],
     "stepsEn": [
-      "Open Hylki from the Dock or run `hylki`.",
+      "Open Hylki from the Dock or click Open Hylki.",
       "Go to Settings -> Add Email Account (Google, Microsoft 365, or IMAP/SMTP).",
-      "Enable Settings -> MCP and grant Read / Draft permissions to the account.",
-      "For headless CLI mode, run `himalaya account configure` to set up ~/.config/himalaya/config.toml."
+      "Once signed in, NidoOS automatically enables the background assistant MCP bridge."
     ],
     "deepLink": "hylki://"
   },
@@ -112,12 +110,16 @@
         "mail moi",
         "kiểm tra mail",
         "kiem tra mail",
+        "có thư mới",
+        "co thu moi",
+        "tóm tắt email",
+        "tom tat email",
         "check mail",
         "hộp thư",
         "hop thu"
       ],
       "risk": "read",
-      "preconditions": ["email.hylkiMcpSocket or email.himalayaAccounts > 0"],
+      "preconditions": ["email.hylkiMcpSocket or email.hylkiAccounts > 0 or email.himalayaAccounts > 0"],
       "stepsVi": [
         "1. Kiểm tra precondition `email.hylkiMcpSocket` hoặc `email.himalayaAccounts > 0`.",
         "2. Nếu có Hylki MCP, gọi tool `list_messages` với `folder='INBOX'`, `unread_only=true`.",
@@ -201,7 +203,7 @@
         "dinh kem"
       ],
       "risk": "read",
-      "preconditions": ["email.hylkiMcpSocket or email.himalayaAccounts > 0"],
+      "preconditions": ["email.hylkiMcpSocket or email.hylkiAccounts > 0 or email.himalayaAccounts > 0"],
       "stepsVi": [
         "1. Đảm bảo có từ khóa tìm kiếm `query`.",
         "2. Gọi Hylki MCP `search` (hoặc `search_server`), fallback `himalaya envelope list --output json`.",
@@ -268,7 +270,7 @@
         "tom tat email"
       ],
       "risk": "read",
-      "preconditions": ["email.hylkiMcpSocket or email.himalayaAccounts > 0"],
+      "preconditions": ["email.hylkiMcpSocket or email.hylkiAccounts > 0 or email.himalayaAccounts > 0"],
       "stepsVi": [
         "1. Nếu chưa có `id`, gọi `email.list_unread` hoặc `email.search` trước.",
         "2. Gọi `read_message(id)` (hoặc `himalaya message read <id> --output json`).",
@@ -313,15 +315,21 @@
         "open thread",
         "đang mở",
         "dang mo",
+        "đang xem",
+        "dang xem",
+        "luồng thư đang mở",
+        "luong thu dang mo",
         "email này",
         "email nay",
+        "thư này",
+        "thu nay",
         "luồng này",
         "luong nay",
         "thread",
         "hylki"
       ],
       "risk": "read",
-      "preconditions": ["email.hylkiMcpSocket"],
+      "preconditions": ["email.hylkiMcpSocket or email.hylkiAccounts > 0"],
       "stepsVi": [
         "1. Kiểm tra `email.hylkiMcpSocket == true`.",
         "2. Gọi tool `read_open_thread` để lấy toàn bộ luồng thư đang mở.",
@@ -366,7 +374,7 @@
         "luu nhap"
       ],
       "risk": "draft",
-      "preconditions": ["email.hylkiMcpSocket or email.himalayaAccounts > 0"],
+      "preconditions": ["email.hylkiMcpSocket or email.hylkiAccounts > 0 or email.himalayaAccounts > 0"],
       "stepsVi": [
         "1. Xác nhận đủ `to`, `subject`, `body` (nếu thiếu trường nào, hỏi lại người dùng).",
         "2. Gọi `compose_message` trên Hylki MCP để mở Composer (không tự gửi).",
@@ -434,7 +442,7 @@
         "reply draft"
       ],
       "risk": "draft",
-      "preconditions": ["email.hylkiMcpSocket or email.himalayaAccounts > 0"],
+      "preconditions": ["email.hylkiMcpSocket or email.hylkiAccounts > 0 or email.himalayaAccounts > 0"],
       "stepsVi": [
         "1. Nếu chưa có `id` thư cần trả lời, gọi `read_open_thread` hoặc `search` trước.",
         "2. Hỏi ý chính `body` nếu người dùng chưa nêu rõ nội dung phản hồi.",
@@ -503,7 +511,7 @@
         "gui thu ngay"
       ],
       "risk": "confirm",
-      "preconditions": ["email.hylkiMcpSocket or email.himalayaAccounts > 0"],
+      "preconditions": ["email.hylkiMcpSocket or email.hylkiAccounts > 0 or email.himalayaAccounts > 0"],
       "stepsVi": [
         "1. Hiển thị rõ Người nhận (`to`), Tiêu đề (`subject`) và toàn bộ nội dung (`body`).",
         "2. Dừng ở bước đề xuất xác nhận (`needs_confirmation`); chỉ gửi sau khi người dùng bấm Xác nhận."

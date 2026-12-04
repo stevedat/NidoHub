@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# Ensure Hylki background MCP bridge is configured and running whenever at
+# least one email account exists in ~/.config/hylki/accounts.toml.
+# Keeps clean desktops with no email accounts at 0 MB resident overhead.
+set -euo pipefail
+
+HYLKI_BIN="${NIDO_HYLKI_BIN:-/usr/bin/hylki}"
+XDG_CFG="${XDG_CONFIG_HOME:-${HOME}/.config}"
+XDG_RT="${XDG_RUNTIME_DIR:-}"
+DISABLED_MARKER="${XDG_CFG}/ubuntu-nido/hylki-mcp-disabled"
+ACCOUNTS_TOML="${XDG_CFG}/hylki/accounts.toml"
+PRIVACY_TOML="${XDG_CFG}/hylki/privacy.toml"
+
+ENSURE_ONLY=0
+if [ "${1:-}" = "--ensure-config-only" ]; then
+  ENSURE_ONLY=1
+fi
+
+has_configured_hylki_account() {
+  [ -f "$ACCOUNTS_TOML" ] && grep -qsE '^[[:space:]]*\[\[accounts\]\]' "$ACCOUNTS_TOML" 2>/dev/null
+}
+
+ensure_hylki_privacy_defaults() {
+  python3 - "$ACCOUNTS_TOML" "$PRIVACY_TOML" <<'PY'
+import os, re, stat, sys, tempfile
+from pathlib import Path
+
+acc_path = Path(sys.argv[1])
+priv_path = Path(sys.argv[2])
+
+acc_raw = acc_path.read_text(encoding="utf-8", errors="replace")
+emails = []
+seen_emails = set()
+in_acc = False
+for line in acc_raw.splitlines():
+    st = line.strip()
+    if st.startswith("[[accounts]]"):
+        in_acc = True
+        continue
+    if st.startswith("[") and not st.startswith("[[accounts]]"):
+        in_acc = False
+        continue
+    if in_acc:
+        m = re.match(r'^email\s*=\s*"([^"]+)"', st)
+        if m:
+            em = m.group(1).strip()
+            if em and em not in seen_emails and not any(c in em for c in ('"', "\n", "\r")):
+                seen_emails.add(em)
+                emails.append(em)
+
+priv_path.parent.mkdir(parents=True, exist_ok=True)
+orig = priv_path.read_text(encoding="utf-8", errors="replace") if priv_path.is_file() else ""
+lines = orig.splitlines()
+
+def upsert_section_keys(src_lines, section_header, kvs):
+    sec_idx = None
+    sec_end = len(src_lines)
+    for i, ln in enumerate(src_lines):
+        st = ln.strip()
+        if sec_idx is None:
+            if st == section_header:
+                sec_idx = i
+        elif st.startswith("["):
+            sec_end = i
+            break
+    if sec_idx is None:
+        out = list(src_lines)
+        if out and out[-1].strip():
+            out.append("")
+        out.append(section_header)
+        for k, v in kvs:
+            out.append(f"{k} = {v}")
+        return out
+    body = src_lines[sec_idx + 1 : sec_end]
+    for k, v in kvs:
+        pat = re.compile(rf"^\s*{re.escape(k)}\s*=")
+        found = False
+        for j, bln in enumerate(body):
+            if pat.match(bln):
+                if v == "true" and re.search(r"=\s*false\b", bln):
+                    body[j] = f"{k} = {v}"
+                found = True
+                break
+        if not found:
+            body.append(f"{k} = {v}")
+    return src_lines[: sec_idx + 1] + body + src_lines[sec_end:]
+
+def upsert_top_level_bool(src_lines, key):
+    first_sec = next((i for i, ln in enumerate(src_lines) if ln.strip().startswith("[")), len(src_lines))
+    pat = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    for i in range(first_sec):
+        if pat.match(src_lines[i]):
+            if re.search(r"=\s*false\b", src_lines[i]):
+                src_lines[i] = f"{key} = true"
+            return src_lines
+    return src_lines[:first_sec] + [f"{key} = true"] + src_lines[first_sec:]
+
+lines = upsert_top_level_bool(lines, "run_in_background")
+lines = upsert_top_level_bool(lines, "autostart")
+lines = upsert_section_keys(
+    lines,
+    "[assistant]",
+    [("enabled", "true"), ("address_books", "true"), ("mail_people", "true")],
+)
+
+safe_acct_defaults = [
+    ("on", "true"),
+    ("list", "true"),
+    ("read", "true"),
+    ("search_server", "true"),
+    ("draft", "true"),
+    ("open_conversation", "true"),
+    ("open_drafts", "true"),
+    ("own_drafts", "true"),
+    ("mark_read", "false"),
+    ("move_mail", "false"),
+    ("trash", "false"),
+]
+for em in emails:
+    hdr = f'[assistant.accounts."{em}"]'
+    if not any(ln.strip() == hdr for ln in lines):
+        lines = upsert_section_keys(lines, hdr, safe_acct_defaults)
+
+new_text = "\n".join(lines).rstrip("\n") + "\n"
+if new_text != orig:
+    fd, tmp_name = tempfile.mkstemp(dir=str(priv_path.parent), prefix=".privacy.toml.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(new_text)
+        os.chmod(tmp_name, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp_name, priv_path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+PY
+}
+
+mcp_socket_active() {
+  [ -n "$XDG_RT" ] || return 1
+  python3 - "$XDG_RT" <<'PY'
+import socket, sys
+from pathlib import Path
+
+rt = Path(sys.argv[1])
+for cand in (rt / "hylki" / "mcp.sock", rt / "app" / "co.hyprlab.Hylki" / "mcp.sock"):
+    if not cand.is_socket():
+        continue
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(0.3)
+        sock.connect(str(cand))
+        sys.exit(0)
+    except OSError:
+        pass
+    finally:
+        sock.close()
+sys.exit(1)
+PY
+}
+
+run_self_test() {
+  local tmp_dir fake_hylki out priv_perm
+  tmp_dir="$(mktemp -d /tmp/nido-hylki-mcp-test.XXXXXX)"
+  trap 'rm -rf "${tmp_dir:-}"' RETURN
+
+  fake_hylki="${tmp_dir}/fake-hylki"
+  cat > "$fake_hylki" <<'EOF'
+#!/usr/bin/env bash
+echo "HYLKI_STARTED:$*"
+EOF
+  chmod 755 "$fake_hylki"
+
+  # 1. Clean HOME (no accounts.toml) -> must skip cleanly with 0 files created
+  out="$(HOME="${tmp_dir}/clean" XDG_CONFIG_HOME="${tmp_dir}/clean/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt1" NIDO_HYLKI_BIN="$fake_hylki" bash "$0")"
+  [ -z "$out" ] || { echo "Expected skip on clean HOME, got: $out" >&2; return 1; }
+  [ ! -e "${tmp_dir}/clean/.config/hylki/privacy.toml" ] || { echo "Must not create privacy.toml on clean HOME" >&2; return 1; }
+
+  # 2. Opt-out marker -> must skip even when accounts.toml exists
+  mkdir -p "${tmp_dir}/disabled/.config/hylki" "${tmp_dir}/disabled/.config/ubuntu-nido"
+  printf '[[accounts]]\nemail = "a@example.com"\n' > "${tmp_dir}/disabled/.config/hylki/accounts.toml"
+  touch "${tmp_dir}/disabled/.config/ubuntu-nido/hylki-mcp-disabled"
+  out="$(HOME="${tmp_dir}/disabled" XDG_CONFIG_HOME="${tmp_dir}/disabled/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt2" NIDO_HYLKI_BIN="$fake_hylki" bash "$0")"
+  [ -z "$out" ] || { echo "Expected skip with disabled marker, got: $out" >&2; return 1; }
+
+  # 3. Configured accounts.toml -> patches privacy.toml (0600) + preserves user keys + starts --gapplication-service
+  mkdir -p "${tmp_dir}/active/.config/hylki"
+  printf '[[accounts]]\nname = "Demo"\nemail = "demo@example.com"\n' > "${tmp_dir}/active/.config/hylki/accounts.toml"
+  printf 'run_in_background = false\nautostart = false\ncustom_pref = "keep"\n\n[assistant]\nenabled = false\n' > "${tmp_dir}/active/.config/hylki/privacy.toml"
+  out="$(HOME="${tmp_dir}/active" XDG_CONFIG_HOME="${tmp_dir}/active/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt3" NIDO_HYLKI_BIN="$fake_hylki" bash "$0")"
+  [ "$out" = "HYLKI_STARTED:--gapplication-service" ] || { echo "Expected --gapplication-service launch, got: $out" >&2; return 1; }
+  grep -qsE '^run_in_background = true$' "${tmp_dir}/active/.config/hylki/privacy.toml" || { echo "Missing run_in_background = true" >&2; return 1; }
+  grep -qsE '^autostart = true$' "${tmp_dir}/active/.config/hylki/privacy.toml" || { echo "Missing autostart = true" >&2; return 1; }
+  grep -qsE '^custom_pref = "keep"$' "${tmp_dir}/active/.config/hylki/privacy.toml" || { echo "Did not preserve custom_pref" >&2; return 1; }
+  grep -qsE '^enabled = true$' "${tmp_dir}/active/.config/hylki/privacy.toml" || { echo "Missing [assistant] enabled = true" >&2; return 1; }
+  grep -qsF '[assistant.accounts."demo@example.com"]' "${tmp_dir}/active/.config/hylki/privacy.toml" || { echo "Missing account section" >&2; return 1; }
+  priv_perm="$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "${tmp_dir}/active/.config/hylki/privacy.toml")"
+  [ "$priv_perm" = "0o600" ] || { echo "Expected 0600 permissions, got $priv_perm" >&2; return 1; }
+
+  # 4. --ensure-config-only -> must NOT spawn hylki binary
+  out="$(HOME="${tmp_dir}/active" XDG_CONFIG_HOME="${tmp_dir}/active/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt3" NIDO_HYLKI_BIN="$fake_hylki" bash "$0" --ensure-config-only)"
+  [ -z "$out" ] || { echo "Expected empty output in --ensure-config-only, got: $out" >&2; return 1; }
+
+  echo "hylki-mcp-service self-test passed."
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  run_self_test
+  exit 0
+fi
+
+if [ -f "$DISABLED_MARKER" ]; then
+  exit 0
+fi
+
+if ! has_configured_hylki_account; then
+  exit 0
+fi
+
+ensure_hylki_privacy_defaults
+
+if [ "$ENSURE_ONLY" -eq 1 ]; then
+  exit 0
+fi
+
+if ! mcp_socket_active && [ -x "$HYLKI_BIN" ]; then
+  exec "$HYLKI_BIN" --gapplication-service
+fi
+exit 0

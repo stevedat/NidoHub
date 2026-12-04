@@ -2386,6 +2386,8 @@ def try_instant_local_command(
     nidobox_bin: str | None = None,
     himalaya_bin: str | None = None,
     hylki_bin: str | None = None,
+    nidocut_bin: str | None = None,
+    doctor_bin: str | None = None,
     mcp_caller: Any = None,
     ollama_ps_fn: Callable[[], dict[str, Any]] | None = None,
     unload_fn: Callable[[], tuple[bool, list[str], str]] | None = None,
@@ -2550,6 +2552,17 @@ def try_instant_local_command(
         r"\b(?:quan\s+trọng|ưu\s+tiên|trả\s+lời|phản\s+hồi|soạn|viết|gửi|nháp|chuyển\s+tiếp|important|urgent|priority|reply|draft|compose|send|forward)\b",
         low,
     )
+    if not summarize_words and not email_ai_words and re.search(
+        r"^(?:đọc|xem|kiểm\s+tra|mở|read|view|check|show|open)\s+(?:luồng\s+(?:thư|email)|(?:email|thư|mail))\s+đang\s+mở(?:\s+(?:trong|trên)\s+hylki)?\s*\??$"
+        r"|^(?:read|view|show|check|inspect)\s+(?:the\s+)?(?:active|open|current)\s+(?:email\s+)?thread(?:\s+in\s+hylki)?\s*\??$",
+        low,
+    ):
+        th_res = _act.read_open_email_thread(
+            hylki_bin=hylki_bin,
+            mcp_caller=mcp_caller,
+        )
+        return {"handled": True, "reply": th_res["reply"], "actions": list(th_res.get("actions") or []), "tier": "local"}
+
     is_instant_inbox_query = bool(
         re.search(
             r"^(?:kiểm\s+tra|xem|đọc|check|read|view|list)\s+(?:my\s+|các\s+|những\s+)?(?:unread\s+|new\s+|recent\s+|latest\s+)?(?:email|emails|e-mail|mail|thư|hộp\s+thư|inbox)(?:\s+(?:mới|mới\s+đến|đến|chưa\s+đọc|gần\s+đây|hôm\s+nay|không|ko|gì|nào))?\s*\??$",
@@ -2609,8 +2622,8 @@ def try_instant_local_command(
 
     if re.search(r"(?:\bkiểm\s+tra\s+sức\s+khỏe\b|\bnido-doctor\b|\bchẩn\s+đoán\s+hệ\s+thống\b|\bsystem\s+health\s+check\b)", low):
         hw_only = bool(re.search(r"(?:--hw-audit|\bphần\s+cứng\b|\bhardware\b|\bgpu\b|\bdriver\b)", low))
-        doc_r = _act.run_nido_doctor_audit(runner=action_runner, hw_only=hw_only)
-        return {"handled": True, "reply": doc_r["reply"], "actions": [], "tier": "local"}
+        doc_r = _act.run_system_doctor_audit(hw_audit=hw_only, doctor_bin=doctor_bin, runner=action_runner)
+        return {"handled": True, "reply": doc_r["reply"], "actions": list(doc_r.get("actions") or []), "tier": "local"}
 
     if re.search(r"(?:\b(?:chế\s+độ|giao\s+diện|nền)\s+tối\b|\bdark\s+mode\b)", low):
         cr = _act.set_color_scheme("dark", runner=action_runner)
@@ -2684,6 +2697,75 @@ def try_instant_local_command(
     if re.search(r"^(?:khóa\s+màn\s+hình|lock\s+screen)\s*$", low):
         lk = _act.lock_screen(runner=action_runner)
         return {"handled": True, "reply": lk["reply"], "actions": [], "tier": "local"}
+
+    not_howto_q = not re.search(r"\b(?:cách\s+dùng|hướng\s+dẫn|là\s+gì|what\s+is|how\s+to)\b", low)
+    if not_howto_q and re.search(
+        r"(?:\b(?:bật|mở|chạy|bắt\s+đầu|trình\s+chiếu|chiếu|start|open|launch|cast)\s+(?:nidocast|trình\s+chiếu\s+màn\s+hình|chiếu\s+màn\s+hình|màn\s+hình\s+lên|screen\s*cast)\b|\b(?:nidocast|trình\s+chiếu\s+màn\s+hình|cast\s+screen)\b)",
+        low,
+    ):
+        cast_r = _act.nidobox_cast_screen(nidobox_bin=nidobox_bin, runner=action_runner)
+        return {"handled": True, "reply": cast_r["reply"], "actions": list(cast_r.get("actions") or []), "tier": "local"}
+
+    if not_howto_q and re.search(
+        r"(?:\b(?:đồng\s+bộ|cài\s+đặt|sửa|khôi\s+phục|sync|repair)\s+(?:chính\s+sách\s+(?:trình\s+duyệt|firefox)|browser\s*(?:companion|policy)|firefox\s+policy)\b)",
+        low,
+    ):
+        sync_card = _act.stage_pending_action(
+            home,
+            "browser_policy_sync",
+            title=tx("Đồng bộ cấu hình Browser Companion", "Sync Browser Companion Policy"),
+            summary=tx(
+                "Cài đặt hoặc cập nhật cấu hình kết nối an toàn giữa NidoAgent và Firefox.",
+                "Install or update the Firefox policy linking NidoAgent Browser Companion.",
+            ),
+            payload={},
+            destructive=False,
+            confirm_label=tx("Đồng bộ ngay", "Sync now"),
+        )
+        return {
+            "handled": True,
+            "reply": tx(
+                "Đã chuẩn bị tác vụ **đồng bộ cấu hình Browser Companion** cho Firefox. Bấm **Đồng bộ ngay** bên dưới để thực hiện.",
+                "Prepared **Browser Companion Firefox policy sync**. Click **Sync now** below to run it.",
+            ),
+            "actions": [sync_card],
+            "tier": "local",
+        }
+
+    if not_howto_q and re.search(
+        r"(?:\b(?:kiểm\s+tra|xem|trạng\s+thái|sức\s+khỏe|check|status|health)\s+(?:browser\s*companion|tiện\s+ích\s+trình\s+duyệt|chính\s+sách\s+firefox|firefox\s+policy|extension\s+trình\s+duyệt)\b|\bbrowser\s*companion\s+(?:health|status)\b)",
+        low,
+    ):
+        bh_r = _act.check_browser_companion_health(runner=action_runner)
+        return {"handled": True, "reply": bh_r["reply"], "actions": list(bh_r.get("actions") or []), "tier": "local"}
+
+    if not_howto_q and re.search(
+        r"(?:\b(?:app|ứng\s+dụng)\s+nào\s+(?:đã\s+)?sẵn\s+sàng\b|\btrợ\s+lý\s+làm\s+được\s+gì\b|\b(?:năng\s+lực|khả\s+năng)\s+(?:của\s+)?trợ\s+lý\b|\bassistant\s+capabilities\b|\bwhich\s+apps\s+are\s+ready\b)",
+        low,
+    ):
+        cap_r = _act.inspect_agent_capabilities(home_dir=home)
+        return {"handled": True, "reply": cap_r["reply"], "actions": list(cap_r.get("actions") or []), "tier": "local"}
+
+    if not_howto_q and re.search(
+        r"(?:\b(?:đồng\s+bộ|cập\s+nhật|sync)\s+(?:bộ\s+|các\s+)?skills?(?:\s+(?:trợ\s+lý|hệ\s+thống|os))?\b|\bskills?\s+sync\b)",
+        low,
+    ):
+        sk_r = _act.sync_agent_os_skills(runner=action_runner)
+        return {"handled": True, "reply": sk_r["reply"], "actions": list(sk_r.get("actions") or []), "tier": "local"}
+
+    if not_howto_q and re.search(
+        r"(?:\b(?:tạo|sinh|xuất|generate|create)\s+(?:phụ\s+đề|caption|captions|subtitle|subtitles)\b.*\bnidocut\b|\bnidocut\b.*\b(?:tạo|sinh|xuất|generate|create)\s+(?:phụ\s+đề|caption|captions|subtitle|subtitles)\b)",
+        low,
+    ):
+        nc_cap = _act.nidocut_generate_captions(home_dir=home, nidocut_bin=nidocut_bin, runner=action_runner)
+        return {"handled": True, "reply": nc_cap["reply"], "actions": list(nc_cap.get("actions") or []), "tier": "local"}
+
+    if not_howto_q and re.search(
+        r"(?:\b(?:xem|kiểm\s+tra|mở|inspect|check)\s+timeline(?:\s+(?:của\s+|trên\s+)?nidocut)?\b|\bnidocut\s+timeline\b|\btimeline\s+(?:của\s+|trên\s+)?nidocut\b)",
+        low,
+    ):
+        nc_tl = _act.nidocut_inspect_timeline(home_dir=home, nidocut_bin=nidocut_bin, runner=action_runner)
+        return {"handled": True, "reply": nc_tl["reply"], "actions": list(nc_tl.get("actions") or []), "tier": "local"}
 
     # 8. Package 3 Confirmation Cards: Power, System Updates, Organize Folder
     if re.search(r"^(?:tắt\s+máy|khởi\s+động\s+lại|ngủ\s+máy|đưa\s+máy\s+vào\s+chế\s+độ\s+ngủ|shut\s*down|power\s*off|reboot|restart|suspend|sleep)\s*$", low):
@@ -2975,17 +3057,27 @@ def query_app_knowledge(
 
 
 _HUB_TO_KB_ACTION: dict[str, str] = {
+    "read_open_thread": "email.read_open_thread",
     "save_email_draft": "email.draft_new",
     "reply_email_draft": "email.draft_reply",
     "propose_send_email": "email.send",
     "nidobox_ocr_to_office": "nidobox.ocr_to_office",
     "nidobox_convert_images": "nidobox.convert_images",
     "nidobox_archive": "nidobox.archive",
+    "nidobox_drop_share": "nidobox.drop_share",
+    "nidobox_cast": "nidobox.cast",
     "propose_organize_folder": "nidobox.organize_folder",
     "system_control": "system.control",
+    "system_doctor_audit": "system.doctor_audit",
     "create_note": "system.create_note",
     "create_reminder": "system.create_reminder",
+    "browser_health": "browser.health",
+    "propose_browser_policy_sync": "browser.policy_sync",
     "open_url": "browser.open_url",
+    "agent_capabilities": "agent.capabilities",
+    "agent_skills_sync": "agent.skills_sync",
+    "nidocut_inspect_timeline": "nidocut.inspect_timeline",
+    "nidocut_generate_captions": "nidocut.captions_generate",
 }
 
 
@@ -3336,9 +3428,12 @@ def build_assistant_turn_prompt(
             )
         )
         wants_email = wants_email_write
+        wants_email_open = wants_email_mention and bool(
+            re.search(r"\b(?:đang\s+mở|active\s+thread|open\s+thread)\b", u_low)
+        ) and "<untrusted_email" not in (extra_context or "")
         wants_nidobox = bool(attached_files) or bool(
             re.search(
-                r"\b(?:ocr|nhận\s+diện\s+ảnh|quét\s+ảnh|chuyển\s+đổi\s+ảnh|đổi\s+đuôi|webp|jpg|png|nén|giải\s+nén|zip|7z|tar|sắp\s+xếp|dọn\s+thư\s+mục|downloads|desktop|documents)\b",
+                r"\b(?:ocr|nhận\s+diện\s+ảnh|quét\s+ảnh|chuyển\s+đổi\s+ảnh|đổi\s+đuôi|webp|jpg|png|nén|giải\s+nén|zip|7z|tar|sắp\s+xếp|dọn\s+thư\s+mục|downloads|desktop|documents|nidocast|trình\s+chiếu\s+màn\s+hình|chiếu\s+màn\s+hình|screen\s*cast)\b",
                 u_low,
             )
         )
@@ -3347,6 +3442,18 @@ def build_assistant_turn_prompt(
                 r"\b(?:wifi|wi-fi|bluetooth|âm\s+lượng|loa|tắt\s+tiếng|mute|độ\s+sáng|brightness|chế\s+độ\s+tối|chế\s+độ\s+sáng|dark\s+mode|light\s+mode|giao\s+diện|theme|không\s+làm\s+phiền|dnd|ánh\s+sáng\s+ban\s+đêm|night\s+light|pin|hiệu\s+năng|power|mở\s+ứng\s+dụng|mở\s+app|giải\s+phóng\s+ram|unload|ollama)\b",
                 u_low,
             )
+        )
+        wants_doctor = bool(
+            re.search(r"\b(?:sức\s+khỏe|chẩn\s+đoán|nido-doctor|health\s+check|doctor\s+audit)\b", u_low)
+        )
+        wants_browser_admin = bool(
+            re.search(r"\b(?:browser\s*companion|firefox\s+policy|chính\s+sách\s+trình\s+duyệt|tiện\s+ích\s+trình\s+duyệt)\b", u_low)
+        )
+        wants_agent_tools = bool(
+            re.search(r"\b(?:khả\s+năng\s+trợ\s+lý|app\s+nào\s+sẵn\s+sàng|đồng\s+bộ\s+skills?|skills?\s+sync|capabilities)\b", u_low)
+        )
+        wants_nidocut = bool(
+            re.search(r"\b(?:nidocut|timeline|phụ\s+đề|captions?|subtitles?)\b", u_low)
         )
         wants_open_url = bool(extract_urls_from_text(user_message)) or bool(
             re.search(r"\b(?:mở\s+(?:trang|web|link|url)|open\s+(?:url|link|website))\b", u_low)
@@ -3401,6 +3508,11 @@ def build_assistant_turn_prompt(
                     ),
                 ]
             )
+        if wants_email_open:
+            action_lines.append(tx(
+                '  * Đọc luồng thư đang mở trong Hylki: `{"action": "read_open_thread"}`',
+                '  * Read active open email thread in Hylki: `{"action": "read_open_thread"}`',
+            ))
         if wants_nidobox:
             action_lines.extend(
                 [
@@ -3420,6 +3532,10 @@ def build_assistant_turn_prompt(
                         '  * Sắp xếp thư mục (cần xác nhận): `{"action": "propose_organize_folder", "folder": "Downloads|Desktop|Documents"}`',
                         '  * Organize folder (needs confirm): `{"action": "propose_organize_folder", "folder": "Downloads|Desktop|Documents"}`',
                     ),
+                    tx(
+                        '  * Trình chiếu màn hình NidoCast: `{"action": "nidobox_cast"}`',
+                        '  * Launch NidoCast screen cast: `{"action": "nidobox_cast"}`',
+                    ),
                 ]
             )
         if wants_system:
@@ -3427,6 +3543,50 @@ def build_assistant_turn_prompt(
                 '  * Chỉnh hệ thống: `{"action": "system_control", "target": "theme|dnd|night_light|audio|brightness|power_profile|wifi|bluetooth|open_app|unload_ollama", "value": "..."}`',
                 '  * System control: `{"action": "system_control", "target": "theme|dnd|night_light|audio|brightness|power_profile|wifi|bluetooth|open_app|unload_ollama", "value": "..."}`',
             ))
+        if wants_doctor:
+            action_lines.append(tx(
+                '  * Kiểm tra sức khỏe NidoOS: `{"action": "system_doctor_audit", "hw_audit": false}`',
+                '  * Run NidoOS health audit: `{"action": "system_doctor_audit", "hw_audit": false}`',
+            ))
+        if wants_browser_admin:
+            action_lines.extend(
+                [
+                    tx(
+                        '  * Kiểm tra Browser Companion: `{"action": "browser_health"}`',
+                        '  * Check Browser Companion status: `{"action": "browser_health"}`',
+                    ),
+                    tx(
+                        '  * Đồng bộ chính sách Firefox (cần xác nhận): `{"action": "propose_browser_policy_sync"}`',
+                        '  * Sync Firefox policy (needs confirm): `{"action": "propose_browser_policy_sync"}`',
+                    ),
+                ]
+            )
+        if wants_agent_tools:
+            action_lines.extend(
+                [
+                    tx(
+                        '  * Xem các ứng dụng kết nối sẵn sàng: `{"action": "agent_capabilities"}`',
+                        '  * Inspect connected assistant apps: `{"action": "agent_capabilities"}`',
+                    ),
+                    tx(
+                        '  * Đồng bộ bộ skill NidoOS: `{"action": "agent_skills_sync"}`',
+                        '  * Sync OS skills to NidoAgent: `{"action": "agent_skills_sync"}`',
+                    ),
+                ]
+            )
+        if wants_nidocut:
+            action_lines.extend(
+                [
+                    tx(
+                        '  * Xem timeline NidoCut: `{"action": "nidocut_inspect_timeline", "project_path": ""}`',
+                        '  * Inspect NidoCut timeline: `{"action": "nidocut_inspect_timeline", "project_path": ""}`',
+                    ),
+                    tx(
+                        '  * Tạo phụ đề NidoCut: `{"action": "nidocut_generate_captions", "media_id": "", "project_path": ""}`',
+                        '  * Generate NidoCut captions: `{"action": "nidocut_generate_captions", "media_id": "", "project_path": ""}`',
+                    ),
+                ]
+            )
         if wants_open_url:
             action_lines.append(tx(
                 '  * Mở trang web: `{"action": "open_url", "url": "https://..."}`',
@@ -3663,6 +3823,8 @@ def parse_and_execute_ai_actions(
     nidobox_bin: str | None = None,
     himalaya_bin: str | None = None,
     hylki_bin: str | None = None,
+    nidocut_bin: str | None = None,
+    doctor_bin: str | None = None,
     action_runner: Any = None,
     mcp_caller: Any = None,
     manage_systemd: bool = True,
@@ -3674,6 +3836,12 @@ def parse_and_execute_ai_actions(
     home = home_dir or Path.home()
     actions: list[dict[str, Any]] = []
     office_attempted = False
+
+    def _merge_action_result(res_dict: dict[str, Any]) -> None:
+        nonlocal clean_text
+        if res_dict.get("reply"):
+            clean_text = (clean_text + "\n\n" + str(res_dict["reply"])).strip()
+        actions.extend(list(res_dict.get("actions") or []))
     u_low = (user_message or "").lower()
     u_wants_xlsx = bool(re.search(r"\b(?:excel|xlsx|bảng\s+tính|trang\s+tính)\b", u_low))
     u_wants_docx = bool(re.search(r"\b(?:word|docx|văn\s+bản\s+word|tài\s+liệu\s+word)\b", u_low))
@@ -3959,6 +4127,76 @@ def parse_and_execute_ai_actions(
                 sres = _act.unload_ollama_now()
             if sres and sres.get("actions"):
                 actions.extend(list(sres["actions"]))
+        elif act == "read_open_thread":
+            import assistant_actions as _act
+
+            _merge_action_result(_act.read_open_email_thread(hylki_bin=hylki_bin, mcp_caller=mcp_caller))
+        elif act == "nidobox_cast":
+            import assistant_actions as _act
+
+            _merge_action_result(_act.nidobox_cast_screen(nidobox_bin=nidobox_bin, runner=action_runner))
+        elif act == "system_doctor_audit":
+            import assistant_actions as _act
+
+            _merge_action_result(
+                _act.run_system_doctor_audit(
+                    hw_audit=bool(obj.get("hw_audit", False)),
+                    doctor_bin=doctor_bin,
+                    runner=action_runner,
+                )
+            )
+        elif act == "browser_health":
+            import assistant_actions as _act
+
+            _merge_action_result(_act.check_browser_companion_health(runner=action_runner))
+        elif act == "propose_browser_policy_sync":
+            import assistant_actions as _act
+
+            actions.append(
+                _act.stage_pending_action(
+                    home,
+                    "browser_policy_sync",
+                    title=tx("Đồng bộ cấu hình Browser Companion", "Sync Browser Companion Policy"),
+                    summary=tx(
+                        "Cài đặt hoặc cập nhật cấu hình kết nối an toàn giữa NidoAgent và Firefox.",
+                        "Install or update the Firefox policy linking NidoAgent Browser Companion.",
+                    ),
+                    payload={},
+                    destructive=False,
+                    confirm_label=tx("Đồng bộ ngay", "Sync now"),
+                )
+            )
+        elif act == "agent_capabilities":
+            import assistant_actions as _act
+
+            _merge_action_result(_act.inspect_agent_capabilities(home_dir=home, live_state=live_state))
+        elif act == "agent_skills_sync":
+            import assistant_actions as _act
+
+            _merge_action_result(_act.sync_agent_os_skills(runner=action_runner))
+        elif act == "nidocut_inspect_timeline":
+            import assistant_actions as _act
+
+            _merge_action_result(
+                _act.nidocut_inspect_timeline(
+                    project_path=str(obj.get("project_path") or ""),
+                    home_dir=home,
+                    nidocut_bin=nidocut_bin,
+                    runner=action_runner,
+                )
+            )
+        elif act == "nidocut_generate_captions":
+            import assistant_actions as _act
+
+            _merge_action_result(
+                _act.nidocut_generate_captions(
+                    media_id=str(obj.get("media_id") or ""),
+                    project_path=str(obj.get("project_path") or ""),
+                    home_dir=home,
+                    nidocut_bin=nidocut_bin,
+                    runner=action_runner,
+                )
+            )
 
     # Deterministic small-model fallback: if the user clearly asked to create/export an Office file
     # and the model returned Markdown prose/table without a ```nido-action block, materialize the file directly.

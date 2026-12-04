@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.2.37"
+NIDO_HUB_VERSION = "0.3.3"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -2477,7 +2477,7 @@ def format_weekday_vi(code: str) -> str:
 
 
 def build_assistant_starters(home_dir: Path | None = None) -> tuple[tuple[str, str], ...]:
-    """Return 6 balanced, zero-prerequisite starter suggestions aligned with XDG user dirs."""
+    """Return 8 balanced starter suggestions aligned with XDG user dirs & Hylki Email."""
     _, dl_rel = _lazy_attr("resolve_xdg_user_dir")(home_dir, "downloads")
     return (
         (
@@ -2499,6 +2499,14 @@ def build_assistant_starters(home_dir: Path | None = None) -> tuple[tuple[str, s
         (
             tx("Xem lịch & nhắc việc hôm nay", "Check today's schedule"),
             tx("Xem lịch hôm nay", "Check my schedule today"),
+        ),
+        (
+            tx("Kiểm tra & tóm tắt thư mới", "Check & summarize new emails"),
+            tx("Tóm tắt các email mới hôm nay", "Summarize new emails today"),
+        ),
+        (
+            tx("Đọc luồng thư đang mở (Hylki)", "Read active email thread (Hylki)"),
+            tx("Đọc luồng thư đang mở trong Hylki", "Read open email thread in Hylki"),
         ),
         (
             tx("Tạo bảng Excel chi tiêu tháng này", "Create monthly budget spreadsheet"),
@@ -7778,7 +7786,15 @@ def run_gtk_app(
                         if app_bin:
                             _spawn_detached([app_bin])
                         else:
-                            _add_toast(toast_overlay, "Không tìm thấy ứng dụng trên máy.")
+                            _add_toast(toast_overlay, tr("Không tìm thấy ứng dụng trên máy."))
+                    elif kind == "open_store":
+                        _ensure_page_built("apps")
+                        stack.set_visible_child_name("apps")
+                        if ui_hooks.get("focus_store_category") is not None:
+                            ui_hooks["focus_store_category"](
+                                str(act.get("category") or "all"),
+                                str(act.get("query") or ""),
+                            )
                     elif kind == "cancel_reminder":
                         rem_id = str(act.get("reminderId") or "")
                         if rem_id and _lazy_attr("cancel_reminder")(backend.home_dir, rem_id):
@@ -9614,7 +9630,10 @@ def run_gtk_app(
         nido_bin = shutil.which("nido-hub")
         if nido_bin:
             os.execv(nido_bin, [nido_bin, "--page", target_page])
-        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "--page", target_page])
+        _restart_entry = Path(__file__).resolve().with_name("app.py")
+        if not _restart_entry.is_file():
+            _restart_entry = Path(__file__).resolve()
+        os.execv(sys.executable, [sys.executable, str(_restart_entry), "--page", target_page])
     return rc
 
 

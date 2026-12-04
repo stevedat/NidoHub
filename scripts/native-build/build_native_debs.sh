@@ -55,7 +55,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "=== Stage 2 Native Build Dry-Run (${a}) ==="
     python3 "${SCRIPT_DIR}/compile_hub_cython.py" \
       --arch "$a" \
-      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.1_${a}.deb" \
+      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.2_${a}.deb" \
       --dry-run
     bash "${SCRIPT_DIR}/build_gateway_sea.sh" "$a" "${REPO_ROOT}/packages/dist/native/${a}" --dry-run
   done
@@ -118,7 +118,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-hub_0.3.1${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-hub_0.3.2${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 2. Native nidoai-gateway_<ver>_<arch>.deb (Node 22 SEA multi-call ELF binary, zero raw JS source)
   local gw_work="${work_tmp}/nidoai-gateway"
@@ -180,7 +180,7 @@ run_compile_in_container() {
   mkdir -p "${NATIVE_OUT}/${arch}"
 
   if [[ "${NIDO_SINGLE_CONTAINER:-0}" == "1" || "$cur_ctx" == "kiri" ]]; then
-    local cache_dir="/tmp/nidoos-native-cache/${arch}"
+    local cache_dir="${NIDO_NATIVE_CACHE_DIR:-/tmp/nidoos-native-cache}/${arch}"
     mkdir -p "${cache_dir}/apt" "${cache_dir}/node"
     echo "==> Running single-container Stage 2 build (${platform}, cached in ${cache_dir})..."
     docker run --rm --platform "$platform" \

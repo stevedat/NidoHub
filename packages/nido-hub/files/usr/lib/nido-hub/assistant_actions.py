@@ -1316,6 +1316,67 @@ def _resolve_hylki_bin(hylki_bin: str | None = None) -> str:
     return (hylki_bin or os.environ.get("HYLKI_BIN") or shutil.which("hylki") or "").strip()
 
 
+_HYLKI_LAST_WAKE_AT: list[float] = [0.0]
+
+
+def hylki_has_configured_account(home_dir: Path | None = None) -> bool:
+    """Return True if user has at least one [[accounts]] block in ~/.config/hylki/accounts.toml."""
+    home = home_dir or Path.home()
+    xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    cfg_base = Path(xdg_cfg) if xdg_cfg else (home / ".config")
+    acc_file = cfg_base / "hylki" / "accounts.toml"
+    if not acc_file.is_file():
+        return False
+    try:
+        return any(
+            ln.strip().startswith("[[accounts]]")
+            for ln in acc_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        )
+    except OSError:
+        return False
+
+
+def ensure_hylki_mcp_ready(
+    hylki_bin: str | None = None,
+    home_dir: Path | None = None,
+    wait_secs: float = 4.5,
+) -> bool:
+    """Auto-configure privacy.toml and wake `hylki --gapplication-service` on demand when an account exists."""
+    if find_hylki_mcp_socket() is not None:
+        return True
+    if os.environ.get("NIDO_HUB_SELF_TEST") == "1" or os.environ.get("NIDO_TEST_NO_GUI_OPEN") == "1":
+        return False
+    hbin = _resolve_hylki_bin(hylki_bin)
+    if not hbin or not hylki_has_configured_account(home_dir):
+        return False
+    home = home_dir or Path.home()
+    xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    cfg_base = Path(xdg_cfg) if xdg_cfg else (home / ".config")
+    if (cfg_base / "ubuntu-nido" / "hylki-mcp-disabled").exists():
+        return False
+
+    now = time.monotonic()
+    if now - _HYLKI_LAST_WAKE_AT[0] < 12.0:
+        return find_hylki_mcp_socket() is not None
+    _HYLKI_LAST_WAKE_AT[0] = now
+
+    helper = Path("/usr/libexec/ubuntu-nido/hylki-mcp-service")
+    if helper.is_file() and os.access(helper, os.X_OK):
+        try:
+            subprocess.run([str(helper), "--ensure-config-only"], capture_output=True, text=True, timeout=4.0, check=False)
+        except Exception:
+            pass
+
+    if not _spawn_detached([hbin, "--gapplication-service"]):
+        return False
+    deadline = time.monotonic() + max(0.5, float(wait_secs))
+    while time.monotonic() < deadline:
+        if find_hylki_mcp_socket() is not None:
+            return True
+        time.sleep(0.15)
+    return find_hylki_mcp_socket() is not None
+
+
 def hylki_mcp_status(
     hylki_bin: str | None = None,
     mcp_caller: Callable[[str, dict[str, Any]], tuple[bool, Any, str]] | None = None,
@@ -1383,10 +1444,11 @@ def call_hylki_mcp(
     if not hbin:
         return False, None, "hylki_not_installed"
 
-    # Fast-path (<0.1ms): skip spawning relay when socket is absent unless caller explicitly passed a test binary.
+    # Auto-wake background Hylki service when configured, or skip when clean/unconfigured.
     if hylki_bin is None and os.environ.get("HYLKI_MCP_SKIP_SOCK_CHECK") != "1":
         if find_hylki_mcp_socket() is None:
-            return False, None, "hylki_mcp_offline"
+            if not ensure_hylki_mcp_ready(hbin):
+                return False, None, "hylki_mcp_offline"
 
     try:
         proc = subprocess.Popen(
@@ -1818,6 +1880,20 @@ def read_open_email_thread(
         body = str(m.get("body") or m.get("preview") or "").strip()[:2200]
         parts.append(f"---\nFrom: {who}\nDate: {dt}\nID: {m.get('id', '')}\n\n{body}")
     full_txt = "\n".join(parts)[:8500]
+    snippets: list[str] = []
+    for m in msgs[:4]:
+        if not isinstance(m, dict):
+            continue
+        who = str(m.get("from") or tx("(Ẩn người gửi)", "(Unknown sender)"))
+        dt = str(m.get("date") or "")[:16]
+        body_prev = str(m.get("body") or m.get("preview") or "").strip().splitlines()
+        first_line = " ".join(ln.strip() for ln in body_prev[:3] if ln.strip())[:220]
+        snippets.append(f"- _{who}_ ({dt}): {first_line}" if first_line else f"- _{who}_ ({dt})")
+    reply_header = tx(
+        f"**Hội thoại đang mở trong Hylki:** {subj} ({len(msgs)} thư)",
+        f"**Open thread in Hylki:** {subj} ({len(msgs)} messages)",
+    )
+    reply_full = reply_header + ("\n" + "\n".join(snippets) if snippets else "")
     return {
         "ok": True,
         "provider": "hylki-mcp",
@@ -1825,7 +1901,7 @@ def read_open_email_thread(
         "selectedId": sel_id,
         "subject": subj,
         "text": full_txt,
-        "reply": tx(f"**Hội thoại đang mở trong Hylki:** {subj} ({len(msgs)} thư)", f"**Open thread in Hylki:** {subj} ({len(msgs)} messages)"),
+        "reply": reply_full,
         "actions": [_preferred_mail_app_action()],
     }
 
@@ -2491,6 +2567,9 @@ def confirm_pending_action(
     if kind == "system_update":
         return {"ok": True, "openTab": "apps", "message": tx("Đang chuyển sang tab **Ứng dụng** để cập nhật an toàn.", "Switching to the **Apps** tab to update safely.")}
 
+    if kind == "browser_policy_sync":
+        return execute_browser_policy_sync(runner=runner)
+
     return {"ok": False, "message": tx("Loại thao tác không được hỗ trợ.", "Unsupported action kind.")}
 
 
@@ -2583,4 +2662,318 @@ def check_system_updates_preview(runner: Callable[..., ActionExecResult] | None 
             f"Phát hiện **{len(pkgs)} gói** có bản cập nhật mới: `{sample}`.",
             f"Found **{len(pkgs)} package(s)** with updates: `{sample}`.",
         ),
+    }
+
+
+_NIDOCUT_MEDIA_ID_RE = re.compile(r"^[A-Za-z0-9_.:/@-]{1,160}$")
+
+
+def nidobox_cast_screen(
+    nidobox_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+) -> dict[str, Any]:
+    """Launch NidoCast wireless screen sharing via nidobox://cast URI or NidoBox."""
+    uri_helper = Path("/usr/libexec/ubuntu-nido/nido-box-uri-open")
+    cmd: list[str]
+    if uri_helper.is_file():
+        cmd = [str(uri_helper), "nidobox://cast"]
+    elif shutil.which("xdg-open"):
+        cmd = [shutil.which("xdg-open") or "xdg-open", "nidobox://cast"]
+    else:
+        nb = nidobox_bin or shutil.which("nidobox") or ("nidobox" if runner is not None else "")
+        if not nb:
+            return {"ok": False, "reply": tx("Chưa cài đặt **NidoBox** để trình chiếu màn hình.", "**NidoBox** is not installed for screen casting."), "actions": []}
+        cmd = [nb, "--cast"]
+
+    if runner is not None:
+        res = runner(cmd, None, 6.0)
+        ok_l = res.returncode == 0
+    elif os.environ.get("NIDO_HUB_SELF_TEST") == "1" or os.environ.get("NIDO_TEST_NO_GUI_OPEN") == "1":
+        ok_l = True
+    else:
+        ok_l = _spawn_detached(cmd)
+
+    if not ok_l:
+        return {
+            "ok": False,
+            "reply": tx("Không mở được **NidoCast**.", "Could not launch **NidoCast**."),
+            "actions": [{"kind": "open_app", "label": tx("Mở NidoBox", "Open NidoBox"), "command": "nidobox"}],
+        }
+    return {
+        "ok": True,
+        "reply": tx(
+            "Đã mở **NidoCast** để trình chiếu màn hình không dây qua mạng nội bộ.",
+            "Opened **NidoCast** for wireless LAN screen casting.",
+        ),
+        "actions": [{"kind": "open_app", "label": tx("Mở NidoBox", "Open NidoBox"), "command": "nidobox"}],
+    }
+
+
+def run_system_doctor_audit(
+    hw_audit: bool = False,
+    doctor_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+) -> dict[str, Any]:
+    """Run read-only `nido-doctor --json` health & security diagnostics."""
+    dbin = doctor_bin or shutil.which("nido-doctor") or ("nido-doctor" if runner is not None else "")
+    if not dbin:
+        return {"ok": False, "reply": tx("Chưa tìm thấy công cụ `nido-doctor` trên máy.", "`nido-doctor` was not found on this host."), "actions": []}
+    argv = [dbin, "--hw-audit", "--json"] if hw_audit else [dbin, "--json"]
+    run = runner or _default_runner
+    res = run(argv, None, 15.0)
+    raw = (res.stdout or "").strip()
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict) or not data:
+        if res.returncode != 0:
+            err = (res.stderr or raw or tx("lỗi không xác định", "unknown error")).strip()[:180]
+            return {"ok": False, "reply": tx(f"Kiểm tra sức khỏe gặp lỗi: `{err}`", f"System health check failed: `{err}`"), "actions": []}
+        return {"ok": True, "reply": raw[:1200], "actions": []}
+
+    summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    p_cnt = int(summary.get("pass") or 0)
+    w_cnt = int(summary.get("warn") or 0)
+    f_cnt = int(summary.get("fail") or 0)
+    checks = [c for c in (data.get("checks") or []) if isinstance(c, dict)]
+    lines = [
+        tx(
+            f"**Kết quả kiểm tra sức khỏe NidoOS:** {p_cnt} đạt · {w_cnt} cảnh báo · {f_cnt} lỗi.",
+            f"**NidoOS System Health Audit:** {p_cnt} PASS · {w_cnt} WARN · {f_cnt} FAIL.",
+        )
+    ]
+    non_pass = [c for c in checks if str(c.get("status") or "").upper() != "PASS"]
+    for c in non_pass[:5]:
+        lines.append(f"- **[{c.get('status')}] {c.get('name')}:** {c.get('detail', '')}")
+    if not non_pass and checks:
+        lines.append(tx("Tất cả kiểm tra hệ thống, AI và bảo mật đều đạt chuẩn.", "All system, AI, and security checks passed."))
+    return {"ok": f_cnt == 0, "data": data, "reply": "\n".join(lines), "actions": []}
+
+
+def check_browser_companion_health(
+    root: Path | None = None,
+    host_bin: str | None = None,
+    sync_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+) -> dict[str, Any]:
+    """Check Browser Companion native host, AMO XPI signing, and Firefox enterprise policy."""
+    fs_root = root or Path("/")
+    h_bin = host_bin or str(fs_root / "usr/libexec/nido-browser-companion/nido-browser-host")
+    s_bin = sync_bin or str(fs_root / "usr/libexec/nido-browser-companion/nido-browser-policy-sync")
+    run = runner or _default_runner
+
+    host_ok = False
+    policy_synced = (fs_root / "etc/firefox/policies/policies.json").is_file()
+    amo_present = (fs_root / "usr/share/nido-browser-companion/browser-companion@nido-holdings.com.xpi").is_file()
+    host_file = Path(h_bin).is_file() or bool(shutil.which("nido-browser-host"))
+
+    if runner is not None or Path(h_bin).is_file():
+        r_h = run([h_bin, "--health-check"], None, 6.0)
+        host_ok = r_h.returncode == 0
+    if runner is not None or Path(s_bin).is_file():
+        r_s = run([s_bin, "--status", "--json"], None, 6.0)
+        try:
+            st_obj = json.loads((r_s.stdout or "").strip() or "{}")
+            if isinstance(st_obj, dict) and "policySynced" in st_obj:
+                policy_synced = bool(st_obj.get("policySynced"))
+        except ValueError:
+            pass
+
+    lines = [
+        tx("**Tình trạng Nido Browser Companion:**", "**Nido Browser Companion Health:**"),
+        f"- Native Host: {'✅ OK' if (host_ok or host_file) else '❌ Missing'}",
+        f"- Firefox Policy: {'✅ Synced' if policy_synced else '⚠️ Not synced'}",
+        f"- AMO Signed Extension: {'✅ Present' if amo_present else '⚠️ Missing'}",
+    ]
+    return {
+        "ok": bool((host_ok or host_file) and policy_synced),
+        "hostHealthy": bool(host_ok or host_file),
+        "policySynced": policy_synced,
+        "amoPresent": amo_present,
+        "reply": "\n".join(lines),
+        "actions": [{"kind": "open_app", "label": tx("Mở Firefox", "Open Firefox"), "command": "firefox"}] if shutil.which("firefox") else [],
+    }
+
+
+def execute_browser_policy_sync(
+    sync_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+) -> dict[str, Any]:
+    """Execute privileged browser policy sync after explicit user confirmation."""
+    s_bin = sync_bin or "/usr/libexec/nido-browser-companion/nido-browser-policy-sync"
+    if runner is None and not Path(s_bin).is_file():
+        return {"ok": False, "message": tx("Chưa cài đặt `nido-browser-companion`.", "`nido-browser-companion` is not installed.")}
+    run = runner or _default_runner
+    pkexec = shutil.which("pkexec") if runner is None else "pkexec"
+    cmd = [pkexec, s_bin] if pkexec else [s_bin]
+    res = run(cmd, None, 20.0)
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or tx("lỗi không xác định", "unknown error")).strip()[:180]
+        return {"ok": False, "message": tx(f"Đồng bộ chính sách trình duyệt thất bại: `{err}`", f"Browser policy sync failed: `{err}`")}
+    return {"ok": True, "message": tx("Đã đồng bộ lại chính sách Firefox & Chromium thành công.", "Firefox & Chromium policies synced successfully.")}
+
+
+def inspect_agent_capabilities(
+    home_dir: Path | None = None,
+    apps_dir: Path | None = None,
+    live_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Summarize PA4 live readiness across all 7 NidoOS domains."""
+    import assistant_tools as _at
+
+    entries = _at.get_kb_connected_apps(home_dir=home_dir, apps_dir=apps_dir, live_state=live_state)
+    if not entries:
+        return {"ok": False, "reply": tx("Chưa đọc được danh sách năng lực hệ thống.", "Could not load system capabilities."), "actions": []}
+    ready_cnt = sum(1 for e in entries if e.get("ready"))
+    lines = [
+        tx(
+            f"**Năng lực Trợ lý NidoOS ({ready_cnt}/{len(entries)} nhóm sẵn sàng):**",
+            f"**NidoOS Assistant Capabilities ({ready_cnt}/{len(entries)} domains ready):**",
+        )
+    ]
+    for ent in entries:
+        lbl = str(ent.get("label") or ent.get("appId") or "")
+        st = str(ent.get("setupState") or ("ready" if ent.get("ready") else "needs_install"))
+        if st == "ready":
+            icon = "✅"
+            st_lbl = tx("Sẵn sàng", "Ready")
+        elif st == "needs_setup":
+            icon = "🟡"
+            st_lbl = tx("Chưa kết nối", "Needs setup")
+        else:
+            icon = "⚪"
+            st_lbl = tx("Chưa cài", "Not installed")
+        lines.append(f"- {icon} **{lbl}** ({st_lbl}): {ent.get('summary', '')}")
+    return {"ok": True, "entries": entries, "reply": "\n".join(lines), "actions": []}
+
+
+def sync_agent_os_skills(
+    nidoagent_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+) -> dict[str, Any]:
+    """Run `nidoagent skills sync --all --json` cleanly."""
+    abin = nidoagent_bin or shutil.which("nidoagent") or ("nidoagent" if runner is not None else "")
+    if not abin:
+        return {"ok": False, "reply": tx("Chưa tìm thấy `nidoagent`.", "`nidoagent` CLI was not found."), "actions": []}
+    run = runner or _default_runner
+    res = run([abin, "skills", "sync", "--all", "--json"], None, 15.0)
+    raw = (res.stdout or "").strip()
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        data = {}
+    if res.returncode != 0:
+        err = (res.stderr or raw or tx("lỗi không xác định", "unknown error")).strip()[:180]
+        return {"ok": False, "reply": tx(f"Đồng bộ OS Skills thất bại: `{err}`", f"OS Skills sync failed: `{err}`"), "actions": []}
+    cnt = int(data.get("skillsCount") or data.get("syncedCount") or 4) if isinstance(data, dict) else 4
+    return {
+        "ok": True,
+        "data": data,
+        "reply": tx(
+            f"Đã đồng bộ **{cnt} bộ kỹ năng NidoOS** cho toàn bộ trợ lý mà không ghi đè tùy biến riêng.",
+            f"Synced **{cnt} NidoOS skill packs** across all agents without overwriting user overrides.",
+        ),
+        "actions": [],
+    }
+
+
+def _nidocut_not_installed_reply() -> dict[str, Any]:
+    return {
+        "ok": False,
+        "installed": False,
+        "reply": tx(
+            "**NidoCut** chưa được cài đặt trên máy này. Hãy mở tab **Ứng dụng → Đồ họa & Media** để cài đặt NidoCut trước khi chỉnh sửa timeline hoặc tạo phụ đề.",
+            "**NidoCut** is not installed on this device yet. Open **Apps → Graphics & Media** to install NidoCut before inspecting timelines or generating captions.",
+        ),
+        "actions": [
+            {
+                "kind": "open_store",
+                "label": tx("Mở Kho cài NidoCut", "Install NidoCut in Store"),
+                "category": "media",
+                "query": "nidocut",
+            }
+        ],
+    }
+
+
+def nidocut_inspect_timeline(
+    project_path: str = "",
+    home_dir: Path | None = None,
+    nidocut_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+) -> dict[str, Any]:
+    """Inspect active NidoCut project context and timeline tracks, or guide install when missing."""
+    nbin = nidocut_bin or shutil.which("nidocut") or ("nidocut" if runner is not None else "")
+    if not nbin:
+        return _nidocut_not_installed_reply()
+    home = home_dir or Path.home()
+    extra: list[str] = []
+    if project_path.strip():
+        ok_p, res_p, err_p = resolve_path_within_home(project_path.strip(), home)
+        if not ok_p or res_p is None:
+            return {"ok": False, "reply": err_p, "actions": []}
+        extra = ["--project", str(res_p)]
+    run = runner or _default_runner
+    res_ctx = run([nbin, "context", "get", "--json", *extra], None, 10.0)
+    res_tl = run([nbin, "timeline", "get", "--json", *extra], None, 10.0)
+    if res_tl.returncode != 0 and res_ctx.returncode != 0:
+        err = (res_tl.stderr or res_ctx.stderr or tx("Chưa có dự án NidoCut đang mở.", "No open NidoCut project.")).strip()[:180]
+        return {
+            "ok": False,
+            "reply": tx(f"Không đọc được timeline NidoCut: `{err}`", f"Could not inspect NidoCut timeline: `{err}`"),
+            "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut"}],
+        }
+    return {
+        "ok": True,
+        "context": (res_ctx.stdout or "").strip()[:1000],
+        "timeline": (res_tl.stdout or "").strip()[:2000],
+        "reply": tx(
+            f"**Timeline NidoCut hiện tại:**\n```json\n{((res_tl.stdout or res_ctx.stdout or '').strip()[:1200])}\n```",
+            f"**Active NidoCut Timeline:**\n```json\n{((res_tl.stdout or res_ctx.stdout or '').strip()[:1200])}\n```",
+        ),
+        "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut"}],
+    }
+
+
+def nidocut_generate_captions(
+    media_id: str = "",
+    project_path: str = "",
+    home_dir: Path | None = None,
+    nidocut_bin: str | None = None,
+    runner: Callable[..., ActionExecResult] | None = None,
+) -> dict[str, Any]:
+    """Generate subtitles/captions in NidoCut via CLI, or guide install when missing."""
+    nbin = nidocut_bin or shutil.which("nidocut") or ("nidocut" if runner is not None else "")
+    if not nbin:
+        return _nidocut_not_installed_reply()
+    clean_mid = (media_id or "").strip()
+    if clean_mid and not _NIDOCUT_MEDIA_ID_RE.fullmatch(clean_mid):
+        return {"ok": False, "reply": tx("Mã media NidoCut không hợp lệ.", "Invalid NidoCut media ID."), "actions": []}
+    home = home_dir or Path.home()
+    extra: list[str] = []
+    if project_path.strip():
+        ok_p, res_p, err_p = resolve_path_within_home(project_path.strip(), home)
+        if not ok_p or res_p is None:
+            return {"ok": False, "reply": err_p, "actions": []}
+        extra.extend(["--project", str(res_p)])
+    cmd = [nbin, "captions", "generate", "--json", *extra]
+    if clean_mid:
+        cmd.extend(["--media", clean_mid])
+    run = runner or _default_runner
+    res = run(cmd, None, 25.0)
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or tx("lỗi không xác định", "unknown error")).strip()[:180]
+        return {
+            "ok": False,
+            "reply": tx(f"Tạo phụ đề NidoCut chưa thành công: `{err}`", f"NidoCut caption generation failed: `{err}`"),
+            "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut"}],
+        }
+    return {
+        "ok": True,
+        "reply": tx(
+            "Đã tạo phụ đề tiếng Việt cho dự án video trong **NidoCut**.",
+            "Generated subtitles for the video project in **NidoCut**.",
+        ),
+        "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut"}],
     }

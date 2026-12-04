@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hylki Email Assistant Bridge
+Name[vi]=Kết nối hộp thư Hylki cho Trợ lý
+Comment=Keep Hylki background assistant bridge active when an email account is configured
+Comment[vi]=Duy trì kết nối hộp thư Hylki ở chế độ nền khi máy đã đăng nhập tài khoản email
+Exec=/usr/libexec/ubuntu-nido/hylki-mcp-service
+Terminal=false
+NoDisplay=true
+OnlyShowIn=GNOME;
+X-GNOME-Autostart-Delay=8

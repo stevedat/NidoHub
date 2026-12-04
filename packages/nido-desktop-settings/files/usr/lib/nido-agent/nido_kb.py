@@ -437,6 +437,34 @@ def collect_live_state(
             (Path(xdg_runtime) / rel).exists()
             for rel in ("hylki/mcp.sock", "app/co.hyprlab.Hylki/mcp.sock")
         )
+    hylki_accts = _count_himalaya_accounts(cfg_base / "hylki" / "accounts.toml")
+    # Count [[accounts]] entries in hylki accounts.toml specifically
+    hylki_acct_file = cfg_base / "hylki" / "accounts.toml"
+    hylki_accts = 0
+    if hylki_acct_file.is_file():
+        try:
+            hylki_accts = sum(
+                1 for ln in hylki_acct_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                if ln.strip().startswith("[[accounts]]")
+            )
+        except OSError:
+            pass
+    hylki_asst_enabled = False
+    hylki_priv_file = cfg_base / "hylki" / "privacy.toml"
+    if hylki_priv_file.is_file():
+        try:
+            in_asst = False
+            for ln in hylki_priv_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                st = ln.strip()
+                if st == "[assistant]":
+                    in_asst = True
+                elif st.startswith("["):
+                    in_asst = False
+                elif in_asst and re.match(r"^enabled\s*=\s*true\b", st):
+                    hylki_asst_enabled = True
+                    break
+        except OSError:
+            pass
     himalaya_bin = _which("himalaya")
     himalaya_accts = _count_himalaya_accounts(cfg_base / "himalaya" / "config.toml")
 
@@ -489,6 +517,8 @@ def collect_live_state(
         "email": {
             "hylki": bool(hylki_bin),
             "hylkiMcpSocket": bool(mcp_sock),
+            "hylkiAccounts": hylki_accts,
+            "hylkiAssistantEnabled": hylki_asst_enabled,
             "himalaya": bool(himalaya_bin),
             "himalayaAccounts": himalaya_accts,
             "geary": bool(_which("geary")),

@@ -150,6 +150,12 @@ if [ -f /usr/lib/systemd/user/nido-telemetry.timer ]; then
     /etc/systemd/user/timers.target.wants/nido-telemetry.timer
 fi
 
+if [ -f /usr/lib/systemd/user/nido-hylki-mcp.service ]; then
+  mkdir -p /etc/systemd/user/graphical-session.target.wants
+  ln -snf /usr/lib/systemd/user/nido-hylki-mcp.service \
+    /etc/systemd/user/graphical-session.target.wants/nido-hylki-mcp.service
+fi
+
 # Mask gnome-initial-setup, update-notifier & idle RAM-heavy services on upgraded installs too
 mkdir -p /etc/systemd/user /etc/systemd/system
 ln -snf /dev/null /etc/systemd/system/packagekit.service

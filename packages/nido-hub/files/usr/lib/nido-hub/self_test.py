@@ -70,6 +70,7 @@ from assistant_actions import (  # noqa: E402
     ActionExecResult,
     call_hylki_mcp,
     cancel_pending_action,
+    check_browser_companion_health,
     check_system_updates_preview,
     confirm_pending_action,
     control_audio,
@@ -77,11 +78,16 @@ from assistant_actions import (  # noqa: E402
     control_power_profile,
     control_wifi,
     extract_local_file_preview,
+    hylki_has_configured_account,
+    inspect_agent_capabilities,
     inspect_system_resources,
     list_recent_emails,
     nidobox_archive_action,
+    nidobox_cast_screen,
     nidobox_convert_images,
     nidobox_ocr_to_office,
+    nidocut_generate_captions,
+    nidocut_inspect_timeline,
     open_known_app,
     plan_organize_folder,
     read_clipboard_text,
@@ -91,6 +97,7 @@ from assistant_actions import (  # noqa: E402
     resolve_path_within_home,
     resolve_xdg_user_dir,
     run_nido_doctor_audit,
+    run_system_doctor_audit,
     save_email_draft,
     search_emails,
     search_local_files,
@@ -98,6 +105,7 @@ from assistant_actions import (  # noqa: E402
     set_dnd,
     set_night_light,
     stage_pending_action,
+    sync_agent_os_skills,
     undo_organize_folder,
 )
 import office_formatter  # noqa: E402
@@ -2439,9 +2447,9 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         assert undo_vi["ok"] and undo_vi["restoredCount"] == 2 and (vi_home / "Tải về" / "anh-bien-ban.png").is_file()
 
         starters_vi = app_mod.build_assistant_starters(vi_home)
-        assert len(starters_vi) == 6
+        assert len(starters_vi) == 8, starters_vi
         assert starters_vi[1] == ("Sắp xếp thư mục Tải về (xem trước)", "Sắp xếp thư mục Tải về"), starters_vi[1]
-        for s_title, s_prompt in starters_vi[:5]:
+        for s_title, s_prompt in list(starters_vi[:5]) + [starters_vi[6]]:
             r_loc = try_instant_local_command(
                 s_prompt,
                 home_dir=vi_home,
@@ -2450,6 +2458,7 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
                 ollama_ps_fn=lambda: {"ollama": {"loadedModels": []}},
             )
             assert r_loc and r_loc.get("handled"), f"Starter failed local routing: {s_title} -> {r_loc}"
+        assert try_instant_local_command(starters_vi[5][1], home_dir=vi_home) is None, "Email summary starter must route to Tier 2 AI"
 
         assert app_mod.should_show_office_export_buttons("Thư mục `~/Downloads` chưa tồn tại.", ok=True, tier="local") is False
         assert app_mod.should_show_office_export_buttons("Đã bật **Không làm phiền**.", ok=True, tier="local") is False
@@ -3322,6 +3331,104 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
             assert by_id["email"]["setupState"] == "needs_setup" and by_id["email"]["launchCmd"] in {"hylki", "geary"}, by_id["email"]
             assert by_id["nidocut"]["setupState"] == "needs_install" and by_id["nidocut"]["actionKind"] == "install", by_id["nidocut"]
             assert all("`" not in e["summary"] and not e["summary"].endswith("(") for e in kb_list), kb_list
+
+            # v0.3.2: Hylki account detection + all 9 remaining Kho A actions wired end-to-end
+            clean_hylki_home = root / "clean-hylki-home"
+            clean_hylki_home.mkdir(parents=True, exist_ok=True)
+            assert hylki_has_configured_account(clean_hylki_home) is False
+            (clean_hylki_home / ".config" / "hylki").mkdir(parents=True, exist_ok=True)
+            (clean_hylki_home / ".config" / "hylki" / "accounts.toml").write_text(
+                '[[accounts]]\nemail = "user@nido.vn"\n', encoding="utf-8"
+            )
+            assert hylki_has_configured_account(clean_hylki_home) is True
+
+            assert validate_hub_action_via_kb({"action": "read_open_thread"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "email.read_open_thread"
+            assert validate_hub_action_via_kb({"action": "nidobox_cast"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "nidobox.cast"
+            assert validate_hub_action_via_kb({"action": "system_doctor_audit"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "system.doctor_audit"
+            assert validate_hub_action_via_kb({"action": "browser_health"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "browser.health"
+            assert validate_hub_action_via_kb({"action": "propose_browser_policy_sync"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "browser.policy_sync"
+            assert validate_hub_action_via_kb({"action": "agent_capabilities"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "agent.capabilities"
+            assert validate_hub_action_via_kb({"action": "agent_skills_sync"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "agent.skills_sync"
+            assert validate_hub_action_via_kb({"action": "nidocut_inspect_timeline"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "nidocut.inspect_timeline"
+            assert validate_hub_action_via_kb({"action": "nidocut_generate_captions"}, home_dir=vi_home, apps_dir=kb_apps_dir).get("actionId") == "nidocut.captions_generate"
+
+            mock_cmds_v32: list[list[str]] = []
+
+            def _v32_runner(cmd: list[str], _in: str | None = None, _t: float = 10.0) -> ActionExecResult:
+                mock_cmds_v32.append(list(cmd))
+                joined = " ".join(cmd)
+                if "nido-doctor" in joined and "--json" in joined:
+                    return ActionExecResult(0, json.dumps({"summary": {"pass": 20, "warn": 0, "fail": 0}, "checks": [{"name": "OS", "status": "PASS", "detail": "ok"}]}), "")
+                if "nido-browser-host" in joined:
+                    return ActionExecResult(0, json.dumps({"ok": True, "firefoxPolicySynced": True}), "")
+                if "nido-browser-policy-sync" in joined:
+                    return ActionExecResult(0, "Synced", "")
+                if "skills" in joined and "sync" in joined:
+                    return ActionExecResult(0, json.dumps({"ok": True, "synced": 4}), "")
+                if "nidocut" in joined and "context" in joined:
+                    return ActionExecResult(0, json.dumps({"project": "demo.ncut"}), "")
+                if "nidocut" in joined and "timeline" in joined:
+                    return ActionExecResult(0, json.dumps({"tracks": 2, "durationSec": 42}), "")
+                if "nidocut" in joined and "captions" in joined:
+                    return ActionExecResult(0, json.dumps({"ok": True, "segments": 12}), "")
+                return ActionExecResult(0, "OK", "")
+
+            r_cast = nidobox_cast_screen(nidobox_bin="/usr/bin/true", runner=_v32_runner)
+            assert r_cast["ok"] and mock_cmds_v32[-1] == ["/usr/bin/true", "--cast"], r_cast
+            t_cast = try_instant_local_command("Mở trình chiếu màn hình NidoCast", home_dir=vi_home, nidobox_bin="/usr/bin/true", action_runner=_v32_runner)
+            assert t_cast and t_cast["handled"] and "NidoCast" in t_cast["reply"], t_cast
+
+            r_doc = run_system_doctor_audit(doctor_bin="/usr/bin/nido-doctor", runner=_v32_runner)
+            assert r_doc["ok"] and "20" in r_doc["reply"], r_doc
+            t_doc = try_instant_local_command("Kiểm tra sức khỏe hệ thống", home_dir=vi_home, doctor_bin="/usr/bin/nido-doctor", action_runner=_v32_runner)
+            assert t_doc and t_doc["handled"] and "20" in t_doc["reply"], t_doc
+
+            t_bh = try_instant_local_command("Kiểm tra Browser Companion", home_dir=vi_home, action_runner=_v32_runner)
+            assert t_bh and t_bh["handled"] and t_bh["reply"], t_bh
+            t_bsync = try_instant_local_command("Đồng bộ chính sách Firefox", home_dir=vi_home, action_runner=_v32_runner)
+            assert t_bsync and t_bsync["actions"][0]["kind"] == "pending_confirm" and t_bsync["actions"][0]["actionKind"] == "browser_policy_sync", t_bsync
+            sync_conf = confirm_pending_action(vi_home, t_bsync["actions"][0]["token"], runner=_v32_runner)
+            assert sync_conf["ok"], sync_conf
+
+            r_caps = inspect_agent_capabilities(home_dir=vi_home, apps_dir=kb_apps_dir)
+            assert r_caps["ok"] and r_caps["reply"], r_caps
+            t_caps = try_instant_local_command("App nào đã sẵn sàng?", home_dir=vi_home)
+            assert t_caps and t_caps["handled"], t_caps
+            r_sk = sync_agent_os_skills(nidoagent_bin="/usr/bin/nidoagent", runner=_v32_runner)
+            assert r_sk["ok"] and mock_cmds_v32[-1][:3] == ["/usr/bin/nidoagent", "skills", "sync"], r_sk
+            t_sk = try_instant_local_command("Đồng bộ bộ skills", home_dir=vi_home, action_runner=_v32_runner)
+            assert t_sk and t_sk["handled"], t_sk
+
+            # NidoCut: absent -> open_store(media, nidocut), present -> runs CLI
+            old_path = os.environ.get("PATH", "")
+            os.environ["PATH"] = str(root / "empty-bin-v32")
+            try:
+                nc_miss = nidocut_inspect_timeline(home_dir=vi_home)
+                assert not nc_miss["ok"] and nc_miss["actions"][0]["kind"] == "open_store" and nc_miss["actions"][0]["category"] == "media" and nc_miss["actions"][0]["query"] == "nidocut", nc_miss
+                nc_cap_miss = nidocut_generate_captions(home_dir=vi_home)
+                assert not nc_cap_miss["ok"] and nc_cap_miss["actions"][0]["kind"] == "open_store", nc_cap_miss
+            finally:
+                os.environ["PATH"] = old_path
+
+            nc_ok = nidocut_inspect_timeline(home_dir=vi_home, nidocut_bin="/usr/bin/nidocut", runner=_v32_runner)
+            assert nc_ok["ok"] and "tracks" in nc_ok["reply"], nc_ok
+            nc_cap_ok = nidocut_generate_captions(media_id="m-01", home_dir=vi_home, nidocut_bin="/usr/bin/nidocut", runner=_v32_runner)
+            assert nc_cap_ok["ok"], nc_cap_ok
+
+            p_th, a_th = parse_and_execute_ai_actions(
+                'Đang đọc luồng thư.\n```nido-action\n{"action": "nidocut_inspect_timeline"}\n```',
+                "Xem timeline NidoCut",
+                home_dir=vi_home,
+                nidocut_bin="/usr/bin/nidocut",
+                action_runner=_v32_runner,
+            )
+            assert "tracks" in p_th and any(x.get("command") == "nidocut" for x in a_th), (p_th, a_th)
+            p_bs, a_bs = parse_and_execute_ai_actions(
+                'Đề xuất đồng bộ.\n```nido-action\n{"action": "propose_browser_policy_sync"}\n```',
+                "Đồng bộ Firefox policy",
+                home_dir=vi_home,
+            )
+            assert a_bs and a_bs[0]["actionKind"] == "browser_policy_sync", (p_bs, a_bs)
     finally:
         i18n.set_lang("vi")
 
@@ -3336,9 +3443,12 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
     app_file_raw = getattr(app_mod, "__file__", None)
     if app_file_raw:
         app_py_path = Path(app_file_raw)
-        if app_py_path.is_file():
+        if app_py_path.is_file() and app_py_path.suffix == ".py":
             app_src_text = app_py_path.read_text(encoding="utf-8")
-            if "import base64 as _b,zlib as _z" not in app_src_text[:200]:
+            if (
+                "import base64 as _b,zlib as _z" not in app_src_text[:200]
+                and "_app_native" not in app_src_text[:200]
+            ):
                 app_tree = ast.parse(app_src_text, filename=str(app_py_path))
                 called_keys = {
                     node.args[0].value

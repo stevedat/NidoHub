@@ -1,0 +1,15 @@
+[Unit]
+Description=Hylki Background Email MCP Bridge
+Documentation=file:///usr/share/ubuntu-nido/skills/ubuntu-nido-email/SKILL.md
+After=graphical-session.target
+PartOf=graphical-session.target
+ConditionPathExists=/usr/bin/hylki
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/ubuntu-nido/hylki-mcp-service
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
