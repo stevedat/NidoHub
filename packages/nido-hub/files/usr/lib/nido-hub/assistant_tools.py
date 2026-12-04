@@ -915,6 +915,35 @@ def _strip_role_echo_prefix(text: str) -> str:
     return re.sub(r"^(?:Trợ\s+lý|Assistant)\s*:\s*", "", (text or "").lstrip(), flags=re.IGNORECASE).strip()
 
 
+def _local_model_echo_fallback_message() -> str:
+    return tx(
+        "Trợ lý nội bộ chưa hiểu rõ yêu cầu này. Hãy mô tả ngắn gọn bằng tiếng Việt "
+        "(ví dụ: \"Có thư mới không?\") hoặc chuyển sang Google / Gemini trong Cài đặt AI.",
+        "The local model could not execute this request. Try asking in plain language "
+        "(e.g., \"Any new emails?\") or switch to Google / Gemini in AI Settings.",
+    )
+
+
+def _looks_like_action_prompt_echo(text: str) -> bool:
+    """Detect leaked system-prompt action schemas echoed verbatim by tiny local models."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    low = s.lower()
+    if '"nido-action block"' in low or '"a@b.com"' in low or '"<msg_id>"' in low:
+        return True
+    if re.search(r'"subject"\s*:\s*"\.\.\."\s*,\s*"body"\s*:\s*"\.\.\."', low):
+        return True
+    if '"action"' in low and (
+        '"get_new_email"' in low
+        or '"propose_send_email"' in low
+        or '"save_email_draft"' in low
+        or '"reply_email_draft"' in low
+    ) and ('"..."' in low or 'a@b.com' in low or '<msg_id>' in low):
+        return True
+    return False
+
+
 def sanitize_assistant_display_text(text: str) -> str:
     """Clean legacy raw action JSON wrappers and format repeated records as tables for UI display."""
     import office_formatter as _ofmt
@@ -922,15 +951,19 @@ def sanitize_assistant_display_text(text: str) -> str:
     raw = _strip_role_echo_prefix(text)
     if not raw:
         return ""
-    if re.search(r'\{\s*"action"\s*:', raw):
+    has_action_json = bool(re.search(r'\{\s*"action"\s*:', raw)) or _looks_like_action_prompt_echo(raw)
+    if has_action_json:
         cleaned_txt, recovered = _extract_action_blocks_and_clean_text(raw)
-        if not cleaned_txt:
+        if not cleaned_txt and not _looks_like_action_prompt_echo(raw):
             for item in recovered:
                 cand = str(item.get("content") or item.get("body") or "").strip()
-                if cand:
+                if cand and cand != "..." and not _looks_like_action_prompt_echo(cand):
                     cleaned_txt = _ofmt.clean_markdown_table_boilerplate(cand)
                     break
-        raw = cleaned_txt or raw
+        if cleaned_txt and cleaned_txt != "..." and not _looks_like_action_prompt_echo(cleaned_txt):
+            raw = cleaned_txt
+        elif _looks_like_action_prompt_echo(raw) or recovered:
+            return _local_model_echo_fallback_message()
     return _ofmt.normalize_assistant_markdown(raw, convert_records=True)
 
 
@@ -2966,6 +2999,72 @@ _KB_UI_APP_META: dict[str, tuple[str, str, str, str]] = {
     "nidocut": ("NidoCut", "NidoCut", "media", "nidocut"),
 }
 
+_KB_UI_APP_SUMMARIES: dict[str, tuple[str, str]] = {
+    "email": (
+        "Đọc, tìm kiếm, tóm tắt hộp thư và soạn nháp thư qua Hylki hoặc Geary.",
+        "Read, search, summarize your inbox, and draft replies with Hylki or Geary.",
+    ),
+    "office": (
+        "Tạo, chỉnh sửa, chuyển đổi và kiểm tra tài liệu Word, Excel, PowerPoint và PDF.",
+        "Create, edit, convert, and inspect Word, Excel, PowerPoint, and PDF documents.",
+    ),
+    "nidobox": (
+        "Nhận diện chữ từ ảnh, chuyển đổi định dạng và xử lý tệp nén an toàn.",
+        "Extract text from images, batch-convert files, and handle archives safely.",
+    ),
+    "browser": (
+        "Mở liên kết web, đồng bộ cấu hình trình duyệt và hỗ trợ thao tác trên trang.",
+        "Open web links, sync browser settings, and assist directly on web pages.",
+    ),
+    "system": (
+        "Điều chỉnh giao diện sáng/tối, âm thanh, kết nối mạng, ghi chú và nhắc việc.",
+        "Adjust theme, audio, connectivity, quick notes, reminders, and system checks.",
+    ),
+    "agent": (
+        "Tra cứu khả năng của Trợ lý, đồng bộ hướng dẫn hệ thống và quản lý tài khoản AI.",
+        "Inspect assistant tools, sync system guides, and manage connected AI accounts.",
+    ),
+    "nidocut": (
+        "Dựng video, tạo phụ đề tiếng Việt, lồng tiếng và xuất phim hoàn chỉnh.",
+        "Edit videos, generate Vietnamese captions, add voiceovers, and export projects.",
+    ),
+}
+
+
+def _resolve_kb_setup_state(
+    aid: str,
+    status: str,
+    resolved_live: dict[str, Any],
+) -> tuple[str, str, str]:
+    """Classify non-ready domain into 'needs_setup' (installed, unconfigured) vs 'needs_install'."""
+    if status == "ready":
+        return "ready", "none", ""
+    em = resolved_live.get("email") if isinstance(resolved_live.get("email"), dict) else {}
+    off = resolved_live.get("office") if isinstance(resolved_live.get("office"), dict) else {}
+    uti = resolved_live.get("utilities") if isinstance(resolved_live.get("utilities"), dict) else {}
+    br = resolved_live.get("browser") if isinstance(resolved_live.get("browser"), dict) else {}
+    vid = resolved_live.get("video") if isinstance(resolved_live.get("video"), dict) else {}
+
+    if aid == "email":
+        if bool(em.get("hylki")):
+            return "needs_setup", "launch", "hylki"
+        if bool(em.get("geary")):
+            return "needs_setup", "launch", "geary"
+    elif aid == "office":
+        if bool(off.get("desktop") or off.get("cli")):
+            return "needs_setup", "launch", "nidooffice-desktop"
+    elif aid == "nidobox":
+        if bool(uti.get("nidobox") or uti.get("nidoboxEngine")):
+            return "needs_setup", "launch", "nidobox"
+    elif aid == "browser":
+        if bool(br.get("firefox")):
+            return "needs_setup", "launch", "firefox"
+    elif aid == "nidocut":
+        if bool(vid.get("nidocut") or vid.get("app")):
+            return "needs_setup", "launch", "nidocut"
+
+    return "needs_install", "install", ""
+
 
 def get_kb_connected_apps(
     home_dir: Path | None = None,
@@ -2992,15 +3091,21 @@ def get_kb_connected_apps(
         if not card:
             continue
         lbl_vi, lbl_en, cat, query = _KB_UI_APP_META.get(aid, (aid.title(), aid.title(), "all", aid))
+        sum_vi, sum_en = _KB_UI_APP_SUMMARIES.get(aid, ("", ""))
         st = str(card.get("status") or "ready")
+        setup_state, action_kind, launch_cmd = _resolve_kb_setup_state(aid, st, resolved_live)
         actions_cnt = len(card.get("actions") or [])
+        summary = (sum_en if is_en() else sum_vi) or str(card.get("summary") or "")
         out.append(
             {
                 "appId": aid,
                 "label": lbl_en if is_en() else lbl_vi,
                 "status": st,
                 "ready": st == "ready",
-                "summary": str(card.get("summary") or ""),
+                "setupState": setup_state,
+                "actionKind": action_kind,
+                "launchCmd": launch_cmd,
+                "summary": summary,
                 "actionsCount": actions_cnt,
                 "storeCategory": cat,
                 "storeQuery": query,
@@ -3894,6 +3999,10 @@ def parse_and_execute_ai_actions(
             else:
                 err_msg = str(res.get("error") or tx(f"Không tạo được tệp .{fmt}.", f"Failed to create .{fmt} file."))
                 clean_text = f"{clean_text}\n\n⚠️ _{err_msg}_".strip()
+
+    if (not clean_text or clean_text == "..." or _looks_like_action_prompt_echo(clean_text)) and not actions:
+        if _looks_like_action_prompt_echo(raw_reply or "") or parsed_payloads:
+            clean_text = _local_model_echo_fallback_message()
 
     return clean_text, actions
 

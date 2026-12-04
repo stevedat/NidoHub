@@ -3267,6 +3267,61 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
                 text=True,
             )
             assert "Dry-run OK: install-hardware-drivers" in h_res.stdout, h_res.stdout
+
+        # v0.3.1 live-audit regression tests (prompt-echo sanitizer, PA4 setupState, launch allowlist, clean onboarding gate)
+        echo_reply_vm = (
+            '```json\n{\n  "action": "get_new_email",\n  "to": "a@b.com",\n  "subject": "...",\n'
+            '  "body": "...",\n  "nido-action block": ["Open/save Draft"]\n}\n```'
+        )
+        i18n.set_lang("vi")
+        san_echo_vi = sanitize_assistant_display_text(echo_reply_vm)
+        assert '"action"' not in san_echo_vi and "nido-action block" not in san_echo_vi and san_echo_vi, san_echo_vi
+        p_echo_vi, p_acts_vi = parse_and_execute_ai_actions(echo_reply_vm, "có mail mới gì?", home_dir=en_home)
+        assert '"action"' not in p_echo_vi and p_echo_vi and p_acts_vi == [], (p_echo_vi, p_acts_vi)
+
+        i18n.set_lang("en")
+        san_echo_en = sanitize_assistant_display_text(echo_reply_vm)
+        assert '"action"' not in san_echo_en and not vn_re.search(san_echo_en) and san_echo_en, san_echo_en
+
+        # Safe launcher allowlist checks
+        which_stub = lambda b: f"/usr/bin/{b}" if b in {"firefox", "flatpak", "nidooffice-desktop"} else None
+        assert app_mod._resolve_launch_command({"id": "office-cli", "packages": ["nidooffice-desktop"]}, which_fn=which_stub) == ("cmd", ["/usr/bin/nidooffice-desktop"])
+        assert app_mod._resolve_launch_command({"id": "firefox-deb", "packages": ["firefox"]}, which_fn=which_stub) == ("cmd", ["/usr/bin/firefox"])
+        assert app_mod._resolve_launch_command({"id": "telegram-flatpak", "flatpakId": "org.telegram.desktop"}, which_fn=which_stub) == ("cmd", ["flatpak", "run", "org.telegram.desktop"])
+        assert app_mod._resolve_launch_command({"id": "zalo-web", "webappUrl": "https://chat.zalo.me"}, which_fn=which_stub) == ("url", ["https://chat.zalo.me"])
+        assert app_mod._resolve_launch_command({"id": "docker-ce", "packages": ["docker-ce"]}, which_fn=which_stub) is None
+
+        # Clean onboarding gate labels (zero internal CLI IDs / zero ALL-CAPS)
+        clean_gate = app_mod.evaluate_ai_onboarding_gate(
+            True,
+            [{"id": "agy", "installed": True, "signedIn": True}],
+            nido_account={"signedIn": True},
+        )
+        assert "(agy)" not in clean_gate["reasonVi"] and "ĐẠT YÊU CẦU" not in clean_gate["statusBadge"], clean_gate
+
+        # KB connected apps clean summaries + needs_setup vs needs_install classification
+        _self_parents = Path(__file__).resolve().parents
+        repo_kb_apps = (_self_parents[4] / "packages" / "nido-desktop-settings" / "files" / "usr" / "share" / "nido-agent" / "apps") if len(_self_parents) > 4 else Path("/nonexistent")
+        sys_kb_apps = Path("/usr/share/nido-agent/apps")
+        kb_apps_dir = repo_kb_apps if repo_kb_apps.is_dir() else sys_kb_apps
+        if kb_apps_dir.is_dir():
+            kb_list = app_mod._lazy_attr("get_kb_connected_apps")(
+                home_dir=en_home,
+                apps_dir=kb_apps_dir,
+                live_state={
+                    "email": {"hylki": True, "hylkiMcpSocket": False, "himalaya": True, "himalayaAccounts": 0, "geary": False},
+                    "office": {"cli": True, "desktop": True},
+                    "utilities": {"nidobox": True, "nidoboxEngine": True},
+                    "browser": {"host": True, "firefoxPolicySynced": True, "amoXpiPresent": True, "firefox": True},
+                    "video": {"nidocut": False, "mcp": False, "app": False},
+                    "policy": {"aiEnabled": True, "examMode": False},
+                    "gateway": {"runtimeReady": True},
+                },
+            )
+            by_id = {e["appId"]: e for e in kb_list}
+            assert by_id["email"]["setupState"] == "needs_setup" and by_id["email"]["launchCmd"] in {"hylki", "geary"}, by_id["email"]
+            assert by_id["nidocut"]["setupState"] == "needs_install" and by_id["nidocut"]["actionKind"] == "install", by_id["nidocut"]
+            assert all("`" not in e["summary"] and not e["summary"].endswith("(") for e in kb_list), kb_list
     finally:
         i18n.set_lang("vi")
 

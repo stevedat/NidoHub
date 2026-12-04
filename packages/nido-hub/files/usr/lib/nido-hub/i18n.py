@@ -691,6 +691,21 @@ VI_TO_EN: dict[str, str] = {
     "1. Bật Trợ lý AI": "1. Enable AI",
     "2. Đăng nhập tài khoản": "2. Sign In",
     "3. Sẵn sàng sử dụng": "3. Ready",
+
+    # v0.3.1 Live VM Audit UI/UX Refinements
+    "Ứng dụng AI": "AI Apps",
+    "Thiết lập": "Set up",
+    "Cài thêm": "Install",
+    "Chưa kết nối": "Not connected",
+    "Chưa kết nối — bấm để đăng nhập qua trình duyệt.": "Not connected — click to sign in via browser.",
+    "Đã sẵn sàng — bấm để đăng nhập qua trình duyệt.": "Ready — click to sign in via browser.",
+    "Đăng nhập Tài khoản Nido hoặc ít nhất 1 tài khoản trợ lý bên dưới.": "Sign in with a Nido Account or at least 1 assistant account below.",
+    "Chọn nhanh một thói quen bên dưới để Trợ lý điền sẵn mỗi lần sử dụng:": "Pick a quick preset below so the Assistant prefills it for you:",
+    "Thư mục lưu tệp": "Save folder",
+    "Chữ ký thư": "Email signature",
+    "Ngôn ngữ trả lời": "Reply language",
+    "Tiếng Việt": "Vietnamese",
+    "Đang tìm": "Scanning",
 }
 
 
