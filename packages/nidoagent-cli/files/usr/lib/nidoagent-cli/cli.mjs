@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.10';
+const VERSION = '0.2.11';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {

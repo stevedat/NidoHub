@@ -1322,7 +1322,7 @@ _HYLKI_LAST_WAKE_AT: list[float] = [0.0]
 def hylki_has_configured_account(home_dir: Path | None = None) -> bool:
     """Return True if user has at least one [[accounts]] block in ~/.config/hylki/accounts.toml."""
     home = home_dir or Path.home()
-    xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip() if home_dir is None else ""
     cfg_base = Path(xdg_cfg) if xdg_cfg else (home / ".config")
     acc_file = cfg_base / "hylki" / "accounts.toml"
     if not acc_file.is_file():
@@ -1350,7 +1350,7 @@ def ensure_hylki_mcp_ready(
     if not hbin or not hylki_has_configured_account(home_dir):
         return False
     home = home_dir or Path.home()
-    xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip() if home_dir is None else ""
     cfg_base = Path(xdg_cfg) if xdg_cfg else (home / ".config")
     if (cfg_base / "ubuntu-nido" / "hylki-mcp-disabled").exists():
         return False
@@ -2419,7 +2419,7 @@ def stage_pending_action(
 ) -> dict[str, Any]:
     """Persist a single-use 15-minute confirmation token cleanly."""
     clean_kind = (kind or "").strip().lower()
-    if clean_kind not in {"organize_folder", "send_email", "system_power", "system_update"}:
+    if clean_kind not in {"organize_folder", "send_email", "system_power", "system_update", "browser_policy_sync"}:
         raise ValueError(f"Unsupported pending action kind: {kind}")
     confirm_label = confirm_label or tx("Xác nhận thực hiện", "Confirm")
     home = home_dir or Path.home()

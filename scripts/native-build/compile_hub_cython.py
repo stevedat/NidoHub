@@ -129,6 +129,9 @@ def compile_modules_to_so(
     with tempfile.TemporaryDirectory(prefix=f"nido-cython-{pkg_label}-") as td:
         build_root = Path(td)
         ext_modules = []
+        jobs = min(4, max(1, os.cpu_count() or 1))
+        for stale_so in out_dir.glob("_*_native*.so"):
+            stale_so.unlink(missing_ok=True)
         for mod_file in modules:
             mod_src = src_dir / mod_file
             mod_name = mod_file[:-3]
@@ -141,6 +144,7 @@ def compile_modules_to_so(
                     sources=[str(pyx_path)],
                     extra_compile_args=[
                         "-O2",
+                        "-g0",
                         "-fvisibility=hidden",
                         f"-ffile-prefix-map={build_root}=/nido-src",
                     ],
@@ -152,6 +156,8 @@ def compile_modules_to_so(
             sys.argv = [
                 "compile_hub_cython.py",
                 "build_ext",
+                "--parallel",
+                str(jobs),
                 "--build-lib",
                 str(out_dir),
                 "--build-temp",
@@ -161,6 +167,7 @@ def compile_modules_to_so(
                 name=pkg_label,
                 ext_modules=cythonize(
                     ext_modules,
+                    nthreads=jobs,
                     compiler_directives={
                         "language_level": "3",
                         "embedsignature": False,

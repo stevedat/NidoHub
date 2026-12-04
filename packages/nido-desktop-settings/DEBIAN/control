@@ -1,10 +1,10 @@
 Package: nido-desktop-settings
-Version: 0.2.37
+Version: 0.2.38
 Section: misc
 Priority: optional
 Protected: yes
 Architecture: all
-Depends: nidoagent-cli (>= 0.2.10), nido-hub (>= 0.2.18)
+Depends: nidoagent-cli (>= 0.2.11), nido-hub (>= 0.3.3)
 Recommends: zenity, libnotify-bin
 Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com

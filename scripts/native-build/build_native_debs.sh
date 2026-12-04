@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# Stage 2 Multi-Arch Native Package Builder for NidoOS commercial/protected binaries.
-# Compiles Cython ELF .so extensions (nido-hub) + Node 22 SEA ELF binary (nidoai-gateway & nidoagent-cli)
-# inside Ubuntu 26.04 Linux containers, then assembles & GPG-signs architecture-specific .deb packages on the host.
+# Stage 2 Multi-Arch Native Package Builder for NidoOS proprietary/closed-source binaries.
+# Compiles:
+#   - Cython stripped ELF .so extensions for:
+#       1) nido-hub (all 13 modules including app.py + self_test.py)
+#       2) nido-fleet-agent (all 6 modules)
+#       3) nido-desktop-settings (PA4 RAG nido_kb.py + hardened nido-telemetry/nidobox-tray)
+#       4) nidooffice-cli (engine.py)
+#   - Sealed V8 bytecode-only + AES-256-GCM Node 22 SEA ELF binary (nidoai-gateway & nidoagent-cli)
+# inside Ubuntu 26.04 Linux containers, then assembles & GPG-signs all 6 architecture-specific .deb
+# packages on the host.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,7 +62,8 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "=== Stage 2 Native Build Dry-Run (${a}) ==="
     python3 "${SCRIPT_DIR}/compile_hub_cython.py" \
       --arch "$a" \
-      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.2_${a}.deb" \
+      --target all \
+      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.3_${a}.deb" \
       --dry-run
     bash "${SCRIPT_DIR}/build_gateway_sea.sh" "$a" "${REPO_ROOT}/packages/dist/native/${a}" --dry-run
   done
@@ -70,10 +78,32 @@ command -v docker >/dev/null 2>&1 || {
 NATIVE_OUT="${REPO_ROOT}/packages/dist/native"
 mkdir -p "$NATIVE_OUT"
 
+pin_python_arch_control() {
+  local ctrl_path="$1" arch="$2" py_abi="$3" py_next="$4"
+  python3 - "$ctrl_path" "$arch" "$py_abi" "$py_next" <<'PY'
+import re, sys
+from pathlib import Path
+p, arch, py_abi, py_next = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+txt = p.read_text(encoding="utf-8")
+txt = txt.replace("Architecture: all", f"Architecture: {arch}")
+py_pin = f"python3 (>= {py_abi}), python3 (<< {py_next})"
+if re.search(r"^Depends:\s*.*python3\b", txt, flags=re.M):
+    txt = re.sub(r"(^Depends:[^\n]*?)\bpython3\b(?![\s(]*>=)", rf"\1{py_pin}", txt, count=1, flags=re.M)
+elif re.search(r"^Depends:", txt, flags=re.M):
+    txt = re.sub(r"^Depends:\s*", f"Depends: {py_pin}, ", txt, count=1, flags=re.M)
+else:
+    txt = txt.rstrip() + f"\nDepends: {py_pin}\n"
+p.write_text(txt, encoding="utf-8")
+PY
+}
+
 assemble_native_debs() {
   local arch="$1"
   local arch_dir="${NATIVE_OUT}/${arch}"
   local hub_stage="${arch_dir}/nido-hub-stage"
+  local fleet_stage="${arch_dir}/nido-fleet-stage"
+  local kb_stage="${arch_dir}/nido-kb-stage"
+  local office_stage="${arch_dir}/nidooffice-cli-stage"
   local sea_bin="${arch_dir}/nidoai-sea"
   local work_tmp
   work_tmp="$(mktemp -d)"
@@ -95,7 +125,7 @@ assemble_native_debs() {
     ver_args=(--version-suffix "$DEB_VERSION_SUFFIX")
   fi
 
-  # 1. Native nido-hub_<ver>_<arch>.deb (Cython .so + hardened app.py, zero raw core .py)
+  # 1. Native nido-hub_<ver>_<arch>.deb (all 13 Cython .so modules + thin shims, zero raw Python)
   local hub_work="${work_tmp}/nido-hub"
   local hub_extra="${work_tmp}/nido-hub-extra"
   cp -R "${REPO_ROOT}/packages/nido-hub" "$hub_work"
@@ -103,24 +133,16 @@ assemble_native_debs() {
   rm -f "${hub_extra}/.python-abi"
   rm -rf "${hub_work}/stage" "${hub_work}/files/usr/lib/nido-hub"
   mkdir -p "${hub_work}/files/usr/lib/nido-hub"
-  python3 - "$hub_work/DEBIAN/control" "$arch" "$py_abi" "$py_next" <<'PY'
-import sys
-from pathlib import Path
-p, arch, py_abi, py_next = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-txt = p.read_text(encoding="utf-8")
-txt = txt.replace("Architecture: all", f"Architecture: {arch}")
-txt = txt.replace("Depends: python3,", f"Depends: python3 (>= {py_abi}), python3 (<< {py_next}),")
-p.write_text(txt, encoding="utf-8")
-PY
+  pin_python_arch_control "$hub_work/DEBIAN/control" "$arch" "$py_abi" "$py_next"
   python3 "${REPO_ROOT}/scripts/build_deb_portable.py" \
     --source-dir "$hub_work" \
     --extra-files "$hub_extra" \
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-hub_0.3.2${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-hub_0.3.3${DEB_VERSION_SUFFIX}_${arch}.deb"
 
-  # 2. Native nidoai-gateway_<ver>_<arch>.deb (Node 22 SEA multi-call ELF binary, zero raw JS source)
+  # 2. Native nidoai-gateway_<ver>_<arch>.deb (Sealed V8 bytecode + AES-256-GCM SEA ELF, zero raw JS)
   local gw_work="${work_tmp}/nidoai-gateway"
   local gw_extra="${work_tmp}/nidoai-gateway-extra"
   cp -R "${REPO_ROOT}/packages/nidoai-gateway" "$gw_work"
@@ -143,9 +165,9 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoai-gateway_0.2.8${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoai-gateway_0.2.9${DEB_VERSION_SUFFIX}_${arch}.deb"
 
-  # 3. Native nidoagent-cli_<ver>_<arch>.deb (delegates to unified SEA binary, zero raw JS source)
+  # 3. Native nidoagent-cli_<ver>_<arch>.deb (delegates to unified sealed SEA binary, zero raw JS)
   local ag_work="${work_tmp}/nidoagent-cli"
   cp -R "${REPO_ROOT}/packages/nidoagent-cli" "$ag_work"
   rm -rf "${ag_work}/stage" "${ag_work}/files/usr/lib/nidoagent-cli"
@@ -162,7 +184,76 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoagent-cli_0.2.10${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoagent-cli_0.2.11${DEB_VERSION_SUFFIX}_${arch}.deb"
+
+  # 4. Native nido-fleet-agent_<ver>_<arch>.deb (all 6 Cython .so modules + thin shims)
+  local fl_work="${work_tmp}/nido-fleet-agent"
+  local fl_extra="${work_tmp}/nido-fleet-agent-extra"
+  cp -R "${REPO_ROOT}/packages/nido-fleet-agent" "$fl_work"
+  cp -R "$fleet_stage" "$fl_extra"
+  rm -f "${fl_extra}/.python-abi"
+  rm -rf "${fl_work}/stage" "${fl_work}/files/usr/lib/nido-fleet-agent"
+  mkdir -p "${fl_work}/files/usr/lib/nido-fleet-agent" "${fl_extra}/usr/share/icons/hicolor"
+  python3 "${REPO_ROOT}/branding/generate-assets.py" --fleet-icon-dir "${fl_extra}/usr/share/icons/hicolor"
+  pin_python_arch_control "$fl_work/DEBIAN/control" "$arch" "$py_abi" "$py_next"
+  python3 "${REPO_ROOT}/scripts/build_deb_portable.py" \
+    --source-dir "$fl_work" \
+    --extra-files "$fl_extra" \
+    --compression xz \
+    "${manifest_args[@]}" \
+    ${ver_args[@]+"${ver_args[@]}"} \
+    --output "${NATIVE_OUT}/nido-fleet-agent_0.1.5${DEB_VERSION_SUFFIX}_${arch}.deb"
+
+  # 5. Native nido-desktop-settings_<ver>_<arch>.deb (Cython _nido_kb_native.so + hardened telemetry/tray)
+  local st_work="${work_tmp}/nido-desktop-settings"
+  local st_extra="${work_tmp}/nido-desktop-settings-extra"
+  cp -R "${REPO_ROOT}/packages/nido-desktop-settings" "$st_work"
+  rm -rf "${st_work}/stage"
+  if [[ -d "${REPO_ROOT}/packages/nido-desktop-settings/stage" ]]; then
+    cp -R "${REPO_ROOT}/packages/nido-desktop-settings/stage" "$st_extra"
+  else
+    mkdir -p "${st_extra}/usr/share/backgrounds/ubuntu-nido" "${st_extra}/usr/share/pixmaps" \
+      "${st_extra}/usr/share/icons/hicolor" "${st_extra}/usr/share/desktop-provision" \
+      "${st_extra}/usr/bin" "${st_extra}/usr/libexec/ubuntu-nido"
+    python3 "${REPO_ROOT}/branding/generate-assets.py"
+    python3 "${REPO_ROOT}/branding/generate-assets.py" --desktop-provision-dir "${st_extra}/usr/share/desktop-provision"
+    python3 "${REPO_ROOT}/branding/generate-assets.py" --desktop-icon-dir "${st_extra}/usr/share/icons/hicolor"
+    cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper.png" \
+      "${st_extra}/usr/share/backgrounds/ubuntu-nido/wallpaper.png"
+    cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/nidoos-logo.png" \
+      "${st_extra}/usr/share/pixmaps/nidoos-logo.png"
+    cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/bin/nido-telemetry" "${st_extra}/usr/bin/nido-telemetry"
+    cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray"
+    python3 "${REPO_ROOT}/scripts/harden_dist.py" "${st_extra}/usr/bin/nido-telemetry" "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray"
+  fi
+  rm -rf "${st_work}/files/usr/lib/nido-agent" "${st_extra}/usr/lib/nido-agent"
+  mkdir -p "${st_work}/files/usr/lib/nido-agent" "${st_extra}/usr/lib/nido-agent"
+  cp -R "${kb_stage}/usr/lib/nido-agent/." "${st_extra}/usr/lib/nido-agent/"
+  pin_python_arch_control "$st_work/DEBIAN/control" "$arch" "$py_abi" "$py_next"
+  python3 "${REPO_ROOT}/scripts/build_deb_portable.py" \
+    --source-dir "$st_work" \
+    --extra-files "$st_extra" \
+    --compression xz \
+    "${manifest_args[@]}" \
+    ${ver_args[@]+"${ver_args[@]}"} \
+    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.38${DEB_VERSION_SUFFIX}_${arch}.deb"
+
+  # 6. Native nidooffice-cli_<ver>_<arch>.deb (Cython _engine_native.so + thin shim)
+  local oc_work="${work_tmp}/nidooffice-cli"
+  local oc_extra="${work_tmp}/nidooffice-cli-extra"
+  cp -R "${REPO_ROOT}/packages/nidooffice-cli" "$oc_work"
+  cp -R "$office_stage" "$oc_extra"
+  rm -f "${oc_extra}/.python-abi"
+  rm -rf "${oc_work}/stage" "${oc_work}/files/usr/lib/nidooffice-cli"
+  mkdir -p "${oc_work}/files/usr/lib/nidooffice-cli"
+  pin_python_arch_control "$oc_work/DEBIAN/control" "$arch" "$py_abi" "$py_next"
+  python3 "${REPO_ROOT}/scripts/build_deb_portable.py" \
+    --source-dir "$oc_work" \
+    --extra-files "$oc_extra" \
+    --compression xz \
+    "${manifest_args[@]}" \
+    ${ver_args[@]+"${ver_args[@]}"} \
+    --output "${NATIVE_OUT}/nidooffice-cli_0.2.4${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   rm -rf "$work_tmp"
 }
@@ -180,7 +271,7 @@ run_compile_in_container() {
   mkdir -p "${NATIVE_OUT}/${arch}"
 
   if [[ "${NIDO_SINGLE_CONTAINER:-0}" == "1" || "$cur_ctx" == "kiri" ]]; then
-    local cache_dir="${NIDO_NATIVE_CACHE_DIR:-/tmp/nidoos-native-cache}/${arch}"
+    local cache_dir="/tmp/nidoos-native-cache/${arch}"
     mkdir -p "${cache_dir}/apt" "${cache_dir}/node"
     echo "==> Running single-container Stage 2 build (${platform}, cached in ${cache_dir})..."
     docker run --rm --platform "$platform" \
@@ -246,7 +337,8 @@ PYTAR
         python3 /workspace/scripts/native-build/compile_hub_cython.py \
           --repo-root /workspace \
           --arch '${arch}' \
-          --stage-only '/workspace/packages/dist/native/${arch}/nido-hub-stage'
+          --target all \
+          --stage-only '/workspace/packages/dist/native/${arch}'
         bash /workspace/scripts/native-build/build_gateway_sea.sh '${arch}' '/workspace/packages/dist/native/${arch}'
         chown -R '${host_uid}:${host_gid}' '/workspace/packages/dist/native/${arch}'
       "
@@ -260,7 +352,7 @@ PYTAR
     echo "==> Reusing cached Stage 2 builder image (${image_tag})"
   fi
 
-  echo "==> Compiling & verifying Stage 2 Cython .so + Node 22 SEA ELF (${platform})..."
+  echo "==> Compiling & verifying Stage 2 Cython .so + sealed Node 22 SEA ELF (${platform})..."
   docker run --rm --platform "$platform" \
     -v "${REPO_ROOT}:/workspace" \
     "$image_tag" \
@@ -269,7 +361,8 @@ PYTAR
       python3 /workspace/scripts/native-build/compile_hub_cython.py \
         --repo-root /workspace \
         --arch ${arch} \
-        --stage-only /workspace/packages/dist/native/${arch}/nido-hub-stage
+        --target all \
+        --stage-only /workspace/packages/dist/native/${arch}
       bash /workspace/scripts/native-build/build_gateway_sea.sh ${arch} /workspace/packages/dist/native/${arch}
       chown -R '${host_uid}:${host_gid}' '/workspace/packages/dist/native/${arch}'
     "
