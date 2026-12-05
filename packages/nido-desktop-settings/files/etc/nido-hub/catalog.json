@@ -25,8 +25,8 @@
       "protected": true,
       "status": "available",
       "packages": ["nidooffice-cli", "nidooffice-desktop"],
-      "description": "Bộ ứng dụng văn phòng mặc định cho tài liệu Word, bảng tính Excel, trình chiếu và PDF.",
-      "descriptionEn": "Default office suite for Word documents, Excel spreadsheets, presentations, and PDFs."
+      "description": "Bộ ứng dụng văn phòng AI cho Word, Excel, PowerPoint, PDF, Markdown & HTML, kèm ký số USB Token và xem trước bản in.",
+      "descriptionEn": "Local-first AI office suite for Word, Excel, PowerPoint, PDF, Markdown & HTML with USB Token signing and live print preview."
     },
     {
       "id": "sen-viet",
@@ -50,8 +50,8 @@
       "protected": true,
       "status": "available",
       "packages": ["nidobox"],
-      "description": "Chia sẻ tệp qua mã QR, chụp và nhận diện chữ trên ảnh, đổi cỡ ảnh, giải nén giữ dấu và mở ổ đĩa ngoài.",
-      "descriptionEn": "LAN QR file sharing, screen capture and offline OCR, batch image resizing, safe archives, and drive tools."
+      "description": "Chia sẻ tệp & chiếu màn hình LAN QR, chụp/quay màn hình & sửa video nhanh, OCR ngoại tuyến/AI, đổi cỡ ảnh, giải nén giữ dấu và mở ổ đĩa NTFS.",
+      "descriptionEn": "LAN QR file & screen sharing, screen capture/recording & quick video editor, offline/AI OCR, batch image resizing, safe archives, and NTFS drive tools."
     },
     {
       "id": "browser-companion",
@@ -179,8 +179,8 @@
       "systemApp": false,
       "protected": false,
       "packages": ["nidoagent-desktop"],
-      "description": "Môi trường lập trình đa tác nhân AI với Git worktree, terminal và trình duyệt tích hợp sẵn cho NidoOS.",
-      "descriptionEn": "Multi-agent AI coding workspace with Git worktrees, integrated terminal, and browser built for NidoOS."
+      "description": "Môi trường lập trình đa tác nhân AI (100% tiếng Việt) với Git worktree, NidoPulse/Rustrak APM, NidoAI Gateway, Computer Use và terminal tích hợp cho NidoOS.",
+      "descriptionEn": "Multi-agent AI coding IDE (Vietnamese/English) with Git worktrees, NidoPulse/Rustrak APM, NidoAI Gateway, Computer Use, and integrated terminal for NidoOS."
     },
     {
       "id": "docker-ce",

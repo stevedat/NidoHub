@@ -165,7 +165,9 @@ PY
       fi
     fi
   fi
-  if [ "$SYS_MANAGED_DISABLED" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+  if [ "$SYS_MANAGED_DISABLED" -eq 1 ]; then
+    export NIDOAI_ENABLED=0
+  elif command -v systemctl >/dev/null 2>&1; then
     NIDO_CFG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/ubuntu-nido"
     NIDO_AI_DIR="${NIDOAI_HOME:-${HOME}/.nidoai}"
     if [ -f "${NIDO_CFG_DIR}/ai-policy.json" ] \

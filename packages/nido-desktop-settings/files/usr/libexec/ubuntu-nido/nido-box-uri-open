@@ -1,19 +1,18 @@
 #!/bin/sh
-# URI handler for nidobox:// deep links (drop, cast, ocr)
+# URI handler for nidobox:// deep links (drop, cast, kvm, ocr, capture, studio, record)
 set -eu
 
 URI="${1:-}"
-TAB=""
+MODE="open"
 case "$URI" in
-  nidobox://drop*) TAB="drop" ;;
-  nidobox://cast*) TAB="cast" ;;
-  nidobox://ocr*) TAB="ocr" ;;
-  *) TAB="" ;;
+  nidobox://ocr*|nidobox://capture*) MODE="capture" ;;
+  nidobox://drop*|nidobox://cast*|nidobox://kvm*|nidobox://studio*|nidobox://record*) MODE="open" ;;
+  *) MODE="open" ;;
 esac
 
 if command -v nidobox >/dev/null 2>&1; then
-  if [ -n "$TAB" ]; then
-    exec nidobox --tab "$TAB" >/dev/null 2>&1 || exec nidobox
+  if [ "$MODE" = "capture" ]; then
+    exec nidobox --capture
   fi
   exec nidobox
 fi

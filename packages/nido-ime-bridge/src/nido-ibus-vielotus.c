@@ -39,7 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.12"
+#define NIDO_IME_VERSION "0.2.13"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -1535,6 +1535,8 @@ static void parse_config_env_text(const char *text, NidoConfig *cfg) {
     }
 
     gchar **lines = g_strsplit(text, "\n", -1);
+    bool has_direct_bs_backend = false;
+    bool has_direct_bs_delay = false;
     for (gsize i = 0; lines && lines[i]; i++) {
         gchar *line = g_strstrip(lines[i]);
         if (!*line || line[0] == '#') {
@@ -1590,7 +1592,11 @@ static void parse_config_env_text(const char *text, NidoConfig *cfg) {
             cfg->enabled_languages_mask = vl_parse_enabled_languages_mask(val);
         } else if (strcmp(key, "LATIN_AUTO_ACCENT") == 0) {
             cfg->latin_auto_accent = parse_bool_val(val, cfg->latin_auto_accent);
-        } else if (strcmp(key, "NIDO_BS_BACKEND") == 0) {
+        } else if (strcmp(key, "DIRECT_BS_BACKEND") == 0 ||
+                   (strcmp(key, "NIDO_BS_BACKEND") == 0 && !has_direct_bs_backend)) {
+            if (strcmp(key, "DIRECT_BS_BACKEND") == 0) {
+                has_direct_bs_backend = true;
+            }
             if (g_ascii_strcasecmp(val, "uinput") == 0) {
                 cfg->bs_backend = NIDO_BS_UINPUT;
             } else if (g_ascii_strcasecmp(val, "forward") == 0) {
@@ -1598,7 +1604,11 @@ static void parse_config_env_text(const char *text, NidoConfig *cfg) {
             } else {
                 cfg->bs_backend = NIDO_BS_AUTO;
             }
-        } else if (strcmp(key, "NIDO_BS_DELAY_US") == 0) {
+        } else if (strcmp(key, "DIRECT_BS_DELAY_US") == 0 ||
+                   (strcmp(key, "NIDO_BS_DELAY_US") == 0 && !has_direct_bs_delay)) {
+            if (strcmp(key, "DIRECT_BS_DELAY_US") == 0) {
+                has_direct_bs_delay = true;
+            }
             char *endp = NULL;
             unsigned long parsed = strtoul(val, &endp, 10);
             if (endp && endp != val) {

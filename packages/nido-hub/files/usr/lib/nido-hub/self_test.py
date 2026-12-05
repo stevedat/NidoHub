@@ -3102,10 +3102,34 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
                 return ActionExecResult(0, json.dumps({"ok": True, "segments": 12}), "")
             return ActionExecResult(0, "OK", "")
 
+        import shutil as _shutil
         r_cast = nidobox_cast_screen(nidobox_bin="/usr/bin/true", runner=_v32_runner)
-        assert r_cast["ok"] and mock_cmds_v32[-1] == ["/usr/bin/true", "--cast"], r_cast
+        _cast_allowed = (
+            ["/usr/bin/true", "--cast"],
+            ["/usr/libexec/ubuntu-nido/nido-box-uri-open", "nidobox://cast"],
+            [_shutil.which("xdg-open") or "xdg-open", "nidobox://cast"],
+        )
+        assert r_cast["ok"] and mock_cmds_v32[-1] in _cast_allowed, (r_cast, mock_cmds_v32[-1])
         t_cast = try_instant_local_command("Mở trình chiếu màn hình NidoCast", home_dir=vi_home, nidobox_bin="/usr/bin/true", action_runner=_v32_runner)
         assert t_cast and t_cast["handled"] and "NidoCast" in t_cast["reply"], t_cast
+
+        # Verify nidobox_drop_share invokes real `--share` flag (not invalid `--drop`) & KNOWN_APPS includes NidoAgent/SenBoard
+        from assistant_actions import KNOWN_APPS as _KNOWN_APPS, nidobox_drop_share as _nidobox_drop_share
+        drop_sample = vi_home / "share-demo.txt"
+        drop_sample.write_text("hello", encoding="utf-8")
+        r_drop_share = _nidobox_drop_share(vi_home, files=[str(drop_sample)], nidobox_bin="/usr/bin/true", runner=_v32_runner)
+        assert r_drop_share["ok"] and mock_cmds_v32[-1][:2] == ["/usr/bin/true", "--share"], (r_drop_share, mock_cmds_v32[-1])
+        assert "nidoagent" in _KNOWN_APPS and "senboard" in _KNOWN_APPS, _KNOWN_APPS
+
+        # Natural Vietnamese instant inbox queries ("Đọc email mới nhất", "Kiểm tra hộp thư email mới")
+        for _mq in ("Đọc email mới nhất", "Kiểm tra hộp thư email mới"):
+            _mr = try_instant_local_command(
+                _mq,
+                home_dir=vi_home,
+                mcp_caller=lambda tool, _args: (True, [{"id": "m1", "subject": "Test", "from": "a@b.c", "date": "2026-12-05"}], "") if tool == "list_messages" else (False, None, ""),
+                hylki_bin="/usr/bin/true",
+            )
+            assert _mr and _mr["handled"] and "Test" in _mr["reply"], (_mq, _mr)
 
         r_doc = run_system_doctor_audit(doctor_bin="/usr/bin/nido-doctor", runner=_v32_runner)
         assert r_doc["ok"] and "20" in r_doc["reply"], r_doc

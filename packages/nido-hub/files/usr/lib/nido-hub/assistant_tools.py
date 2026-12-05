@@ -2565,11 +2565,11 @@ def try_instant_local_command(
 
     is_instant_inbox_query = bool(
         re.search(
-            r"^(?:kiểm\s+tra|xem|đọc|check|read|view|list)\s+(?:my\s+|các\s+|những\s+)?(?:unread\s+|new\s+|recent\s+|latest\s+)?(?:email|emails|e-mail|mail|thư|hộp\s+thư|inbox)(?:\s+(?:mới|mới\s+đến|đến|chưa\s+đọc|gần\s+đây|hôm\s+nay|không|ko|gì|nào))?\s*\??$",
+            r"^(?:kiểm\s+tra|xem|đọc|check|read|view|list)\s+(?:my\s+|các\s+|những\s+)?(?:unread\s+|new\s+|recent\s+|latest\s+)?(?:email|emails|e-mail|mail|thư|hộp\s+thư(?:\s+(?:email|emails|mail|thư))?|inbox)(?:\s+(?:mới\s+nhất|mới\s+đến|mới|đến|chưa\s+đọc|gần\s+đây|hôm\s+nay|không|ko|gì|nào))*\s*\??$",
             low,
         )
         or re.search(
-            r"^(?:có\s+(?:email|emails|e-mail|mail|thư)\s+(?:mới|mới\s+đến|chưa\s+đọc|nào|gì)(?:\s+(?:gì|nào|không|ko|hôm\s+nay|đến))*|hộp\s+thư\s+có\s+gì(?:\s+mới)?|(?:email|emails|e-mail|mail|thư)\s+(?:mới|chưa\s+đọc)(?:\s+(?:gì|nào|hôm\s+nay))?|(?:any|what|do\s+i\s+have(?:\s+any)?)\s+(?:new|unread|recent)\s+(?:email|emails|mail)s?|(?:new|unread)\s+(?:email|emails|mail)s?)\s*\??$",
+            r"^(?:có\s+(?:email|emails|e-mail|mail|thư)\s+(?:mới\s+nhất|mới\s+đến|mới|chưa\s+đọc|nào|gì)(?:\s+(?:gì|nào|không|ko|hôm\s+nay|đến))*|hộp\s+thư\s+có\s+gì(?:\s+mới)?|(?:email|emails|e-mail|mail|thư)\s+(?:mới\s+nhất|mới|chưa\s+đọc)(?:\s+(?:gì|nào|hôm\s+nay))?|(?:any|what|do\s+i\s+have(?:\s+any)?)\s+(?:new|unread|recent|latest)\s+(?:email|emails|mail)s?|(?:new|unread|latest)\s+(?:email|emails|mail)s?)\s*\??$",
             low,
         )
     )

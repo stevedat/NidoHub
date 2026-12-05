@@ -1,24 +1,36 @@
 {
   "schemaVersion": 1,
   "appId": "agent",
-  "name": "NidoAgent, NidoAI Gateway & Local RAG KB",
-  "nameVi": "NidoAgent CLI, NidoAI Gateway & Kho tri thức RAG cục bộ",
+  "name": "NidoAgent IDE & CLI, NidoAI Gateway & Local RAG KB",
+  "nameVi": "NidoAgent IDE & CLI, NidoAI Gateway, NidoPulse APM & Kho tri thức RAG cục bộ",
   "what": {
     "domain": "agent",
-    "summaryVi": "Tra cứu năng lực hệ điều hành (`capabilities`), đồng bộ OS Skills, quản lý tài khoản NidoAI/Agent và truy vấn kho tri thức/bộ nhớ cục bộ (`nido-kb`).",
-    "summaryEn": "Discover OS capabilities, sync OS skills, inspect NidoAI/Agent accounts, and query the local app KB and user memory (`nido-kb`).",
+    "summaryVi": "Mở NidoAgent IDE lập trình đa tác nhân AI (Git worktree, NidoPulse/Rustrak APM cục bộ cổng 18080, Computer Use, tự động nạp OS Skills & NidoAI Gateway), tra cứu năng lực hệ điều hành (`capabilities`), đồng bộ OS Skills, quản lý tài khoản NidoAI và truy vấn kho tri thức/bộ nhớ cục bộ (`nido-kb`).",
+    "summaryEn": "Launch NidoAgent Desktop IDE (multi-agent Git worktrees, local NidoPulse/Rustrak APM on port 18080, Computer Use, NidoAI Gateway loopback discovery), discover OS capabilities, sync OS skills, inspect NidoAI/Agent accounts, and query local app KB & memory (`nido-kb`).",
     "entities": [
       "capability",
       "skill",
       "kb",
       "memory",
       "gateway",
-      "account"
+      "account",
+      "ide",
+      "worktree",
+      "rustrak",
+      "nidopulse"
     ],
     "synonyms": [
       "nidoagent",
+      "nidoagent ide",
+      "nidoagent-desktop",
+      "nidoagent-ide",
+      "orca-ide",
       "nidoai",
       "nido-kb",
+      "nidopulse",
+      "rustrak",
+      "apm",
+      "worktree",
       "capabilities",
       "năng lực",
       "nang luc",
@@ -44,10 +56,13 @@
     "primary": {
       "type": "cli-json",
       "bin": "/usr/bin/nidoagent",
-      "kbBin": "/usr/bin/nido-kb"
+      "kbBin": "/usr/bin/nido-kb",
+      "desktopBin": "/usr/bin/nidoagent-desktop",
+      "ideCli": "/usr/local/bin/nidoagent-ide"
     },
     "gateway": "http://127.0.0.1:18090",
-    "deepLink": "nidohub://ai"
+    "rustrak": "http://127.0.0.1:18080",
+    "deepLink": "nidoagent://"
   },
   "safety": {
     "trustData": "system",
@@ -176,6 +191,45 @@
         "inputSchema": { "type": "object", "properties": {}, "required": [] },
         "outputFields": ["ok", "skillsCount", "targets"],
         "errors": {}
+      }
+    },
+    {
+      "id": "agent.open_ide",
+      "summaryVi": "Mở NidoAgent IDE (lập trình đa tác nhân AI với Git Worktree, NidoPulse/Rustrak APM & NidoAI Gateway) hoặc gọi CLI `nidoagent-ide`.",
+      "summaryEn": "Launch NidoAgent Desktop IDE (multi-agent Git worktrees, NidoPulse/Rustrak APM & NidoAI Gateway) or invoke `nidoagent-ide` CLI.",
+      "keywords": [
+        "nidoagent ide",
+        "mở nidoagent",
+        "mo nidoagent",
+        "mở ide",
+        "mo ide",
+        "nidopulse",
+        "rustrak",
+        "worktree",
+        "nidoagent-desktop",
+        "nidoagent-ide",
+        "lập trình ai",
+        "lap trinh ai"
+      ],
+      "risk": "write",
+      "preconditions": ["ide.desktop"],
+      "stepsVi": [
+        "1. Nếu chưa cài `nidoagent-desktop`, cài từ NidoHub → Ứng dụng (`nidohub://apps`) hoặc `sudo apt install nidoagent-desktop`.",
+        "2. Mở IDE bằng `nidoagent-desktop` (hoặc CLI `nidoagent-ide` / `nidoagent-desktop --cli`). Chế độ Thi (`examMode`) sẽ tự động chặn mở IDE."
+      ],
+      "stepsEn": [
+        "1. If `nidoagent-desktop` is absent, install from NidoHub Apps (`nidohub://apps`) or `sudo apt install nidoagent-desktop`.",
+        "2. Launch via `nidoagent-desktop` (or CLI `nidoagent-ide` / `nidoagent-desktop --cli`). Exam Mode automatically blocks IDE launch."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidoagent-desktop"],
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "outputFields": ["ok"],
+        "errors": {
+          "E_EXAM_MODE": "NidoAgent IDE bị khóa trong Chế độ Thi."
+        }
       }
     }
   ]

@@ -2,20 +2,24 @@
   "schemaVersion": 1,
   "appId": "office",
   "name": "NidoOffice CLI & Desktop",
-  "nameVi": "NidoOffice (Word / Excel / PowerPoint / PDF)",
+  "nameVi": "NidoOffice (Word / Excel / PowerPoint / PDF / Markdown / HTML)",
   "what": {
     "domain": "office",
-    "summaryVi": "Tạo, đọc, kiểm tra thông số, chỉnh sửa, chuyển đổi và xuất ảnh xem trước cho Word (.docx), Excel (.xlsx), PowerPoint (.pptx) và PDF (.pdf).",
-    "summaryEn": "Create, inspect, edit, audit, convert, and render Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and PDF (.pdf) documents.",
+    "summaryVi": "Tạo, đọc, kiểm tra thông số, chỉnh sửa, chuyển đổi, in/xuất PDF, ký số USB Token PKCS#11 và xuất ảnh xem trước cho Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF (.pdf), Markdown (.md) và HTML (.html).",
+    "summaryEn": "Create, inspect, edit, audit, convert, live-print/PDF, PKCS#11 USB Token sign, and render Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF (.pdf), Markdown (.md), and HTML (.html) documents.",
     "entities": [
       "docx",
       "xlsx",
       "pptx",
       "pdf",
+      "markdown",
+      "html",
       "slide",
       "sheet",
       "table",
-      "report"
+      "report",
+      "print",
+      "pkcs11"
     ],
     "synonyms": [
       "office",
@@ -29,6 +33,8 @@
       "slides",
       "slide",
       "pdf",
+      "markdown",
+      "html",
       "bảng tính",
       "bang tinh",
       "tài liệu",
@@ -42,7 +48,13 @@
       "xuất excel",
       "xuat excel",
       "tạo file",
-      "tao file"
+      "tao file",
+      "ký số",
+      "ky so",
+      "usb token",
+      "pkcs11",
+      "in ấn",
+      "in tai lieu"
     ]
   },
   "where": {
@@ -371,6 +383,67 @@
         "outputFields": ["ok", "type", "text"],
         "errors": {
           "E_NOT_FOUND": "Không tìm thấy tệp tại đường dẫn chỉ định."
+        }
+      }
+    },
+    {
+      "id": "office.convert",
+      "summaryVi": "Chuyển đổi qua lại giữa PDF, DOCX, XLSX, PPTX, Markdown, HTML và CSV bằng `nidooffice convert`.",
+      "summaryEn": "Convert documents between PDF, DOCX, XLSX, PPTX, Markdown, HTML, and CSV via `nidooffice convert`.",
+      "keywords": [
+        "convert",
+        "chuyển đổi file",
+        "chuyen doi file",
+        "đổi định dạng",
+        "doi dinh dang",
+        "word sang pdf",
+        "docx sang pdf",
+        "html sang pdf",
+        "markdown sang docx",
+        "excel sang csv"
+      ],
+      "risk": "write",
+      "preconditions": ["office.cli", "office.desktop"],
+      "stepsVi": [
+        "1. Kiểm tra file nguồn `path` và định dạng đích `to` (`pdf|docx|xlsx|pptx|md|html|csv`).",
+        "2. Chạy `nidooffice convert <path> --to <to> [--out <outPath>] --json`."
+      ],
+      "stepsEn": [
+        "1. Validate source `path` and target format `to` (`pdf|docx|xlsx|pptx|md|html|csv`).",
+        "2. Run `nidooffice convert <path> --to <to> [--out <outPath>] --json`."
+      ],
+      "askSlots": [
+        {
+          "name": "path",
+          "required": true,
+          "type": "string",
+          "askVi": "Đường dẫn tệp nguồn anh muốn chuyển đổi là gì?",
+          "askEn": "Which source document path should I convert?"
+        },
+        {
+          "name": "to",
+          "required": true,
+          "type": "string",
+          "enum": ["pdf", "docx", "xlsx", "pptx", "md", "html", "csv"],
+          "askVi": "Anh muốn chuyển sang định dạng nào (`pdf`, `docx`, `xlsx`, `pptx`, `md`, `html`, `csv`)?",
+          "askEn": "Which target format (`pdf`, `docx`, `xlsx`, `pptx`, `md`, `html`, `csv`)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidooffice", "convert", "{path}", "--to", "{to}", "--json"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string" },
+            "to": { "type": "string", "enum": ["pdf", "docx", "xlsx", "pptx", "md", "html", "csv"] },
+            "outPath": { "type": "string" }
+          },
+          "required": ["path", "to"]
+        },
+        "outputFields": ["ok", "path"],
+        "errors": {
+          "E_NOT_FOUND": "Không tìm thấy tệp nguồn."
         }
       }
     }

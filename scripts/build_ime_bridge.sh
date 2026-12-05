@@ -160,7 +160,7 @@ build_one_arch() {
       rm -rf "$stage_root"
       exit 1
     }
-    local cache_dir="/tmp/nidoos-ime-cache/${arch}"
+    local cache_dir="${NIDO_IME_CACHE_DIR:-/tmp/nidoos-ime-cache}/${arch}"
     mkdir -p "${cache_dir}/apt"
     local host_uid host_gid
     host_uid="$(id -u)"

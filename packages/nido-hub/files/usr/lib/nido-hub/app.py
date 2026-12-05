@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.4"
+NIDO_HUB_VERSION = "0.3.5"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -4593,7 +4593,8 @@ def run_gtk_app(
                             "  - nidohub://ai | nidohub://apps | nidohub://browser | nidohub://settings",
                             "  - nidofleet://enroll",
                             "  - nidooffice://open?path=/path/to/file.docx",
-                            "  - nidobox://drop | nidobox://cast | nidobox://ocr",
+                            "  - nidobox://drop | nidobox://cast | nidobox://kvm | nidobox://capture | nidobox://studio",
+                            "  - nidoagent:// | orca://pair?code=...",
                         ]
                     )
                     _show_monospace_preview_dialog(

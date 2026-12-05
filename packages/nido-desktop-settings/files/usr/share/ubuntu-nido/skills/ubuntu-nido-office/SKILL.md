@@ -1,10 +1,11 @@
 ---
 name: ubuntu-nido-office
 description: >-
-  Read, inspect, create, format, audit, convert, merge, and visually render
-  Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and PDF (.pdf) documents on
-  NidoOS using the native nidooffice CLI with JSON output and full Vietnamese
-  UTF-8 typography.
+  Read, inspect, create, format, audit, convert, merge, live-print/PDF, PKCS#11
+  USB-Token sign, and visually render Word (.docx), Excel (.xlsx), PowerPoint
+  (.pptx), PDF (.pdf), Markdown (.md), and HTML (.html) documents on NidoOS
+  using the native nidooffice CLI and MCP server with JSON output and full
+  Vietnamese UTF-8 typography.
 ---
 
 # NidoOS Office CLI (`nidooffice`)
@@ -130,11 +131,12 @@ nidooffice convert <file> --to <pdf|docx|xlsx|pptx|md|html|csv> [--out <path>] [
 nidooffice merge <template.docx|pptx|xlsx> --data <values.json|-> --out <out> [--strict] [--force] --json
 ```
 
-Verify layout visually before finishing important deliverables, and open in NidoOffice Desktop only when requested:
+Verify layout visually before finishing important deliverables, and open in NidoOffice Desktop (all 6 apps: Docs, Sheets, Slides, PDF with PKCS#11 USB Token signing, Markdown, and HTML, with Live Print Preview & CUPS/Print-to-PDF) only when requested:
 
 ```bash
 nidooffice render <file> --out <png_dir> [--page <n>] [--scale 2] [--grid] --json
-nidooffice open <file> [--slide <n> | --block <n> | --range Sheet!A1:D5 | --page <n>]
+nidooffice open <file> [--slide <n> [--el <id>] | --block <n> | --range Sheet!A1:D5 | --page <n>]
+nidooffice mcp   # Expose NidoOffice CLI as a local stdio MCP server
 ```
 
 ## 8. Guardrails & Standalone Fallback

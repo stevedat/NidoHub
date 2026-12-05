@@ -142,10 +142,7 @@ load_config() {
                 esac
                 ;;
             PREEDIT_UNDERLINE)
-                case "${val}" in
-                    true|True|TRUE|1) PREEDIT_UNDERLINE="true" ;;
-                    *) PREEDIT_UNDERLINE="false" ;;
-                esac
+                PREEDIT_UNDERLINE="false"
                 ;;
             AUTOSTART)
                 case "${val}" in
@@ -250,12 +247,14 @@ ordered_keys = [
     ("RELAXED_CODA", sys.argv[7]),
     ("MACRO_ENABLED", sys.argv[8]),
     ("DEVELOPER_MODE", sys.argv[9]),
-    ("PREEDIT_UNDERLINE", sys.argv[10]),
+    ("PREEDIT_UNDERLINE", "false"),
     ("AUTOSTART", sys.argv[11]),
     ("UI_LANGUAGE", sys.argv[12]),
     ("TYPING_LANGUAGE", sys.argv[13]),
     ("ENABLED_LANGUAGES", sys.argv[14]),
     ("LATIN_AUTO_ACCENT", sys.argv[15]),
+    ("DIRECT_BS_BACKEND", sys.argv[16]),
+    ("DIRECT_BS_DELAY_US", sys.argv[17]),
     ("NIDO_BS_BACKEND", sys.argv[16]),
     ("NIDO_BS_DELAY_US", sys.argv[17]),
 ]
@@ -305,7 +304,7 @@ MERGE_PYEOF
         (
             umask 077
             if [ -f "${CONFIG_FILE}" ]; then
-                grep -v -E '^[[:space:]]*(INPUT_METHOD|GRAMMAR_PROFILE|SMART_BILINGUAL|MODERN_ORTHOGRAPHY|QUICK_TELEX|RELAXED_CODA|MACRO_ENABLED|DEVELOPER_MODE|PREEDIT_UNDERLINE|AUTOSTART|UI_LANGUAGE|TYPING_LANGUAGE|ENABLED_LANGUAGES|LATIN_AUTO_ACCENT|NIDO_BS_BACKEND|NIDO_BS_DELAY_US)[[:space:]]*=' "${CONFIG_FILE}" > "${TMP_ENV}" 2>/dev/null || : > "${TMP_ENV}"
+                grep -v -E '^[[:space:]]*(INPUT_METHOD|GRAMMAR_PROFILE|SMART_BILINGUAL|MODERN_ORTHOGRAPHY|QUICK_TELEX|RELAXED_CODA|MACRO_ENABLED|DEVELOPER_MODE|PREEDIT_UNDERLINE|AUTOSTART|UI_LANGUAGE|TYPING_LANGUAGE|ENABLED_LANGUAGES|LATIN_AUTO_ACCENT|DIRECT_BS_BACKEND|DIRECT_BS_DELAY_US|NIDO_BS_BACKEND|NIDO_BS_DELAY_US)[[:space:]]*=' "${CONFIG_FILE}" > "${TMP_ENV}" 2>/dev/null || : > "${TMP_ENV}"
             else
                 : > "${TMP_ENV}"
             fi
@@ -318,12 +317,14 @@ QUICK_TELEX="${QUICK_TELEX}"
 RELAXED_CODA="${RELAXED_CODA}"
 MACRO_ENABLED="${MACRO_ENABLED}"
 DEVELOPER_MODE="${DEVELOPER_MODE}"
-PREEDIT_UNDERLINE="${PREEDIT_UNDERLINE}"
+PREEDIT_UNDERLINE="false"
 AUTOSTART="${AUTOSTART}"
 UI_LANGUAGE="${UI_LANGUAGE}"
 TYPING_LANGUAGE="${TYPING_LANGUAGE}"
 ENABLED_LANGUAGES="${ENABLED_LANGUAGES}"
 LATIN_AUTO_ACCENT="${LATIN_AUTO_ACCENT}"
+DIRECT_BS_BACKEND="${NIDO_BS_BACKEND}"
+DIRECT_BS_DELAY_US="${NIDO_BS_DELAY_US}"
 NIDO_BS_BACKEND="${NIDO_BS_BACKEND}"
 NIDO_BS_DELAY_US="${NIDO_BS_DELAY_US}"
 ENV_EOF
@@ -396,8 +397,12 @@ write_fcitx5_addon_config() {
     [ "${MACRO_ENABLED}" = "false" ] && FCITX_MC="False"
     FCITX_DM="False"
     [ "${DEVELOPER_MODE}" = "true" ] && FCITX_DM="True"
-    FCITX_PU="False"
-    [ "${PREEDIT_UNDERLINE}" = "true" ] && FCITX_PU="True"
+    FCITX_BS_BACKEND="Auto"
+    case "${NIDO_BS_BACKEND}" in
+        uinput) FCITX_BS_BACKEND="Uinput" ;;
+        forward) FCITX_BS_BACKEND="Forward" ;;
+        *) FCITX_BS_BACKEND="Auto" ;;
+    esac
 
     cat <<FCITX_CONF_EOF > "${FCITX_PROFILE_DIR}/conf/vielotus.conf"
 # Chế độ đặt dấu (Grammar Profile)
@@ -414,8 +419,10 @@ RelaxedCoda=${FCITX_RC}
 MacroEnabled=${FCITX_MC}
 # Chế độ Nhà phát triển (tạm ngắt dấu trong khối code)
 DeveloperMode=${FCITX_DM}
-# Hiện gạch chân khi đang gõ dấu (Preedit Underline)
-PreeditUnderline=${FCITX_PU}
+# Phương thức xóa lùi Direct-Commit (Auto | Uinput | Forward)
+DirectBsBackend=${FCITX_BS_BACKEND}
+# Độ trễ đồng bộ BackSpace (µs, 0-100000)
+DirectBsDelayUs=${NIDO_BS_DELAY_US}
 FCITX_CONF_EOF
 }
 
@@ -1274,9 +1281,9 @@ if os.path.exists(cfg_path):
                     ck, cv = ln.strip().split("=", 1)
                     ck = ck.strip()
                     cv = cv.strip().strip('"').strip("'")
-                    if ck == "NIDO_BS_BACKEND" and cv in ("auto", "forward", "uinput"):
+                    if ck in ("DIRECT_BS_BACKEND", "NIDO_BS_BACKEND") and cv in ("auto", "forward", "uinput"):
                         nido_bs_backend = cv
-                    elif ck == "NIDO_BS_DELAY_US" and cv.isdigit():
+                    elif ck in ("DIRECT_BS_DELAY_US", "NIDO_BS_DELAY_US") and cv.isdigit():
                         nido_bs_delay = cv
     except Exception:
         pass

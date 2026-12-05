@@ -470,10 +470,41 @@ def check_nidocast_readiness(root: Path = Path("/")) -> CheckResult:
             notes.append(f"h264={enc_found}")
         else:
             issues.append("no H.264 GStreamer encoder (MJPEG fallback only)")
+    if root == Path("/"):
+        if shutil.which("ffmpeg"):
+            notes.append("ffmpeg=ok")
+        else:
+            notes.append("ffmpeg=missing(studio-video-editor)")
 
     if issues:
         return CheckResult("NidoCast Readiness", "WARN", "; ".join(issues + notes))
     return CheckResult("NidoCast Readiness", "PASS", ", ".join(notes))
+
+
+def check_nidoagent_desktop(
+    install_dir: Path = Path("/opt/NidoAgent"),
+    root: Path = Path("/"),
+) -> CheckResult:
+    """Verify optional NidoAgent Desktop IDE runtime, CLI shim & NidoPulse sqlite3 dependency when installed."""
+    bin_path = None
+    for cand in ("orca-ide", "nidoagent", "NidoAgent"):
+        p = install_dir / cand
+        if p.is_file() and os.access(p, os.X_OK):
+            bin_path = p
+            break
+    if bin_path is None:
+        return CheckResult("NidoAgent IDE", "INFO", "optional IDE not installed (install via NidoHub Apps)")
+    ver_file = install_dir / ".installed-version"
+    ver = ver_file.read_text(encoding="utf-8", errors="replace").strip() if ver_file.is_file() else "unknown"
+    notes = [f"v{ver} ({install_dir})"]
+    issues: list[str] = []
+    if (root / "usr/local/bin/nidoagent-ide").exists() or (install_dir / "resources/bin/orca-ide").is_file():
+        notes.append("cli=nidoagent-ide")
+    if root == Path("/") and not shutil.which("sqlite3"):
+        issues.append("missing sqlite3 (NidoPulse/Rustrak)")
+    if issues:
+        return CheckResult("NidoAgent IDE", "WARN", "; ".join(issues + notes))
+    return CheckResult("NidoAgent IDE", "PASS", ", ".join(notes))
 
 
 def check_browser_companion(root: Path = Path("/")) -> CheckResult:
@@ -1302,6 +1333,7 @@ def collect_checks(
     if not is_live:
         results.append(check_gateway_and_sso())
     results.append(check_nidooffice_runtime())
+    results.append(check_nidoagent_desktop())
     results.append(check_nidocast_readiness())
     results.append(check_browser_companion())
     results.append(check_agent_kb())
@@ -1394,6 +1426,18 @@ def run_self_test() -> int:
         (fake_office / "resources/app.asar").write_bytes(b"bundle...nidoos_gateway...fetchUbuntuNidoGatewayAccount")
         office_res = check_nidooffice_runtime(fake_office)
         assert office_res.status == "PASS" and "0.13.1" in office_res.detail and "SSO verified" in office_res.detail, office_res
+
+        # NidoAgent IDE check (missing -> INFO; installed with CLI shim -> PASS)
+        assert check_nidoagent_desktop(root / "missing-ide", root=root).status == "INFO"
+        fake_ide = root / "opt-ide"
+        (fake_ide / "resources/bin").mkdir(parents=True)
+        (fake_ide / ".installed-version").write_text("1.4.214\n", encoding="utf-8")
+        ide_bin = fake_ide / "orca-ide"
+        ide_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        ide_bin.chmod(0o755)
+        (fake_ide / "resources/bin/orca-ide").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        ide_res = check_nidoagent_desktop(fake_ide, root=root)
+        assert ide_res.status == "PASS" and "1.4.214" in ide_res.detail and "cli=nidoagent-ide" in ide_res.detail, ide_res
 
         # NidoCast readiness check (missing -> WARN; helper + UFW 54323/udp -> PASS)
         cast_root = root / "cast-root"

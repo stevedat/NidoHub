@@ -12,8 +12,11 @@ ACCOUNTS_TOML="${XDG_CFG}/hylki/accounts.toml"
 PRIVACY_TOML="${XDG_CFG}/hylki/privacy.toml"
 
 ENSURE_ONLY=0
+FROM_AUTOSTART=0
 if [ "${1:-}" = "--ensure-config-only" ]; then
   ENSURE_ONLY=1
+elif [ "${1:-}" = "--autostart" ]; then
+  FROM_AUTOSTART=1
 fi
 
 has_configured_hylki_account() {
@@ -203,6 +206,13 @@ EOF
   out="$(HOME="${tmp_dir}/active" XDG_CONFIG_HOME="${tmp_dir}/active/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt3" NIDO_HYLKI_BIN="$fake_hylki" bash "$0" --ensure-config-only)"
   [ -z "$out" ] || { echo "Expected empty output in --ensure-config-only, got: $out" >&2; return 1; }
 
+  # 5. Concurrent flock guard -> must NOT spawn duplicate hylki binary while lock is held
+  if command -v flock >/dev/null 2>&1; then
+    mkdir -p "${tmp_dir}/rt4"
+    out="$(flock "${tmp_dir}/rt4/nido-hylki-mcp.lock" bash -c 'HOME="$1" XDG_CONFIG_HOME="$1/.config" XDG_RUNTIME_DIR="$2" NIDO_HYLKI_BIN="$3" bash "$4"' _ "${tmp_dir}/active" "${tmp_dir}/rt4" "$fake_hylki" "$0")"
+    [ -z "$out" ] || { echo "Expected skip when flock is held, got: $out" >&2; return 1; }
+  fi
+
   echo "hylki-mcp-service self-test passed."
 }
 
@@ -223,6 +233,23 @@ ensure_hylki_privacy_defaults
 
 if [ "$ENSURE_ONLY" -eq 1 ]; then
   exit 0
+fi
+
+# When triggered via XDG autostart, defer to systemd user unit if already enabled/active
+# so only a single Hylki --gapplication-service instance owns D-Bus co.hyprlab.Hylki.
+if [ "$FROM_AUTOSTART" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+  if systemctl --user is-active --quiet nido-hylki-mcp.service 2>/dev/null \
+     || systemctl --user is-enabled --quiet nido-hylki-mcp.service 2>/dev/null; then
+    exit 0
+  fi
+fi
+
+# Atomic per-user lock held across exec so concurrent triggers never spawn duplicate daemons
+if [ -n "$XDG_RT" ] && [ -d "$XDG_RT" ] && command -v flock >/dev/null 2>&1; then
+  exec 9>"${XDG_RT}/nido-hylki-mcp.lock"
+  if ! flock -n 9; then
+    exit 0
+  fi
 fi
 
 if ! mcp_socket_active && [ -x "$HYLKI_BIN" ]; then

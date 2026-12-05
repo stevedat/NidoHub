@@ -1,9 +1,10 @@
 ---
 name: ubuntu-nido-agent
 description: >-
-  Inspect Ubuntu-Nido AI readiness, local capabilities, and OS skills, or run
-  structured NidoAgent tasks with file attachments and Office report export via
-  nidoagent and nidoai CLIs.
+  Inspect NidoOS AI readiness, local capabilities, and OS skills, run structured
+  NidoAgent tasks with file attachments and Office report export via nidoagent
+  and nidoai CLIs, or launch and control NidoAgent Desktop IDE (nidoagent-desktop
+  / nidoagent-ide, Git worktrees, NidoPulse/Rustrak local APM).
 ---
 
 # Ubuntu-Nido Agent & Capabilities (`nidoagent` / `nidoai`)
@@ -106,6 +107,14 @@ nidoagent chat --resume last
 ```
 
 Privacy & retention controls: pass `--no-history` per command, set `NIDOAGENT_HISTORY=0`, or set `"historyEnabled": false` in `~/.config/ubuntu-nido/ai-policy.json`.
+
+## NidoAgent Desktop IDE (`nidoagent-desktop` & `nidoagent-ide`)
+
+When the optional `nidoagent-desktop` package is installed (via NidoHub → Apps or `sudo apt install nidoagent-desktop`), NidoOS provides the full multi-agent AI Coding IDE at `/opt/NidoAgent`:
+
+- **Launch & Update:** `nidoagent-desktop` (enforces NidoOS Managed Policy & blocks launch cleanly during Exam Mode), `nidoagent-desktop --check-update`, `sudo nidoagent-desktop --update`.
+- **Isolated IDE CLI:** `/usr/local/bin/nidoagent-ide` (alias `nidoagent-desktop --cli`) runs the IDE's own CLI (`projects`, `terminals`, `browser`, `computer`, `emulator`, `automations`, `session-search`, `skills`) without shadowing `/usr/bin/nidoagent`.
+- **NidoOS Native Wiring:** Automatically discovers NidoAI Gateway (`127.0.0.1:18090`, injecting loopback OpenAI-compatible env into 11 CLI agents), discovers OS Skills directly from `/usr/share/ubuntu-nido/skills`, supports `nidoagent://` and `orca://pair` deep links, and runs local **NidoPulse / Rustrak APM** (`http://127.0.0.1:18080`, bridge `18081`, requiring `sqlite3`).
 
 ## Guardrails
 

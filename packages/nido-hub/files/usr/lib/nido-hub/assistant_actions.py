@@ -33,6 +33,13 @@ KNOWN_APPS: dict[str, tuple[str, list[str]]] = {
     "office": ("NidoOffice", ["nidooffice-desktop"]),
     "word": ("NidoOffice", ["nidooffice-desktop"]),
     "excel": ("NidoOffice", ["nidooffice-desktop"]),
+    "nidoagent": ("NidoAgent IDE", ["nidoagent-desktop"]),
+    "nidoagent-desktop": ("NidoAgent IDE", ["nidoagent-desktop"]),
+    "nidoagent ide": ("NidoAgent IDE", ["nidoagent-desktop"]),
+    "senboard": ("Cài đặt SenBoard", ["vielotus-settings"]),
+    "vielotus": ("Cài đặt SenBoard", ["vielotus-settings"]),
+    "bộ gõ": ("Cài đặt SenBoard", ["vielotus-settings"]),
+    "bo go": ("Cài đặt SenBoard", ["vielotus-settings"]),
     "hylki": ("Hylki Email", ["hylki"]),
     "geary": ("Geary Email", ["geary"]),
     "email": ("Email", ["hylki", "geary"]),
@@ -62,6 +69,7 @@ _APP_TITLE_EN: dict[str, str] = {
     "Tệp (Nautilus)": "Files (Nautilus)",
     "Máy tính": "Calculator",
     "Trình duyệt": "Web Browser",
+    "Cài đặt SenBoard": "SenBoard Settings",
 }
 
 SETTINGS_PANELS: dict[str, tuple[str, str]] = {
@@ -1248,7 +1256,9 @@ def nidobox_drop_share(
             return {"ok": False, "reply": err_p}
         safe_files.append(str(res_p))
     if runner is None:
-        _spawn_detached([nb, "--drop", *safe_files])
+        _spawn_detached([nb, "--share", *safe_files])
+    else:
+        runner([nb, "--share", *safe_files], None, 5.0)
     return {
         "ok": True,
         "reply": tx(

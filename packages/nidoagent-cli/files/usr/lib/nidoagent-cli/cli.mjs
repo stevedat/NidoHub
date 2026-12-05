@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.11';
+const VERSION = '0.2.12';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -493,6 +493,18 @@ function collectCapabilities() {
   const nidocutCliPath = whichBinary(process.env.NIDOCUT_BIN || 'nidocut');
   const nidocutMcpPath = whichBinary(process.env.NIDOCUT_MCP_BIN || 'nidocut-mcp');
   const tesseractPath = whichBinary('tesseract');
+  const ffmpegPath = whichBinary('ffmpeg');
+  const ideCliPath =
+    whichBinary('nidoagent-ide') ||
+    whichBinary('orca-ide') ||
+    (fs.existsSync('/opt/NidoAgent/resources/bin/orca-ide') ? '/opt/NidoAgent/resources/bin/orca-ide' : null);
+  const ideDesktopInstalled =
+    fs.existsSync('/opt/NidoAgent/orca-ide') ||
+    fs.existsSync('/opt/NidoAgent/nidoagent') ||
+    fs.existsSync('/opt/NidoAgent/NidoAgent');
+  const rustrakBinPresent =
+    fs.existsSync('/usr/libexec/nido-rustrak/rustrak') ||
+    fs.existsSync('/opt/NidoAgent/resources/rustrak/rustrak');
   const signedInMap = new Map(readSignedInAgentClis().map((a) => [a.id, a]));
   const agents = {};
   for (const id of ['agy', 'codex', 'claude']) {
@@ -521,6 +533,13 @@ function collectCapabilities() {
       nidoboxEngine: fs.existsSync('/usr/lib/nidobox/nidobox-engine'),
       tesseract: Boolean(tesseractPath),
       tesseractVie: hasTesseractVie(),
+      ffmpeg: Boolean(ffmpegPath),
+    },
+    ide: {
+      desktop: ideDesktopInstalled,
+      cli: Boolean(ideCliPath),
+      ...(ideCliPath ? { cliPath: ideCliPath } : {}),
+      rustrak: rustrakBinPresent,
     },
     input: {
       ibus: Boolean(whichBinary('ibus')),

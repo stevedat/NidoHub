@@ -1,11 +1,12 @@
 ---
 name: ubuntu-nido-box
 description: >-
-  Use Ubuntu-Nido system utilities via NidoBox headless CLI (--json) and GUI:
-  offline/Agent OCR with PII detection, batch image conversion/resize,
-  Vietnamese/CJK-safe archive inspect/extract/create, NidoDrop LAN QR sharing
-  with Live View & Touch-back, NidoKVM cross-device LAN mouse/keyboard/clipboard
-  sharing, Capture & OCR, and read-only external/NTFS drive inspection.
+  Use NidoOS system utilities via NidoBox headless CLI (--json) and Studio GUI:
+  screen capture, screen recording & quick video editor (trim, cut, crop, blur,
+  speed, MP4 export), offline/AI OCR with PII detection & EN-VI translation,
+  batch image conversion/resize, Vietnamese/CJK-safe archive
+  inspect/extract/create, NidoDrop LAN QR sharing with Live View & Touch-back,
+  NidoKVM cross-device LAN sharing, and read-only external/NTFS drive inspection.
 ---
 
 # Ubuntu-Nido Utilities (`nidobox`)
@@ -109,6 +110,12 @@ List removable/NTFS partitions without modifying mount or filesystem state:
 nidobox drives --json
 ```
 
+### 6. Capture Studio: Screen Recording & Quick Video Editor (GUI)
+
+In the desktop GUI (`nidobox` → **Studio** → **Video** mode, or `nidobox://studio`), NidoBox provides native screen recording and quick video editing across Wayland (PipeWire + GStreamer `x264enc`/`openh264enc`/`vp8enc` + PulseAudio/PipeWire system & mic audio) and X11 (`ffmpeg`):
+- **Capture targets:** Full screen, single window, or selected region with optional 3s countdown, duration limit (1–10m), and pause/resume.
+- **Quick Video Editor (`ffmpeg` / `ffprobe`):** Trim In/Out, middle-segment cut, aspect ratio crop, multi-region blur/redact, playback speed (`0.5x–2x`), mute audio, frame-grab directly into Image Studio, and MP4 export.
+
 ## Desktop GUI Shortcuts
 
 When a graphical Wayland/X11 session (`WAYLAND_DISPLAY` or `DISPLAY`) is active:
@@ -119,6 +126,9 @@ nidobox --capture
 
 # Open NidoDrop LAN QR sharing directly with selected files
 nidobox --share /path/to/file1.pdf /path/to/file2.png
+
+# Open NidoBox deep links via xdg-open
+xdg-open nidobox://capture   # or nidobox://ocr, nidobox://studio, nidobox://drop, nidobox://cast, nidobox://kvm
 ```
 
 ## Guardrails

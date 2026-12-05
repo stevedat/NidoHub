@@ -476,6 +476,23 @@ def collect_live_state(
     nidobox_cli = bool(_which("nidobox") or (root / "usr/bin/nidobox").exists())
     nidobox_engine = (root / "usr/lib/nidobox/nidobox-engine").exists()
     tesseract_bin = bool(_which("tesseract"))
+    ffmpeg_bin = bool(_which("ffmpeg"))
+
+    # NidoAgent Desktop IDE & NidoPulse/Rustrak
+    ide_desktop = (
+        (root / "opt/NidoAgent/orca-ide").exists()
+        or (root / "opt/NidoAgent/nidoagent").exists()
+        or (root / "opt/NidoAgent/NidoAgent").exists()
+    )
+    ide_cli = bool(
+        _which("nidoagent-ide")
+        or _which("orca-ide")
+        or (root / "opt/NidoAgent/resources/bin/orca-ide").exists()
+    )
+    rustrak_ready = (
+        (root / "usr/libexec/nido-rustrak/rustrak").exists()
+        or (root / "opt/NidoAgent/resources/rustrak/rustrak").exists()
+    )
 
     # Browser Companion
     bc_host = (root / "usr/libexec/nido-browser-companion/nido-browser-host").is_file()
@@ -531,6 +548,12 @@ def collect_live_state(
             "nidobox": nidobox_cli,
             "nidoboxEngine": nidobox_engine,
             "tesseract": tesseract_bin,
+            "ffmpeg": ffmpeg_bin,
+        },
+        "ide": {
+            "desktop": ide_desktop,
+            "cli": ide_cli,
+            "rustrak": rustrak_ready,
         },
         "browser": {
             "host": bc_host,

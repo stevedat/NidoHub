@@ -140,13 +140,13 @@ from pathlib import Path
 
 dist = Path(sys.argv[1])
 expected = [
-    "nidoai-gateway_0.2.10_all.deb",
-    "nidoagent-cli_0.2.11_all.deb",
-    "nido-desktop-settings_0.2.38_all.deb",
-    "nido-hub_0.3.4_all.deb",
+    "nidoai-gateway_0.2.11_all.deb",
+    "nidoagent-cli_0.2.12_all.deb",
+    "nido-desktop-settings_0.2.40_all.deb",
+    "nido-hub_0.3.6_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
-    "nidooffice-desktop_0.13.1-5_all.deb",
-    "nido-desktop_0.2.45_all.deb",
+    "nidooffice-desktop_0.13.2-1_all.deb",
+    "nido-desktop_0.2.47_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -202,7 +202,7 @@ for fname in expected:
         names = [m.name for m in tf.getmembers()]
         leaked = [n for n in names if n.endswith("/.env") or n.endswith("/.env.local") or n == "./.env" or n == "./.env.local"]
         assert not leaked, f"{fname}: SECRET LEAKED: {leaked}"
-        if fname == "nidoai-gateway_0.2.10_all.deb":
+        if fname == "nidoai-gateway_0.2.11_all.deb":
             assert "./usr/lib/nidoai/src/cli.mjs" in names, f"{fname}: missing pure JS cli.mjs entry"
             assert "./usr/lib/nidoai/src/gateway/anthropic-adapter.js" in names, f"{fname}: missing unified anthropic-adapter.js"
             assert "./usr/lib/nidoai/src/gateway/nido-account-adapter.js" in names, f"{fname}: missing nido-account-adapter.js"
@@ -214,7 +214,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.38_all.deb":
+        elif fname == "nido-desktop-settings_0.2.40_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/modprobe.d/60-nidoos-nvidia-wayland.conf",
@@ -332,7 +332,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.3.4_all.deb":
+        elif fname == "nido-hub_0.3.6_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/i18n.py",
                 "./usr/lib/nido-hub/agent_accounts.py",
@@ -372,7 +372,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.45_all.deb":
+        elif fname == "nido-desktop_0.2.47_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -386,7 +386,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.38)", "nido-hub (>= 0.3.4)", "nidoagent-cli (>= 0.2.11)", "nidoai-gateway (>= 0.2.10)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.1-4)", "vielotus (>= 2.0.11+senboard2)", "nido-ime-bridge (>= 0.2.12)", "nidobox (>= 1.5.10)", "nido-browser-companion (>= 0.1.0)", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.40)", "nido-hub (>= 0.3.6)", "nidoagent-cli (>= 0.2.12)", "nidoai-gateway (>= 0.2.11)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.2-1)", "vielotus (>= 2.0.11+senboard3)", "nido-ime-bridge (>= 0.2.13)", "nidobox (>= 1.5.14+studio1)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
             for req_st in (
@@ -396,7 +396,7 @@ for fname in expected:
                 "./usr/lib/systemd/system/nido-native-first-cleanup.service",
             ):
                 assert req_st in names, f"{fname}: missing {req_st}"
-        elif fname == "nidooffice-desktop_0.13.1-5_all.deb":
+        elif fname == "nidooffice-desktop_0.13.2-1_all.deb":
             for req_od in (
                 "./etc/apparmor.d/nidooffice",
                 "./usr/bin/nidooffice-desktop",
@@ -457,7 +457,7 @@ with tarfile.open(fileobj=io.BytesIO(fs_tar), mode="r:") as fstf:
     ):
         assert req_fs in fs_names, f"nido-fleet-server_0.1.1_all.deb: missing {req_fs}"
 
-ide_deb = dist / "nidoagent-desktop_1.4.214-1_all.deb"
+ide_deb = dist / "nidoagent-desktop_1.4.214-2_all.deb"
 assert ide_deb.is_file(), f"Missing optional NidoAgent IDE .deb: {ide_deb}"
 ide_members = parse_ar(ide_deb.read_bytes())
 ide_ctrl_key = next(k for k in ide_members if k.startswith("control.tar"))
@@ -479,7 +479,7 @@ with tarfile.open(fileobj=io.BytesIO(ide_tar), mode="r:") as idtf:
         "./usr/share/polkit-1/actions/com.nidoholdings.nidoagent.update.policy",
         "./usr/share/nido-security/manifests/nidoagent-desktop.sha256",
     ):
-        assert req_ide in ide_names, f"nidoagent-desktop_1.4.214-1_all.deb: missing {req_ide}"
+        assert req_ide in ide_names, f"nidoagent-desktop_1.4.214-2_all.deb: missing {req_ide}"
     ide_desk = idtf.extractfile("./usr/share/applications/nidoagent.desktop").read().decode("utf-8")
     assert "x-scheme-handler/nidoagent" in ide_desk, "nidoagent.desktop missing x-scheme-handler/nidoagent"
     assert "StartupWMClass=nidoagent" in ide_desk, "nidoagent.desktop missing StartupWMClass=nidoagent"
@@ -574,7 +574,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.3.4+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.3.6+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -583,9 +583,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.3.4\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.4"
+assert "Version: 0.3.6\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.6"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.3.4+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.3.6+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -615,12 +615,12 @@ extract_root = sandbox / "rootfs"
 extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
-    "nidoai-gateway_0.2.10_all.deb",
-    "nidoagent-cli_0.2.11_all.deb",
-    "nido-desktop-settings_0.2.38_all.deb",
-    "nido-hub_0.3.4_all.deb",
+    "nidoai-gateway_0.2.11_all.deb",
+    "nidoagent-cli_0.2.12_all.deb",
+    "nido-desktop-settings_0.2.40_all.deb",
+    "nido-hub_0.3.6_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
-    "nidooffice-desktop_0.13.1-5_all.deb",
+    "nidooffice-desktop_0.13.2-1_all.deb",
 ):
     raw = (dist / deb_name).read_bytes()
     pos = 8

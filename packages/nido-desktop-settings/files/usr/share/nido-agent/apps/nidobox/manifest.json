@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "appId": "nidobox",
-  "name": "NidoBox Utilities & Sharing",
-  "nameVi": "NidoBox (OCR, Ảnh, Nén file, NidoDrop LAN & NidoCast)",
+  "name": "NidoBox Utilities & Studio",
+  "nameVi": "NidoBox (Chụp & Quay màn hình Studio, Sửa video nhanh, OCR, Ảnh, Nén file, NidoDrop LAN & NidoCast)",
   "what": {
     "domain": "utilities",
-    "summaryVi": "OCR ảnh hóa đơn/tài liệu sang Office, chuyển đổi & nén ảnh hàng loạt, nén/giải nén an toàn tiếng Việt, chia sẻ LAN NidoDrop và trình chiếu NidoCast.",
-    "summaryEn": "Offline/Agent OCR to Office, batch image conversion, Vietnamese-safe archive extract/create, NidoDrop LAN sharing, and NidoCast.",
+    "summaryVi": "Chụp ảnh & quay màn hình kèm trình sửa video nhanh (cắt ghép, crop, che mờ, tốc độ, xuất MP4), OCR ảnh hóa đơn/tài liệu sang Office, dịch Anh–Việt, chuyển đổi & nén ảnh hàng loạt, nén/giải nén an toàn tiếng Việt, chia sẻ LAN NidoDrop, NidoKVM và trình chiếu NidoCast.",
+    "summaryEn": "Screen capture, screen recording & quick video editor (trim, cut, crop, blur, speed, MP4 export), offline/AI OCR to Office, EN-VI translation, batch image conversion, Vietnamese-safe archives, NidoDrop LAN sharing, NidoKVM, and NidoCast.",
     "entities": [
       "image",
       "ocr",
@@ -16,6 +16,10 @@
       "folder",
       "drop",
       "cast",
+      "kvm",
+      "studio",
+      "screen_record",
+      "video_edit",
       "drive"
     ],
     "synonyms": [
@@ -50,6 +54,16 @@
       "nidocast",
       "trình chiếu",
       "trinh chieu",
+      "nidokvm",
+      "quay màn hình",
+      "quay man hinh",
+      "ghi màn hình",
+      "ghi man hinh",
+      "screen record",
+      "sửa video nhanh",
+      "sua video nhanh",
+      "cắt video nhanh",
+      "cat video nhanh",
       "usb",
       "ổ đĩa",
       "o dia"
@@ -344,10 +358,10 @@
       "risk": "write",
       "preconditions": ["utilities.nidobox"],
       "stepsVi": [
-        "1. Mở `nidobox://drop` hoặc chạy `nidobox drop` với tệp cần chia sẻ."
+        "1. Mở `nidobox://drop` hoặc chạy `nidobox --share <files...>` để chia sẻ nhanh qua mã QR LAN."
       ],
       "stepsEn": [
-        "1. Open `nidobox://drop` or run `nidobox drop` with target files."
+        "1. Open `nidobox://drop` or run `nidobox --share <files...>` for instant LAN QR sharing."
       ],
       "askSlots": [],
       "ioContract": {
@@ -385,6 +399,45 @@
         "inputSchema": { "type": "object", "properties": {}, "required": [] },
         "outputFields": ["ok"],
         "errors": {}
+      }
+    },
+    {
+      "id": "nidobox.screen_record",
+      "summaryVi": "Mở NidoBox Studio để quay màn hình (toàn màn hình/cửa sổ/vùng chọn, kèm âm thanh máy/micro) và chỉnh sửa video nhanh (cắt đầu cuối, cắt đoạn giữa, crop, che mờ, tốc độ, xuất MP4).",
+      "summaryEn": "Launch NidoBox Studio for screen recording (full/window/region with system/mic audio) and quick video editing (trim, cut, crop, blur, speed, MP4 export).",
+      "keywords": [
+        "quay màn hình",
+        "quay man hinh",
+        "ghi màn hình",
+        "ghi man hinh",
+        "screen record",
+        "screen recording",
+        "quay video màn hình",
+        "quay video man hinh",
+        "sửa video nhanh",
+        "sua video nhanh",
+        "che mờ video",
+        "che mo video"
+      ],
+      "risk": "write",
+      "preconditions": ["utilities.nidobox"],
+      "stepsVi": [
+        "1. Mở NidoBox Studio (`nidobox://studio` hoặc `nidobox`) → tab Chụp ảnh / Studio → chế độ Video.",
+        "2. Chọn nguồn quay (toàn màn hình/cửa sổ/vùng chọn) và âm thanh (không tiếng, âm thanh máy, micro, cả hai); cần `ffmpeg` + GStreamer PipeWire trên Wayland."
+      ],
+      "stepsEn": [
+        "1. Open NidoBox Studio (`nidobox://studio` or `nidobox`) -> Studio -> Video mode.",
+        "2. Select capture target and audio source (Wayland PipeWire/GStreamer or X11 ffmpeg); edit with trim/cut/crop/blur/speed and export MP4."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "uri",
+        "command": ["xdg-open", "nidobox://studio"],
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "outputFields": ["ok"],
+        "errors": {
+          "E_NO_FFMPEG": "Cần gói `ffmpeg` (và GStreamer PipeWire trên Wayland) để quay và xuất video MP4."
+        }
       }
     }
   ]

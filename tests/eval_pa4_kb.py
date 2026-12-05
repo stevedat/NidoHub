@@ -66,6 +66,9 @@ RETRIEVAL_CASES: list[tuple[str, set[str]]] = [
     ("co mail sep gui hoa don khong roi xuat excel", {"email", "office"}),
     ("doc email tim hop dong va soan bao cao word", {"email", "office"}),
     ("check browser companion then open url website", {"browser"}),
+    ("quay màn hình và cắt chỉnh sửa video nhanh", {"nidobox"}),
+    ("chuyển đổi file word docx sang pdf", {"office"}),
+    ("mở NidoAgent IDE kiểm tra lỗi Rustrak APM", {"agent"}),
 ]
 
 SLOT_CASES: list[tuple[str, dict[str, object], set[str]]] = [
@@ -78,6 +81,7 @@ SLOT_CASES: list[tuple[str, dict[str, object], set[str]]] = [
     ("office.create_xlsx", {}, {"title"}),
     ("office.create_docx", {}, {"title"}),
     ("office.read", {}, {"path"}),
+    ("office.convert", {"path": "/tmp/a.docx"}, {"to"}),
     ("nidobox.ocr_to_office", {}, {"path"}),
     ("nidobox.convert_images", {"paths": ["/tmp/a.png"]}, {"format"}),
     ("nidobox.archive", {"op": "extract"}, {"paths"}),
@@ -92,7 +96,8 @@ def run_eval() -> int:
     ready_state = {
         "email": {"hylkiMcpSocket": True, "himalayaAccounts": 1},
         "office": {"cli": True, "desktop": True},
-        "utilities": {"nidobox": True, "tesseract": True},
+        "utilities": {"nidobox": True, "tesseract": True, "ffmpeg": True},
+        "ide": {"desktop": True, "cli": True, "rustrak": True},
         "browser": {"host": True, "firefoxPolicySynced": True},
         "video": {"nidocut": True, "mcp": True},
         "system": {"aiEnabled": True, "examMode": False, "gatewayReady": True},
