@@ -158,8 +158,26 @@ fi
 
 # Mask gnome-initial-setup, update-notifier & idle RAM-heavy services on upgraded installs too
 mkdir -p /etc/systemd/user /etc/systemd/system
-ln -snf /dev/null /etc/systemd/system/packagekit.service
-ln -snf /dev/null /etc/systemd/system/packagekit-offline-update.service
+for sys_unit in \
+  ubuntu-advantage.service \
+  ubuntu-advantage-desktop-daemon.service \
+  ua-timer.timer \
+  ua-timer.service \
+  ua-reboot-cmds.service \
+  whoopsie.service \
+  whoopsie.path \
+  apport.service \
+  apport-autoreport.service \
+  apport-autoreport.path \
+  apport-autoreport.timer \
+  apt-news.service \
+  esm-cache.service \
+  motd-news.timer \
+  motd-news.service \
+  packagekit.service \
+  packagekit-offline-update.service; do
+  ln -snf /dev/null "/etc/systemd/system/${sys_unit}"
+done
 # Divert PackageKit D-Bus activation & APT post-invoke hook so apt-get update never emits
 # "GDBus.Error:org.freedesktop.systemd1.UnitMasked: Unit packagekit.service is masked."
 if [ -e /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service ]; then
@@ -241,6 +259,15 @@ if [ "${1:-}" = "configure" ]; then
   fi
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl stop \
+      ubuntu-advantage.service \
+      ubuntu-advantage-desktop-daemon.service \
+      ua-timer.timer \
+      ua-reboot-cmds.service \
+      apport-autoreport.timer \
+      motd-news.timer \
+      esm-cache.service \
+      apt-news.service >/dev/null 2>&1 || true
     systemctl try-restart earlyoom.service >/dev/null 2>&1 || true
     systemctl try-reload-or-restart systemd-oomd.service >/dev/null 2>&1 || true
     # Enable NVIDIA suspend/resume helpers automatically when proprietary NVIDIA units are installed

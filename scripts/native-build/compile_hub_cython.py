@@ -366,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
                 modules=KB_MODULES,
                 dry_run=True,
             )
-            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-desktop-settings_0.2.42_{args.arch}.deb")
+            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-desktop-settings_0.2.43_{args.arch}.deb")
         if args.target in ("office-cli", "all"):
             compile_modules_to_so(
                 repo / "packages/nidooffice-cli/files/usr/lib/nidooffice-cli",

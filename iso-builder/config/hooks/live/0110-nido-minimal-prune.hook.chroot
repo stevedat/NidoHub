@@ -161,14 +161,21 @@ rm -f /etc/apt/apt.conf.d/20packagekit
 
 mkdir -p /etc/systemd/system /etc/systemd/user
 for sys_unit in \
+  ubuntu-advantage.service \
   ubuntu-advantage-desktop-daemon.service \
+  ua-timer.timer \
+  ua-timer.service \
+  ua-reboot-cmds.service \
   whoopsie.service \
   whoopsie.path \
   apport.service \
   apport-autoreport.service \
   apport-autoreport.path \
+  apport-autoreport.timer \
   apt-news.service \
   esm-cache.service \
+  motd-news.timer \
+  motd-news.service \
   packagekit.service \
   packagekit-offline-update.service; do
   ln -snf /dev/null "/etc/systemd/system/${sys_unit}"
