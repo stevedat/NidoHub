@@ -6,15 +6,16 @@
   "editions": [
     {
       "id": "core",
-      "name": "Nido Minimal Desktop",
+      "name": "Nền tảng NidoOS",
+      "nameEn": "NidoOS Core",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings"],
-      "description": "Bộ nền tảng NidoOS gồm Trợ lý AI, ứng dụng thư và Trung tâm NidoHub.",
-      "descriptionEn": "Core NidoOS desktop suite with AI Assistant, Mail, and the NidoHub Control Center."
+      "description": "Bộ nền tảng NidoOS gồm Trợ lý AI, ứng dụng Thư và Trung tâm NidoHub.",
+      "descriptionEn": "Core NidoOS desktop suite with AI Assistant, Mail, and NidoHub."
     },
     {
       "id": "office-cli",
@@ -25,8 +26,8 @@
       "protected": true,
       "status": "available",
       "packages": ["nidooffice-cli", "nidooffice-desktop"],
-      "description": "Bộ ứng dụng văn phòng AI cho Word, Excel, PowerPoint, PDF, Markdown & HTML, kèm ký số USB Token và xem trước bản in.",
-      "descriptionEn": "Local-first AI office suite for Word, Excel, PowerPoint, PDF, Markdown & HTML with USB Token signing and live print preview."
+      "description": "Soạn thảo văn bản Word, bảng tính Excel, bài trình chiếu, xem PDF, ký số USB Token và in ấn nhanh gọn.",
+      "descriptionEn": "AI-powered office suite for Word, Excel, slides, PDF, USB Token signing, and live print preview."
     },
     {
       "id": "sen-viet",
@@ -38,32 +39,33 @@
       "protected": true,
       "status": "available",
       "packages": ["vielotus", "nido-ime-bridge"],
-      "description": "Bộ gõ đa ngôn ngữ (Tiếng Việt Telex/VNI và 7 ngôn ngữ Latin, hoàn tác 1 phím, không gạch chân).",
-      "descriptionEn": "Multilingual input method (Vietnamese Telex/VNI and 7 Latin languages, 1-key undo, zero-underline)."
+      "description": "Bộ gõ tiếng Việt (Telex/VNI) và đa ngôn ngữ mượt mà, không gạch chân, tự sửa lỗi thông minh.",
+      "descriptionEn": "Smooth Vietnamese (Telex/VNI) and multilingual keyboard with 1-key undo and zero underline."
     },
     {
       "id": "nidobox",
-      "name": "NidoBox Utility Suite",
+      "name": "NidoBox",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["nidobox"],
-      "description": "Chia sẻ tệp & chiếu màn hình LAN QR, chụp/quay màn hình & sửa video nhanh, OCR ngoại tuyến/AI, đổi cỡ ảnh, giải nén giữ dấu và mở ổ đĩa NTFS.",
-      "descriptionEn": "LAN QR file & screen sharing, screen capture/recording & quick video editor, offline/AI OCR, batch image resizing, safe archives, and NTFS drive tools."
+      "description": "Chia sẻ tệp và màn hình qua mã QR, chụp/quay màn hình & sửa video nhanh, đọc chữ từ ảnh, đổi cỡ ảnh, giải nén giữ dấu và mở ổ cứng ngoài.",
+      "descriptionEn": "QR file & screen sharing, screen capture/recording & quick video editor, image OCR, batch image resizing, safe archives, and external drive tools."
     },
     {
       "id": "browser-companion",
-      "name": "Nido Browser Companion",
+      "name": "Tiện ích trình duyệt Nido",
+      "nameEn": "Nido Browser Extension",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["nido-browser-companion"],
-      "description": "Tiện ích trình duyệt gắn sẵn Trợ lý NidoAI, xem offline tài liệu NidoOffice và gửi nhanh qua NidoDrop.",
-      "descriptionEn": "Native browser bridge for the NidoAI Sidebar, offline NidoOffice document viewer, and NidoDrop sharing."
+      "description": "Gắn sẵn Trợ lý Nido, xem nhanh tài liệu NidoOffice và chia sẻ tệp NidoBox ngay trên trình duyệt.",
+      "descriptionEn": "Adds the Nido AI Sidebar, instant NidoOffice document viewing, and NidoBox sharing right inside your browser."
     }
   ],
   "apps": [
@@ -163,13 +165,13 @@
     },
     {
       "id": "nido-fleet-agent",
-      "name": "NidoOS Fleet Agent (Phòng máy)",
-      "nameEn": "NidoOS Fleet Agent (Lab & Enterprise)",
+      "name": "Quản trị phòng máy NidoOS",
+      "nameEn": "NidoOS Lab & Organization",
       "category": "system",
       "source": "ubuntu-apt",
       "packages": ["nido-fleet-agent"],
-      "description": "Tùy chọn cho IT trường học và doanh nghiệp: kết nối máy vào NidoOS Fleet Server để quản lý chính sách, chế độ thi và làm mới phiên học sinh.",
-      "descriptionEn": "Optional tool for school and enterprise IT: enroll devices into NidoOS Fleet Server for policies, exam mode, and student session resets."
+      "description": "Dành cho trường học và doanh nghiệp: quản lý phòng máy, chế độ phòng thi và làm mới phiên học sinh tập trung.",
+      "descriptionEn": "Optional tool for schools and organizations: manage labs, exam mode, and student session resets centrally."
     },
     {
       "id": "nidoagent-desktop",
@@ -179,18 +181,18 @@
       "systemApp": false,
       "protected": false,
       "packages": ["nidoagent-desktop"],
-      "description": "Môi trường lập trình đa tác nhân AI (100% tiếng Việt) với Git worktree, NidoPulse/Rustrak APM, NidoAI Gateway, Computer Use và terminal tích hợp cho NidoOS.",
-      "descriptionEn": "Multi-agent AI coding IDE (Vietnamese/English) with Git worktrees, NidoPulse/Rustrak APM, NidoAI Gateway, Computer Use, and integrated terminal for NidoOS."
+      "description": "Không gian lập trình cùng Trợ lý AI đa tác nhân (100% tiếng Việt), tích hợp trình duyệt, dòng lệnh và theo dõi lỗi dự án trên NidoOS.",
+      "descriptionEn": "Multi-agent AI coding workspace (Vietnamese/English) with integrated browser, terminal, and project diagnostics for NidoOS."
     },
     {
       "id": "docker-ce",
-      "name": "Docker Engine & Compose",
+      "name": "Docker",
       "category": "dev",
       "source": "vendor-apt",
       "vendorId": "docker",
       "packages": ["docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"],
-      "description": "Nền tảng container Docker chính chủ cho lập trình và triển khai dịch vụ.",
-      "descriptionEn": "Official Docker Engine and Compose container platform for development and deployment."
+      "description": "Nền tảng chạy ứng dụng đóng gói Docker chính hãng dành cho lập trình viên.",
+      "descriptionEn": "Official Docker platform for developers."
     },
     {
       "id": "spotify-flatpak",

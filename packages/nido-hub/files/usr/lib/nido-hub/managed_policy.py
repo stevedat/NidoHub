@@ -440,8 +440,8 @@ def parse_fleet_quick_config(raw_text: str) -> tuple[bool, str, dict[str, str]]:
             return (
                 False,
                 tx(
-                    "Cấu hình nhanh phải ở định dạng JSON hoặc liên kết nidofleet://enroll.",
-                    "Quick configuration must be valid JSON or a nidofleet://enroll link.",
+                    "Cấu hình kết nối nhanh không hợp lệ — hãy chọn tệp cấu hình hoặc dán liên kết mời từ bộ phận IT.",
+                    "Invalid quick configuration — choose a configuration file or paste an invite link from your IT team.",
                 ),
                 {},
             )
@@ -581,7 +581,7 @@ def read_fleet_sync_logs(
             if jtxt and "-- No entries --" not in jtxt:
                 if lines_out:
                     lines_out.append("")
-                    lines_out.append(tx("--- Dịch vụ hệ thống (systemd) ---", "--- System Service Log (systemd) ---"))
+                    lines_out.append(tx("--- Nhật ký dịch vụ NidoOS ---", "--- NidoOS Service Log ---"))
                 lines_out.extend(jtxt.splitlines()[-40:])
         except Exception:
             pass

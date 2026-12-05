@@ -951,7 +951,7 @@ class NidoAccountManager:
             canonical = json.dumps(raw_items, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
             actual_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             if actual_sha != expected_sha:
-                return False, tx("Mã kiểm tra toàn vẹn tệp sao lưu (SHA256) không khớp.", "Backup integrity checksum verification failed."), []
+                return False, tx("Tệp sao lưu bị thay đổi hoặc không toàn vẹn.", "Backup file failed integrity verification."), []
 
         items = _strip_sensitive_dict_keys(
             {k: v for k, v in raw_items.items() if k in _SYNC_ALLOWED_KEYS}

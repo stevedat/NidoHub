@@ -44,15 +44,15 @@ KNOWN_APPS: dict[str, tuple[str, list[str]]] = {
     "geary": ("Geary Email", ["geary"]),
     "email": ("Email", ["hylki", "geary"]),
     "mail": ("Email", ["hylki", "geary"]),
-    "calendar": ("Lịch GNOME", ["gnome-calendar"]),
-    "lich": ("Lịch GNOME", ["gnome-calendar"]),
-    "lịch": ("Lịch GNOME", ["gnome-calendar"]),
-    "files": ("Tệp (Nautilus)", ["nautilus"]),
-    "nautilus": ("Tệp (Nautilus)", ["nautilus"]),
-    "tep": ("Tệp (Nautilus)", ["nautilus"]),
-    "tệp": ("Tệp (Nautilus)", ["nautilus"]),
-    "terminal": ("Terminal", ["ptyxis", "gnome-terminal"]),
-    "ptyxis": ("Terminal", ["ptyxis", "gnome-terminal"]),
+    "calendar": ("Lịch NidoOS", ["gnome-calendar"]),
+    "lich": ("Lịch NidoOS", ["gnome-calendar"]),
+    "lịch": ("Lịch NidoOS", ["gnome-calendar"]),
+    "files": ("Tệp", ["nautilus"]),
+    "nautilus": ("Tệp", ["nautilus"]),
+    "tep": ("Tệp", ["nautilus"]),
+    "tệp": ("Tệp", ["nautilus"]),
+    "terminal": ("Dòng lệnh", ["ptyxis", "gnome-terminal"]),
+    "ptyxis": ("Dòng lệnh", ["ptyxis", "gnome-terminal"]),
     "nidobox": ("NidoBox", ["nidobox"]),
     "calculator": ("Máy tính", ["gnome-calculator"]),
     "calc": ("Máy tính", ["gnome-calculator"]),
@@ -65,8 +65,9 @@ KNOWN_APPS: dict[str, tuple[str, list[str]]] = {
 }
 
 _APP_TITLE_EN: dict[str, str] = {
-    "Lịch GNOME": "GNOME Calendar",
-    "Tệp (Nautilus)": "Files (Nautilus)",
+    "Lịch NidoOS": "NidoOS Calendar",
+    "Tệp": "Files",
+    "Dòng lệnh": "Terminal",
     "Máy tính": "Calculator",
     "Trình duyệt": "Web Browser",
     "Cài đặt SenBoard": "SenBoard Settings",
@@ -419,7 +420,7 @@ def set_color_scheme(mode: str, runner: Callable[..., ActionExecResult] | None =
     run = runner or _default_runner
     gset = shutil.which("gsettings") if runner is None else "gsettings"
     if not gset:
-        return {"ok": False, "reply": tx("Không tìm thấy `gsettings` để đổi giao diện GNOME.", "`gsettings` was not found to change the GNOME theme.")}
+        return {"ok": False, "reply": tx("Không thể đổi giao diện NidoOS lúc này.", "Could not change NidoOS appearance right now.")}
     is_dark = (mode or "").strip().lower() in {"dark", "toi", "tối"}
     scheme = "prefer-dark" if is_dark else "default"
     theme = "Yaru-prussiangreen-dark" if is_dark else "Yaru-prussiangreen"
@@ -453,7 +454,7 @@ def set_night_light(enabled: bool, runner: Callable[..., ActionExecResult] | Non
     run = runner or _default_runner
     gset = shutil.which("gsettings") if runner is None else "gsettings"
     if not gset:
-        return {"ok": False, "reply": tx("Không tìm thấy `gsettings` để bật/tắt lọc ánh sáng xanh.", "`gsettings` was not found to toggle Night Light.")}
+        return {"ok": False, "reply": tx("Không thể bật/tắt lọc ánh sáng xanh lúc này.", "Could not toggle Night Light right now.")}
     val = "true" if enabled else "false"
     res = run([gset, "set", "org.gnome.settings-daemon.plugins.color", "night-light-enabled", val], None, 4.0)
     if res.returncode != 0:
@@ -479,7 +480,7 @@ def set_dnd(enabled: bool, runner: Callable[..., ActionExecResult] | None = None
     run = runner or _default_runner
     gset = shutil.which("gsettings") if runner is None else "gsettings"
     if not gset:
-        return {"ok": False, "reply": tx("Không tìm thấy `gsettings` để chỉnh Không làm phiền.", "`gsettings` was not found to toggle Do Not Disturb.")}
+        return {"ok": False, "reply": tx("Không thể chỉnh chế độ Không làm phiền lúc này.", "Could not toggle Do Not Disturb right now.")}
     show_banners = "false" if enabled else "true"
     res = run([gset, "set", "org.gnome.desktop.notifications", "show-banners", show_banners], None, 4.0)
     if res.returncode != 0:
@@ -682,7 +683,7 @@ def control_wifi(action: str, runner: Callable[..., ActionExecResult] | None = N
     if not nmcli:
         return {
             "ok": False,
-            "reply": tx("Chưa tìm thấy `nmcli` để điều khiển Wi-Fi.", "`nmcli` is not available to control Wi-Fi."),
+            "reply": tx("Không thể điều khiển Wi-Fi lúc này.", "Wi-Fi control is not available right now."),
             "actions": [{"kind": "open_settings_panel", "label": open_wifi, "panel": "wifi"}],
         }
     act = (action or "status").strip().lower()
@@ -887,8 +888,8 @@ def inspect_system_resources(
 
     actions: list[dict[str, Any]] = []
     if loaded_ollama:
-        lines.append(tx(f"\n**Ollama đang giữ trong RAM:** {', '.join(loaded_ollama)}", f"\n**Ollama holding in RAM:** {', '.join(loaded_ollama)}"))
-        actions.append({"kind": "unload_ollama", "label": tx("Giải phóng RAM Ollama", "Unload Ollama RAM"), "path": ""})
+        lines.append(tx(f"\n**AI ngoại tuyến đang dùng RAM:** {', '.join(loaded_ollama)}", f"\n**Offline AI holding in RAM:** {', '.join(loaded_ollama)}"))
+        actions.append({"kind": "unload_ollama", "label": tx("Giải phóng RAM AI ngoại tuyến", "Free Offline AI RAM"), "path": ""})
     return {"ok": True, "reply": "\n".join(lines), "actions": actions}
 
 
@@ -905,7 +906,7 @@ def unload_ollama_now(unload_fn: Callable[[], tuple[bool, list[str], str]] | Non
         return {
             "ok": False,
             "unloaded": [],
-            "reply": tx(f"Không giải phóng được RAM Ollama: {exc}", f"Failed to unload Ollama RAM: {exc}"),
+            "reply": tx(f"Không giải phóng được RAM AI ngoại tuyến: {exc}", f"Failed to free offline AI RAM: {exc}"),
             "actions": [],
         }
 
@@ -1480,7 +1481,7 @@ def call_hylki_mcp(
         while True:
             rem = deadline - time.monotonic()
             if rem <= 0:
-                return False, None, tx("Hylki MCP vượt quá thời gian phản hồi.", "Hylki MCP timed out.")
+                return False, None, tx("Kết nối tới ứng dụng Thư quá thời gian phản hồi.", "Mail app connection timed out.")
             ready, _, _ = select.select([fd], [], [], min(rem, 0.5))
             if not ready:
                 if proc.poll() is not None:
@@ -1620,14 +1621,14 @@ def _hylki_setup_hint_reply(fallback_err: str = "") -> dict[str, Any]:
     has_hylki = bool(_resolve_hylki_bin())
     if has_hylki:
         reply = tx(
-            "Chưa kết nối được hộp thư tới Trợ lý AI. Hãy mở **Hylki** → **Cài đặt (Settings) → MCP**, bật công tắc **MCP** và cấp quyền đọc/soạn nháp cho tài khoản của bạn.",
-            "Mailbox is not connected to the AI Assistant yet. Open **Hylki** → **Settings → MCP**, turn on **MCP**, and grant Read/Draft permission for your account.",
+            "Chưa kết nối được hộp thư tới Trợ lý AI. Hãy mở **Hylki** → **Cài đặt**, bật mục kết nối Trợ lý AI và cấp quyền đọc/soạn thư nháp cho tài khoản của bạn.",
+            "Mailbox is not connected to the AI Assistant yet. Open **Hylki** → **Settings**, enable the AI Assistant connection, and allow Read/Draft access for your account.",
         )
         return {"ok": False, "emails": [], "provider": "none", "reply": reply, "actions": [_preferred_mail_app_action()]}
     detail = f" ({fallback_err[:160]})" if fallback_err else ""
     reply = tx(
-        f"Chưa có tài khoản email kết nối cho Trợ lý AI{detail}. Hãy bật **Hylki MCP** hoặc cấu hình `~/.config/himalaya/config.toml`.",
-        f"No email account is connected to the AI Assistant{detail}. Enable **Hylki MCP** or configure `~/.config/himalaya/config.toml`.",
+        f"Chưa có tài khoản email kết nối cho Trợ lý AI{detail}. Hãy mở ứng dụng Thư và đăng nhập tài khoản email của bạn.",
+        f"No email account is connected to the AI Assistant{detail}. Open the Mail app and sign in to your email account.",
     )
     return {"ok": False, "emails": [], "provider": "none", "reply": reply, "actions": [_preferred_mail_app_action()]}
 
@@ -1830,7 +1831,7 @@ def read_email_message(
         return {"ok": False, "text": "", "reply": tx("Mã ID thư không hợp lệ.", "Invalid message ID.")}
     him = himalaya_bin or shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ("himalaya" if runner is not None else "")
     if not him:
-        return {"ok": False, "text": "", "reply": tx("Chưa tìm thấy công cụ đọc email (`hylki` MCP hoặc `himalaya`).", "No email reader found (`hylki` MCP or `himalaya`).")}
+        return {"ok": False, "text": "", "reply": tx("Chưa kết nối ứng dụng Thư để đọc email.", "No connected Mail app found to read emails.")}
     run = runner or _default_runner
     res = run([him, "message", "read", clean_id, "--output", "plain"], None, 10.0)
     if res.returncode != 0:
@@ -1871,8 +1872,8 @@ def read_open_email_thread(
             "text": "",
             "error": err_m or "no_open_thread",
             "reply": tx(
-                "Chưa đọc được cuộc hội thoại đang mở trong Hylki. Hãy mở một bức thư trong Hylki và bật quyền **Open Conversation** trong Cài đặt → MCP.",
-                "Could not read the open conversation in Hylki. Open a message in Hylki and allow **Open Conversation** in Settings → MCP.",
+                "Chưa đọc được cuộc hội thoại đang mở trong Hylki. Hãy mở một bức thư trong Hylki và bật quyền đọc thư đang mở trong Cài đặt.",
+                "Could not read the open conversation in Hylki. Open a message in Hylki and allow open-conversation access in Settings.",
             ),
             "actions": [_preferred_mail_app_action()],
         }
@@ -1974,7 +1975,7 @@ def save_email_draft(
     if not him:
         return {
             "ok": False,
-            "reply": tx("Chưa tìm thấy `hylki` MCP hoặc `himalaya` để tạo thư nháp.", "Neither `hylki` MCP nor `himalaya` is available to create a draft."),
+            "reply": tx("Chưa kết nối ứng dụng Thư để tạo thư nháp.", "No connected Mail app is available to create a draft."),
             "actions": [_preferred_mail_app_action()],
         }
     run = runner or _default_runner
@@ -2024,8 +2025,8 @@ def reply_email_draft(
         return {
             "ok": False,
             "reply": tx(
-                f"Không mở được khung trả lời trong Hylki ({err_m[:160]}). Hãy đảm bảo Hylki đang mở và đã bật quyền **Draft** trong Settings → MCP.",
-                f"Could not open reply composer in Hylki ({err_m[:160]}). Ensure Hylki is running with **Draft** enabled in Settings → MCP.",
+                f"Không mở được khung trả lời trong Hylki ({err_m[:160]}). Hãy đảm bảo Hylki đang mở và đã bật quyền tạo thư nháp trong Cài đặt.",
+                f"Could not open reply composer in Hylki ({err_m[:160]}). Ensure Hylki is running with Draft permission enabled in Settings.",
             ),
             "actions": [_preferred_mail_app_action()],
         }
@@ -2542,7 +2543,7 @@ def confirm_pending_action(
             return {"ok": False, "message": err_msg}
         him = himalaya_bin or shutil.which("himalaya") or os.environ.get("HIMALAYA_BIN") or ("himalaya" if runner is not None else "")
         if not him:
-            return {"ok": False, "message": tx("Chưa tìm thấy `himalaya` để gửi thư.", "`himalaya` was not found to send email.")}
+            return {"ok": False, "message": tx("Chưa thiết lập dịch vụ gửi thư trên máy này.", "Email sending is not configured on this device.")}
         run = runner or _default_runner
         res = run([him, "message", "send"], rfc_msg, 15.0)
         if res.returncode != 0:
@@ -2562,7 +2563,7 @@ def confirm_pending_action(
         run = runner or _default_runner
         systemctl = shutil.which("systemctl") if runner is None else "systemctl"
         if not systemctl:
-            return {"ok": False, "message": tx("Không tìm thấy `systemctl`.", "`systemctl` was not found.")}
+            return {"ok": False, "message": tx("Không thể điều khiển nguồn máy lúc này.", "System power controls are unavailable right now.")}
         res = run([systemctl, verb], None, 6.0)
         if res.returncode != 0:
             return {
@@ -2643,7 +2644,7 @@ def check_system_updates_preview(runner: Callable[..., ActionExecResult] | None 
     run = runner or _default_runner
     apt_bin = shutil.which("apt-get") if runner is None else "apt-get"
     if not apt_bin:
-        return {"ok": False, "count": 0, "packages": [], "summary": tx("Chưa tìm thấy `apt-get`.", "`apt-get` was not found.")}
+        return {"ok": False, "count": 0, "packages": [], "summary": tx("Không thể kiểm tra cập nhật hệ thống lúc này.", "Could not check for system updates right now.")}
     res = run([apt_bin, "-s", "-o", "Debug::NoLocking=true", "upgrade"], None, 12.0)
     pkgs: list[str] = []
     for line in (res.stdout or "").splitlines():
@@ -2657,20 +2658,15 @@ def check_system_updates_preview(runner: Callable[..., ActionExecResult] | None 
             "ok": True,
             "count": 0,
             "packages": [],
-            "summary": tx("**Hệ thống đã cập nhật mới nhất** (0 gói cần nâng cấp).", "**System is up to date** (0 packages to upgrade)."),
+            "summary": tx("**NidoOS đã cập nhật mới nhất.**", "**NidoOS is up to date.**"),
         }
-    sample = ", ".join(pkgs[:8]) + (
-        tx(f" (+{len(pkgs) - 8} gói khác)", f" (+{len(pkgs) - 8} more)")
-        if len(pkgs) > 8
-        else ""
-    )
     return {
         "ok": True,
         "count": len(pkgs),
         "packages": pkgs,
         "summary": tx(
-            f"Phát hiện **{len(pkgs)} gói** có bản cập nhật mới: `{sample}`.",
-            f"Found **{len(pkgs)} package(s)** with updates: `{sample}`.",
+            f"Phát hiện **{len(pkgs)} bản cập nhật mới** cho NidoOS và ứng dụng.",
+            f"Found **{len(pkgs)} update(s)** available for NidoOS and your apps.",
         ),
     }
 
@@ -2791,10 +2787,19 @@ def check_browser_companion_health(
             pass
 
     lines = [
-        tx("**Tình trạng Nido Browser Companion:**", "**Nido Browser Companion Health:**"),
-        f"- Native Host: {'✅ OK' if (host_ok or host_file) else '❌ Missing'}",
-        f"- Firefox Policy: {'✅ Synced' if policy_synced else '⚠️ Not synced'}",
-        f"- AMO Signed Extension: {'✅ Present' if amo_present else '⚠️ Missing'}",
+        tx("**Tình trạng Tiện ích trình duyệt Nido:**", "**Nido Browser Extension Status:**"),
+        tx(
+            f"- Kết nối trình duyệt: {'✅ Sẵn sàng' if (host_ok or host_file) else '❌ Chưa cài đặt'}",
+            f"- Browser connection: {'✅ Ready' if (host_ok or host_file) else '❌ Missing'}",
+        ),
+        tx(
+            f"- Tự động bật trên Firefox: {'✅ Đã bật' if policy_synced else '⚠️ Chưa bật'}",
+            f"- Firefox auto-setup: {'✅ Enabled' if policy_synced else '⚠️ Not set'}",
+        ),
+        tx(
+            f"- Tiện ích đi kèm trên Firefox: {'✅ Đã sẵn sàng' if amo_present else '⚠️ Chưa có'}",
+            f"- Bundled Firefox extension: {'✅ Ready' if amo_present else '⚠️ Missing'}",
+        ),
     ]
     return {
         "ok": bool((host_ok or host_file) and policy_synced),
@@ -2813,15 +2818,15 @@ def execute_browser_policy_sync(
     """Execute privileged browser policy sync after explicit user confirmation."""
     s_bin = sync_bin or "/usr/libexec/nido-browser-companion/nido-browser-policy-sync"
     if runner is None and not Path(s_bin).is_file():
-        return {"ok": False, "message": tx("Chưa cài đặt `nido-browser-companion`.", "`nido-browser-companion` is not installed.")}
+        return {"ok": False, "message": tx("Chưa cài đặt Tiện ích trình duyệt Nido.", "Nido Browser Extension is not installed.")}
     run = runner or _default_runner
     pkexec = shutil.which("pkexec") if runner is None else "pkexec"
     cmd = [pkexec, s_bin] if pkexec else [s_bin]
     res = run(cmd, None, 20.0)
     if res.returncode != 0:
         err = (res.stderr or res.stdout or tx("lỗi không xác định", "unknown error")).strip()[:180]
-        return {"ok": False, "message": tx(f"Đồng bộ chính sách trình duyệt thất bại: `{err}`", f"Browser policy sync failed: `{err}`")}
-    return {"ok": True, "message": tx("Đã đồng bộ lại chính sách Firefox & Chromium thành công.", "Firefox & Chromium policies synced successfully.")}
+        return {"ok": False, "message": tx(f"Kết nối Tiện ích trình duyệt Nido chưa thành công: {err}", f"Could not connect Nido Browser Extension: {err}")}
+    return {"ok": True, "message": tx("Đã kết nối Tiện ích trình duyệt Nido thành công.", "Nido Browser Extension connected successfully.")}
 
 
 def inspect_agent_capabilities(
@@ -2865,7 +2870,7 @@ def sync_agent_os_skills(
     """Run `nidoagent skills sync --all --json` cleanly."""
     abin = nidoagent_bin or shutil.which("nidoagent") or ("nidoagent" if runner is not None else "")
     if not abin:
-        return {"ok": False, "reply": tx("Chưa tìm thấy `nidoagent`.", "`nidoagent` CLI was not found."), "actions": []}
+        return {"ok": False, "reply": tx("Chưa cài đặt Trợ lý NidoAgent trên máy này.", "NidoAgent is not installed on this device."), "actions": []}
     run = runner or _default_runner
     res = run([abin, "skills", "sync", "--all", "--json"], None, 15.0)
     raw = (res.stdout or "").strip()
@@ -2875,7 +2880,7 @@ def sync_agent_os_skills(
         data = {}
     if res.returncode != 0:
         err = (res.stderr or raw or tx("lỗi không xác định", "unknown error")).strip()[:180]
-        return {"ok": False, "reply": tx(f"Đồng bộ OS Skills thất bại: `{err}`", f"OS Skills sync failed: `{err}`"), "actions": []}
+        return {"ok": False, "reply": tx(f"Cập nhật kỹ năng Trợ lý NidoOS thất bại: {err}", f"Failed to refresh NidoOS Assistant skills: {err}"), "actions": []}
     cnt = int(data.get("skillsCount") or data.get("syncedCount") or 4) if isinstance(data, dict) else 4
     return {
         "ok": True,

@@ -492,7 +492,7 @@ def build_network_printer_spec(
         host_part = host_only
 
     if adapter_key not in UNIVERSAL_ADAPTER_MODELS:
-        raise ValueError(tx(f"Adapter máy in không hợp lệ: {adapter_key}", f"Invalid printer adapter: {adapter_key}"))
+        raise ValueError(tx(f"Trình điều khiển máy in không hợp lệ: {adapter_key}", f"Invalid printer driver: {adapter_key}"))
 
     _, model = UNIVERSAL_ADAPTER_MODELS[adapter_key]
     qname = queue_name.strip() or f"NidoLAN_{re.sub(r'[^A-Za-z0-9_-]+', '_', host_part)}".strip("_")

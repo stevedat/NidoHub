@@ -300,10 +300,10 @@ def unload_ollama_models(
     poster = http_poster or _http_post_json
     st, data, _ = getter("http://127.0.0.1:11434/api/ps", None, 0.5)
     if st != 200 or not isinstance(data, dict):
-        return True, [], tx("Ollama hiện không chạy trên máy.", "Ollama is not currently running.")
+        return True, [], tx("AI ngoại tuyến hiện không chạy trên máy.", "Offline AI is not currently running.")
     raw_models = data.get("models")
     if not isinstance(raw_models, list) or not raw_models:
-        return True, [], tx("Không có mô hình Ollama nào đang nạp trong RAM.", "No Ollama models are loaded in RAM.")
+        return True, [], tx("Không có mô hình AI ngoại tuyến nào đang dùng RAM.", "No offline AI models are loaded in RAM.")
 
     unloaded: list[str] = []
     failed: list[str] = []
@@ -344,7 +344,7 @@ def unload_ollama_models(
             f"Chưa thể giải phóng RAM cho {', '.join(failed)}.",
             f"Could not unload {', '.join(failed)} from RAM.",
         )
-    return True, [], tx("Không có mô hình Ollama nào đang nạp trong RAM.", "No Ollama models are loaded in RAM.")
+    return True, [], tx("Không có mô hình AI ngoại tuyến nào đang dùng RAM.", "No offline AI models are loaded in RAM.")
 
 
 def probe_local_ai_runtimes(
@@ -456,13 +456,13 @@ def recommend_local_models(hw: HardwareProfile) -> list[RecommendedLocalModel]:
     specs = [
         (
             "gemma3:4b",
-            tx("Gemma 3 4B (Vision OCR + Tiếng Việt)", "Gemma 3 4B (Vision OCR + Multilingual)"),
+            tx("Gemma 3 4B (Đọc ảnh + Tiếng Việt)", "Gemma 3 4B (Image OCR + Multilingual)"),
             3.3,
             8.0,
             True,
             tx(
-                "Nhẹ, hỗ trợ cả đọc ảnh OCR cho NidoBox lẫn soạn thảo/tóm tắt NidoOffice.",
-                "Lightweight model supporting both NidoBox image OCR and NidoOffice drafting/summarization.",
+                "Nhẹ, hỗ trợ cả đọc chữ từ ảnh trong NidoBox và soạn thảo/tóm tắt trong NidoOffice.",
+                "Lightweight model supporting both NidoBox image reading and NidoOffice writing.",
             ),
         ),
         (
@@ -472,8 +472,8 @@ def recommend_local_models(hw: HardwareProfile) -> list[RecommendedLocalModel]:
             4.0,
             False,
             tx(
-                "Dành cho máy RAM thấp (4–8 GB) khi cần chạy hoàn toàn offline (chỉ xử lý chữ).",
-                "For low-RAM machines (4-8 GB) running fully offline (text only).",
+                "Phù hợp máy RAM thấp (4–8 GB) khi cần dùng AI ngoại tuyến cho văn bản.",
+                "For low-RAM machines (4–8 GB) running offline text tasks.",
             ),
         ),
         (
@@ -483,30 +483,30 @@ def recommend_local_models(hw: HardwareProfile) -> list[RecommendedLocalModel]:
             12.0,
             False,
             tx(
-                "Chất lượng tiếng Việt & code tốt trên máy 12–16 GB RAM hoặc GPU 6–8 GB VRAM.",
-                "Strong writing and coding quality on 12-16 GB RAM or 6-8 GB VRAM GPUs.",
+                "Viết tiếng Việt và lập trình tốt trên máy 12–16 GB RAM hoặc card đồ họa 6–8 GB.",
+                "Strong writing and coding quality on 12–16 GB RAM or 6–8 GB graphics memory.",
             ),
         ),
         (
             "qwen2.5vl:7b",
-            tx("Qwen 2.5 VL 7B (Vision OCR chuyên sâu)", "Qwen 2.5 VL 7B (Dedicated Vision OCR)"),
+            tx("Qwen 2.5 VL 7B (Đọc ảnh chuyên sâu)", "Qwen 2.5 VL 7B (Dedicated Image OCR)"),
             6.0,
             16.0,
             True,
             tx(
-                "Nhận diện văn bản ảnh/tài liệu tiếng Việt độ chính xác cao 100% offline.",
-                "High-accuracy 100% offline OCR for images and documents.",
+                "Nhận diện chữ từ ảnh và tài liệu tiếng Việt độ chính xác cao hoàn toàn ngoại tuyến.",
+                "High-accuracy offline text recognition for images and documents.",
             ),
         ),
         (
             "gemma3:12b",
-            tx("Gemma 3 12B (Vision + Suy luận mạnh)", "Gemma 3 12B (Vision + Strong Reasoning)"),
+            tx("Gemma 3 12B (Đọc ảnh + Suy luận mạnh)", "Gemma 3 12B (Vision + Strong Reasoning)"),
             8.1,
             22.0,
             True,
             tx(
-                "Phù hợp máy trạm >= 24 GB RAM hoặc GPU >= 12 GB VRAM.",
-                "Best for workstations with >= 24 GB RAM or >= 12 GB VRAM.",
+                "Phù hợp máy cấu hình cao từ 24 GB RAM hoặc card đồ họa từ 12 GB.",
+                "Best for high-memory PCs with 24 GB+ RAM or 12 GB+ graphics memory.",
             ),
         ),
     ]
@@ -646,8 +646,8 @@ def live_verify_backend(
                     "selectedModel": "",
                     "visionReady": False,
                     "message": tx(
-                        f"Không kết nối được máy chủ AI cục bộ ({base}). Hãy bật Ollama trước.",
-                        f"Cannot connect to local AI server ({base}). Start Ollama first.",
+                        "Không kết nối được AI ngoại tuyến trên máy. Hãy bật AI ngoại tuyến trước.",
+                        "Cannot connect to offline AI on this device. Start Offline AI first.",
                     ),
                 }
             if isinstance(data_m, dict):
@@ -664,8 +664,8 @@ def live_verify_backend(
                 "selectedModel": "",
                 "visionReady": False,
                 "message": tx(
-                    "Ollama đã chạy nhưng chưa tải model nào (0 model). Hãy bấm tải model bên dưới.",
-                    "Ollama is running with 0 models. Download a model below.",
+                    "AI ngoại tuyến đã bật nhưng chưa tải mô hình nào. Hãy tải một mô hình bên dưới.",
+                    "Offline AI is ready with 0 models. Download a model below.",
                 ),
             }
         wanted = local_model.strip()
@@ -678,9 +678,9 @@ def live_verify_backend(
             selected = next((m for m in models if is_vision_model(m)), models[0])
         vision_ok = is_vision_model(selected) or any(is_vision_model(m) for m in models)
         vision_note = (
-            tx("hỗ trợ Vision OCR", "supports Vision OCR")
+            tx("hỗ trợ đọc ảnh", "supports image reading")
             if vision_ok
-            else tx("chỉ xử lý văn bản (chưa có model Vision)", "text only (no Vision model installed)")
+            else tx("chỉ xử lý văn bản (chưa có mô hình đọc ảnh)", "text only (no vision model installed)")
         )
         return {
             "ok": True,
@@ -689,8 +689,8 @@ def live_verify_backend(
             "selectedModel": selected,
             "visionReady": vision_ok,
             "message": tx(
-                f"AI cục bộ sẵn sàng ({len(models)} model · đang chọn {selected} · {vision_note}).",
-                f"Local AI ready ({len(models)} models · selected {selected} · {vision_note}).",
+                f"AI ngoại tuyến sẵn sàng ({len(models)} mô hình · đang chọn {selected} · {vision_note}).",
+                f"Offline AI ready ({len(models)} models · selected {selected} · {vision_note}).",
             ),
         }
 
@@ -702,7 +702,7 @@ def live_verify_backend(
             "models": [],
             "selectedModel": "",
             "visionReady": False,
-            "message": tx(f"Chưa nhập khóa API cho {k}.", f"No API key entered for {k}."),
+            "message": tx(f"Chưa nhập khóa kết nối cho {k}.", f"No connection key entered for {k}."),
         }
 
     if k == "gemini":
@@ -756,8 +756,8 @@ def live_verify_backend(
             "selectedModel": "",
             "visionReady": False,
             "message": tx(
-                f"Khóa API {k.upper()} không hợp lệ hoặc bị thu hồi (HTTP {st}).",
-                f"{k.upper()} API key is invalid or revoked (HTTP {st}).",
+                f"Khóa kết nối {k.upper()} không hợp lệ hoặc đã bị thu hồi (mã {st}).",
+                f"{k.upper()} connection key is invalid or revoked (HTTP {st}).",
             ),
         }
     if st == 429:
@@ -872,35 +872,35 @@ def compute_capability_matrix(
     if vision_ready:
         eff_kind = gw_kind if (gw_kind in ("gemini", "openai", "anthropic") or (gw_kind == "local" and not secondary_vision_kind)) else secondary_vision_kind
         eff_model = gw_model if eff_kind == gw_kind else secondary_vision_model
-        eff_label = "Ollama" if eff_kind == "local" else eff_kind.upper()
+        eff_label = tx("AI ngoại tuyến", "Offline AI") if eff_kind == "local" else eff_kind.upper()
         ocr_summary = _short_summary(f"{eff_label} · {eff_model}" if eff_model else eff_label, 28)
         ocr_detail = tx(
-            f"Sẵn sàng qua {eff_label} ({eff_model or 'auto'}) — nhận diện ảnh giữ bảng, dịch Anh–Việt và xuất NidoOffice.",
+            f"Sẵn sàng qua {eff_label} ({eff_model or 'tự động'}) — nhận diện ảnh giữ bảng, dịch Anh–Việt và xuất NidoOffice.",
             f"Ready via {eff_label} ({eff_model or 'auto'}) — table-preserving OCR, EN-VI translation, and NidoOffice export.",
         )
     elif gw_ready and gw_kind == "local":
         ocr_summary = tx("Cần mô hình hỗ trợ ảnh", "Vision model required")
         ocr_detail = tx(
-            "Đang tắt — Ollama hiện chỉ có mô hình văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b trong mục Nâng cao để bật.",
-            "Off — Ollama only has text models right now. Pull gemma3:4b or qwen2.5vl:7b under Advanced to enable.",
+            "Đang tắt — AI ngoại tuyến hiện chỉ có mô hình văn bản. Tải thêm gemma3:4b hoặc qwen2.5vl:7b trong mục Nâng cao để bật.",
+            "Off — Offline AI only has text models right now. Download gemma3:4b or qwen2.5vl:7b under Advanced to enable.",
         )
     elif gw_kind == "nido" and (nido_ai_ready or gw_ready):
-        ocr_summary = tx("Cần thêm Gemini hoặc Ollama ảnh", "Add Gemini or Ollama vision")
+        ocr_summary = tx("Cần thêm Gemini hoặc AI ảnh", "Add Gemini or vision AI")
         ocr_detail = tx(
-            "Dịch Anh–Việt và xuất NidoOffice đã sẵn sàng qua Tài khoản Nido; thêm khóa Gemini miễn phí hoặc Ollama hỗ trợ ảnh để nhận diện chữ.",
-            "Translation and NidoOffice export are ready via Nido Account; add a free Gemini key or Ollama vision model for OCR.",
+            "Dịch Anh–Việt và xuất NidoOffice đã sẵn sàng qua Tài khoản Nido; thêm khóa Gemini miễn phí hoặc mô hình đọc ảnh ngoại tuyến để nhận diện chữ.",
+            "Translation and NidoOffice export are ready via Nido Account; add a free Gemini key or offline vision model for OCR.",
         )
     elif gw_kind == "local" and local_info.get("ollama", {}).get("running") and not local_info.get("hasReadyLocalModel"):
         ocr_summary = tx("Chưa tải mô hình ảnh", "No vision model downloaded")
         ocr_detail = tx(
-            "Đang tắt — Ollama đang chạy nhưng chưa có mô hình nào. Hãy tải gemma3:4b trong mục Nâng cao.",
-            "Off — Ollama is running with no models downloaded. Pull gemma3:4b under Advanced.",
+            "Đang tắt — AI ngoại tuyến chưa có mô hình nào. Hãy tải gemma3:4b trong mục Nâng cao.",
+            "Off — Offline AI has no models downloaded. Download gemma3:4b under Advanced.",
         )
     else:
         ocr_summary = tx("Chưa bật nhận diện ảnh", "OCR not enabled")
         ocr_detail = tx(
-            "Đang tắt — cần thêm khóa API ở mục Nâng cao hoặc tải mô hình hỗ trợ ảnh Ollama.",
-            "Off — add an API key under Advanced or pull an Ollama vision model.",
+            "Đang tắt — thêm khóa kết nối ở mục Nâng cao hoặc tải mô hình đọc ảnh ngoại tuyến.",
+            "Off — add a connection key under Advanced or download an offline vision model.",
         )
 
     # 2. NidoOffice AI (supports Nido Account, NidoAI Gateway, and native Agent CLIs)
@@ -921,10 +921,10 @@ def compute_capability_matrix(
             + (f" · alongside {office_agent_names}." if friendly_agents else "."),
         )
     elif gw_ready:
-        gw_label = "Ollama" if gw_kind == "local" else gw_kind.upper()
+        gw_label = tx("AI ngoại tuyến", "Offline AI") if gw_kind == "local" else gw_kind.upper()
         office_summary = _short_summary(f"{gw_label} · {gw_model}" if gw_model else gw_label, 28)
         office_detail = tx(
-            f"Ưu tiên {gw_label} ({gw_model or 'auto'})" + (f" · song song {office_agent_names}." if friendly_agents else "."),
+            f"Ưu tiên {gw_label} ({gw_model or 'tự động'})" + (f" · song song {office_agent_names}." if friendly_agents else "."),
             f"Preferring {gw_label} ({gw_model or 'auto'})" + (f" · alongside {office_agent_names}." if friendly_agents else "."),
         )
     elif nido_ai_ready:
@@ -951,10 +951,10 @@ def compute_capability_matrix(
             "Signed in to Nido Account (Free) — upgrade to Companion Pro or add an AI account/key.",
         )
     elif gw_kind == "local" and local_info.get("ollama", {}).get("running") and not local_info.get("hasReadyLocalModel"):
-        office_summary = tx("Chưa tải mô hình Ollama", "No Ollama model downloaded")
+        office_summary = tx("Chưa tải mô hình ngoại tuyến", "No offline model downloaded")
         office_detail = tx(
-            "Chưa sẵn sàng — Ollama có 0 mô hình. Bấm tải mô hình cục bộ ở mục Nâng cao.",
-            "Not ready — Ollama has 0 models. Download a local model under Advanced.",
+            "Chưa sẵn sàng — AI ngoại tuyến chưa có mô hình nào. Hãy tải mô hình ở mục Nâng cao.",
+            "Not ready — Offline AI has 0 models. Download a local model under Advanced.",
         )
     else:
         office_summary = tx("Chưa kết nối tài khoản", "No account connected")
@@ -978,17 +978,20 @@ def compute_capability_matrix(
             f"Preferring Nido Account ({nido_acct.get('email') or 'Pro'}{credits_part}){extra}.",
         )
     elif friendly_agents:
-        gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
+        gw_label = tx(f"AI ngoại tuyến ({gw_model or 'máy'})", f"Offline AI ({gw_model or 'local'})") if gw_kind == "local" else gw_kind.upper()
         agent_summary = _short_summary(friendly_agents[0], 28)
         agent_detail = tx(
             f"Ưu tiên tài khoản {office_agent_names}"
-            + (f" · kèm {gw_label} ngoại tuyến." if (gw_ready and gw_kind == "local") else (f" · kèm {gw_label}." if gw_ready else ".")),
+            + (f" · kèm {gw_label}." if gw_ready else "."),
             f"Preferring {office_agent_names}"
-            + (f" · plus offline {gw_label}." if (gw_ready and gw_kind == "local") else (f" · plus {gw_label}." if gw_ready else ".")),
+            + (f" · plus {gw_label}." if gw_ready else "."),
         )
     elif gw_ready:
-        gw_label = f"Ollama ({gw_model or 'local'})" if gw_kind == "local" else gw_kind.upper()
-        agent_summary = _short_summary(f"Ollama · {gw_model}" if gw_kind == "local" and gw_model else ("Ollama" if gw_kind == "local" else gw_kind.upper()), 28)
+        gw_label = tx(f"AI ngoại tuyến ({gw_model or 'máy'})", f"Offline AI ({gw_model or 'local'})") if gw_kind == "local" else gw_kind.upper()
+        agent_summary = _short_summary(
+            tx(f"AI ngoại tuyến · {gw_model}", f"Offline AI · {gw_model}") if gw_kind == "local" and gw_model else (tx("AI ngoại tuyến", "Offline AI") if gw_kind == "local" else gw_kind.upper()),
+            28,
+        )
         agent_detail = tx(
             f"Sẵn sàng qua {gw_label}. Có thể đăng nhập thêm Tài khoản Nido hoặc Google / Gemini, ChatGPT, Claude.",
             f"Ready via {gw_label}. You can also sign in to Nido Account, Google / Gemini, ChatGPT, or Claude.",
@@ -1003,14 +1006,14 @@ def compute_capability_matrix(
         inst_names = ", ".join(_AGENT_FRIENDLY_LABELS.get(str(a.get("id", "")).lower(), str(a.get("id", ""))) for a in installed_agents)
         agent_summary = tx("Chờ đăng nhập tài khoản", "Sign in required")
         agent_detail = tx(
-            f"Đã cài công cụ ({inst_names}) nhưng chưa đăng nhập trình duyệt.",
-            f"CLI installed ({inst_names}), waiting for browser sign-in.",
+            f"Đã sẵn sàng ({inst_names}), chờ bạn đăng nhập trên trình duyệt.",
+            f"Ready ({inst_names}), waiting for browser sign-in.",
         )
     else:
         agent_summary = tx("Chưa kết nối tài khoản", "No account connected")
         agent_detail = tx(
             "Chưa thiết lập — Đăng nhập Tài khoản Nido, Google / Gemini, hoặc nhập khóa Gemini miễn phí.",
-            "Not configured — Sign in to Nido Account, Google / Gemini, or enter a free Gemini API key.",
+            "Not configured — Sign in to Nido Account, Google / Gemini, or enter a free Gemini key.",
         )
 
     ready_badge = tx("Sẵn sàng", "Ready")
@@ -1050,26 +1053,26 @@ def build_ai_readiness_report(
     rec_models = recommend_local_models(hw)
 
     gpu_part = (
-        f"GPU {hw.gpu_name}" + (f" ({hw.gpu_vram_gb:.1f} GB VRAM)" if hw.gpu_vram_gb > 0 else "")
+        f"Đồ họa {hw.gpu_name}" + (f" ({hw.gpu_vram_gb:.1f} GB)" if hw.gpu_vram_gb > 0 else "")
         if hw.gpu_name
-        else tx("không có GPU rời", "no dedicated GPU")
+        else tx("đồ họa tích hợp", "integrated graphics")
     )
     if hw.tier == "cloud-first":
         rec_vi = tx(
-            "Khuyến nghị #1: Đăng nhập Tài khoản Nido (dùng chung cho NidoOffice, NidoAgent và đồng bộ cài đặt) "
-            "hoặc Google Antigravity / ChatGPT / Claude.",
-            "Recommendation #1: Sign in to Nido Account (shared across NidoOffice, NidoAgent, and settings sync) "
-            "or Google Antigravity / ChatGPT / Claude.",
+            "Khuyến nghị: Đăng nhập Tài khoản Nido (dùng chung cho NidoOffice, NidoAgent và đồng bộ NidoOS) "
+            "hoặc Google, ChatGPT, Claude.",
+            "Recommended: Sign in to Nido Account (shared across NidoOffice, NidoAgent, and NidoOS sync) "
+            "or Google, ChatGPT, Claude.",
         )
     elif hw.tier == "hybrid":
         rec_vi = tx(
-            "Máy chạy tốt cả AI đám mây (Tài khoản Nido / Google Gemini) lẫn AI cục bộ Ollama (gemma3:4b hỗ trợ cả Vision OCR).",
-            "Your hardware runs both cloud AI (Nido Account / Google Gemini) and local Ollama well (gemma3:4b supports Vision OCR).",
+            "Máy chạy tốt cả AI trực tuyến (Tài khoản Nido / Google) lẫn AI ngoại tuyến trên máy (gemma3:4b hỗ trợ đọc ảnh).",
+            "Your PC runs both cloud AI (Nido Account / Google) and offline AI smoothly (gemma3:4b supports image reading).",
         )
     else:
         rec_vi = tx(
-            "Phần cứng mạnh — chạy mượt AI cục bộ ngoại tuyến qua Ollama (gemma3:12b, qwen2.5vl:7b) hoặc kết hợp Tài khoản Nido.",
-            "Strong hardware — runs offline local AI smoothly via Ollama (gemma3:12b, qwen2.5vl:7b) or paired with Nido Account.",
+            "Cấu hình máy mạnh — chạy mượt AI ngoại tuyến (gemma3:12b, qwen2.5vl:7b) hoặc kết hợp Tài khoản Nido.",
+            "High-performance PC — runs offline AI smoothly (gemma3:12b, qwen2.5vl:7b) or paired with Nido Account.",
         )
 
     ol = local_info.get("ollama", {})
@@ -1080,26 +1083,26 @@ def build_ai_readiness_report(
         if loaded_models:
             ram_part = f" (~{loaded_ram_mib / 1024.0:.1f} GB)" if loaded_ram_mib >= 100 else ""
             ol_txt = tx(
-                f"Đang nạp trong RAM: {', '.join(loaded_models[:2])}{ram_part} · Đã tải {n_mod} mô hình",
-                f"Loaded in RAM: {', '.join(loaded_models[:2])}{ram_part} · {n_mod} downloaded",
+                f"Đang chạy trong RAM: {', '.join(loaded_models[:2])}{ram_part} · Đã tải {n_mod} mô hình",
+                f"Active in RAM: {', '.join(loaded_models[:2])}{ram_part} · {n_mod} downloaded",
             )
         else:
             ol_txt = tx(
-                f"Sẵn sàng (0 mô hình trong RAM) · Đã tải {n_mod} mô hình: {', '.join(ol.get('models', [])[:3])}",
-                f"Ready (0 models in RAM) · {n_mod} downloaded: {', '.join(ol.get('models', [])[:3])}",
+                f"Sẵn sàng (chưa dùng RAM) · Đã tải {n_mod} mô hình: {', '.join(ol.get('models', [])[:3])}",
+                f"Ready (0 RAM used) · {n_mod} downloaded: {', '.join(ol.get('models', [])[:3])}",
             )
     elif ol.get("state") == "installed-no-models":
-        ol_txt = tx("Ollama đang chạy nhưng chưa tải mô hình nào", "Ollama is running with no models downloaded")
+        ol_txt = tx("AI ngoại tuyến đã bật nhưng chưa tải mô hình nào", "Offline AI is running with no models downloaded")
     elif ol.get("state") == "installed-not-running":
-        ol_txt = tx("Đã cài Ollama (đang dừng, không tốn RAM)", "Ollama installed (stopped, 0 RAM used)")
+        ol_txt = tx("Đã cài AI ngoại tuyến (đang nghỉ, không tốn RAM)", "Offline AI installed (idle, 0 RAM used)")
     else:
-        ol_txt = tx("Chưa cài Ollama", "Ollama not installed")
+        ol_txt = tx("Chưa cài AI ngoại tuyến", "Offline AI not installed")
 
     return {
         "hardware": asdict(hw),
         "hardwareLineVi": tx(
-            f"{hw.ram_gb:.1f} GB RAM · {hw.cpu_cores} CPU · {gpu_part} · {hw.free_disk_gb:.1f} GB trống ({hw.arch})",
-            f"{hw.ram_gb:.1f} GB RAM · {hw.cpu_cores} CPU · {gpu_part} · {hw.free_disk_gb:.1f} GB free ({hw.arch})",
+            f"{hw.ram_gb:.1f} GB RAM · {hw.cpu_cores} nhân CPU · {gpu_part} · Còn trống {hw.free_disk_gb:.1f} GB",
+            f"{hw.ram_gb:.1f} GB RAM · {hw.cpu_cores} CPU cores · {gpu_part} · {hw.free_disk_gb:.1f} GB free",
         ),
         "recommendationVi": rec_vi,
         "ollamaStatusVi": ol_txt,
@@ -1153,11 +1156,11 @@ def describe_ai_routing_state(
         cloud_label = ""
 
     if p_kind == "local" and (installed_local or clean_local_model):
-        active_m = clean_local_model or suggested_local or "Ollama"
+        active_m = clean_local_model or suggested_local or tx("AI ngoại tuyến", "Offline AI")
         if signed_agents:
             subtitle = tx(
-                f"Đang ưu tiên Ollama ({active_m}); tài khoản {', '.join(signed_agents)} vẫn sẵn sàng song song.",
-                f"Using Ollama ({active_m}) offline; {', '.join(signed_agents)} also stays available.",
+                f"Đang ưu tiên AI ngoại tuyến ({active_m}); tài khoản {', '.join(signed_agents)} vẫn sẵn sàng song song.",
+                f"Using offline AI ({active_m}); {', '.join(signed_agents)} also stays available.",
             )
             primary_agent = signed_agents[0]
             action_label = (
@@ -1167,20 +1170,20 @@ def describe_ai_routing_state(
             )
         elif cloud_label:
             subtitle = tx(
-                f"Đang ưu tiên Ollama ({active_m}) chạy ngoại tuyến trên máy.",
-                f"Using Ollama ({active_m}) offline on this PC.",
+                f"Đang ưu tiên AI ngoại tuyến ({active_m}) ngay trên máy.",
+                f"Using offline AI ({active_m}) on this PC.",
             )
             action_label = (
                 tx(f"Về {cloud_label}", f"Switch to {cloud_label}")
                 if len(cloud_label) <= 18
-                else tx("Về AI đám mây", "Use cloud AI")
+                else tx("Về AI trực tuyến", "Use cloud AI")
             )
         else:
             subtitle = tx(
-                f"Đang dùng Ollama ({active_m}) chạy ngoại tuyến trên máy.",
-                f"Using Ollama ({active_m}) offline on this PC.",
+                f"Đang dùng AI ngoại tuyến ({active_m}) ngay trên máy.",
+                f"Using offline AI ({active_m}) on this PC.",
             )
-            action_label = tx("Ngưng Ollama", "Stop Ollama")
+            action_label = tx("Tắt AI ngoại tuyến", "Stop Offline AI")
         return {
             "mode": "local",
             "subtitle": subtitle,
@@ -1205,14 +1208,14 @@ def describe_ai_routing_state(
 
     if active_cloud and suggested_local:
         subtitle = tx(
-            f"Đang ưu tiên {active_cloud}; Ollama ({suggested_local}) ở chế độ chờ.",
-            f"Preferring {active_cloud}; Ollama ({suggested_local}) on standby.",
+            f"Đang ưu tiên {active_cloud}; AI ngoại tuyến ({suggested_local}) ở chế độ chờ.",
+            f"Preferring {active_cloud}; Offline AI ({suggested_local}) on standby.",
         )
         return {
             "mode": "cloud" if (p_kind != "local" and (nido_pro or any(env_map.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")))) else "cli-only",
             "subtitle": subtitle,
             "actionKind": "activate_local",
-            "actionLabel": tx("Bật Ollama", "Use Ollama"),
+            "actionLabel": tx("Bật AI ngoại tuyến", "Use Offline AI"),
             "suggestedLocalModel": suggested_local,
             "cloudLabel": active_cloud,
         }
@@ -1229,19 +1232,19 @@ def describe_ai_routing_state(
         return {
             "mode": "unconfigured",
             "subtitle": tx(
-                f"Chưa bật nguồn chính; sẵn sàng kích hoạt Ollama ({suggested_local}).",
-                f"No primary AI active; ready to enable Ollama ({suggested_local}).",
+                f"Chưa bật nguồn chính; sẵn sàng bật AI ngoại tuyến ({suggested_local}).",
+                f"No primary AI active; ready to enable Offline AI ({suggested_local}).",
             ),
             "actionKind": "activate_local",
-            "actionLabel": tx("Bật Ollama", "Enable Ollama"),
+            "actionLabel": tx("Bật AI ngoại tuyến", "Enable Offline AI"),
             "suggestedLocalModel": suggested_local,
             "cloudLabel": "",
         }
     return {
         "mode": "unconfigured",
         "subtitle": tx(
-            "Chưa chọn nguồn AI chính — đăng nhập tài khoản hoặc tải mô hình Ollama.",
-            "No primary AI configured — sign in to an account or download an Ollama model.",
+            "Chưa chọn nguồn AI chính — đăng nhập tài khoản hoặc tải mô hình AI ngoại tuyến.",
+            "No primary AI configured — sign in to an account or download an offline AI model.",
         ),
         "actionKind": "none",
         "actionLabel": "",
@@ -1347,26 +1350,26 @@ def install_ollama_user(
     existing = resolve_ollama_binary(home)
     if existing:
         ensure_ollama_running(home, existing)
-        return True, tx(f"Ollama đã có sẵn tại {existing}.", f"Ollama is already installed at {existing}."), existing
+        return True, tx("AI ngoại tuyến đã được cài sẵn trên máy.", "Offline AI is already installed on this device."), existing
 
     target_arch = normalize_linux_arch(arch)
     if target_arch not in ("amd64", "arm64"):
         return False, tx(
-            f"Kiến trúc chưa hỗ trợ cài Ollama tự động: {target_arch}",
-            f"Unsupported architecture for automatic Ollama install: {target_arch}",
+            "Dòng máy này chưa hỗ trợ cài đặt AI ngoại tuyến tự động.",
+            "Automatic offline AI setup is not supported on this device.",
         ), None
 
     if on_progress:
         on_progress(5, tx(
-            "Đang kiểm tra phiên bản Ollama chính chủ mới nhất trên GitHub...",
-            "Checking latest official Ollama release on GitHub...",
+            "Đang kiểm tra phiên bản AI ngoại tuyến mới nhất...",
+            "Checking for the latest offline AI version...",
         ))
 
     st, rel_data, err = _http_json(OLLAMA_RELEASES_API, None, 12.0)
     if st != 200 or not isinstance(rel_data, dict):
         return False, tx(
-            f"Không truy vấn được bản phát hành Ollama: {err[:160]}",
-            f"Failed to query Ollama release info: {err[:160]}",
+            f"Không thể kết nối máy chủ tải AI ngoại tuyến: {err[:160]}",
+            f"Could not reach the offline AI download server: {err[:160]}",
         ), None
 
     assets = rel_data.get("assets", [])
@@ -1386,22 +1389,22 @@ def install_ollama_user(
 
     if not asset_url or not sha_url:
         return False, tx(
-            f"Không tìm thấy gói Ollama ({target_arch}) hoặc sha256sum.txt trên GitHub Releases.",
-            f"Could not find Ollama package ({target_arch}) or sha256sum.txt on GitHub Releases.",
+            "Không tìm thấy bộ cài AI ngoại tuyến phù hợp cho máy này.",
+            "Could not find a compatible offline AI installer for this device.",
         ), None
 
     if asset_name.endswith(".tar.zst") and not shutil.which("zstd"):
         return (
             False,
             tx(
-                "Cần công cụ giải nén `zstd` để cài Ollama (.tar.zst). Hãy cài gói `zstd` trước.",
-                "Missing `zstd` utility to extract Ollama (.tar.zst). Please install `zstd` first.",
+                "Thiếu công cụ giải nén hệ thống — vui lòng thử lại sau khi cập nhật NidoOS.",
+                "Missing system extraction utility — please retry after updating NidoOS.",
             ),
             None,
         )
 
     if on_progress:
-        on_progress(12, tx(f"Đang tải bảng kiểm SHA256 cho {asset_name}...", f"Downloading SHA256 checksums for {asset_name}..."))
+        on_progress(12, tx("Đang kiểm tra chữ ký an toàn của bộ cài AI ngoại tuyến...", "Verifying offline AI installer safety..."))
     try:
         with urllib.request.urlopen(
             urllib.request.Request(sha_url, headers={"User-Agent": "NidoHub-AI/1.0"}), timeout=15.0
@@ -1409,15 +1412,15 @@ def install_ollama_user(
             sha_text = r_sha.read().decode("utf-8", errors="replace")
     except Exception as exc:
         return False, tx(
-            f"Không tải được sha256sum.txt của Ollama: {exc}",
-            f"Failed to download Ollama sha256sum.txt: {exc}",
+            f"Không tải được mã kiểm tra an toàn: {exc}",
+            f"Failed to download safety checksum: {exc}",
         ), None
 
     expected_sha = parse_ollama_sha256sum(sha_text, asset_name)
     if not expected_sha:
         return False, tx(
-            f"Không tìm thấy mã SHA256 cho {asset_name} trong sha256sum.txt.",
-            f"SHA256 entry for {asset_name} not found in sha256sum.txt.",
+            "Không tìm thấy mã xác thực an toàn cho bộ cài này.",
+            "Safety verification code not found for this installer.",
         ), None
 
     install_dir = home / ".local" / "share" / "nido" / "ollama"
@@ -1426,7 +1429,7 @@ def install_ollama_user(
         arc_path = Path(td) / asset_name
         hasher = hashlib.sha256()
         if on_progress:
-            on_progress(18, tx(f"Đang tải {asset_name} từ Ollama chính chủ...", f"Downloading {asset_name} from official Ollama..."))
+            on_progress(18, tx("Đang tải bộ máy AI ngoại tuyến...", "Downloading offline AI engine..."))
         try:
             with urllib.request.urlopen(
                 urllib.request.Request(asset_url, headers={"User-Agent": "NidoHub-AI/1.0"}),
@@ -1447,28 +1450,28 @@ def install_ollama_user(
                             on_progress(
                                 min(80, pct),
                                 tx(
-                                    f"Đang tải Ollama ({done // (1024*1024)}/{total // (1024*1024)} MB)...",
-                                    f"Downloading Ollama ({done // (1024*1024)}/{total // (1024*1024)} MB)...",
+                                    f"Đang tải AI ngoại tuyến ({done // (1024*1024)}/{total // (1024*1024)} MB)...",
+                                    f"Downloading offline AI ({done // (1024*1024)}/{total // (1024*1024)} MB)...",
                                 ),
                             )
         except Exception as exc:
-            return False, tx(f"Lỗi tải gói Ollama: {exc}", f"Ollama download error: {exc}"), None
+            return False, tx(f"Lỗi khi tải AI ngoại tuyến: {exc}", f"Offline AI download error: {exc}"), None
 
         actual_sha = hasher.hexdigest().lower()
         if actual_sha != expected_sha:
             return (
                 False,
                 tx(
-                    f"Xác thực SHA256 Ollama thất bại (kỳ vọng {expected_sha[:12]}..., thực tế {actual_sha[:12]}...).",
-                    f"Ollama SHA256 verification failed (expected {expected_sha[:12]}..., got {actual_sha[:12]}...).",
+                    "Tệp tải về không khớp mã kiểm tra an toàn — vui lòng thử tải lại.",
+                    "Downloaded file failed integrity check — please try again.",
                 ),
                 None,
             )
 
         if on_progress:
             on_progress(85, tx(
-                "Xác thực SHA256 thành công. Đang giải nén vào thư mục người dùng...",
-                "SHA256 verified. Extracting to user directory...",
+                "Xác thực an toàn thành công. Đang cài đặt AI ngoại tuyến...",
+                "Integrity verified. Installing offline AI...",
             ))
         tar_cmd = ["tar", "--zstd", "-xf", str(arc_path), "-C", str(install_dir)] if asset_name.endswith(".zst") else [
             "tar",
@@ -1480,15 +1483,15 @@ def install_ollama_user(
         res_tar = subprocess.run(tar_cmd, capture_output=True, text=True, check=False)
         if res_tar.returncode != 0:
             return False, tx(
-                f"Lỗi giải nén Ollama: {(res_tar.stderr or res_tar.stdout).strip()[:200]}",
-                f"Failed to extract Ollama: {(res_tar.stderr or res_tar.stdout).strip()[:200]}",
+                f"Lỗi giải nén bộ cài AI ngoại tuyến: {(res_tar.stderr or res_tar.stdout).strip()[:200]}",
+                f"Failed to extract offline AI: {(res_tar.stderr or res_tar.stdout).strip()[:200]}",
             ), None
 
     ol_bin = install_dir / "bin" / "ollama"
     if not ol_bin.is_file():
         return False, tx(
-            f"Không tìm thấy tệp thực thi ollama sau khi giải nén tại {ol_bin}.",
-            f"Ollama executable not found after extraction at {ol_bin}.",
+            "Bộ cài AI ngoại tuyến bị thiếu tệp khởi chạy — vui lòng thử lại.",
+            "Offline AI launcher is missing after extraction — please try again.",
         ), None
     os.chmod(ol_bin, 0o755)
 
@@ -1504,15 +1507,15 @@ def install_ollama_user(
 
     if on_progress:
         on_progress(95, tx(
-            "Đang bật dịch vụ Ollama cục bộ (127.0.0.1:11434)...",
-            "Starting local Ollama service (127.0.0.1:11434)...",
+            "Đang khởi động AI ngoại tuyến trên máy...",
+            "Starting offline AI on this device...",
         ))
     ensure_ollama_running(home, str(ol_bin))
     if on_progress:
-        on_progress(100, tx("Đã cài đặt & khởi chạy Ollama thành công!", "Ollama installed and started successfully!"))
+        on_progress(100, tx("Đã cài đặt và bật AI ngoại tuyến thành công!", "Offline AI installed and started successfully!"))
     return True, tx(
-        f"Đã cài đặt Ollama chính chủ (SHA256 hợp lệ) tại {ol_bin}.",
-        f"Official Ollama installed (SHA256 verified) at {ol_bin}.",
+        "Đã cài đặt bộ máy AI ngoại tuyến an toàn và sẵn sàng sử dụng.",
+        "Offline AI engine installed safely and ready to use.",
     ), str(ol_bin)
 
 
@@ -1607,19 +1610,19 @@ def pull_ollama_model(
 ) -> tuple[bool, str]:
     clean_model = model_name.strip()
     if not clean_model or not re.fullmatch(r"[a-zA-Z0-9._:/-]{2,96}", clean_model):
-        return False, tx(f"Tên model Ollama không hợp lệ: {model_name!r}", f"Invalid Ollama model name: {model_name!r}")
+        return False, tx(f"Tên mô hình không hợp lệ: {model_name!r}", f"Invalid model name: {model_name!r}")
 
     ol_bin = resolve_ollama_binary(home_dir)
     if not ol_bin:
         return False, tx(
-            "Chưa cài đặt Ollama trên máy. Hãy bấm 'Cài Ollama' trước.",
-            "Ollama is not installed yet. Click 'Install Ollama' first.",
+            "Chưa cài AI ngoại tuyến trên máy. Hãy bấm 'Cài AI ngoại tuyến' trước.",
+            "Offline AI is not installed yet. Click 'Install Offline AI' first.",
         )
 
     ensure_ollama_running(home_dir or Path.home(), ol_bin)
 
     if on_progress:
-        on_progress(5, tx(f"Đang tải model {clean_model} về máy (Ollama)...", f"Pulling model {clean_model} via Ollama..."))
+        on_progress(5, tx(f"Đang tải mô hình {clean_model} về máy...", f"Downloading model {clean_model}..."))
     env = os.environ.copy()
     env.setdefault("OLLAMA_HOST", "127.0.0.1:11434")
     proc = subprocess.Popen(
@@ -1648,10 +1651,10 @@ def pull_ollama_model(
 
     rc = proc.wait()
     if handle is not None and getattr(handle, "cancelled", False):
-        return False, tx(f"Đã hủy tải mô hình {clean_model}.", f"Cancelled pulling model {clean_model}.")
+        return False, tx(f"Đã hủy tải mô hình {clean_model}.", f"Canceled downloading model {clean_model}.")
     if rc == 0:
         if on_progress:
-            on_progress(100, tx(f"Đã tải xong model {clean_model}!", f"Downloaded model {clean_model}!"))
-        return True, tx(f"Đã tải thành công model cục bộ {clean_model}.", f"Successfully pulled local model {clean_model}.")
+            on_progress(100, tx(f"Đã tải xong mô hình {clean_model}!", f"Downloaded model {clean_model}!"))
+        return True, tx(f"Đã tải thành công mô hình {clean_model}.", f"Downloaded offline model {clean_model}.")
     tail = " | ".join(list(last_lines)[-2:]) if last_lines else tx(f"mã lỗi {rc}", f"exit code {rc}")
-    return False, tx(f"Tải model {clean_model} thất bại: {tail[:200]}", f"Failed to pull model {clean_model}: {tail[:200]}")
+    return False, tx(f"Tải mô hình {clean_model} không thành công: {tail[:200]}", f"Failed to download model {clean_model}: {tail[:200]}")

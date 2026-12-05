@@ -175,10 +175,10 @@ def __getattr__(name: str) -> Any:
 
 PROVIDERS = [
     ("nido", "Tài khoản Nido (Nido AI)"),
-    ("gemini", "Google Gemini (Miễn phí / Khóa API)"),
-    ("openai", "OpenAI (Khóa API)"),
-    ("anthropic", "Anthropic Claude (Khóa API)"),
-    ("local", "AI ngoại tuyến trên máy (Ollama)"),
+    ("gemini", "Google Gemini (Khóa kết nối)"),
+    ("openai", "OpenAI (Khóa kết nối)"),
+    ("anthropic", "Anthropic Claude (Khóa kết nối)"),
+    ("local", "AI ngoại tuyến trên máy"),
 ]
 
 NAV_TABS: tuple[tuple[str, str, str, str], ...] = (
@@ -290,23 +290,23 @@ def probe_hardware_drivers(
     needs_install = bool(recommended or has_nvidia or has_broadcom)
     if recommended:
         summary = tx(
-            f"Phát hiện driver khuyến nghị: {', '.join(recommended)}",
-            f"Recommended driver detected: {', '.join(recommended)}",
+            "Phát hiện trình điều khiển tối ưu mới cho phần cứng của máy.",
+            "Recommended hardware driver update available for this device.",
         )
     elif has_nvidia:
         summary = tx(
-            "Phát hiện card đồ họa NVIDIA — có thể cài driver tối ưu ngay tại đây.",
-            "NVIDIA GPU detected — you can install the recommended driver here.",
+            "Phát hiện card đồ họa NVIDIA — có thể cài trình điều khiển tối ưu ngay tại đây.",
+            "NVIDIA graphics detected — you can install the recommended driver here.",
         )
     elif has_broadcom:
         summary = tx(
-            "Phát hiện thiết bị Wi-Fi Broadcom — có thể cài driver bổ sung nếu cần.",
-            "Broadcom Wi-Fi adapter detected — additional driver can be installed if needed.",
+            "Phát hiện bộ thu Wi-Fi Broadcom — có thể cài trình điều khiển bổ sung nếu cần.",
+            "Broadcom Wi-Fi adapter detected — an additional driver can be installed if needed.",
         )
     else:
         summary = tx(
             "Đang sử dụng trình điều khiển sẵn có của NidoOS (không cần cài thêm).",
-            "Using built-in NidoOS drivers (no additional driver needed).",
+            "Using built-in NidoOS drivers (no additional setup needed).",
         )
 
     return {
@@ -410,8 +410,8 @@ def evaluate_local_deb_safety(
         return {
             "blocked": True,
             "reason": tx(
-                f"Từ chối thay thế gói hệ thống cốt lõi ({clean_pkg}) bằng tệp .deb cục bộ chưa ký.",
-                f"Refused to replace core system package ({clean_pkg}) with an unsigned local .deb.",
+                f"Không thể cài đặt: tệp này định thay thế thành phần hệ thống NidoOS ({clean_pkg}).",
+                f"Cannot install: this file attempts to replace a core NidoOS component ({clean_pkg}).",
             ),
             "blockedRemovals": [],
             "isCoreOverride": True,
@@ -421,8 +421,8 @@ def evaluate_local_deb_safety(
         return {
             "blocked": True,
             "reason": tx(
-                f"Tệp cài đặt này dành cho {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch}).",
-                f"This package targets {deb_arch} and is incompatible with this machine ({norm_host_arch}).",
+                "Tệp cài đặt này không tương thích với dòng máy NidoOS hiện tại.",
+                "This installer is not compatible with this NidoOS device.",
             ),
             "blockedRemovals": [],
             "isCoreOverride": is_core_override,
@@ -449,8 +449,8 @@ def evaluate_local_deb_safety(
         return {
             "blocked": True,
             "reason": tx(
-                f"Không thể cài đặt: gói này xung đột và sẽ gỡ bỏ gói hệ thống quan trọng ({', '.join(blocked_removals)}).",
-                f"Cannot install: conflicts with and would remove essential system packages ({', '.join(blocked_removals)}).",
+                "Không thể cài đặt vì tệp này xung đột với thành phần quan trọng của NidoOS.",
+                "Cannot install because this file conflicts with essential NidoOS components.",
             ),
             "blockedRemovals": blocked_removals,
             "isCoreOverride": is_core_override,
@@ -459,13 +459,13 @@ def evaluate_local_deb_safety(
 
     notice = (
         tx(
-            "Cảnh báo: gói cục bộ trùng tên với thành phần cốt lõi của hệ thống/NidoOS — chỉ cài đặt nếu bạn tin cậy nguồn phát hành.",
-            "Warning: this local package matches a core OS/NidoOS component — only install if you trust the publisher.",
+            "Cảnh báo: tệp cài đặt này trùng với thành phần cốt lõi của NidoOS — chỉ cài đặt nếu bạn tin cậy nhà phát hành.",
+            "Warning: this installer matches a core NidoOS component — only install if you trust the publisher.",
         )
         if is_core_override
         else tx(
-            "Gói tải ngoài kho chính thức — chỉ cài đặt từ nhà phát hành đáng tin cậy.",
-            "Package from outside the official repository — install only from a trusted publisher.",
+            "Tệp cài đặt ngoài kho ứng dụng chính thức NidoOS — chỉ cài từ nhà phát hành đáng tin cậy.",
+            "Installer from outside the official NidoOS store — install only from a trusted publisher.",
         )
     )
     return {
@@ -1270,8 +1270,8 @@ class NidoHubBackend:
         payload = self.probe_gateway_health_detail()
         if not payload:
             return False, tx(
-                "Dịch vụ Trợ lý AI chưa khởi động (sẽ tự bật sau khi lưu cấu hình)",
-                "AI Assistant daemon is not running yet (starts automatically after saving settings)",
+                "Trợ lý AI NidoOS đang chuẩn bị khởi động (sẽ tự bật sau khi lưu cài đặt)",
+                "NidoOS AI Assistant is starting up (activates automatically after saving settings)",
             )
         pb = payload.get("primaryBackend", {})
         kind = pb.get("kind", "gemini")
@@ -1288,20 +1288,27 @@ class NidoHubBackend:
                 return True, tx(f"Đang dùng {email_lbl} ({plan_lbl})", f"Using {email_lbl} ({plan_lbl})")
             return True, tx("Chưa đăng nhập Tài khoản Nido hoặc nguồn AI", "Not signed in to Nido Account or AI source")
         if kind == "local" and configured_raw and not reachable:
-            state_txt = tx("chưa bật Ollama cục bộ", "local Ollama not running")
+            state_txt = tx("chưa bật AI ngoại tuyến", "offline AI not running")
         elif kind == "local" and configured and reachable:
             local_info = _lazy_attr("probe_local_ai_runtimes")(self.home_dir)
             if not local_info.get("hasReadyLocalModel"):
-                state_txt = tx("Ollama đã chạy nhưng chưa tải model (0 model)", "Ollama running with 0 models")
+                state_txt = tx("AI ngoại tuyến đã bật nhưng chưa tải mô hình nào", "offline AI ready with 0 models")
             else:
                 v_note = tx(" · hỗ trợ ảnh", " · Vision") if local_info.get("hasVisionLocalModel") else tx(" · chỉ văn bản", " · text only")
                 m_cnt = len(local_info["installedModels"])
-                state_txt = tx(f"sẵn sàng ({m_cnt} model{v_note})", f"ready ({m_cnt} model(s){v_note})")
+                state_txt = tx(f"sẵn sàng ({m_cnt} mô hình{v_note})", f"ready ({m_cnt} model(s){v_note})")
         elif configured and reachable:
             state_txt = tx(f"sẵn sàng{vision_txt}", f"ready{vision_txt}")
         else:
-            state_txt = tx("chưa cấu hình model hoặc khóa AI", "no model or API key configured")
-        return True, tx(f"Trợ lý AI đang hoạt động ({kind} — {state_txt})", f"AI Assistant active ({kind} — {state_txt})")
+            state_txt = tx("chưa kết nối tài khoản hoặc mô hình AI", "no AI account or model configured")
+        kind_lbl = {
+            "nido": "Nido AI",
+            "gemini": "Google Gemini",
+            "openai": "OpenAI",
+            "anthropic": "Claude",
+            "local": tx("AI ngoại tuyến", "Offline AI"),
+        }.get(kind, kind)
+        return True, tx(f"Trợ lý AI đang hoạt động ({kind_lbl} — {state_txt})", f"AI Assistant active ({kind_lbl} — {state_txt})")
 
     def get_nido_account_status(self, refresh_quota: bool = False) -> dict[str, Any]:
         return self.nido_account.get_status(refresh_quota=refresh_quota)
@@ -1419,7 +1426,7 @@ class NidoHubBackend:
         rep = _lazy_attr("build_ai_readiness_report")(
             hw, empty_local, None, cached_states, nido_account=nido_acct
         )
-        rep["ollamaStatusVi"] = tr("Đang kiểm tra Ollama cục bộ...")
+        rep["ollamaStatusVi"] = tr("Đang kiểm tra AI ngoại tuyến...")
         rep["agents"] = cached_states
         return rep
 
@@ -1447,19 +1454,22 @@ class NidoHubBackend:
     def install_ollama(self, on_progress: Any = None) -> tuple[bool, str]:
         if not shutil.which("zstd"):
             if on_progress:
-                on_progress(3, tr("Đang cài công cụ giải nén zstd qua APT..."))
+                on_progress(3, tr("Đang chuẩn bị công cụ cài đặt NidoOS..."))
             ok_z, msg_z, _ = self.app_store.install_item(
                 {"name": "zstd", "source": "ubuntu-apt", "packages": ["zstd"]}
             )
             if not ok_z:
-                return False, tx(f"Không cài được zstd: {msg_z}", f"Failed to install zstd: {msg_z}")
+                return False, tx(
+                    f"Không cài được thành phần giải nén: {msg_z}",
+                    f"Could not install extraction component: {msg_z}",
+                )
         ok, msg, _ = _lazy_attr("install_ollama_user")(self.home_dir, on_progress=on_progress)
         return ok, msg
 
     def activate_local_model(self, model_name: str) -> tuple[bool, str]:
         clean_model = model_name.strip()
         if not clean_model:
-            return False, tr("Tên mô hình cục bộ không được để trống.")
+            return False, tr("Tên mô hình AI ngoại tuyến không được để trống.")
         ol_bin = _lazy_attr("resolve_ollama_binary")(self.home_dir)
         if ol_bin:
             _lazy_attr("ensure_ollama_running")(self.home_dir, ol_bin)
@@ -1471,8 +1481,8 @@ class NidoHubBackend:
             verify_live=True,
         )
         return True, tx(
-            f"Đã kích hoạt mô hình Ollama cục bộ {clean_model}. {saved_msg}",
-            f"Activated local Ollama model {clean_model}. {saved_msg}",
+            f"Đã bật AI ngoại tuyến với mô hình {clean_model}. {saved_msg}",
+            f"Enabled offline AI with {clean_model}. {saved_msg}",
         )
 
     def pull_and_activate_local_model(
@@ -1521,9 +1531,9 @@ class NidoHubBackend:
             except Exception:
                 stopped_user = False
         if stopped_user and not unloaded:
-            return True, tr("Đã dừng tiến trình Ollama của người dùng để giải phóng RAM.")
+            return True, tr("Đã tắt AI ngoại tuyến để giải phóng bộ nhớ RAM.")
         if stopped_user:
-            return ok_u, f"{msg_u} " + tx("Đã dừng tiến trình Ollama cục bộ.", "Stopped local Ollama daemon.")
+            return ok_u, f"{msg_u} " + tx("Đã tắt AI ngoại tuyến trên máy.", "Stopped offline AI on this device.")
         return ok_u, msg_u
 
     def deactivate_local_model(
@@ -1582,8 +1592,8 @@ class NidoHubBackend:
         return (
             True,
             tx(
-                f"Đã ngưng dùng Ollama và giải phóng RAM — hệ thống chuyển về {target_label}.",
-                f"Stopped Ollama and freed RAM — switched back to {target_label}.",
+                f"Đã tắt AI ngoại tuyến và giải phóng RAM — chuyển về {target_label}.",
+                f"Stopped offline AI and freed RAM — switched back to {target_label}.",
             ),
         )
 
@@ -1677,7 +1687,7 @@ class NidoHubBackend:
     ) -> tuple[bool, str, str]:
         tbin = self._telemetry_bin()
         if not tbin:
-            return False, "", tr("Không tìm thấy công cụ nido-telemetry trên hệ thống.")
+            return False, "", tr("Tính năng gửi báo lỗi hiện chưa khả dụng trên máy này.")
         cmd = [sys.executable, tbin, *args] if not os.access(tbin, os.X_OK) else [tbin, *args]
         try:
             proc = subprocess.run(
@@ -1757,17 +1767,17 @@ class NidoHubBackend:
         ff_manifest_ready = ff_manifest.is_file()
 
         if not installed:
-            summary_vi = "Chưa cài nido-browser-companion — chạy: sudo apt install nido-browser-companion"
-            summary_en = "nido-browser-companion is not installed — run: sudo apt install nido-browser-companion"
+            summary_vi = "Chưa cài Tiện ích trình duyệt Nido — bạn có thể cài trong mục Ứng dụng."
+            summary_en = "Nido Browser Extension is not installed — install it from Apps."
+        elif host_healthy and amo_signed and ff_policy_synced:
+            summary_vi = "Đã sẵn sàng — Trợ lý Nido tự động kết nối với trình duyệt."
+            summary_en = "Ready — Nido Assistant is automatically connected to your browser."
+        elif host_healthy:
+            summary_vi = "Đã kết nối — mở trình duyệt để bật Tiện ích trình duyệt Nido."
+            summary_en = "Connected — open your browser to enable the Nido Browser Extension."
         else:
-            host_state_vi = "Native Host OK" if host_healthy else "Native Host lỗi"
-            host_state_en = "Native Host OK" if host_healthy else "Native Host error"
-            amo_vi = "Firefox AMO đã ký (cài tự động)" if amo_signed else "Firefox .xpi chưa ký AMO Unlisted"
-            amo_en = "Firefox AMO signed (auto-installed)" if amo_signed else "Firefox .xpi awaiting AMO Unlisted sign"
-            pol_vi = "Policy OK" if ff_policy_synced else "Chưa sync Policy"
-            pol_en = "Policy OK" if ff_policy_synced else "Policy unsynced"
-            summary_vi = f"{host_state_vi} · {amo_vi} · {pol_vi}"
-            summary_en = f"{host_state_en} · {amo_en} · {pol_en}"
+            summary_vi = "Cần kiểm tra lại kết nối Tiện ích trình duyệt Nido."
+            summary_en = "Nido Browser Extension connection needs attention."
 
         return {
             "installed": installed,
@@ -2050,7 +2060,7 @@ class NidoHubBackend:
             return True, ""
         return (
             False,
-            tr("Chưa đăng nhập tài khoản AI hoặc chưa cấu hình nguồn AI sẵn sàng. Vào tab Cài đặt để đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT, Claude hoặc cấu hình khóa API / Ollama."),
+            tr("Chưa đăng nhập tài khoản AI. Vào mục Cài đặt để đăng nhập Tài khoản Nido, Google, ChatGPT, Claude hoặc bật AI ngoại tuyến."),
         )
 
     def run_agent_task(
@@ -2247,7 +2257,7 @@ class NidoHubBackend:
         primary = (env.get("NIDOAI_PRIMARY_BACKEND") or "").strip().lower()
         local_model = (env.get("NIDOAI_LOCAL_MODEL") or "").strip()
         if primary == "local" and local_model:
-            return f"Ollama · {local_model[:24]}"
+            return tx(f"AI ngoại tuyến · {local_model[:20]}", f"Offline AI · {local_model[:20]}")
         acct = nido_acct if isinstance(nido_acct, dict) else self.get_nido_account_status(refresh_quota=False)
         if primary == "nido" and acct.get("signedIn"):
             return tr("Tài khoản Nido")
@@ -2505,7 +2515,7 @@ def build_assistant_starters(home_dir: Path | None = None) -> tuple[tuple[str, s
             tx("Tóm tắt các email mới hôm nay", "Summarize new emails today"),
         ),
         (
-            tx("Đọc luồng thư đang mở (Hylki)", "Read active email thread (Hylki)"),
+            tx("Đọc thư đang mở", "Read open email thread"),
             tx("Đọc luồng thư đang mở trong Hylki", "Read open email thread in Hylki"),
         ),
         (
@@ -2593,7 +2603,7 @@ def build_settings_panel_argv(panel: str) -> list[str]:
         raise ValueError(f"Unsupported settings panel: {panel!r}")
     gcc = shutil.which("gnome-control-center")
     if not gcc:
-        raise FileNotFoundError(tr("Không tìm thấy Cài đặt hệ thống (gnome-control-center)."))
+        raise FileNotFoundError(tr("Không tìm thấy Cài đặt hệ thống NidoOS."))
     return [gcc, panel]
 
 
@@ -2602,8 +2612,8 @@ def launch_settings_panel(panel: str) -> tuple[bool, str]:
     try:
         argv = build_settings_panel_argv(panel)
         if _spawn_detached(argv):
-            return True, tx(f"Đã mở Cài đặt ({panel}).", f"Opened Settings ({panel}).")
-        return False, tr("Không thể mở Cài đặt hệ thống (gnome-control-center).")
+            return True, tx("Đã mở Cài đặt hệ thống NidoOS.", "Opened NidoOS System Settings.")
+        return False, tr("Không thể mở Cài đặt hệ thống NidoOS.")
     except Exception as exc:
         return False, str(exc)
 
@@ -3750,7 +3760,7 @@ def run_gtk_app(
                     init_routing["subtitle"],
                 )
                 ai_routing_btn = Gtk.Button(
-                    label=init_routing["actionLabel"] or tr("Bật Ollama"),
+                    label=init_routing["actionLabel"] or tr("Bật AI ngoại tuyến"),
                     valign=Gtk.Align.CENTER,
                 )
                 ai_routing_btn.set_visible(init_routing["actionKind"] != "none")
@@ -4052,12 +4062,12 @@ def run_gtk_app(
                 # Group 3: Advanced & System (all rows collapsed by default via Adw.ExpanderRow)
                 advanced_system_group = _make_group(
                     title="Nâng cao & Hệ thống",
-                    description="Mở rộng khi cần cấu hình khóa API riêng, AI ngoại tuyến hoặc cài đặt máy tính.",
+                    description="Mở rộng khi cần dùng khóa kết nối riêng, AI ngoại tuyến hoặc cài đặt NidoOS.",
                 )
                 apikey_expander = _make_plain_row(
                     Adw.ExpanderRow(),
-                    "Khóa API cá nhân",
-                    "Kết nối trực tiếp khóa Google Gemini, OpenAI, Anthropic hoặc địa chỉ Ollama.",
+                    "Khóa kết nối AI cá nhân",
+                    "Nhập trực tiếp khóa Google Gemini, OpenAI, Anthropic hoặc địa chỉ máy chủ AI riêng.",
                 )
                 if hasattr(apikey_expander, "set_expanded"):
                     apikey_expander.set_expanded(False)
@@ -4100,13 +4110,13 @@ def run_gtk_app(
                 apikey_expander.add_row(anthropic_row)
 
                 ollama_row = _make_plain_row(
-                    Adw.EntryRow(), "Địa chỉ Ollama trên máy"
+                    Adw.EntryRow(), "Địa chỉ máy chủ AI trên máy"
                 )
                 ollama_row.set_text(env.get("NIDOAI_LOCAL_BASE_URL", ""))
                 apikey_expander.add_row(ollama_row)
 
                 local_model_row = _make_plain_row(
-                    Adw.EntryRow(), "Tên mô hình cục bộ mặc định (ví dụ: gemma3:4b)"
+                    Adw.EntryRow(), "Mô hình AI ngoại tuyến mặc định (ví dụ: gemma3:4b)"
                 )
                 local_model_row.set_text(env.get("NIDOAI_LOCAL_MODEL", ""))
                 apikey_expander.add_row(local_model_row)
@@ -4123,8 +4133,8 @@ def run_gtk_app(
 
                 api_action_row = _make_plain_row(
                     Adw.ActionRow(),
-                    "Áp dụng cấu hình khóa API",
-                    "Lưu an toàn vào kho khóa hệ thống và kiểm tra kết nối ngay.",
+                    "Lưu cấu hình kết nối AI",
+                    "Lưu an toàn vào kho bảo mật NidoOS và kiểm tra kết nối ngay.",
                 )
                 api_action_row.add_suffix(btn_box)
                 apikey_expander.add_row(api_action_row)
@@ -4175,10 +4185,10 @@ def run_gtk_app(
                     apikey_expander.set_sensitive(False)
                 advanced_system_group.add(apikey_expander)
 
-                # Collapsed Local Offline AI (Ollama) Expander
+                # Collapsed Local Offline AI Expander
                 ollama_expander = _make_plain_row(
                     Adw.ExpanderRow(),
-                    "AI ngoại tuyến trên máy (Ollama)",
+                    "AI ngoại tuyến trên máy",
                     "Tải và chạy mô hình trực tiếp trên máy tính khi không có mạng.",
                 )
                 if hasattr(ollama_expander, "set_expanded"):
@@ -4202,7 +4212,7 @@ def run_gtk_app(
                 ol_init = initial_report["local"]["ollama"]
                 ollama_status_row = _make_plain_row(
                     Adw.ActionRow(),
-                    "Nền tảng Ollama",
+                    "Bộ máy AI ngoại tuyến",
                     initial_report["ollamaStatusVi"],
                 )
                 ollama_status_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -4211,7 +4221,7 @@ def run_gtk_app(
                 ollama_unload_btn.add_css_class("flat")
                 ollama_unload_btn.set_visible(bool(ol_init.get("running")))
                 ollama_install_btn = Gtk.Button(
-                    label=tr("Đã cài") if ol_init.get("installed") else tr("Cài Ollama"),
+                    label=tr("Đã cài") if ol_init.get("installed") else tr("Cài AI ngoại tuyến"),
                     valign=Gtk.Align.CENTER,
                 )
                 if ol_init.get("installed"):
@@ -4231,7 +4241,7 @@ def run_gtk_app(
                 def on_install_ollama_clicked(_b: Gtk.Button) -> None:
                     _b.set_sensitive(False)
                     _b.set_label(tr("Đang cài..."))
-                    _set_ol_progress(2, tr("Đang chuẩn bị cài đặt Ollama..."))
+                    _set_ol_progress(2, tr("Đang chuẩn bị cài đặt AI ngoại tuyến..."))
 
                     def worker() -> None:
                         ok_o, msg_o = backend.install_ollama(on_progress=_set_ol_progress)
@@ -4249,9 +4259,9 @@ def run_gtk_app(
 
                 def _trigger_unload_local(trigger_btn: Gtk.Button) -> None:
                     if active_tasks["ollama"] is not None:
-                        _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
+                        _add_toast(toast_overlay, "Đang có tác vụ AI ngoại tuyến khác chạy.")
                         return
-                    ol_handle = _lazy_attr("OperationHandle")(label=tr("Giải phóng RAM Ollama"))
+                    ol_handle = _lazy_attr("OperationHandle")(label=tr("Giải phóng RAM AI ngoại tuyến"))
                     active_tasks["ollama"] = ol_handle
                     trigger_btn.set_sensitive(False)
                     trigger_btn.set_label(tr("Đang giải phóng..."))
@@ -4274,9 +4284,9 @@ def run_gtk_app(
 
                 def _trigger_deactivate_local(trigger_btn: Gtk.Button) -> None:
                     if active_tasks["ollama"] is not None:
-                        _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
+                        _add_toast(toast_overlay, "Đang có tác vụ AI ngoại tuyến khác chạy.")
                         return
-                    ol_handle = _lazy_attr("OperationHandle")(label=tr("Ngưng dùng Ollama"))
+                    ol_handle = _lazy_attr("OperationHandle")(label=tr("Tắt AI ngoại tuyến"))
                     active_tasks["ollama"] = ol_handle
                     trigger_btn.set_sensitive(False)
                     trigger_btn.set_label(tr("Đang chuyển..."))
@@ -4316,7 +4326,7 @@ def run_gtk_app(
                     btn: Gtk.Button, target_mid: str, already_pulled: bool
                 ) -> None:
                     if active_tasks["ollama"] is not None:
-                        _add_toast(toast_overlay, "Đang có tác vụ Ollama khác chạy.")
+                        _add_toast(toast_overlay, "Đang có tác vụ AI ngoại tuyến khác chạy.")
                         return
                     ol_handle = _lazy_attr("OperationHandle")(
                         label=tx(
@@ -4544,7 +4554,7 @@ def run_gtk_app(
                 goa_row = _make_plain_row(
                     Adw.ActionRow(),
                     "Email & Đám mây",
-                    "Kết nối hộp thư Hylki / Geary Mail, Google Drive, OneDrive và Lịch.",
+                    "Kết nối hộp thư, Google Drive, OneDrive và Lịch của bạn.",
                 )
                 goa_btn = Gtk.Button(label=tr("Mở cài đặt"), valign=Gtk.Align.CENTER)
                 goa_btn.connect("clicked", _on_open_panel, "online-accounts")
@@ -4572,7 +4582,7 @@ def run_gtk_app(
 
                 bc_init = backend.get_browser_companion_status()
                 bc_row = Adw.ActionRow()
-                bc_row.set_title(escape_markup(tx("Trình duyệt & Nido Companion", "Browser & Nido Companion")))
+                bc_row.set_title(escape_markup(tx("Tiện ích trình duyệt Nido", "Nido Browser Extension")))
                 bc_row.set_subtitle(escape_markup(tx(bc_init["summaryVi"], bc_init["summaryEn"])))
                 bc_btn = Gtk.Button(label=tx("Chi tiết", "Details"), valign=Gtk.Align.CENTER)
 
@@ -4580,25 +4590,39 @@ def run_gtk_app(
                     st_bc = backend.get_browser_companion_status()
                     details_txt = "\n".join(
                         [
-                            f"Native Host Binary: {'OK' if st_bc['installed'] else 'MISSING'} ({'healthy' if st_bc['hostHealthy'] else 'unavailable'})",
-                            f"Firefox AMO Unlisted Signature: {'SIGNED (force_installed)' if st_bc['amoSigned'] else 'UNSIGNED (.xpi awaiting AMO sign)'}",
-                            f"Firefox Enterprise Policy: {'SYNCED (/etc/firefox/policies/policies.json)' if st_bc['firefoxPolicySynced'] else 'NOT FOUND'}",
-                            f"Firefox Native Manifest: {'READY' if st_bc['firefoxNativeManifest' if 'firefoxNativeManifest' in st_bc else 'firefoxManifestReady'] else 'MISSING'}",
-                            f"Chromium / Chrome / Edge Native Manifests: {'READY' if st_bc['chromeManifestReady'] else 'MISSING'}",
+                            tx(
+                                f"Kết nối Trợ lý Nido: {'Sẵn sàng' if (st_bc['installed'] and st_bc['hostHealthy']) else ('Đã cài (chưa kết nối)' if st_bc['installed'] else 'Chưa cài đặt')}",
+                                f"Nido Assistant Connection: {'Ready' if (st_bc['installed'] and st_bc['hostHealthy']) else ('Installed (offline)' if st_bc['installed'] else 'Not installed')}",
+                            ),
+                            tx(
+                                f"Tự động bật trên Firefox: {'Đã bật' if (st_bc['amoSigned'] and st_bc['firefoxPolicySynced']) else 'Chưa bật'}",
+                                f"Firefox Auto-Setup: {'Enabled' if (st_bc['amoSigned'] and st_bc['firefoxPolicySynced']) else 'Not enabled'}",
+                            ),
+                            tx(
+                                f"Hỗ trợ Chrome / Edge / Brave: {'Sẵn sàng' if st_bc['chromeManifestReady'] else 'Chưa thiết lập'}",
+                                f"Chrome / Edge / Brave Support: {'Ready' if st_bc['chromeManifestReady'] else 'Not configured'}",
+                            ),
                             "",
-                            f"Chrome / Edge / Brave unpacked bundle: {st_bc['chromeBundlePath']}",
-                            f"Firefox .xpi package: {st_bc['xpiPath']}",
-                            "",
-                            "Deep URI Schemes:",
-                            "  - nidohub://ai | nidohub://apps | nidohub://browser | nidohub://settings",
-                            "  - nidofleet://enroll",
-                            "  - nidooffice://open?path=/path/to/file.docx",
-                            "  - nidobox://drop | nidobox://cast | nidobox://kvm | nidobox://capture | nidobox://studio",
-                            "  - nidoagent:// | orca://pair?code=...",
+                            tx(
+                                "Tính năng tích hợp khi lướt web:",
+                                "Built-in browser features:",
+                            ),
+                            tx(
+                                "  • Mở nhanh Trợ lý Nido ngay trên thanh bên trình duyệt",
+                                "  • Open Nido Assistant directly in your browser sidebar",
+                            ),
+                            tx(
+                                "  • Xem nhanh tài liệu Word, Excel, PDF bằng NidoOffice",
+                                "  • Open Word, Excel, and PDF documents directly in NidoOffice",
+                            ),
+                            tx(
+                                "  • Gửi tệp và hình ảnh nhanh giữa các thiết bị qua NidoBox",
+                                "  • Share files and images quickly across devices with NidoBox",
+                            ),
                         ]
                     )
                     _show_monospace_preview_dialog(
-                        tx("Trình duyệt & Nido Companion", "Browser & Nido Companion"),
+                        tx("Tiện ích trình duyệt Nido", "Nido Browser Extension"),
                         details_txt,
                     )
 
@@ -4758,7 +4782,7 @@ def run_gtk_app(
 
                 fb_categories: list[tuple[str, str]] = [
                     ("bug", tr("Báo lỗi hệ thống")),
-                    ("hardware", tr("Tương thích phần cứng / Driver")),
+                    ("hardware", tr("Tương thích phần cứng & Thiết bị")),
                     ("install", tr("Cài đặt & Kho ứng dụng")),
                     ("feature", tr("Đề xuất tính năng mới")),
                     ("other", tr("Góp ý khác")),
@@ -5062,11 +5086,11 @@ def run_gtk_app(
                 fleet_quick_row = _make_plain_row(
                     Adw.ActionRow(),
                     "Nhập nhanh cấu hình",
-                    "Chọn tệp JSON hoặc dán mã mời kết nối từ bộ phận IT.",
+                    "Chọn tệp cấu hình hoặc dán mã mời kết nối từ bộ phận IT.",
                 )
                 fleet_quick_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 fleet_quick_btns.set_valign(Gtk.Align.CENTER)
-                fleet_import_file_btn = Gtk.Button(label=tr("Chọn tệp JSON"), valign=Gtk.Align.CENTER)
+                fleet_import_file_btn = Gtk.Button(label=tr("Chọn tệp cấu hình"), valign=Gtk.Align.CENTER)
                 fleet_import_file_btn.add_css_class("flat")
                 fleet_paste_cfg_btn = Gtk.Button(label=tr("Dán mã mời"), valign=Gtk.Align.CENTER)
                 fleet_paste_cfg_btn.add_css_class("flat")
@@ -5172,7 +5196,7 @@ def run_gtk_app(
                     box_q.set_margin_end(14)
 
                     hint_q = Gtk.Label(
-                        label=tr("Dán nội dung JSON hoặc chuỗi nidofleet://enroll?... do bộ phận IT cấp:"),
+                        label=tr("Dán mã cấu hình hoặc liên kết mời kết nối do bộ phận IT cung cấp:"),
                         xalign=0.0,
                         wrap=True,
                     )
@@ -5222,7 +5246,7 @@ def run_gtk_app(
 
                 def _on_import_quick_file(_b: Gtk.Button) -> None:
                     if hasattr(Gtk, "FileDialog") and hasattr(Gtk.FileDialog, "open"):
-                        fdlg = Gtk.FileDialog(title=tr("Chọn tệp cấu hình phòng máy (JSON)"))
+                        fdlg = Gtk.FileDialog(title=tr("Chọn tệp cấu hình phòng máy"))
 
                         def _on_picked(d: Any, res: Any) -> None:
                             try:
@@ -5338,8 +5362,8 @@ def run_gtk_app(
                         _set_badge_state(fleet_badge, "Đang quản trị", True)
                         fleet_status_row.set_subtitle(
                             tx(
-                                f"{scope_txt} · Đang áp dụng chính sách phiên bản {rev_num}.",
-                                f"{scope_txt} · Policy revision {rev_num} applied.",
+                                f"{scope_txt} · Đang áp dụng cấu hình tổ chức phiên bản {rev_num}.",
+                                f"{scope_txt} · Organization settings v{rev_num} applied.",
                             )
                         )
                     elif is_enrolled:
@@ -6039,7 +6063,7 @@ def run_gtk_app(
                             ollama_install_btn.set_visible(False)
                         else:
                             ollama_install_btn.set_visible(True)
-                            ollama_install_btn.set_label(tr("Cài Ollama"))
+                            ollama_install_btn.set_label(tr("Cài AI ngoại tuyến"))
                             ollama_install_btn.set_sensitive(True)
                             ollama_install_btn.add_css_class("suggested-action")
                     installed_list = list(rep["local"].get("installedModels", []))
@@ -6150,7 +6174,7 @@ def run_gtk_app(
                 op_status_lbl = Gtk.Label(label="", xalign=0.0, hexpand=True)
                 op_status_lbl.set_ellipsize(3)  # Pango.EllipsizeMode.END
                 op_cancel_btn = Gtk.Button(label=tr("Hủy"))
-                op_repair_btn = Gtk.Button(label=tr("Khôi phục hệ thống gói"))
+                op_repair_btn = Gtk.Button(label=tr("Sửa lỗi cài đặt"))
                 op_repair_btn.add_css_class("destructive-action")
                 op_repair_btn.set_visible(False)
                 op_restart_btn = Gtk.Button(label=tr("Khởi động lại NidoHub"))
@@ -6340,7 +6364,7 @@ def run_gtk_app(
                             )
                         )
                         local_pkg_group = _make_group(
-                            title="Cài đặt gói phần mềm (.deb)",
+                            title="Cài đặt ứng dụng từ tệp",
                             description=group_desc,
                         )
                         local_pkg_name = str(local_pkg_meta.get("package") or "")
@@ -6351,20 +6375,17 @@ def run_gtk_app(
                             and local_pkg_arch != backend.app_store.host_arch
                         )
                         local_pkg_core_blocked = local_pkg_name in CORE_UNREPLACEABLE_LOCAL_PACKAGES
-                        pkg_title = (
-                            f"{local_pkg_meta['package']} {local_pkg_meta['version']}".strip()
-                            + (f" ({local_pkg_meta['arch']})" if local_pkg_meta.get("arch") else "")
-                        )
+                        pkg_title = f"{local_pkg_meta['package']} {local_pkg_meta['version']}".strip()
                         local_summary = (
                             tx(
-                                f"Tệp cài đặt này dành cho {local_pkg_meta['arch']}, không tương thích với máy tính hiện tại ({backend.app_store.host_arch}).",
-                                f"This package targets {local_pkg_meta['arch']} and is incompatible with this device ({backend.app_store.host_arch}).",
+                                "Tệp cài đặt này không tương thích với dòng máy NidoOS hiện tại.",
+                                "This installer is not compatible with this NidoOS device.",
                             )
                             if local_pkg_arch_incompatible
                             else (
                                 tx(
-                                    f"Từ chối thay thế gói hệ thống cốt lõi ({local_pkg_name}) bằng tệp .deb cục bộ chưa ký.",
-                                    f"Refused to replace core system package ({local_pkg_name}) with an unsigned local .deb.",
+                                    f"Không thể cài đặt: tệp này định thay thế thành phần hệ thống NidoOS ({local_pkg_name}).",
+                                    f"Cannot install: this file attempts to replace a core NidoOS component ({local_pkg_name}).",
                                 )
                                 if local_pkg_core_blocked
                                 else str(local_pkg_meta.get("summary") or str(pkg_file_cur))
@@ -6381,8 +6402,8 @@ def run_gtk_app(
 
                         local_guard_row = _make_plain_row(
                             Adw.ActionRow(),
-                            "Kiểm tra an toàn gói cục bộ",
-                            "Đang kiểm tra xung đột hệ thống...",
+                            "Kiểm tra độ an toàn",
+                            "Đang kiểm tra mức độ tương thích với NidoOS...",
                         )
                         local_pkg_group.add(local_guard_row)
 
@@ -6419,7 +6440,7 @@ def run_gtk_app(
                                         if safety["isCoreOverride"]:
                                             btn.remove_css_class("suggested-action")
                                             btn.add_css_class("destructive-action")
-                                            grow.set_title(tr("Cảnh báo gói cốt lõi"))
+                                            grow.set_title(tr("Cảnh báo thành phần hệ thống"))
                                         else:
                                             btn.remove_css_class("destructive-action")
                                             btn.add_css_class("suggested-action")
@@ -6434,7 +6455,7 @@ def run_gtk_app(
                         apps_page.append(local_pkg_group)
                     elif pkg_file_cur.suffix.lower() == ".flatpakref":
                         local_pkg_group = _make_group(
-                            title="Cài đặt ứng dụng Flatpak",
+                            title="Cài đặt ứng dụng từ tệp",
                             description=tx(
                                 f"Tệp đã mở: {pkg_file_cur.name}",
                                 f"Opened file: {pkg_file_cur.name}",
@@ -6454,8 +6475,8 @@ def run_gtk_app(
                 maint_group = _make_group()
                 maint_expander = _make_plain_row(
                     Adw.ExpanderRow(),
-                    "Cập nhật & Bảo trì hệ thống",
-                    "Tách riêng bản cập nhật NidoOS với vá bảo mật và nền tảng Ubuntu.",
+                    "Cập nhật hệ thống NidoOS",
+                    "Cập nhật tính năng mới, bản vá bảo mật và tối ưu hệ thống NidoOS.",
                 )
                 if hasattr(maint_expander, "set_expanded"):
                     maint_expander.set_expanded(False)
@@ -6615,7 +6636,7 @@ def run_gtk_app(
                 op_repair_btn.connect(
                     "clicked",
                     lambda _b: start_store_operation(
-                        tr("Khôi phục gói APT/dpkg"),
+                        tr("Sửa lỗi cài đặt ứng dụng"),
                         lambda h, cb: backend.app_store.repair_apt(handle=h, on_progress=cb),
                     ),
                 )
@@ -6898,9 +6919,9 @@ def run_gtk_app(
                         nido_sub = (
                             tr("Đang kiểm tra bản cập nhật NidoOS...")
                             if buckets is None
-                            else tr("Chưa thể kiểm tra kho gói NidoOS lúc này.")
+                            else tr("Chưa thể kiểm tra cập nhật NidoOS lúc này.")
                         )
-                        nido_row = _make_plain_row(Adw.ActionRow(), "Cập nhật NidoOS", nido_sub)
+                        nido_row = _make_plain_row(Adw.ActionRow(), "Tính năng NidoOS", nido_sub)
                         nido_row.add_suffix(
                             _make_maint_pill(
                                 tr("Đang kiểm tra") if buckets is None else tr("Chưa rõ"),
@@ -6910,14 +6931,12 @@ def run_gtk_app(
                     else:
                         nido_pkgs = buckets.get("nido", [])
                         if nido_pkgs:
-                            sample = ", ".join(str(p.get("package", "")) for p in nido_pkgs[:3])
-                            more = ", ..." if len(nido_pkgs) > 3 else ""
                             nido_row = _make_plain_row(
                                 Adw.ActionRow(),
-                                "Cập nhật NidoOS",
+                                "Tính năng NidoOS",
                                 tx(
-                                    f"Có {len(nido_pkgs)} gói NidoOS có bản mới ({sample}{more}).",
-                                    f"{len(nido_pkgs)} NidoOS package updates available ({sample}{more}).",
+                                    f"Có {len(nido_pkgs)} bản cập nhật mới cho NidoOS.",
+                                    f"{len(nido_pkgs)} NidoOS updates available.",
                                 ),
                             )
                             nido_btn = Gtk.Button(label=tr("Cập nhật NidoOS"), valign=Gtk.Align.CENTER)
@@ -6932,26 +6951,26 @@ def run_gtk_app(
                         else:
                             nido_row = _make_plain_row(
                                 Adw.ActionRow(),
-                                "Cập nhật NidoOS",
-                                "Các thành phần cốt lõi của NidoOS đều đang ở phiên bản mới nhất.",
+                                "Tính năng NidoOS",
+                                "Các tính năng và ứng dụng NidoOS đều đang ở phiên bản mới nhất.",
                             )
                             nido_row.add_suffix(_make_maint_pill(tr("Đã mới nhất"), "nido-badge-ok"))
                     maint_expander.add_row(nido_row)
                     rendered_maint_rows.append(nido_row)
 
-                    # 2. Ubuntu security & base system updates
+                    # 2. NidoOS security & core system updates
                     sec_auto = bool((maint_status or {}).get("securityUpdatesAuto"))
                     sec_note = (
-                        tr("Vá bảo mật tự động đang bật.")
+                        tr("Tự động cập nhật bảo mật đang bật.")
                         if sec_auto
-                        else tr("Vá bảo mật tự động chưa bật.")
+                        else tr("Tự động cập nhật bảo mật chưa bật.")
                     )
                     if buckets is None or not buckets.get("checked", True):
                         ub_sub = tx(
-                            f"Đang kiểm tra bản vá bảo mật và nền tảng Ubuntu. {sec_note}",
-                            f"Checking Ubuntu security patches and base system. {sec_note}",
+                            f"Đang kiểm tra bản vá bảo mật và cập nhật hệ thống NidoOS. {sec_note}",
+                            f"Checking NidoOS security patches and system updates. {sec_note}",
                         )
-                        ub_row = _make_plain_row(Adw.ActionRow(), "Vá bảo mật & nền tảng Ubuntu", ub_sub)
+                        ub_row = _make_plain_row(Adw.ActionRow(), "Bảo mật & nền tảng NidoOS", ub_sub)
                         ub_row.add_suffix(
                             _make_maint_pill(
                                 tr("Đang kiểm tra") if buckets is None else tr("Chưa rõ"),
@@ -6966,27 +6985,27 @@ def run_gtk_app(
                         if n_sec > 0 and n_sys > 0:
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
-                                "Vá bảo mật & nền tảng Ubuntu",
+                                "Bảo mật & nền tảng NidoOS",
                                 tx(
-                                    f"Có {n_sec} bản vá bảo mật và {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
-                                    f"{n_sec} security patches and {n_sys} Ubuntu base updates available. {sec_note}",
+                                    f"Có {n_sec} bản vá bảo mật và {n_sys} cập nhật hệ thống NidoOS mới. {sec_note}",
+                                    f"{n_sec} NidoOS security patches and {n_sys} system updates available. {sec_note}",
                                 ),
                             )
                             ub_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                             ub_btns.set_valign(Gtk.Align.CENTER)
-                            sec_btn = Gtk.Button(label=tr("Vá bảo mật"), valign=Gtk.Align.CENTER)
+                            sec_btn = Gtk.Button(label=tr("Cập nhật bảo mật"), valign=Gtk.Align.CENTER)
                             sec_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    tr("Cài đặt bản vá bảo mật Ubuntu"),
+                                    tr("Cập nhật bảo mật NidoOS"),
                                     lambda h, cb: backend.app_store.upgrade_scope("security", handle=h, on_progress=cb),
                                 ),
                             )
-                            ub_btn = Gtk.Button(label=tr("Cập nhật Ubuntu"), valign=Gtk.Align.CENTER)
+                            ub_btn = Gtk.Button(label=tr("Cập nhật hệ thống"), valign=Gtk.Align.CENTER)
                             ub_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    tr("Cập nhật bảo mật & nền tảng Ubuntu"),
+                                    tr("Cập nhật bảo mật & nền tảng NidoOS"),
                                     lambda h, cb: backend.app_store.upgrade_scope("ubuntu", handle=h, on_progress=cb),
                                 ),
                             )
@@ -6996,17 +7015,17 @@ def run_gtk_app(
                         elif n_sec > 0:
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
-                                "Vá bảo mật & nền tảng Ubuntu",
+                                "Bảo mật & nền tảng NidoOS",
                                 tx(
-                                    f"Có {n_sec} bản vá bảo mật Ubuntu cần cài đặt. {sec_note}",
-                                    f"{n_sec} Ubuntu security patches available. {sec_note}",
+                                    f"Có {n_sec} bản vá bảo mật NidoOS mới. {sec_note}",
+                                    f"{n_sec} NidoOS security patches available. {sec_note}",
                                 ),
                             )
-                            sec_btn = Gtk.Button(label=tr("Vá bảo mật"), valign=Gtk.Align.CENTER)
+                            sec_btn = Gtk.Button(label=tr("Cập nhật bảo mật"), valign=Gtk.Align.CENTER)
                             sec_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    tr("Cài đặt bản vá bảo mật Ubuntu"),
+                                    tr("Cập nhật bảo mật NidoOS"),
                                     lambda h, cb: backend.app_store.upgrade_scope("security", handle=h, on_progress=cb),
                                 ),
                             )
@@ -7014,17 +7033,17 @@ def run_gtk_app(
                         elif n_sys > 0:
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
-                                "Vá bảo mật & nền tảng Ubuntu",
+                                "Bảo mật & nền tảng NidoOS",
                                 tx(
-                                    f"Có {n_sys} bản cập nhật nền tảng Ubuntu. {sec_note}",
-                                    f"{n_sys} Ubuntu base system updates available. {sec_note}",
+                                    f"Có {n_sys} cập nhật hệ thống NidoOS mới. {sec_note}",
+                                    f"{n_sys} NidoOS system updates available. {sec_note}",
                                 ),
                             )
-                            ub_btn = Gtk.Button(label=tr("Cập nhật Ubuntu"), valign=Gtk.Align.CENTER)
+                            ub_btn = Gtk.Button(label=tr("Cập nhật hệ thống"), valign=Gtk.Align.CENTER)
                             ub_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
-                                    tr("Cập nhật bảo mật & nền tảng Ubuntu"),
+                                    tr("Cập nhật bảo mật & nền tảng NidoOS"),
                                     lambda h, cb: backend.app_store.upgrade_scope("ubuntu", handle=h, on_progress=cb),
                                 ),
                             )
@@ -7032,10 +7051,10 @@ def run_gtk_app(
                         else:
                             ub_row = _make_plain_row(
                                 Adw.ActionRow(),
-                                "Vá bảo mật & nền tảng Ubuntu",
+                                "Bảo mật & nền tảng NidoOS",
                                 tx(
-                                    f"Hệ thống nền tảng Ubuntu đã mới nhất. {sec_note}",
-                                    f"Ubuntu base system is up to date. {sec_note}",
+                                    f"Hệ thống và bảo mật NidoOS đã mới nhất. {sec_note}",
+                                    f"NidoOS security and core system are up to date. {sec_note}",
                                 ),
                             )
                             ub_row.add_suffix(_make_maint_pill(tr("Đã mới nhất"), "nido-badge-ok"))
@@ -7070,7 +7089,7 @@ def run_gtk_app(
                             rb_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Cần khởi động lại máy",
-                                "Bản cập nhật nhân hệ thống mới đã được cài đặt và sẽ áp dụng sau khi khởi động lại.",
+                                "Bản cập nhật hệ thống quan trọng đã sẵn sàng và sẽ áp dụng sau khi khởi động lại máy.",
                             )
                             rb_row.add_suffix(_make_maint_pill(tr("Chờ khởi động lại"), "nido-badge-warn"))
                             maint_expander.add_row(rb_row)
@@ -7080,10 +7099,9 @@ def run_gtk_app(
                     def worker() -> None:
                         ms = backend.app_store.probe_system_maintenance_status()
                         buckets = backend.app_store.probe_update_buckets()
-                        fw_t = tr("Sẵn sàng") if ms["fwupdAvailable"] else tr("Chưa bật")
                         maint_desc = tx(
-                            f"Tách riêng bản cập nhật NidoOS với vá bảo mật và nền tảng Ubuntu ({ms['hostArch']} · Phần cứng: {fw_t}).",
-                            f"Separates NidoOS updates from Ubuntu security patches and base packages ({ms['hostArch']} · Firmware: {fw_t}).",
+                            "Cập nhật tính năng mới, bản vá bảo mật và tối ưu hệ thống NidoOS.",
+                            "Install new NidoOS features, security patches, and system improvements.",
                         )
                         if online_search and query.strip():
                             fetched = backend.app_store.search_packages_native_first(
@@ -7324,7 +7342,7 @@ def run_gtk_app(
                             hw_driver_btn.set_sensitive(True)
                             hw_driver_row.set_subtitle(info["summary"])
                             if info["needsInstall"]:
-                                hw_driver_btn.set_label(tr("Cài driver tối ưu"))
+                                hw_driver_btn.set_label(tr("Cài trình điều khiển"))
                                 hw_driver_btn.add_css_class("suggested-action")
                             else:
                                 hw_driver_btn.set_label(tr("Kiểm tra & cài"))
@@ -7643,20 +7661,20 @@ def run_gtk_app(
                 attach_btn.add_css_class("flat")
                 attach_btn.add_css_class("nido-chip-btn")
                 paste_cb_btn = Gtk.Button(icon_name="edit-paste-symbolic")
-                paste_cb_btn.set_tooltip_text(tr("Dán nội dung từ bộ nhớ tạm (Clipboard) vào ô nhập"))
+                paste_cb_btn.set_tooltip_text(tr("Dán nội dung vừa sao chép vào ô nhập"))
                 paste_cb_btn.add_css_class("flat")
                 paste_cb_btn.add_css_class("nido-chip-btn")
 
                 def _on_paste_cb(_b: Gtk.Button) -> None:
                     ok_cb, cb_txt = backend.read_clipboard_text()
                     if not ok_cb or not cb_txt.strip():
-                        _add_toast(toast_overlay, "Clipboard hiện đang trống.")
+                        _add_toast(toast_overlay, "Bộ nhớ tạm hiện đang trống.")
                         return
                     start_i, end_i = comp_buf.get_bounds()
                     cur = comp_buf.get_text(start_i, end_i, False)
                     sep = "\n\n" if cur.strip() else ""
                     comp_buf.set_text(cur + sep + cb_txt.strip()[:4000])
-                    _add_toast(toast_overlay, "Đã dán nội dung từ Clipboard.")
+                    _add_toast(toast_overlay, "Đã dán nội dung từ bộ nhớ tạm.")
 
                 paste_cb_btn.connect("clicked", _on_paste_cb)
                 hint_full = tr("Gợi ý: Nhắc tôi họp lúc 15:00 · Tìm tệp báo cáo · Ghi chú · Đính kèm ảnh để nhận diện chữ")
@@ -8638,7 +8656,7 @@ def run_gtk_app(
                     title_e = _make_plain_row(Adw.EntryRow(), "Nội dung")
                     when_e = _make_plain_row(Adw.EntryRow(), "Thời gian")
                     when_e.set_text(tr("sau 30 phút"))
-                    cal_sw_row = _make_plain_row(Adw.SwitchRow(), "Thêm vào Lịch GNOME", "Hiển thị trong ứng dụng Lịch của NidoOS")
+                    cal_sw_row = _make_plain_row(Adw.SwitchRow(), "Thêm vào Lịch NidoOS", "Hiển thị trong ứng dụng Lịch của NidoOS")
                     cal_sw_row.set_active(True)
                     grp.add(title_e)
                     grp.add(when_e)
@@ -8816,7 +8834,7 @@ def run_gtk_app(
                     elif not agent_ready:
                         gate_row.set_title(tr("Chưa đăng nhập tài khoản AI"))
                         gate_row.set_subtitle(
-                            tr("Công cụ cục bộ vẫn sẵn sàng. Đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT hoặc Ollama để dùng AI.")
+                            tr("Các tiện ích sẵn có vẫn hoạt động bình thường. Đăng nhập Tài khoản Nido, Google, ChatGPT hoặc bật AI ngoại tuyến để dùng Trợ lý AI.")
                         )
                         gate_btn.set_label(tr("Mở Cài đặt"))
                     pill_label, pill_level = backend.get_assistant_source_pill(ai_on=ai_on)
@@ -9019,7 +9037,7 @@ def run_gtk_app(
                 )
                 ob_apikey_expander = _make_plain_row(
                     Adw.ExpanderRow(),
-                    "Khóa API cá nhân (tùy chọn)",
+                    "Khóa kết nối AI cá nhân (tùy chọn)",
                     "Dùng cho đọc ảnh thông minh và dự phòng kết nối",
                 )
                 ob_apikey_expander.set_expanded(False)
@@ -9512,10 +9530,10 @@ def run_gtk_app(
                 if store_h is not None and not getattr(store_h, "safe_to_cancel", True):
                     if hasattr(Adw, "AlertDialog"):
                         dlg_pkg = Adw.AlertDialog(
-                            heading=tr("Đang cài đặt gói hệ thống"),
+                            heading=tr("Đang hoàn tất cài đặt"),
                             body=tr(
-                                "Hệ thống đang ghi gói phần mềm (dpkg). Đóng cửa sổ lúc này có thể "
-                                "che mất thanh tiến trình; tác vụ gói vẫn tiếp tục hoàn tất an toàn."
+                                "NidoOS đang hoàn tất cài đặt ứng dụng. Đóng cửa sổ lúc này chỉ ẩn thanh tiến trình; "
+                                "quá trình cài đặt vẫn tiếp tục an toàn."
                             ),
                         )
                         dlg_pkg.add_response("wait", tr("Đợi hoàn tất"))

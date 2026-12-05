@@ -614,7 +614,7 @@ def query_calendar_events(
                                         "timeLabel": tx("Cả ngày", "All day") if all_day else occ.strftime("%H:%M"),
                                         "dateLabel": occ.strftime("%d/%m"),
                                         "location": location,
-                                        "source": "Lịch GNOME",
+                                        "source": "Lịch NidoOS",
                                     }
                                 )
                 cur_ev = None
@@ -654,9 +654,9 @@ def query_calendar_events(
         if not ics_files:
             reply = tx(
                 f"Không có sự kiện hay nhắc việc nào cho **{scope_label}**.\n"
-                "Mẹo: Bạn có thể kết nối tài khoản Google/Nextcloud trong *Cài đặt GNOME → Tài khoản trực tuyến* để đồng bộ Lịch.",
+                "Mẹo: Bạn có thể kết nối tài khoản Google/Nextcloud trong *Cài đặt NidoOS → Tài khoản trực tuyến* để đồng bộ Lịch.",
                 f"No events or reminders for **{scope_label}**.\n"
-                "Tip: Connect your Google/Nextcloud account in *GNOME Settings → Online Accounts* to sync your calendar.",
+                "Tip: Connect your Google/Nextcloud account in *NidoOS Settings → Online Accounts* to sync your calendar.",
             )
         else:
             reply = tx(
@@ -668,7 +668,7 @@ def query_calendar_events(
         for ev in events:
             prefix = f"{ev['dateLabel']} {ev['timeLabel']}" if scope == "week" else ev["timeLabel"]
             loc_part = f" · _{ev['location']}_" if ev["location"] else ""
-            src_part = tx(" (Nhắc việc)", " (Reminder)") if ev["source"] != "Lịch GNOME" else ""
+            src_part = tx(" (Nhắc việc)", " (Reminder)") if ev["source"] != "Lịch NidoOS" else ""
             lines.append(f"- **{prefix}** — {ev['title']}{loc_part}{src_part}")
         reply = "\n".join(lines)
 
@@ -2423,7 +2423,7 @@ def try_instant_local_command(
             "handled": True,
             "reply": cal_res["reply"],
             "actions": [
-                {"kind": "open_app", "label": tx("Mở Lịch GNOME", "Open GNOME Calendar"), "command": "gnome-calendar", "path": ""},
+                {"kind": "open_app", "label": tx("Mở Lịch NidoOS", "Open NidoOS Calendar"), "command": "gnome-calendar", "path": ""},
             ],
             "tier": "local",
         }
@@ -2439,10 +2439,10 @@ def try_instant_local_command(
                 "reply": tx(
                     f"**Đã đặt nhắc việc:** {rem['title']}\n"
                     f"- **Thời điểm:** {rem_res['formattedTime']}\n"
-                    "- Đã đồng bộ vào **Lịch GNOME** và hẹn giờ hệ thống (0 MB RAM khi chờ).",
+                    "- Đã đồng bộ vào **Lịch NidoOS** và tự động nhắc đúng giờ.",
                     f"**Reminder scheduled:** {rem['title']}\n"
                     f"- **Time:** {rem_res['formattedTime']}\n"
-                    "- Synced to **GNOME Calendar** and system timer (0 MB idle RAM).",
+                    "- Synced to **NidoOS Calendar** with automatic alert.",
                 ),
                 "actions": [
                     {
@@ -2713,20 +2713,20 @@ def try_instant_local_command(
         sync_card = _act.stage_pending_action(
             home,
             "browser_policy_sync",
-            title=tx("Đồng bộ cấu hình Browser Companion", "Sync Browser Companion Policy"),
+            title=tx("Kết nối Tiện ích trình duyệt Nido", "Connect Nido Browser Extension"),
             summary=tx(
-                "Cài đặt hoặc cập nhật cấu hình kết nối an toàn giữa NidoAgent và Firefox.",
-                "Install or update the Firefox policy linking NidoAgent Browser Companion.",
+                "Bật tự động kết nối Trợ lý Nido với trình duyệt Firefox.",
+                "Automatically connect Nido Assistant to Firefox.",
             ),
             payload={},
             destructive=False,
-            confirm_label=tx("Đồng bộ ngay", "Sync now"),
+            confirm_label=tx("Kết nối ngay", "Connect now"),
         )
         return {
             "handled": True,
             "reply": tx(
-                "Đã chuẩn bị tác vụ **đồng bộ cấu hình Browser Companion** cho Firefox. Bấm **Đồng bộ ngay** bên dưới để thực hiện.",
-                "Prepared **Browser Companion Firefox policy sync**. Click **Sync now** below to run it.",
+                "Đã sẵn sàng **kết nối Tiện ích trình duyệt Nido** cho Firefox. Bấm **Kết nối ngay** bên dưới để thực hiện.",
+                "Prepared **Nido Browser Extension setup** for Firefox. Click **Connect now** below to run it.",
             ),
             "actions": [sync_card],
             "tier": "local",
@@ -2805,11 +2805,11 @@ def try_instant_local_command(
                 _act.stage_pending_action(
                     home,
                     "system_update",
-                    title=tx(f"Cập nhật {up['count']} gói phần mềm", f"Update {up['count']} package(s)"),
+                    title=tx(f"Cập nhật {up['count']} mục mới cho NidoOS", f"Install {up['count']} NidoOS update(s)"),
                     summary=up["summary"],
                     payload={"packages": up.get("packages", [])[:30]},
                     destructive=False,
-                    confirm_label=tx("Mở tab Ứng dụng để cập nhật", "Open Apps tab to update"),
+                    confirm_label=tx("Mở mục Ứng dụng để cập nhật", "Open Apps to update"),
                 )
             )
         return {"handled": True, "reply": up["summary"], "actions": acts, "tier": "local"}
@@ -4156,14 +4156,14 @@ def parse_and_execute_ai_actions(
                 _act.stage_pending_action(
                     home,
                     "browser_policy_sync",
-                    title=tx("Đồng bộ cấu hình Browser Companion", "Sync Browser Companion Policy"),
+                    title=tx("Kết nối Tiện ích trình duyệt Nido", "Connect Nido Browser Extension"),
                     summary=tx(
-                        "Cài đặt hoặc cập nhật cấu hình kết nối an toàn giữa NidoAgent và Firefox.",
-                        "Install or update the Firefox policy linking NidoAgent Browser Companion.",
+                        "Bật tự động kết nối Trợ lý Nido với trình duyệt Firefox.",
+                        "Automatically connect Nido Assistant to Firefox.",
                     ),
                     payload={},
                     destructive=False,
-                    confirm_label=tx("Đồng bộ ngay", "Sync now"),
+                    confirm_label=tx("Kết nối ngay", "Connect now"),
                 )
             )
         elif act == "agent_capabilities":

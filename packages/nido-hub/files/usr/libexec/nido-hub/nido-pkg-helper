@@ -269,12 +269,12 @@ def validate_local_deb_policy(
 ) -> list[str]:
     clean_pkg = pkg_label.strip()
     if not clean_pkg or not PKG_NAME_RE.match(clean_pkg):
-        raise ValueError(_tx(f"Tên gói Debian không hợp lệ: {pkg_label!r}", f"Invalid Debian package name: {pkg_label!r}"))
+        raise ValueError(_tx(f"Tên ứng dụng không hợp lệ: {pkg_label!r}", f"Invalid application name: {pkg_label!r}"))
     if clean_pkg in CORE_UNREPLACEABLE_PACKAGES:
         raise ValueError(
             _tx(
-                f"Từ chối thay thế gói hệ thống cốt lõi bằng .deb cục bộ chưa ký: {clean_pkg}",
-                f"Refused to replace core system package with an unsigned local .deb: {clean_pkg}",
+                f"Không thể thay thế thành phần hệ thống NidoOS ({clean_pkg}) bằng tệp cài đặt ngoài kho chính thức.",
+                f"Cannot replace core NidoOS component ({clean_pkg}) with an unofficial installer.",
             )
         )
     norm_deb_arch = normalize_deb_arch(deb_arch)
@@ -282,8 +282,8 @@ def validate_local_deb_policy(
     if norm_deb_arch and norm_deb_arch not in ("all", norm_host_arch):
         raise ValueError(
             _tx(
-                f"Gói .deb dành cho kiến trúc {deb_arch}, không tương thích với máy tính hiện tại ({norm_host_arch}).",
-                f"This .deb package targets {deb_arch} and is incompatible with this device ({norm_host_arch}).",
+                "Tệp cài đặt này không tương thích với dòng máy NidoOS hiện tại.",
+                "This installer is not compatible with this NidoOS device.",
             )
         )
     removed = parse_apt_sim_removals(sim_output)
@@ -291,8 +291,8 @@ def validate_local_deb_policy(
     if blocked_rem:
         raise ValueError(
             _tx(
-                f"Từ chối cài đặt: gói cục bộ này xung đột và yêu cầu gỡ bỏ gói hệ thống quan trọng: {', '.join(blocked_rem)}",
-                f"Install blocked: this local package conflicts with protected system packages: {', '.join(blocked_rem)}",
+                f"Không thể cài đặt vì tệp này xung đột với thành phần quan trọng của NidoOS: {', '.join(blocked_rem)}",
+                f"Cannot install because this installer conflicts with essential NidoOS components: {', '.join(blocked_rem)}",
             )
         )
     return removed
@@ -521,8 +521,8 @@ def setup_vendor_repo(
         25,
         True,
         _tx(
-            f"Đã cấu hình kho chính chủ {vendor['name']} ({host_arch}).",
-            f"Configured official repository for {vendor['name']} ({host_arch}).",
+            f"Đã kết nối nguồn chính hãng {vendor['name']}.",
+            f"Connected official source for {vendor['name']}.",
         ),
     )
     return vendor
@@ -547,7 +547,7 @@ def _run_apt_streaming(argv: list[str], phase_label: str, start_pct: int, end_pc
 
     def _on_cancel_signal(_signum: int, _frame: Any) -> None:
         if safe_cancel and proc.poll() is None:
-            emit_progress(phase_label, 0, False, _tx("Đã hủy thao tác APT an toàn.", "Package operation canceled safely."))
+            emit_progress(phase_label, 0, False, _tx("Đã hủy thao tác cài đặt an toàn.", "Installation canceled safely."))
             try:
                 proc.terminate()
             except OSError:
@@ -588,12 +588,12 @@ def _run_apt_streaming(argv: list[str], phase_label: str, start_pct: int, end_pc
         signal.signal(signal.SIGINT, prev_sigint)
 
     if rc == 0:
-        emit_progress(phase_label, end_pct, False, _tx("Hoàn tất thao tác APT.", "Package operation completed."))
+        emit_progress(phase_label, end_pct, False, _tx("Đã hoàn tất.", "Completed."))
     return rc
 
 
 def run_apt_update() -> int:
-    emit_progress("apt-update", 28, True, _tx("Đang cập nhật chỉ mục kho gói APT...", "Refreshing package index..."))
+    emit_progress("apt-update", 28, True, _tx("Đang kiểm tra danh sách ứng dụng và bản cập nhật NidoOS...", "Checking NidoOS apps and updates..."))
     return _run_apt_streaming(
         ["apt-get", "-o", "DPkg::Lock::Timeout=120", "update"],
         "apt-update",
@@ -741,8 +741,8 @@ def main(argv: list[str] | None = None) -> int:
             if blocked:
                 raise ValueError(
                     _tx(
-                        f"Không cho phép gỡ gói hệ thống quan trọng: {', '.join(blocked)}",
-                        f"Cannot remove protected system package(s): {', '.join(blocked)}",
+                        f"Không cho phép gỡ thành phần hệ thống NidoOS: {', '.join(blocked)}",
+                        f"Cannot remove core NidoOS component(s): {', '.join(blocked)}",
                     )
                 )
             if args.dry_run:
@@ -772,7 +772,7 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc == 0:
-                emit_progress("done", 100, False, _tx("Đã cập nhật toàn bộ gói hệ thống APT.", "All system packages updated."))
+                emit_progress("done", 100, False, _tx("Đã cập nhật xong toàn bộ hệ thống NidoOS.", "NidoOS system update complete."))
             return rc
 
         if args.action == "refresh-apt":
@@ -809,9 +809,9 @@ def main(argv: list[str] | None = None) -> int:
 
             targets = select_upgradable_packages_for_scope(sim.stdout or "", scope)
             empty_msgs = {
-                "nido": _tx("Các gói hệ thống NidoOS đều đang ở phiên bản mới nhất.", "All NidoOS system packages are up to date."),
-                "security": _tx("Không có bản vá bảo mật Ubuntu mới.", "No new Ubuntu security patches."),
-                "ubuntu": _tx("Hệ thống nền tảng Ubuntu đều đang ở phiên bản mới nhất.", "Ubuntu base system packages are up to date."),
+                "nido": _tx("Các tính năng NidoOS đều đang ở phiên bản mới nhất.", "All NidoOS features are up to date."),
+                "security": _tx("Hệ thống bảo mật NidoOS đang ở phiên bản mới nhất.", "NidoOS security is up to date."),
+                "ubuntu": _tx("Hệ thống nền tảng NidoOS đang ở phiên bản mới nhất.", "NidoOS core system is up to date."),
             }
             if not targets:
                 emit_progress("done", 100, False, empty_msgs[scope])
@@ -843,8 +843,8 @@ def main(argv: list[str] | None = None) -> int:
             if blocked_remv:
                 raise ValueError(
                     _tx(
-                        f"Thao tác cập nhật bị chặn vì ảnh hưởng gói hệ thống quan trọng: {', '.join(blocked_remv)}",
-                        f"Update blocked because it would remove protected system packages: {', '.join(blocked_remv)}",
+                        f"Thao tác cập nhật bị chặn vì ảnh hưởng thành phần hệ thống NidoOS: {', '.join(blocked_remv)}",
+                        f"Update blocked because it would remove core NidoOS components: {', '.join(blocked_remv)}",
                     )
                 )
 
@@ -889,9 +889,9 @@ def main(argv: list[str] | None = None) -> int:
                         except (OSError, subprocess.SubprocessError):
                             pass
                 done_msgs = {
-                    "nido": _tx("Đã cập nhật xong các gói NidoOS.", "Updated NidoOS packages."),
-                    "security": _tx("Đã cài đặt xong các bản vá bảo mật Ubuntu.", "Installed Ubuntu security updates."),
-                    "ubuntu": _tx("Đã cập nhật xong bảo mật và nền tảng Ubuntu.", "Updated Ubuntu security and base packages."),
+                    "nido": _tx("Đã cập nhật xong các tính năng NidoOS.", "Updated NidoOS features."),
+                    "security": _tx("Đã cài đặt xong các bản vá bảo mật NidoOS.", "Installed NidoOS security patches."),
+                    "ubuntu": _tx("Đã cập nhật xong bảo mật và nền tảng NidoOS.", "Updated NidoOS security and core system."),
                 }
                 emit_progress("done", 100, False, done_msgs[scope])
             return rc
@@ -900,9 +900,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.dry_run:
                 emit_progress("done", 100, False, "Dry-run OK: repair-apt")
                 return 0
-            emit_progress("apt-repair", 15, False, _tx("Đang chạy dpkg --configure -a...", "Running dpkg --configure -a..."))
+            emit_progress("apt-repair", 15, False, _tx("Đang kiểm tra và hoàn tất cài đặt còn dang dở...", "Finishing pending installations..."))
             rc1 = _run_apt_streaming(["dpkg", "--configure", "-a"], "apt-repair", 15, 55)
-            emit_progress("apt-repair", 56, False, _tx("Đang chạy apt-get install -f -y...", "Running apt-get install -f -y..."))
+            emit_progress("apt-repair", 56, False, _tx("Đang tự động sửa lỗi phụ thuộc ứng dụng...", "Repairing app dependencies..."))
             rc2 = _run_apt_streaming(
                 ["apt-get", *APT_NONINTERACTIVE_OPTS, "install", "-f", "-y"],
                 "apt-repair",
@@ -910,14 +910,14 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc1 == 0 and rc2 == 0:
-                emit_progress("done", 100, False, _tx("Đã khôi phục trạng thái gói APT/dpkg thành công.", "Package repair completed."))
+                emit_progress("done", 100, False, _tx("Đã sửa lỗi cài đặt ứng dụng thành công.", "App installation repair completed."))
                 return 0
             return rc2 or rc1
 
         if args.action == "install-local-deb":
             deb_file = Path(args.deb_path).expanduser().resolve(strict=True)
             if not deb_file.is_file() or deb_file.suffix.lower() != ".deb":
-                raise ValueError(_tx(f"Tệp gói .deb không hợp lệ: {deb_file}", f"Invalid .deb package file: {deb_file}"))
+                raise ValueError(_tx(f"Tệp cài đặt không hợp lệ: {deb_file.name}", f"Invalid installer file: {deb_file.name}"))
             # Validate authentic Debian binary archive header & Architecture before passing to apt-get
             chk = subprocess.run(
                 ["dpkg-deb", "--show", "--showformat=${Package}\n${Architecture}\n", str(deb_file)],
@@ -929,7 +929,7 @@ def main(argv: list[str] | None = None) -> int:
             pkg_label = chk_lines[0] if len(chk_lines) >= 1 else ""
             deb_arch = chk_lines[1] if len(chk_lines) >= 2 else ""
             if chk.returncode != 0 or not pkg_label:
-                raise ValueError(_tx(f"Tệp không phải gói Debian (.deb) hợp lệ: {deb_file.name}", f"Not a valid Debian package (.deb): {deb_file.name}"))
+                raise ValueError(_tx(f"Tệp cài đặt bị hỏng hoặc không hợp lệ: {deb_file.name}", f"Corrupted or invalid installer file: {deb_file.name}"))
             host_arch = detect_host_arch()
             validate_local_deb_policy(pkg_label, deb_arch, host_arch)
             if args.dry_run:
@@ -964,7 +964,7 @@ def main(argv: list[str] | None = None) -> int:
                 98,
             )
             if rc == 0:
-                emit_progress("done", 100, False, _tx(f"Đã cài đặt gói cục bộ: {pkg_label}", f"Installed local package: {pkg_label}"))
+                emit_progress("done", 100, False, _tx(f"Đã cài đặt thành công {pkg_label}.", f"Installed {pkg_label}."))
             return rc
 
         if args.action == "ensure-flathub":
@@ -992,7 +992,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if rc != 0:
                     return rc
-            emit_progress("flathub", 90, True, _tx("Đang đăng ký kho Flathub (không cài sẵn ứng dụng)...", "Configuring Flathub repository..."))
+            emit_progress("flathub", 90, True, _tx("Đang kết nối kho ứng dụng mở rộng NidoOS...", "Connecting NidoOS extended app library..."))
             res = subprocess.run(
                 ["flatpak", "remote-add", "--if-not-exists", "flathub", FLATHUB_REPO_URL],
                 capture_output=True,
@@ -1000,7 +1000,7 @@ def main(argv: list[str] | None = None) -> int:
                 check=False,
             )
             if res.returncode == 0:
-                emit_progress("done", 100, False, _tx("Đã sẵn sàng Flathub.", "Flathub is ready."))
+                emit_progress("done", 100, False, _tx("Đã sẵn sàng kho ứng dụng mở rộng.", "Extended app library is ready."))
             else:
                 print((res.stderr or res.stdout).strip(), file=sys.stderr)
             return res.returncode
@@ -1014,9 +1014,9 @@ def main(argv: list[str] | None = None) -> int:
             if not q_uri.startswith(("ipp://", "ipps://", "usb://", "socket://", "lpd://", "dnssd://")) or any(
                 c.isspace() for c in q_uri
             ):
-                raise ValueError(_tx(f"URI máy in không hợp lệ: {q_uri!r}", f"Invalid printer URI: {q_uri!r}"))
+                raise ValueError(_tx(f"Địa chỉ máy in không hợp lệ: {q_uri!r}", f"Invalid printer address: {q_uri!r}"))
             if ".." in q_model or not re.match(r"^[A-Za-z0-9._:/+-]{3,160}$", q_model):
-                raise ValueError(_tx(f"Adapter/PPD máy in không hợp lệ: {q_model!r}", f"Invalid printer driver/PPD: {q_model!r}"))
+                raise ValueError(_tx(f"Trình điều khiển máy in không hợp lệ: {q_model!r}", f"Invalid printer driver: {q_model!r}"))
             if args.dry_run:
                 emit_progress(
                     "done",
@@ -1025,7 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"Dry-run OK: configure-printer {q_name} -> {q_uri} ({q_model})",
                 )
                 return 0
-            emit_progress("printer", 30, True, _tx("Đang kích hoạt dịch vụ in CUPS & IPP-USB...", "Starting printing services (CUPS & IPP-USB)..."))
+            emit_progress("printer", 30, True, _tx("Đang bật dịch vụ in ấn NidoOS...", "Starting NidoOS printing services..."))
             systemctl = shutil.which("systemctl")
             if systemctl:
                 for svc in ("cups", "avahi-daemon", "ipp-usb"):
@@ -1036,8 +1036,8 @@ def main(argv: list[str] | None = None) -> int:
                     )
             lpadmin = shutil.which("lpadmin")
             if not lpadmin:
-                raise RuntimeError(_tx("Không tìm thấy lệnh lpadmin (gói cups).", "lpadmin command not found (cups package missing)."))
-            emit_progress("printer", 70, False, _tx(f"Đang gắn adapter {q_model} cho {q_name}...", f"Configuring driver {q_model} for {q_name}..."))
+                raise RuntimeError(_tx("Dịch vụ in ấn NidoOS chưa sẵn sàng trên máy này.", "Printing service is not available on this device."))
+            emit_progress("printer", 70, False, _tx(f"Đang thiết lập trình điều khiển cho máy in {q_name}...", f"Configuring driver for printer {q_name}..."))
             res = subprocess.run(
                 [lpadmin, "-p", q_name, "-E", "-v", q_uri, "-m", q_model],
                 capture_output=True,
@@ -1089,7 +1089,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 payload = json.loads(raw_in)
             except Exception as exc:
-                raise ValueError(_tx("Dữ liệu JSON kết nối tổ chức không hợp lệ.", "Invalid organization enrollment JSON.")) from exc
+                raise ValueError(_tx("Tệp cấu hình kết nối tổ chức không hợp lệ.", "Invalid organization configuration file.")) from exc
             if not isinstance(payload, dict):
                 raise ValueError(_tx("Định dạng dữ liệu kết nối không hợp lệ.", "Invalid enrollment data format."))
 
@@ -1102,7 +1102,7 @@ def main(argv: list[str] | None = None) -> int:
             if not server.startswith("https://") or not re.fullmatch(r"https://[A-Za-z0-9._:\-\[\]/]+", server):
                 raise ValueError(_tx("Địa chỉ máy chủ bắt buộc dùng HTTPS và không chứa ký tự lạ.", "Server URL must use HTTPS with valid characters."))
             if not token or len(token) > 256 or any(ch.isspace() for ch in token):
-                raise ValueError(_tx("Mã kích hoạt thiết bị không hợp lệ.", "Invalid device enrollment token."))
+                raise ValueError(_tx("Mã kích hoạt thiết bị không hợp lệ.", "Invalid device activation code."))
             if not re.fullmatch(r"[A-Za-z0-9._-]{0,64}", group):
                 raise ValueError(_tx("Tên nhóm hoặc phòng máy chứa ký tự không hợp lệ.", "Group or lab name contains invalid characters."))
             if not re.fullmatch(r"[A-Za-z0-9.-]{0,63}", hostname):

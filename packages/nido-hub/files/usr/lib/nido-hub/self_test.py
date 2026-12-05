@@ -613,7 +613,7 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         op_commit = OperationHandle(label="commit-op")
         op_commit.set_safe_to_cancel(False)
         ok_commit_cancel, cancel_reason = op_commit.cancel()
-        assert ok_commit_cancel is False and "dpkg" in cancel_reason
+        assert ok_commit_cancel is False and "bảo toàn" in cancel_reason and "dpkg" not in cancel_reason, cancel_reason
 
         # Verify Hardware-Aware AI Discovery, Vision Detection, Capability Matrix & Live Verify
         hw_low = HardwareProfile("arm64", 4, 4.0, 14.0, "Virtio GPU (VM)", 0.0, "cloud-first")
@@ -675,7 +675,7 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
             local_base_url=OLLAMA_DEFAULT_BASE_URL,
             http_getter=lambda _u, _h, _t: (200, {"models": []}, ""),
         )
-        assert v_empty["ok"] is False and "0 model" in v_empty["message"]
+        assert v_empty["ok"] is False and "chưa tải mô hình" in v_empty["message"], v_empty
         v_vision = live_verify_backend(
             "local",
             local_base_url=OLLAMA_DEFAULT_BASE_URL,
@@ -829,9 +829,9 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
             agy_only_agents,
         )
         assert caps_dual_ol_agy["nidobox_ocr"]["ready"] is True
-        assert "Ollama" in caps_dual_ol_agy["nidobox_ocr"]["detail"]
+        assert "AI ngoại tuyến" in caps_dual_ol_agy["nidobox_ocr"]["detail"]
         assert "LOCAL" not in caps_dual_ol_agy["nidobox_ocr"]["detail"]
-        assert "Ollama" in caps_dual_ol_agy["nidooffice_ai"]["detail"] and "Google / Gemini" in caps_dual_ol_agy["nidooffice_ai"]["detail"]
+        assert "AI ngoại tuyến" in caps_dual_ol_agy["nidooffice_ai"]["detail"] and "Google / Gemini" in caps_dual_ol_agy["nidooffice_ai"]["detail"]
         for ck_check in ("nidobox_ocr", "nidooffice_ai", "nidoagent"):
             c_entry = caps_dual_ol_agy[ck_check]
             assert 0 < len(c_entry.get("summary", "")) <= 42, c_entry
@@ -3471,6 +3471,20 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
             assert by_id["email"]["setupState"] == "needs_setup" and by_id["email"]["launchCmd"] in {"hylki", "geary"}, by_id["email"]
             assert by_id["nidocut"]["setupState"] == "needs_install" and by_id["nidocut"]["actionKind"] == "install", by_id["nidocut"]
             assert all("`" not in e["summary"] and not e["summary"].endswith("(") for e in kb_list), kb_list
+
+        # v0.3.7 End-user NidoOS brand hygiene guard (zero Ubuntu / Flathub / APT / dpkg / Polkit / Ollama jargon)
+        from app_store import SOURCE_LABELS_EN
+
+        for src_dict in (SOURCE_LABELS, SOURCE_LABELS_EN):
+            for sv in src_dict.values():
+                for bad in ("Ubuntu", "Flathub", "Flatpak", "APT", "dpkg"):
+                    assert bad.lower() not in sv.lower(), f"Jargon leaked in SOURCE_LABELS: {sv!r}"
+        for _, prov_lbl in app_mod.PROVIDERS:
+            for bad in ("Khóa API", "Ollama", "Ubuntu"):
+                assert bad.lower() not in prov_lbl.lower(), f"Jargon leaked in PROVIDERS: {prov_lbl!r}"
+        for bc_s in (bc_st0["summaryVi"], bc_st0["summaryEn"], bc_st1["summaryVi"], bc_st1["summaryEn"]):
+            for bad in ("Native Host", "AMO Unlisted", "sudo apt", "nido-browser-companion", "Policy"):
+                assert bad.lower() not in bc_s.lower(), f"Jargon leaked in Browser Extension summary: {bc_s!r}"
     finally:
         i18n.set_lang("vi")
 

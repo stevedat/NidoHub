@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=NidoHub & NidoAgent
-Name[vi]=NidoHub — Trung tâm Ứng dụng & NidoAgent
-Comment=Software Center, AI Setup, and NidoAgent Workspace
+Name=NidoHub
+Name[vi]=NidoHub — Trung tâm NidoOS
+Comment=NidoOS Assistant, Apps, Printers, and Settings
 Comment[vi]=Trợ lý AI, Kho ứng dụng, Máy in và Cài đặt NidoOS
 Exec=/usr/bin/nido-hub %U
 Icon=com.nidoholdings.NidoHub

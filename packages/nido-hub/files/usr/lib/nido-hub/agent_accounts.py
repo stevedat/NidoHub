@@ -279,17 +279,17 @@ class NidoSecretStore:
         mode = self.detect_mode()
         if mode == "linux-libsecret":
             return tx(
-                "GNOME Keyring (libsecret — mã hóa theo phiên)",
-                "GNOME Keyring (libsecret — session-encrypted)",
+                "Kho bảo mật NidoOS",
+                "NidoOS Keyring",
             )
         if mode == "macos-keychain":
             return tx(
-                "macOS Keychain (mã hóa hệ thống)",
-                "macOS Keychain (system-encrypted)",
+                "macOS Keychain",
+                "macOS Keychain",
             )
         return tx(
-            "Tệp cục bộ ~/.nidoai/.env.local (0600 — fallback headless)",
-            "Local file ~/.nidoai/.env.local (0600 fallback)",
+            "Kho lưu trữ bảo mật trên máy",
+            "Secure local storage",
         )
 
     def get_secret(self, key: str) -> str | None:
@@ -384,8 +384,8 @@ class ManagedAgentSpec:
 MANAGED_AGENT_SPECS: tuple[ManagedAgentSpec, ...] = (
     ManagedAgentSpec(
         id="agy",
-        display_name="Google Antigravity CLI (Google AI Ultra / Pro / Free)",
-        subtitle="Thay thế Gemini CLI cá nhân. Cài 1 chạm kèm xác thực SHA-512 (không cần root) — đăng nhập gói Google AI Ultra/Pro dùng cho NidoOffice & NidoAgent.",
+        display_name="Google / Gemini",
+        subtitle="Đăng nhập bằng tài khoản Google để dùng Trợ lý AI trên NidoOffice và NidoOS.",
         binary_name="agy",
         npm_package="",
         auth_method="antigravity-oauth",
@@ -394,8 +394,8 @@ MANAGED_AGENT_SPECS: tuple[ManagedAgentSpec, ...] = (
     ),
     ManagedAgentSpec(
         id="codex",
-        display_name="OpenAI Codex (ChatGPT Free / Plus / Pro)",
-        subtitle="Chạy chính thức qua codex CLI, NidoOffice & NidoAgent (System Browser OAuth, không cần root).",
+        display_name="ChatGPT / OpenAI",
+        subtitle="Đăng nhập bằng tài khoản ChatGPT trên trình duyệt cho NidoOffice và NidoOS.",
         binary_name="codex",
         npm_package="@openai/codex",
         auth_method="chatgpt-oauth",
@@ -403,8 +403,8 @@ MANAGED_AGENT_SPECS: tuple[ManagedAgentSpec, ...] = (
     ),
     ManagedAgentSpec(
         id="claude",
-        display_name="Anthropic Claude Code (Free / Pro / Max)",
-        subtitle="Chạy trực tiếp qua claude CLI chính chủ, NidoOffice & NidoAgent (không proxy OAuth trái phép).",
+        display_name="Claude / Anthropic",
+        subtitle="Đăng nhập bằng tài khoản Claude chính chủ cho NidoOffice và NidoOS.",
         binary_name="claude",
         npm_package="@anthropic-ai/claude-code",
         auth_method="subscription-oauth",
@@ -413,9 +413,9 @@ MANAGED_AGENT_SPECS: tuple[ManagedAgentSpec, ...] = (
 )
 
 MANAGED_AGENT_SUBTITLES_EN: dict[str, str] = {
-    "agy": "One-click verified setup — sign in with Google AI Ultra, Pro, or Free for NidoOffice and NidoAgent.",
-    "codex": "Runs through the official codex CLI with browser sign-in for NidoOffice and NidoAgent.",
-    "claude": "Runs directly through the official claude CLI for NidoOffice and NidoAgent.",
+    "agy": "Sign in with your Google account to use AI across NidoOffice and NidoOS.",
+    "codex": "Sign in with your ChatGPT account in your browser for NidoOffice and NidoOS.",
+    "claude": "Sign in with your official Claude account for NidoOffice and NidoOS.",
 }
 
 
@@ -579,7 +579,7 @@ def install_antigravity_cli(
 
     plat_key = resolve_antigravity_platform(platform_name, machine_name)
     if not plat_key:
-        return False, tx("Kiến trúc hoặc hệ điều hành chưa được Antigravity CLI hỗ trợ.", "This OS or architecture is not supported by Antigravity CLI."), None
+        return False, tx("Dòng máy hiện tại chưa hỗ trợ cài tự động công cụ Google AI.", "This device is not supported for automatic Google AI setup."), None
 
     manifest_url = f"{AGY_MANIFEST_BASE_URL}/{plat_key}.json"
     try:
@@ -589,13 +589,13 @@ def install_antigravity_cli(
         with urllib.request.urlopen(req, timeout=20.0) as resp:
             manifest = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
-        return False, tx(f"Không tải được manifest Google Antigravity CLI: {exc}", f"Could not download Google Antigravity CLI manifest: {exc}"), None
+        return False, tx(f"Không thể kết nối máy chủ tải Google AI: {exc}", f"Could not reach Google AI download server: {exc}"), None
 
     version = str(manifest.get("version") or "").strip()
     dl_url = str(manifest.get("url") or "").strip()
     expected_sha512 = str(manifest.get("sha512") or "").strip()
     if not dl_url.startswith("https://") or len(expected_sha512) != 128:
-        return False, tx("Manifest phát hành Google Antigravity CLI không hợp lệ.", "Invalid Google Antigravity CLI release manifest."), None
+        return False, tx("Thông tin bản cài đặt Google AI không hợp lệ.", "Invalid Google AI installer metadata."), None
 
     try:
         req_bin = urllib.request.Request(
@@ -604,10 +604,10 @@ def install_antigravity_cli(
         with urllib.request.urlopen(req_bin, timeout=180.0) as resp:
             raw = resp.read()
     except Exception as exc:
-        return False, tx(f"Không tải được gói Google Antigravity CLI {version}: {exc}", f"Could not download Google Antigravity CLI {version}: {exc}"), None
+        return False, tx(f"Không thể tải bộ cài Google AI {version}: {exc}", f"Could not download Google AI {version}: {exc}"), None
 
     if not verify_sha512_hex(raw, expected_sha512):
-        return False, tx(f"Xác thực SHA-512 gói Google Antigravity CLI {version} thất bại.", f"Verification failed for Google Antigravity CLI {version} package."), None
+        return False, tx(f"Tệp tải về cho Google AI {version} không khớp mã kiểm tra an toàn.", f"Security check failed for Google AI {version}."), None
 
     staging_root = home_dir / ".local" / "share" / "nido" / "runtimes"
     staging_root.mkdir(parents=True, exist_ok=True)
@@ -633,7 +633,7 @@ def install_antigravity_cli(
             if not extracted.is_file():
                 extracted = tmp_dir / "agy"
             if not extracted.is_file():
-                return False, tx("Gói Antigravity CLI giải nén không chứa tệp thực thi antigravity.", "Extracted Antigravity CLI archive is missing the executable."), None
+                return False, tx("Bộ cài Google AI bị thiếu tệp khởi chạy.", "Google AI archive is missing its executable."), None
         else:
             extracted = tmp_dir / "agy"
             extracted.write_bytes(raw)
@@ -643,7 +643,7 @@ def install_antigravity_cli(
         os.chmod(tmp_dest, 0o755)
         os.replace(str(tmp_dest), str(target_bin))
     except Exception as exc:
-        return False, tx(f"Lỗi cài đặt Google Antigravity CLI cục bộ: {exc}", f"Local Google Antigravity CLI installation error: {exc}"), None
+        return False, tx(f"Lỗi cài đặt Google AI trên máy: {exc}", f"Google AI installation error: {exc}"), None
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -664,8 +664,8 @@ def install_antigravity_cli(
     return (
         True,
         tx(
-            f"Đã cài Google Antigravity CLI{ver_lbl} (SHA-512 hợp lệ, không cần root).",
-            f"Installed Google Antigravity CLI{ver_lbl}.",
+            f"Đã cài đặt công cụ kết nối Google AI{ver_lbl} an toàn.",
+            f"Installed Google AI connector{ver_lbl} safely.",
         ),
         str(target_bin),
     )
@@ -710,7 +710,7 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         return False, tx(f"Không tải được npm {USER_NPM_VERSION} từ npmjs.org: {exc}", f"Could not download npm {USER_NPM_VERSION} from npmjs.org: {exc}"), None
 
     if not verify_sha512_integrity(raw, USER_NPM_SHA512_B64):
-        return False, tx(f"Xác thực SHA-512 gói npm {USER_NPM_VERSION} thất bại.", f"Verification failed for npm {USER_NPM_VERSION} package."), None
+        return False, tx("Tệp tải về không khớp mã kiểm tra an toàn.", "Security verification failed for downloaded support package."), None
 
     tmp_extract = Path(tempfile.mkdtemp(prefix="nido-npm-", dir=str(runtime_dir.parent)))
     try:
@@ -729,13 +729,13 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         pkg_src = tmp_extract / "package"
         npm_cli = pkg_src / "bin" / "npm-cli.js"
         if not npm_cli.is_file():
-            return False, tx("Gói npm giải nén thiếu bin/npm-cli.js.", "Extracted npm archive is missing bin/npm-cli.js."), None
+            return False, tx("Bộ cài hỗ trợ bị thiếu tệp khởi chạy.", "Support archive is missing its runner."), None
         pkg_dst = runtime_dir / "package"
         if pkg_dst.exists():
             shutil.rmtree(pkg_dst, ignore_errors=True)
         shutil.move(str(pkg_src), str(pkg_dst))
     except Exception as exc:
-        return False, tx(f"Lỗi giải nén npm cục bộ: {exc}", f"Local npm extraction error: {exc}"), None
+        return False, tx(f"Lỗi giải nén thành phần hỗ trợ: {exc}", f"Support package extraction error: {exc}"), None
     finally:
         shutil.rmtree(tmp_extract, ignore_errors=True)
 
@@ -748,7 +748,7 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         encoding="utf-8",
     )
     os.chmod(wrapper, 0o755)
-    return True, tx(f"Đã cài đặt npm {USER_NPM_VERSION} cục bộ (SHA-512 hợp lệ, không cần root).", f"Installed local npm {USER_NPM_VERSION}."), str(wrapper)
+    return True, tx("Đã cài đặt thành phần hỗ trợ an toàn.", "Installed support runtime safely."), str(wrapper)
 
 
 def plan_managed_install_command(
@@ -1054,8 +1054,8 @@ def connect_agent_provider(
                 return (
                     True,
                     tx(
-                        f"Đã mở trang chính chủ {spec.download_url} để cài {spec.display_name}. Hoặc lấy GEMINI_API_KEY miễn phí ($0) ở mục 1.",
-                        f"Opened official page {spec.download_url} to install {spec.display_name}. Or get a free GEMINI_API_KEY in Personal API Keys.",
+                        f"Đã mở trang chính thức {spec.download_url} để cài {spec.display_name}. Hoặc lấy khóa Google Gemini miễn phí trong mục Nâng cao.",
+                        f"Opened official page {spec.download_url} to install {spec.display_name}. Or get a free Google Gemini key under Advanced.",
                     ),
                 )
             site_lbl = spec.download_url or tx("trang chính chủ", "the official website")
