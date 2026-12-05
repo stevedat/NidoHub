@@ -6,7 +6,7 @@ set -euo pipefail
 
 NIDOOFFICE_REPO="${NIDOOFFICE_REPO:-stevedat/nidooffice-releases}"
 NIDOOFFICE_VERSION="${NIDOOFFICE_VERSION:-latest}"
-NIDOOFFICE_FALLBACK_VERSION="${NIDOOFFICE_FALLBACK_VERSION:-0.13.2}"
+NIDOOFFICE_FALLBACK_VERSION="${NIDOOFFICE_FALLBACK_VERSION:-0.13.3}"
 NIDOOFFICE_INSTALL_DIR="${NIDOOFFICE_INSTALL_DIR:-/opt/NidoOffice}"
 FORCE=0
 CHECK_ONLY=0
@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --version)
       if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
-        echo "ERROR: --version requires a value (e.g. latest or 0.13.2)" >&2
+        echo "ERROR: --version requires a value (e.g. latest or 0.13.3)" >&2
         exit 2
       fi
       NIDOOFFICE_VERSION="$2"
@@ -63,6 +63,22 @@ detect_arch() {
 
 is_valid_version() {
   printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.+-]+)?$'
+}
+
+version_lt() {
+  local a="$1" b="$2"
+  if command -v dpkg >/dev/null 2>&1; then
+    dpkg --compare-versions "$a" lt "$b"
+    return $?
+  fi
+  python3 - "$a" "$b" <<'PY'
+import re, sys
+
+def key(v: str):
+    return [(0, int(p)) if p.isdigit() else (1, p) for p in re.split(r"([0-9]+)", v) if p]
+
+sys.exit(0 if key(sys.argv[1]) < key(sys.argv[2]) else 1)
+PY
 }
 
 read_installed_version() {
@@ -172,6 +188,9 @@ RESOLVED_ONLINE=1
 if [ "$REQ_VERSION" = "latest" ]; then
   if TARGET_VERSION="$(resolve_latest_version "$LATEST_YML")"; then
     RESOLVED_ONLINE=1
+    if [ -z "${NIDOOFFICE_RELEASE_BASE_URL:-}" ] && version_lt "$TARGET_VERSION" "${NIDOOFFICE_FALLBACK_VERSION#v}"; then
+      TARGET_VERSION="${NIDOOFFICE_FALLBACK_VERSION#v}"
+    fi
   else
     RESOLVED_ONLINE=0
     if [ -n "$INSTALLED_VERSION" ] && is_valid_version "$INSTALLED_VERSION"; then

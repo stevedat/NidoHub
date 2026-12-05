@@ -1,10 +1,10 @@
 Package: nido-desktop
-Version: 0.2.55
+Version: 0.2.56
 Section: metapackages
 Priority: optional
 Protected: yes
 Architecture: all
-Depends: nido-desktop-settings (>= 0.2.46), nido-hub (>= 0.3.9), nidoagent-cli (>= 0.2.13), nidoai-gateway (>= 0.2.11), nidooffice-cli (>= 0.2.4), nidooffice-desktop (>= 0.13.2-2), vielotus (>= 2.0.11+senboard3), nido-ime-bridge (>= 0.2.14), nidobox (>= 1.5.16+nido3), nido-browser-companion (>= 0.1.0), ffmpeg, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-plugins-good, gstreamer1.0-plugins-ugly, ntfs-3g, pulseaudio-utils, python3-gi-cairo, tesseract-ocr, tesseract-ocr-vie, tesseract-ocr-eng, wl-clipboard, xclip, geary, showtime | totem, gnome-calendar, evolution-ews-core | evolution-data-server (<< 3.56~)
+Depends: nido-desktop-settings (>= 0.2.46), nido-hub (>= 0.3.9), nidoagent-cli (>= 0.2.13), nidoai-gateway (>= 0.2.11), nidooffice-cli (>= 0.2.4), nidooffice-desktop (>= 0.13.3-1), vielotus (>= 2.0.11+senboard3), nido-ime-bridge (>= 0.2.14), nidobox (>= 1.5.17), nido-browser-companion (>= 0.1.0), ffmpeg, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-plugins-good, gstreamer1.0-plugins-ugly, ntfs-3g, pulseaudio-utils, python3-gi-cairo, tesseract-ocr, tesseract-ocr-vie, tesseract-ocr-eng, wl-clipboard, xclip, geary, showtime | totem, gnome-calendar, evolution-ews-core | evolution-data-server (<< 3.56~)
 Recommends: nautilus, ptyxis | gnome-terminal, zenity, libsecret-tools, fwupd, unattended-upgrades, flatpak, xdg-desktop-portal-gnome, apparmor-utils, ufw
 Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com
