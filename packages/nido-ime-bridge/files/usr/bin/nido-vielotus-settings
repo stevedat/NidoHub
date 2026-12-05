@@ -1563,7 +1563,7 @@ DOC_PYEOF
 run_gtk_settings() {
     SMOKE_MODE="${1:-0}"
     python3 - "${CONFIG_FILE}" "${SMOKE_MODE}" "$0" <<'GTK_PYEOF'
-import ast, json, os, platform, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.parse, webbrowser
+import ast, json, os, platform, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, webbrowser
 
 try:
     import gi
@@ -2886,6 +2886,96 @@ seg_wrap.pack_start(btn_seg_settings, False, False, 0)
 seg_wrap.pack_start(btn_seg_about, False, False, 0)
 header_bar.pack_end(seg_wrap, False, False, 0)
 root_vbox.pack_start(header_bar, False, False, 0)
+
+def _open_nidohub_updates_senboard(*_):
+    hub_bin = shutil.which("nido-hub")
+    if hub_bin:
+        try:
+            subprocess.Popen([hub_bin, "nidohub://updates?app=senboard"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+        except Exception:
+            pass
+    try:
+        subprocess.Popen(["xdg-open", "nidohub://updates?app=senboard"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+def _check_nidoos_senboard_update():
+    if not os.path.isfile("/etc/nido-release"):
+        return None
+    cache_p = os.path.expanduser("~/.cache/ubuntu-nido/update-status.json")
+    if os.path.isfile(cache_p):
+        try:
+            with open(cache_p, "r", encoding="utf-8") as fh:
+                d = json.load(fh)
+            sb = (d.get("apps") or {}).get("senboard") or {}
+            if sb.get("updateAvailable"):
+                return {"kind": "app", "version": str(sb.get("candidateVersion") or "").strip()}
+            if int(d.get("nidoUpdateCount") or 0) > 0:
+                return {"kind": "system", "count": int(d.get("nidoUpdateCount") or 0)}
+        except Exception:
+            pass
+    apt_cache = shutil.which("apt-cache")
+    if apt_cache:
+        try:
+            env = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8")
+            for pkg_n in ("vielotus", "nido-ime-bridge"):
+                out = subprocess.check_output([apt_cache, "policy", pkg_n], text=True, stderr=subprocess.DEVNULL, timeout=3, env=env)
+                inst_v, cand_v = "", ""
+                for ln in out.splitlines():
+                    s = ln.strip()
+                    if s.startswith("Installed:"):
+                        inst_v = s.split(":", 1)[1].strip()
+                    elif s.startswith("Candidate:"):
+                        cand_v = s.split(":", 1)[1].strip()
+                if cand_v and cand_v != "(none)" and inst_v and inst_v != "(none)" and cand_v != inst_v:
+                    rc = subprocess.call(["dpkg", "--compare-versions", cand_v, "gt", inst_v], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if rc == 0:
+                        return {"kind": "app", "version": cand_v}
+        except Exception:
+            pass
+    return None
+
+if not smoke_mode and os.path.isfile("/etc/nido-release"):
+    upd_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    upd_banner.get_style_context().add_class("bento-card")
+    upd_banner.set_margin_start(18)
+    upd_banner.set_margin_end(18)
+    upd_banner.set_margin_top(6)
+    upd_banner_lbl = Gtk.Label()
+    upd_banner_lbl.set_xalign(0)
+    upd_banner_lbl.set_line_wrap(True)
+    upd_banner_btn = Gtk.Button(label=tr("Cập nhật trong NidoHub", "Update in NidoHub"))
+    upd_banner_btn.get_style_context().add_class("bento-btn-soft-indigo")
+    upd_banner_btn.connect("clicked", _open_nidohub_updates_senboard)
+    upd_banner.pack_start(upd_banner_lbl, True, True, 0)
+    upd_banner.pack_end(upd_banner_btn, False, False, 0)
+    root_vbox.pack_start(upd_banner, False, False, 0)
+    upd_banner.set_no_show_all(True)
+    upd_banner.hide()
+
+    def _probe_senboard_upd_bg():
+        info = _check_nidoos_senboard_update()
+        if not info:
+            return
+        if info.get("kind") == "app" and info.get("version"):
+            msg = tr(
+                f"SenBoard có bản cập nhật mới ({info['version']}) trong hệ thống NidoOS.",
+                f"SenBoard update ({info['version']}) is ready in NidoOS System Updates.",
+            )
+        else:
+            msg = tr(
+                "NidoOS có bản cập nhật hệ thống mới sẵn sàng cài đặt.",
+                "NidoOS system updates are ready to install.",
+            )
+        def _show_upd():
+            upd_banner_lbl.set_markup(f"<span size='8800' weight='bold' foreground='{P['accent']}'>{GLib.markup_escape_text(msg)}</span>")
+            upd_banner.set_no_show_all(False)
+            upd_banner.show_all()
+            return False
+        GLib.idle_add(_show_upd)
+
+    threading.Thread(target=_probe_senboard_upd_bg, daemon=True).start()
 
 def select_main_tab(tab_name):
     stack.set_visible_child_name(tab_name)
@@ -5149,6 +5239,11 @@ def refresh_about_tab():
     btn_fb_about.get_style_context().add_class("bento-btn-soft-indigo")
     btn_fb_about.connect("clicked", open_feedback_sheet)
     c_links.pack_start(btn_fb_about, False, False, 0)
+    if os.path.isfile("/etc/nido-release"):
+        btn_upd_about = Gtk.Button(label=tr("Cập nhật trong NidoHub", "Update in NidoHub"))
+        btn_upd_about.get_style_context().add_class("bento-btn-soft-indigo")
+        btn_upd_about.connect("clicked", _open_nidohub_updates_senboard)
+        c_links.pack_start(btn_upd_about, False, False, 0)
 
     links_right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     link_items = []

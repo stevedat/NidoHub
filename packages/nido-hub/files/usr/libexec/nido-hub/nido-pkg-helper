@@ -67,6 +67,7 @@ PROTECTED_PACKAGES = frozenset(
         "mutter",
         "nautilus",
         "network-manager",
+        "nido-browser-companion",
         "nido-desktop",
         "nido-desktop-settings",
         "nido-hub",
@@ -134,6 +135,7 @@ APT_NONINTERACTIVE_OPTS = (
 
 NIDO_CORE_PACKAGE_NAMES = frozenset(
     {
+        "nido-browser-companion",
         "nido-desktop",
         "nido-desktop-settings",
         "nido-hub",

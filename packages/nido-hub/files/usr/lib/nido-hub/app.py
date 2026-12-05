@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.5"
+NIDO_HUB_VERSION = "0.3.9"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -83,6 +83,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "OperationHandle": ("app_store", "OperationHandle"),
     "did_package_version_change": ("app_store", "did_package_version_change"),
     "normalize_arch_name": ("app_store", "normalize_arch_name"),
+    "split_system_and_store_items": ("app_store", "split_system_and_store_items"),
+    "build_system_app_update_statuses": ("app_store", "build_system_app_update_statuses"),
+    "write_update_status_cache": ("app_store", "write_update_status_cache"),
     # markdown_render
     "parse_inline_spans": ("markdown_render", "parse_inline_spans"),
     "parse_markdown_blocks": ("markdown_render", "parse_markdown_blocks"),
@@ -201,6 +204,7 @@ PAGE_ALIASES: dict[str, str] = {
     "assistant": "assistant",
     "agent": "assistant",
     "apps": "apps",
+    "updates": "apps",
     "printers": "apps",
     "settings": "settings",
     "fleet": "settings",
@@ -218,6 +222,11 @@ def wants_fleet_focus(raw: str | None) -> bool:
     return str(raw or "").strip().lower() == "fleet"
 
 
+def wants_updates_focus(raw: str | None) -> bool:
+    """Return True when CLI requested focusing/expanding the NidoOS System Updates section."""
+    return str(raw or "").strip().lower() == "updates"
+
+
 def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
     """Parse nidohub:// or nidofleet:// OS deep links; return None for file paths or other schemes."""
     text = str(raw or "").strip()
@@ -230,19 +239,23 @@ def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
     target = (parsed.netloc or parsed.path.lstrip("/") or "").strip().lower()
     if not target and parsed.path:
         target = parsed.path.strip("/").split("/", 1)[0].lower()
+    qs = urllib.parse.parse_qs(parsed.query or "")
+    focus_update_app = str((qs.get("app") or [""])[0]).strip().lower()
     if scheme == "nidofleet":
-        return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False}
+        return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
     if target in {"ai", "assistant", ""}:
-        return {"page": "assistant", "focus_fleet": False, "onboarding": False, "focus_browser": False}
+        return {"page": "assistant", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
+    if target in {"updates", "update", "system-updates"}:
+        return {"page": "apps", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": True, "focus_update_app": focus_update_app}
     if target in {"apps", "printers", "store"}:
-        return {"page": "apps", "focus_fleet": False, "onboarding": False, "focus_browser": False}
+        return {"page": "apps", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
     if target == "browser":
-        return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": True}
+        return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": True, "focus_updates": False, "focus_update_app": ""}
     if target == "onboarding":
-        return {"page": "settings", "focus_fleet": False, "onboarding": True, "focus_browser": False}
+        return {"page": "settings", "focus_fleet": False, "onboarding": True, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
     if target == "fleet":
-        return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False}
-    return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False}
+        return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
+    return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
 
 
 def probe_hardware_drivers(
@@ -2555,7 +2568,7 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="NidoHub Desktop")
     parser.add_argument(
         "--page",
-        choices=("assistant", "apps", "settings", "fleet", "agent", "welcome", "printers"),
+        choices=("assistant", "apps", "updates", "settings", "fleet", "agent", "welcome", "printers"),
         default="assistant",
         help="Initial NidoHub tab to open (legacy aliases agent/welcome/printers still supported)",
     )
@@ -2713,11 +2726,12 @@ def _format_agent_status_subtitle(spec: Any, state: dict[str, Any]) -> str:
 _APP_LAUNCH_CANDIDATES: dict[str, tuple[str, ...]] = {
     "office-cli": ("nidooffice-desktop",),
     "nidooffice-desktop": ("nidooffice-desktop",),
+    "sen-viet": ("nido-vielotus-settings", "vielotus-settings"),
     "nidobox": ("nidobox",),
     "nidoagent-desktop": ("nidoagent-desktop",),
     "hylki": ("hylki",),
     "geary": ("geary",),
-    "nidocut": ("nidocut",),
+    "nidocut": ("nidocut-desktop", "nidocut"),
     "firefox-deb": ("firefox",),
     "firefox": ("firefox",),
     "google-chrome": ("google-chrome-stable", "google-chrome"),
@@ -2797,6 +2811,7 @@ def run_gtk_app(
     cli_argv: list[str] | None = None,
     focus_fleet: bool = False,
     focus_browser: bool = False,
+    focus_updates: bool = False,
 ) -> int:
     import gi  # type: ignore
 
@@ -2902,6 +2917,7 @@ def run_gtk_app(
                 first_login_launch,
                 focus_fleet,
                 focus_browser,
+                focus_updates,
             )
 
         def do_command_line(self, command_line: Any) -> int:
@@ -2922,6 +2938,7 @@ def run_gtk_app(
                     req_ob = bool(uri_req["onboarding"])
                     req_focus_fleet = bool(uri_req["focus_fleet"])
                     req_focus_browser = bool(uri_req["focus_browser"])
+                    req_focus_updates = bool(uri_req.get("focus_updates"))
                 else:
                     pkg = _resolve_opened_package_path(parsed.package_file, base_dir=caller_cwd)
                     req_page = "apps" if pkg is not None else resolve_page_name(parsed.page)
@@ -2930,7 +2947,8 @@ def run_gtk_app(
                     )
                     req_focus_fleet = bool(pkg is None and wants_fleet_focus(parsed.page))
                     req_focus_browser = False
-                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet, req_focus_browser)
+                    req_focus_updates = bool(pkg is None and wants_updates_focus(parsed.page))
+                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet, req_focus_browser, req_focus_updates)
                 self._win.present()
                 return 0
             self.do_activate()
@@ -2940,7 +2958,7 @@ def run_gtk_app(
             if self._win is not None:
                 self._win.present()
                 return
-            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet, req_focus_browser = self._initial_req
+            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet, req_focus_browser, req_focus_updates = self._initial_req
             _install_css()
             Gtk.Window.set_default_icon_name("com.nidoholdings.NidoHub")
             win = Adw.ApplicationWindow(application=self)
@@ -6524,11 +6542,11 @@ def run_gtk_app(
                     sec.append(fb)
                     return sec, fb
 
-                system_apps_group, system_apps_flow = _make_flow_section(
-                    "Ứng dụng hệ thống NidoOS",
-                    "Thành phần cốt lõi tích hợp sẵn trong NidoOS — tự động bảo vệ, không thể gỡ bỏ.",
+                recommended_apps_group, recommended_apps_flow = _make_flow_section(
+                    "Đề xuất cho NidoOS",
+                    "Ứng dụng mở rộng từ hệ sinh thái Nido tích hợp sâu Trợ lý AI — tùy chọn cài thêm hoặc gỡ bỏ bất cứ lúc nào.",
                 )
-                apps_page.append(system_apps_group)
+                apps_page.append(recommended_apps_group)
 
                 apps_group, store_apps_flow = _make_flow_section(
                     "Kho ứng dụng",
@@ -6845,31 +6863,35 @@ def run_gtk_app(
                     return card
 
                 def render_app_rows(items_to_show: list[dict[str, Any]]) -> None:
-                    for fb in (system_apps_flow, store_apps_flow):
+                    for fb in (recommended_apps_flow, store_apps_flow):
                         while (ch := fb.get_first_child()) is not None:
                             fb.remove(ch)
 
                     selected_cat = selected_cat_ref[0]
                     q_low = search_entry.get_text().strip().lower()
 
-                    sys_cnt = 0
+                    _sys_only, store_only = _lazy_attr("split_system_and_store_items")(items_to_show)
+                    rec_cnt = 0
                     store_cnt = 0
-                    inst_total = sum(1 for it in items_to_show if it.get("installed"))
+                    inst_total = sum(1 for it in store_only if it.get("installed"))
                     tile_apps_badge.set_text(tx(f"{inst_total} đã cài", f"{inst_total} installed"))
                     for cls in ("nido-badge-ok", "nido-badge-muted"):
                         tile_apps_badge.remove_css_class(cls)
                     tile_apps_badge.add_css_class("nido-badge-ok" if inst_total else "nido-badge-muted")
                     tile_apps_sub.set_text(
                         tx(
-                            f"Hiển thị {len(items_to_show)} ứng dụng tương thích",
-                            f"Showing {len(items_to_show)} compatible apps",
+                            f"Hiển thị {len(store_only)} ứng dụng cài thêm tương thích",
+                            f"Showing {len(store_only)} compatible optional apps",
                         )
                     )
 
-                    for item in items_to_show:
+                    for item in store_only:
                         if item.get("archSupported") is False and not item.get("installed"):
                             continue
-                        if selected_cat != "all" and item.get("category") != selected_cat:
+                        if selected_cat == "recommended":
+                            if not item.get("recommended"):
+                                continue
+                        elif selected_cat != "all" and item.get("category") != selected_cat:
                             continue
                         if q_low:
                             hay = f"{item['name']} {item['description']} {' '.join(item.get('packages', []))} {item.get('flatpakId', '')}".lower()
@@ -6877,17 +6899,17 @@ def run_gtk_app(
                                 continue
 
                         card = _build_app_card(item)
-                        if item.get("systemApp", item.get("source") == "nido-apt"):
-                            system_apps_flow.append(card)
-                            sys_cnt += 1
+                        if item.get("recommended") and selected_cat in ("all", "recommended") and not q_low:
+                            recommended_apps_flow.append(card)
+                            rec_cnt += 1
                         else:
                             store_apps_flow.append(card)
                             store_cnt += 1
 
-                    system_apps_group.set_visible(sys_cnt > 0)
-                    apps_group.set_visible(selected_cat != "nido" or store_cnt > 0)
+                    recommended_apps_group.set_visible(rec_cnt > 0)
+                    apps_group.set_visible(selected_cat != "recommended" or store_cnt > 0)
 
-                    if not sys_cnt and not store_cnt:
+                    if not rec_cnt and not store_cnt:
                         apps_group.set_visible(True)
                         empty_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
                         empty_card.add_css_class("nido-app-card")
@@ -6909,19 +6931,24 @@ def run_gtk_app(
                 def render_maint_rows(
                     maint_status: dict[str, Any] | None,
                     buckets: dict[str, Any] | None,
+                    system_items: list[dict[str, Any]] | None = None,
                 ) -> None:
                     for old_mr in rendered_maint_rows:
                         maint_expander.remove(old_mr)
                     rendered_maint_rows.clear()
 
-                    # 1. NidoOS core updates
+                    sys_list = list(system_items) if system_items is not None else _lazy_attr("split_system_and_store_items")(current_items)[0]
+                    sys_statuses = _lazy_attr("build_system_app_update_statuses")(sys_list, buckets)
+                    nido_updated_apps = [st for st in sys_statuses if st.get("updateAvailable")]
+
+                    # 1. Unified NidoOS System Updates row
                     if buckets is None or not buckets.get("checked", True):
                         nido_sub = (
-                            tr("Đang kiểm tra bản cập nhật NidoOS...")
+                            tr("Đang kiểm tra bản cập nhật hệ thống và ứng dụng NidoOS...")
                             if buckets is None
                             else tr("Chưa thể kiểm tra cập nhật NidoOS lúc này.")
                         )
-                        nido_row = _make_plain_row(Adw.ActionRow(), "Tính năng NidoOS", nido_sub)
+                        nido_row = _make_plain_row(Adw.ActionRow(), "Toàn bộ hệ thống NidoOS", nido_sub)
                         nido_row.add_suffix(
                             _make_maint_pill(
                                 tr("Đang kiểm tra") if buckets is None else tr("Chưa rõ"),
@@ -6930,16 +6957,26 @@ def run_gtk_app(
                         )
                     else:
                         nido_pkgs = buckets.get("nido", [])
-                        if nido_pkgs:
-                            nido_row = _make_plain_row(
-                                Adw.ActionRow(),
-                                "Tính năng NidoOS",
+                        if nido_pkgs or nido_updated_apps:
+                            upd_names = ", ".join(st["name"] for st in nido_updated_apps[:4])
+                            nido_sub_txt = (
                                 tx(
+                                    f"Có bản cập nhật mới cho: {upd_names}.",
+                                    f"Updates available for: {upd_names}.",
+                                )
+                                if upd_names
+                                else tx(
                                     f"Có {len(nido_pkgs)} bản cập nhật mới cho NidoOS.",
                                     f"{len(nido_pkgs)} NidoOS updates available.",
-                                ),
+                                )
+                            )
+                            nido_row = _make_plain_row(
+                                Adw.ActionRow(),
+                                "Toàn bộ hệ thống NidoOS",
+                                nido_sub_txt,
                             )
                             nido_btn = Gtk.Button(label=tr("Cập nhật NidoOS"), valign=Gtk.Align.CENTER)
+                            nido_btn.add_css_class("suggested-action")
                             nido_btn.connect(
                                 "clicked",
                                 lambda _b: start_store_operation(
@@ -6951,12 +6988,77 @@ def run_gtk_app(
                         else:
                             nido_row = _make_plain_row(
                                 Adw.ActionRow(),
-                                "Tính năng NidoOS",
-                                "Các tính năng và ứng dụng NidoOS đều đang ở phiên bản mới nhất.",
+                                "Toàn bộ hệ thống NidoOS",
+                                "Hệ thống và tất cả ứng dụng tích hợp NidoOS đều đang ở phiên bản mới nhất.",
                             )
                             nido_row.add_suffix(_make_maint_pill(tr("Đã mới nhất"), "nido-badge-ok"))
                     maint_expander.add_row(nido_row)
                     rendered_maint_rows.append(nido_row)
+
+                    # 1b. Per-app protected NidoOS system components (updates + open only, NEVER removable)
+                    for st in sys_statuses:
+                        app_item = st["item"]
+                        app_name = str(st["name"])
+                        inst_v = str(st.get("installedVersion") or "").strip()
+                        cand_v = str(st.get("candidateVersion") or "").strip()
+                        has_upd = bool(st.get("updateAvailable"))
+                        if has_upd:
+                            sub_txt = (
+                                tx(
+                                    f"Ứng dụng hệ thống (v{inst_v} → v{cand_v}) — bảo vệ, không gỡ bỏ.",
+                                    f"Built-in system app (v{inst_v} → v{cand_v}) — protected, cannot be removed.",
+                                )
+                                if (inst_v and cand_v)
+                                else tx(
+                                    "Có bản cập nhật mới — ứng dụng hệ thống được bảo vệ.",
+                                    "Update available — protected built-in system app.",
+                                )
+                            )
+                        else:
+                            ver_part = f" (v{inst_v})" if inst_v else ""
+                            sub_txt = tx(
+                                f"Ứng dụng hệ thống tích hợp sẵn{ver_part} — tự động bảo vệ, không gỡ bỏ.",
+                                f"Built-in system app{ver_part} — protected, updates with NidoOS.",
+                            )
+                        srow = _make_plain_row(Adw.ActionRow(), app_name, sub_txt)
+                        sbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                        sbox.set_valign(Gtk.Align.CENTER)
+                        if has_upd:
+                            sbox.append(
+                                _make_maint_pill(
+                                    tx(f"Bản mới {cand_v}", f"Update {cand_v}") if cand_v else tr("Có cập nhật"),
+                                    "nido-badge-warn",
+                                )
+                            )
+                            u_btn = Gtk.Button(label=tr("Cập nhật"), valign=Gtk.Align.CENTER)
+                            u_btn.add_css_class("suggested-action")
+                            u_btn.connect(
+                                "clicked",
+                                lambda _b, target=app_item: start_store_operation(
+                                    tx(f"Cập nhật {target['name']}", f"Update {target['name']}"),
+                                    lambda h, cb, t=target: backend.app_store.install_item(
+                                        t, handle=h, on_progress=cb
+                                    ),
+                                ),
+                            )
+                            sbox.append(u_btn)
+                        else:
+                            sbox.append(_make_maint_pill(tr("Đã mới nhất"), "nido-badge-ok"))
+                            launch_spec = _resolve_launch_command(app_item)
+                            if launch_spec is not None:
+                                l_kind, l_args = launch_spec
+                                o_btn = Gtk.Button(label=tr("Mở"), valign=Gtk.Align.CENTER)
+                                o_btn.connect(
+                                    "clicked",
+                                    lambda _b, kv=l_kind, av=l_args, nm=app_name: (
+                                        backend.open_external_url(av[0]) if kv == "url" else _spawn_detached(av)
+                                    )
+                                    and _add_toast(toast_overlay, tx(f"Đang mở {nm}...", f"Launching {nm}...")),
+                                )
+                                sbox.append(o_btn)
+                        srow.add_suffix(sbox)
+                        maint_expander.add_row(srow)
+                        rendered_maint_rows.append(srow)
 
                     # 2. NidoOS security & core system updates
                     sec_auto = bool((maint_status or {}).get("securityUpdatesAuto"))
@@ -7140,8 +7242,15 @@ def run_gtk_app(
                                         tot_upd > 0 or bool(buckets.get("rebootRequired"))
                                     )
 
-                            render_maint_rows(ms, buckets)
                             current_items[:] = fetched
+                            sys_items_now, _store_items_now = _lazy_attr("split_system_and_store_items")(current_items)
+                            if buckets is not None and buckets.get("checked", True):
+                                _lazy_attr("write_update_status_cache")(
+                                    _lazy_attr("build_system_app_update_statuses")(sys_items_now, buckets),
+                                    buckets,
+                                    home_dir=backend.home_dir,
+                                )
+                            render_maint_rows(ms, buckets, system_items=sys_items_now)
                             render_app_rows(current_items)
                             if ui_hooks.get("refresh_pa4_strip") is not None:
                                 ui_hooks["refresh_pa4_strip"]()
@@ -7373,8 +7482,14 @@ def run_gtk_app(
                         _sync_cat_pills()
                     reload_catalog_view(query, online_search=False)
 
+                def _focus_updates_section() -> None:
+                    if hasattr(maint_expander, "set_expanded"):
+                        maint_expander.set_expanded(True)
+                    reload_catalog_view(search_entry.get_text(), online_search=False)
+
                 ui_hooks["start_store_operation"] = start_store_operation
                 ui_hooks["focus_store_category"] = _focus_store_category
+                ui_hooks["focus_updates"] = _focus_updates_section
                 page_hosts["apps"].set_child(apps_outer)
                 built_pages.add("apps")
 
@@ -9599,6 +9714,7 @@ def run_gtk_app(
                 req_ob: bool,
                 req_focus_fleet_flag: bool = False,
                 req_focus_browser_flag: bool = False,
+                req_focus_updates_flag: bool = False,
             ) -> None:
                 if req_ob:
                     _enter_onboarding_view()
@@ -9615,6 +9731,8 @@ def run_gtk_app(
                     ui_hooks["focus_fleet"]()
                 elif req_focus_browser_flag and ui_hooks.get("focus_browser") is not None:
                     ui_hooks["focus_browser"]()
+                elif req_focus_updates_flag and ui_hooks.get("focus_updates") is not None:
+                    ui_hooks["focus_updates"]()
 
             self._reopen_handler = _handle_reopen
             win.connect("close-request", on_window_close_request)
@@ -9634,6 +9752,8 @@ def run_gtk_app(
                         ui_hooks["focus_fleet"]()
                     elif req_focus_browser and ui_hooks.get("focus_browser") is not None:
                         ui_hooks["focus_browser"]()
+                    elif req_focus_updates and ui_hooks.get("focus_updates") is not None:
+                        ui_hooks["focus_updates"]()
                 return False
 
             GLib.idle_add(_populate_initial_view)
@@ -9776,12 +9896,14 @@ def main() -> int:
         start_page = uri_req["page"]
         focus_fleet = bool(uri_req["focus_fleet"])
         focus_browser = bool(uri_req["focus_browser"])
+        focus_updates = bool(uri_req.get("focus_updates"))
         open_onboarding = bool(uri_req["onboarding"])
     else:
         opened_pkg = _resolve_opened_package_path(args.package_file)
         start_page = "apps" if opened_pkg is not None else resolve_page_name(args.page)
         focus_fleet = bool(opened_pkg is None and wants_fleet_focus(args.page))
         focus_browser = False
+        focus_updates = bool(opened_pkg is None and wants_updates_focus(args.page))
         open_onboarding = bool(
             opened_pkg is None and (args.onboarding or (args.first_login and backend.is_onboarding_required()))
         )
@@ -9794,6 +9916,7 @@ def main() -> int:
         cli_argv=sys.argv,
         focus_fleet=focus_fleet,
         focus_browser=focus_browser,
+        focus_updates=focus_updates,
     )
 
 

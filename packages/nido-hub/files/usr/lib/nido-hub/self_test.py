@@ -1459,6 +1459,43 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         )
         assert not ok_rem_sys and "cốt lõi" in msg_rem_sys, (ok_rem_sys, msg_rem_sys)
 
+        ok_rem_bc, msg_rem_bc, _ = store_arm64.remove_item(
+            {"id": "browser-companion", "name": "Tiện ích trình duyệt Nido", "source": "nido-apt", "protected": False, "packages": ["nido-browser-companion"]}
+        )
+        assert not ok_rem_bc and "cốt lõi" in msg_rem_bc, (ok_rem_bc, msg_rem_bc)
+
+        from app_store import (
+            split_system_and_store_items as _split_sys_store,
+            build_system_app_update_statuses as _build_sys_upd,
+            write_update_status_cache as _write_upd_cache,
+        )
+        sys_items_t, store_items_t = _split_sys_store(
+            [
+                {"id": "office-cli", "name": "NidoOffice", "systemApp": True, "installed": True, "packages": ["nidooffice-cli", "nidooffice-desktop"]},
+                {"id": "nidobox", "name": "NidoBox", "systemApp": True, "installed": True, "packages": ["nidobox"]},
+                {"id": "nidocut", "name": "NidoCut Video Editor", "systemApp": False, "recommended": True, "packages": ["nidocut"]},
+                {"id": "nidoagent-desktop", "name": "NidoAgent IDE", "systemApp": False, "recommended": True, "packages": ["nidoagent-desktop"]},
+            ]
+        )
+        assert [x["id"] for x in sys_items_t] == ["office-cli", "nidobox"], sys_items_t
+        assert [x["id"] for x in store_items_t] == ["nidocut", "nidoagent-desktop"], store_items_t
+        sys_upd_rows = _build_sys_upd(
+            sys_items_t,
+            {
+                "checked": True,
+                "nido": [{"package": "nidooffice-desktop", "oldVersion": "0.13.2-1", "newVersion": "0.13.3-1"}],
+                "totalCount": 1,
+                "rebootRequired": False,
+            },
+        )
+        assert sys_upd_rows[0]["key"] == "nidooffice" and sys_upd_rows[0]["updateAvailable"] is True, sys_upd_rows
+        assert sys_upd_rows[0]["candidateVersion"] == "0.13.3-1", sys_upd_rows
+        assert sys_upd_rows[1]["key"] == "nidobox" and sys_upd_rows[1]["updateAvailable"] is False, sys_upd_rows
+        upd_cache_p = _write_upd_cache(sys_upd_rows, {"nido": [{"package": "nidooffice-desktop"}], "totalCount": 1}, home_dir=root)
+        assert upd_cache_p is not None and upd_cache_p.is_file()
+        upd_cache_d = json.loads(upd_cache_p.read_text(encoding="utf-8"))
+        assert upd_cache_d["apps"]["nidooffice"]["updateAvailable"] is True and upd_cache_d["apps"]["nidobox"]["updateAvailable"] is False, upd_cache_d
+
         opt_cat = root / "optional-nido-catalog.json"
         opt_cat.write_text(
             json.dumps(
@@ -3382,8 +3419,12 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
             "focus_fleet": False,
             "onboarding": False,
             "focus_browser": False,
+            "focus_updates": False,
+            "focus_update_app": "",
         }
         assert app_mod.parse_nido_uri("nidohub://apps")["page"] == "apps"
+        upd_uri = app_mod.parse_nido_uri("nidohub://updates?app=nidooffice")
+        assert upd_uri is not None and upd_uri["page"] == "apps" and upd_uri["focus_updates"] is True and upd_uri["focus_update_app"] == "nidooffice", upd_uri
         assert app_mod.parse_nido_uri("nidohub://browser")["focus_browser"] is True
         assert app_mod.parse_nido_uri("nidohub://onboarding")["onboarding"] is True
         assert app_mod.parse_nido_uri("nidofleet://enroll")["focus_fleet"] is True

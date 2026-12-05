@@ -41,11 +41,11 @@
     "capabilityKey": "video",
     "primary": {
       "type": "mcp-stdio",
-      "bin": "/usr/local/bin/nidocut-mcp"
+      "bin": "/usr/bin/nidocut-mcp"
     },
     "fallback": {
       "type": "cli-json",
-      "bin": "/usr/local/bin/nidocut"
+      "bin": "/usr/bin/nidocut"
     },
     "deepLink": "nidocut://"
   },
@@ -66,12 +66,12 @@
     "summaryVi": "NidoCut (`nidocut` / `nidocut-mcp`) chưa được cài đặt trên máy NidoOS Linux này.",
     "summaryEn": "NidoCut (`nidocut` / `nidocut-mcp`) is not installed on this NidoOS Linux host.",
     "stepsVi": [
-      "NidoCut Desktop hiện ưu tiên macOS (`/Applications/NidoCut.app`), hoặc cài bộ `nidocut` + `nidocut-mcp` trên Linux nếu có bản phát hành tương thích.",
-      "Kiểm tra trạng thái bằng `nidoagent capabilities --json` (mục `capabilities.video`)."
+      "Mở NidoHub → Ứng dụng → mục Đề xuất cho NidoOS để cài đặt NidoCut Video Editor (tùy chọn, không cài sẵn mặc định).",
+      "Hoặc cài nhanh qua dòng lệnh: `sudo apt install nidocut`, sau đó kiểm tra bằng `nidoagent capabilities --json` (mục `capabilities.video`)."
     ],
     "stepsEn": [
-      "NidoCut Desktop is macOS-first unless `nidocut` / `nidocut-mcp` Linux binaries are installed locally.",
-      "Check `nidoagent capabilities --json` (`capabilities.video`)."
+      "Open NidoHub → Apps → Recommended for NidoOS to install NidoCut Video Editor (optional app).",
+      "Or install via `sudo apt install nidocut`, then verify with `nidoagent capabilities --json` (`capabilities.video`)."
     ],
     "deepLink": "nidocut://"
   },

@@ -712,6 +712,11 @@ VI_TO_EN: dict[str, str] = {
     "Đang kiểm tra mức độ tương thích với NidoOS...": "Checking compatibility with NidoOS...",
     "Đã dán nội dung từ bộ nhớ tạm.": "Pasted from clipboard.",
     "Đã tắt AI ngoại tuyến để giải phóng bộ nhớ RAM.": "Turned off offline AI to free RAM.",
+    "Hệ thống và tất cả ứng dụng tích hợp NidoOS đều đang ở phiên bản mới nhất.": "NidoOS and all built-in NidoOS apps are up to date.",
+    "Toàn bộ hệ thống NidoOS": "All NidoOS System Updates",
+    "Đang kiểm tra bản cập nhật hệ thống và ứng dụng NidoOS...": "Checking NidoOS system and built-in app updates...",
+    "Đề xuất cho NidoOS": "Recommended for NidoOS",
+    "Ứng dụng mở rộng từ hệ sinh thái Nido tích hợp sâu Trợ lý AI — tùy chọn cài thêm hoặc gỡ bỏ bất cứ lúc nào.": "Optional Nido ecosystem apps deeply integrated with Nido AI — install or remove anytime.",
     "Địa chỉ máy chủ AI trên máy": "Local AI server address",
 }
 

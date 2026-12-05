@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Rootless NidoOS system & built-in app update checker and desktop notifier.
+
+Inspects local APT upgrade candidates (zero sudo required) for NidoOS system apps
+(Nền tảng NidoOS, NidoOffice, Bàn phím SenBoard, NidoBox, Tiện ích trình duyệt Nido),
+writes the shared cache at `~/.cache/ubuntu-nido/update-status.json` (0600) so every
+built-in NidoOS app can display an immediate in-app update notice, and optionally sends
+one deduplicated desktop notification opening `nidohub://updates`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+CATALOG_DEFAULT = Path("/etc/nido-hub/catalog.json")
+INST_UPGRADE_RE = re.compile(
+    r"^Inst\s+([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\s+\[([^\]]+)\]\s+\((\S+)\s+(.+?)\s+\[([^\]]+)\]\)\s*$"
+)
+APP_KEY_MAP = {
+    "core": "core",
+    "office-cli": "nidooffice",
+    "sen-viet": "senboard",
+    "nidobox": "nidobox",
+    "browser-companion": "browser",
+}
+DEFAULT_SYSTEM_APPS = [
+    {
+        "id": "core",
+        "key": "core",
+        "name": "Nền tảng NidoOS",
+        "nameEn": "NidoOS Core",
+        "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings"],
+    },
+    {
+        "id": "office-cli",
+        "key": "nidooffice",
+        "name": "NidoOffice",
+        "nameEn": "NidoOffice",
+        "packages": ["nidooffice-cli", "nidooffice-desktop"],
+    },
+    {
+        "id": "sen-viet",
+        "key": "senboard",
+        "name": "Bàn phím SenBoard",
+        "nameEn": "SenBoard Keyboard",
+        "packages": ["vielotus", "nido-ime-bridge"],
+    },
+    {
+        "id": "nidobox",
+        "key": "nidobox",
+        "name": "NidoBox",
+        "nameEn": "NidoBox",
+        "packages": ["nidobox"],
+    },
+    {
+        "id": "browser-companion",
+        "key": "browser",
+        "name": "Tiện ích trình duyệt Nido",
+        "nameEn": "Nido Browser Extension",
+        "packages": ["nido-browser-companion"],
+    },
+]
+
+
+def _c_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["LC_ALL"] = "C.UTF-8"
+    env["LANG"] = "C.UTF-8"
+    return env
+
+
+def _is_en() -> bool:
+    loc = (
+        os.environ.get("LC_ALL")
+        or os.environ.get("LC_MESSAGES")
+        or os.environ.get("LANGUAGE")
+        or os.environ.get("LANG")
+        or ""
+    ).strip()
+    low = loc.split(".", 1)[0].split(":", 1)[0].lower()
+    return bool(low and not low.startswith(("c", "posix", "vi")))
+
+
+def _load_system_specs(catalog_path: Path = CATALOG_DEFAULT) -> list[dict[str, Any]]:
+    if catalog_path.is_file():
+        try:
+            raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+            editions = raw.get("editions")
+            if isinstance(editions, list) and editions:
+                specs: list[dict[str, Any]] = []
+                for ed in editions:
+                    if not isinstance(ed, dict):
+                        continue
+                    ed_id = str(ed.get("id") or "").strip()
+                    pkgs = [str(p) for p in (ed.get("packages") or []) if p]
+                    if not ed_id or not pkgs:
+                        continue
+                    specs.append(
+                        {
+                            "id": ed_id,
+                            "key": APP_KEY_MAP.get(ed_id, ed_id),
+                            "name": str(ed.get("name") or ed_id),
+                            "nameEn": str(ed.get("nameEn") or ed.get("name") or ed_id),
+                            "packages": pkgs,
+                        }
+                    )
+                if specs:
+                    return specs
+        except Exception:
+            pass
+    return list(DEFAULT_SYSTEM_APPS)
+
+
+def parse_apt_sim(sim_output: str) -> dict[str, dict[str, str]]:
+    pending: dict[str, dict[str, str]] = {}
+    for line in (sim_output or "").splitlines():
+        m = INST_UPGRADE_RE.match(line.strip())
+        if not m:
+            continue
+        pkg, old_v, new_v, origin, arch = m.groups()
+        pending[pkg] = {
+            "package": pkg,
+            "oldVersion": old_v,
+            "newVersion": new_v,
+            "origin": origin.strip(),
+            "arch": arch,
+        }
+    return pending
+
+
+def _dpkg_version(pkg: str) -> str:
+    dpkg_q = shutil.which("dpkg-query")
+    if not dpkg_q:
+        return ""
+    res = subprocess.run(
+        [dpkg_q, "-W", "-f=${Status}\t${Version}\n", pkg],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=3,
+        env=_c_env(),
+    )
+    if res.returncode != 0:
+        return ""
+    parts = (res.stdout or "").strip().split("\t", 1)
+    if len(parts) == 2 and "install ok installed" in parts[0]:
+        return parts[1].strip()
+    return ""
+
+
+def collect_update_status(
+    *,
+    catalog_path: Path = CATALOG_DEFAULT,
+    sim_output_override: str | None = None,
+    version_getter: Any = None,
+    reboot_flag: Path = Path("/run/reboot-required"),
+) -> dict[str, Any]:
+    specs = _load_system_specs(catalog_path)
+    if sim_output_override is not None:
+        sim_out = sim_output_override
+    else:
+        apt_get = shutil.which("apt-get")
+        sim_out = ""
+        if apt_get:
+            try:
+                res = subprocess.run(
+                    [apt_get, "-s", "upgrade", "--with-new-pkgs"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=20,
+                    env=_c_env(),
+                )
+                sim_out = res.stdout or ""
+            except Exception:
+                sim_out = ""
+
+    pending = parse_apt_sim(sim_out)
+    get_ver = version_getter or _dpkg_version
+    apps_payload: dict[str, dict[str, Any]] = {}
+    nido_upd_count = 0
+    en_mode = _is_en()
+
+    for sp in specs:
+        pkgs = list(sp["packages"])
+        matched = [pending[p] for p in pkgs if p in pending]
+        inst_ver = ""
+        for p in pkgs:
+            v = str(get_ver(p) or "").strip()
+            if v:
+                inst_ver = v
+                break
+        cand_ver = ""
+        if matched:
+            cand_ver = str(matched[0].get("newVersion") or "").strip()
+            if not inst_ver:
+                inst_ver = str(matched[0].get("oldVersion") or "").strip()
+            nido_upd_count += len(matched)
+        apps_payload[sp["key"]] = {
+            "id": sp["id"],
+            "name": sp["nameEn"] if en_mode else sp["name"],
+            "installedVersion": inst_ver,
+            "candidateVersion": cand_ver,
+            "updateAvailable": bool(matched),
+            "pendingPackages": [m["package"] for m in matched],
+            "packages": pkgs,
+        }
+
+    return {
+        "schemaVersion": 1,
+        "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "nidoUpdateCount": nido_upd_count,
+        "systemUpdateCount": len(pending),
+        "rebootRequired": reboot_flag.is_file(),
+        "apps": apps_payload,
+    }
+
+
+def write_status_cache(status: dict[str, Any], home_dir: Path | None = None) -> Path:
+    root = Path(home_dir) if home_dir is not None else Path.home()
+    cache_dir = root / ".cache" / "ubuntu-nido"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / "update-status.json"
+    tmp = cache_dir / f".update-status.{os.getpid()}.tmp"
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (json.dumps(status, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.replace(tmp, target)
+    return target
+
+
+def maybe_notify(status: dict[str, Any], home_dir: Path | None = None) -> bool:
+    apps = status.get("apps") or {}
+    updated = [v for v in apps.values() if isinstance(v, dict) and v.get("updateAvailable")]
+    if not updated:
+        return False
+
+    sig = "|".join(
+        f"{k}:{v.get('candidateVersion', '')}"
+        for k, v in sorted(apps.items())
+        if isinstance(v, dict) and v.get("updateAvailable")
+    )
+    root = Path(home_dir) if home_dir is not None else Path.home()
+    marker = root / ".cache" / "ubuntu-nido" / "last-notified-update.txt"
+    try:
+        if marker.is_file() and marker.read_text(encoding="utf-8", errors="ignore").strip() == sig:
+            return False
+    except OSError:
+        pass
+
+    notify_bin = shutil.which("notify-send")
+    if not notify_bin or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+
+    names = ", ".join(str(v.get("name") or "") for v in updated[:4] if v.get("name"))
+    if _is_en():
+        title = "NidoOS System Updates Available"
+        body = f"New updates ready for: {names}. Open NidoHub to update."
+    else:
+        title = "NidoOS có bản cập nhật mới"
+        body = f"Đã có phiên bản mới cho: {names}. Mở NidoHub để cập nhật hệ thống."
+
+    res = subprocess.run(
+        [
+            notify_bin,
+            "--app-name=NidoOS",
+            "--icon=com.nidoholdings.NidoHub",
+            title,
+            body,
+        ],
+        capture_output=True,
+        check=False,
+        timeout=5,
+    )
+    if res.returncode == 0:
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(sig + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        return True
+    return False
+
+
+def run_self_test() -> int:
+    with tempfile.TemporaryDirectory(prefix="nido-upd-check-") as td:
+        root = Path(td)
+        sim = "\n".join(
+            [
+                "Inst nidooffice-desktop [0.13.2-1] (0.13.3-1 Ubuntu-Nido:resolute [all])",
+                "Inst nidobox [1.5.14+studio1] (1.5.16 Ubuntu-Nido:resolute [arm64])",
+                "Inst firefox [135.0] (136.0 Mozilla:mozilla [arm64])",
+            ]
+        )
+        st = collect_update_status(
+            catalog_path=root / "nonexistent.json",
+            sim_output_override=sim,
+            version_getter=lambda p: {"nidooffice-desktop": "0.13.2-1", "nidobox": "1.5.14+studio1"}.get(p, "1.0"),
+            reboot_flag=root / "no-reboot",
+        )
+        assert st["nidoUpdateCount"] == 2, st
+        assert st["systemUpdateCount"] == 3, st
+        assert st["apps"]["nidooffice"]["updateAvailable"] is True, st["apps"]["nidooffice"]
+        assert st["apps"]["nidooffice"]["candidateVersion"] == "0.13.3-1", st["apps"]["nidooffice"]
+        assert st["apps"]["nidobox"]["updateAvailable"] is True, st["apps"]["nidobox"]
+        assert st["apps"]["senboard"]["updateAvailable"] is False, st["apps"]["senboard"]
+        out_p = write_status_cache(st, home_dir=root)
+        assert out_p.is_file()
+        assert (out_p.stat().st_mode & 0o777) == 0o600
+        loaded = json.loads(out_p.read_text(encoding="utf-8"))
+        assert loaded["apps"]["nidobox"]["candidateVersion"] == "1.5.16"
+    print("nido-update-check self-test passed.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="NidoOS system & built-in app update checker")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in unit tests and exit")
+    parser.add_argument("--notify", action="store_true", help="Show a desktop notification when NidoOS updates exist")
+    parser.add_argument("--json", action="store_true", help="Print update status JSON to stdout")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+
+    status = collect_update_status()
+    write_status_cache(status)
+    if args.notify:
+        maybe_notify(status)
+    if args.json:
+        print(json.dumps(status, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

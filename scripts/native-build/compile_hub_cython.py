@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         if args.target in ("hub", "all"):
             compile_modules_to_so(hub_lib, repo / "packages/nido-hub/stage", modules=HUB_CORE_MODULES, dry_run=True)
-            target_label = args.out_deb or args.stage_only or (repo / f"packages/dist/native/nido-hub_0.3.8_{args.arch}.deb")
+            target_label = args.out_deb or args.stage_only or (repo / f"packages/dist/native/nido-hub_0.3.9_{args.arch}.deb")
             print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> {target_label}")
         if args.target in ("fleet", "all"):
             compile_modules_to_so(
@@ -366,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
                 modules=KB_MODULES,
                 dry_run=True,
             )
-            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-desktop-settings_0.2.44_{args.arch}.deb")
+            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-desktop-settings_0.2.45_{args.arch}.deb")
         if args.target in ("office-cli", "all"):
             compile_modules_to_so(
                 repo / "packages/nidooffice-cli/files/usr/lib/nidooffice-cli",

@@ -54,6 +54,9 @@ KNOWN_APPS: dict[str, tuple[str, list[str]]] = {
     "terminal": ("Dòng lệnh", ["ptyxis", "gnome-terminal"]),
     "ptyxis": ("Dòng lệnh", ["ptyxis", "gnome-terminal"]),
     "nidobox": ("NidoBox", ["nidobox"]),
+    "nidocut": ("NidoCut Video Editor", ["nidocut-desktop", "nidocut"]),
+    "dựng video": ("NidoCut Video Editor", ["nidocut-desktop", "nidocut"]),
+    "dung video": ("NidoCut Video Editor", ["nidocut-desktop", "nidocut"]),
     "calculator": ("Máy tính", ["gnome-calculator"]),
     "calc": ("Máy tính", ["gnome-calculator"]),
     "maytinh": ("Máy tính", ["gnome-calculator"]),
@@ -2937,7 +2940,7 @@ def nidocut_inspect_timeline(
         return {
             "ok": False,
             "reply": tx(f"Không đọc được timeline NidoCut: `{err}`", f"Could not inspect NidoCut timeline: `{err}`"),
-            "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut"}],
+            "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut-desktop"}],
         }
     return {
         "ok": True,
@@ -2982,7 +2985,7 @@ def nidocut_generate_captions(
         return {
             "ok": False,
             "reply": tx(f"Tạo phụ đề NidoCut chưa thành công: `{err}`", f"NidoCut caption generation failed: `{err}`"),
-            "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut"}],
+            "actions": [{"kind": "open_app", "label": tx("Mở NidoCut", "Open NidoCut"), "command": "nidocut-desktop"}],
         }
     return {
         "ok": True,

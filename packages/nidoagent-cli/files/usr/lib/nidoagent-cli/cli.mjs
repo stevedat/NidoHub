@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.12';
+const VERSION = '0.2.13';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -585,7 +585,7 @@ function collectCapabilities() {
       ...(nidocutCliPath ? { cliPath: nidocutCliPath } : {}),
       mcp: Boolean(nidocutMcpPath),
       ...(nidocutMcpPath ? { mcpPath: nidocutMcpPath } : {}),
-      app: fs.existsSync('/Applications/NidoCut.app'),
+      app: Boolean(whichBinary('nidocut-desktop') || fs.existsSync('/Applications/NidoCut.app')),
     },
     skills: {
       dir: skillsDir,

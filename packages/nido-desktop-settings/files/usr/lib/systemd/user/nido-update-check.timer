@@ -1,0 +1,13 @@
+[Unit]
+Description=Periodic NidoOS System & Built-in App Update Check Timer
+ConditionPathExists=!/run/casper-md5check.json
+ConditionPathExists=!/snap/ubuntu-desktop-bootstrap
+
+[Timer]
+OnStartupSec=4m
+OnUnitActiveSec=6h
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

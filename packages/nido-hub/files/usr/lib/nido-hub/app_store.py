@@ -62,7 +62,7 @@ SOURCE_LABELS_EN = {
 
 CATEGORY_LABELS = {
     "all": "Tất cả",
-    "nido": "Hệ thống NidoOS",
+    "recommended": "Đề xuất",
     "browser": "Trình duyệt",
     "dev": "Lập trình",
     "media": "Đồ họa & Media",
@@ -72,7 +72,7 @@ CATEGORY_LABELS = {
 
 CATEGORY_LABELS_EN = {
     "all": "All",
-    "nido": "NidoOS System",
+    "recommended": "Recommended",
     "browser": "Browsers",
     "dev": "Developer",
     "media": "Media",
@@ -97,6 +97,7 @@ VENDORS_DEFAULT = Path("/usr/share/nido-hub/vendors.json")
 
 NIDO_CORE_PACKAGE_NAMES = frozenset(
     {
+        "nido-browser-companion",
         "nido-desktop",
         "nido-desktop-settings",
         "nido-hub",
@@ -109,6 +110,117 @@ NIDO_CORE_PACKAGE_NAMES = frozenset(
         "nido-ime-bridge",
     }
 )
+
+SYSTEM_APP_UPDATE_KEY_MAP = {
+    "core": "core",
+    "office-cli": "nidooffice",
+    "sen-viet": "senboard",
+    "nidobox": "nidobox",
+    "browser-companion": "browser",
+}
+
+
+def split_system_and_store_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate built-in protected NidoOS system apps from optional Hub App Store apps."""
+    system_items: list[dict[str, Any]] = []
+    store_items: list[dict[str, Any]] = []
+    for item in items:
+        if bool(item.get("systemApp", False)):
+            system_items.append(item)
+        else:
+            store_items.append(item)
+    return system_items, store_items
+
+
+def build_system_app_update_statuses(
+    system_items: list[dict[str, Any]],
+    buckets: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Build per-app system update status rows for every built-in NidoOS system app."""
+    nido_pending_map: dict[str, dict[str, str]] = {}
+    if isinstance(buckets, dict):
+        for entry in buckets.get("nido", []) or []:
+            pkg = str(entry.get("package") or "").strip()
+            if pkg:
+                nido_pending_map[pkg] = entry
+
+    statuses: list[dict[str, Any]] = []
+    for item in system_items:
+        ed_id = str(item.get("id") or "").strip()
+        app_key = SYSTEM_APP_UPDATE_KEY_MAP.get(ed_id, ed_id or "core")
+        pkgs = [str(p) for p in item.get("packages", []) if p]
+        pending_entries = [nido_pending_map[p] for p in pkgs if p in nido_pending_map]
+        inst_ver = str(item.get("installedVersion") or "").strip()
+        cand_ver = str(item.get("candidateVersion") or "").strip()
+        if pending_entries:
+            if not inst_ver:
+                inst_ver = str(pending_entries[0].get("oldVersion") or "").strip()
+            cand_ver = str(pending_entries[0].get("newVersion") or cand_ver).strip()
+        has_update = bool(pending_entries or (item.get("installed") and item.get("updateAvailable")))
+        statuses.append(
+            {
+                "key": app_key,
+                "id": ed_id,
+                "name": str(item.get("name") or ed_id),
+                "installed": bool(item.get("installed", True)),
+                "installedVersion": inst_ver,
+                "candidateVersion": cand_ver,
+                "updateAvailable": has_update,
+                "pendingPackages": [e.get("package", "") for e in pending_entries if e.get("package")],
+                "packages": pkgs,
+                "item": item,
+            }
+        )
+    return statuses
+
+
+def write_update_status_cache(
+    system_statuses: list[dict[str, Any]],
+    buckets: dict[str, Any] | None = None,
+    home_dir: Path | None = None,
+) -> Path | None:
+    """Persist shared NidoOS system & per-app update state for in-app update notices."""
+    root = Path(home_dir) if home_dir is not None else Path.home()
+    cache_dir = root / ".cache" / "ubuntu-nido"
+    target = cache_dir / "update-status.json"
+    apps_payload: dict[str, dict[str, Any]] = {}
+    for st in system_statuses:
+        key = str(st.get("key") or "").strip()
+        if not key:
+            continue
+        apps_payload[key] = {
+            "id": str(st.get("id") or ""),
+            "name": str(st.get("name") or key),
+            "installedVersion": str(st.get("installedVersion") or ""),
+            "candidateVersion": str(st.get("candidateVersion") or ""),
+            "updateAvailable": bool(st.get("updateAvailable")),
+            "pendingPackages": list(st.get("pendingPackages") or []),
+            "packages": list(st.get("packages") or []),
+        }
+    nido_cnt = len((buckets or {}).get("nido", []) or []) if isinstance(buckets, dict) else 0
+    sys_cnt = int((buckets or {}).get("totalCount", 0) or 0) if isinstance(buckets, dict) else 0
+    if nido_cnt == 0:
+        nido_cnt = sum(1 for v in apps_payload.values() if v.get("updateAvailable"))
+    payload = {
+        "schemaVersion": 1,
+        "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "nidoUpdateCount": nido_cnt,
+        "systemUpdateCount": max(sys_cnt, nido_cnt),
+        "rebootRequired": bool((buckets or {}).get("rebootRequired")) if isinstance(buckets, dict) else False,
+        "apps": apps_payload,
+    }
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp = cache_dir / f".update-status.{os.getpid()}.tmp"
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, target)
+        return target
+    except OSError:
+        return None
 INST_UPGRADE_RE = re.compile(
     r"^Inst\s+([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\s+\[([^\]]+)\]\s+\((\S+)\s+(.+?)\s+\[([^\]]+)\]\)\s*$"
 )
@@ -998,6 +1110,7 @@ class NidoAppStore:
                     "webappColor": webapp_color,
                     "webappGlyph": webapp_glyph,
                     "arches": list(declared_arches),
+                    "recommended": bool(entry.get("recommended", False)),
                     "systemApp": is_system_app,
                     "protected": is_protected,
                     "installed": installed,
@@ -1010,7 +1123,13 @@ class NidoAppStore:
                 }
             )
 
-        items.sort(key=lambda it: (SOURCE_PRIORITY.get(it["source"], 99), it["name"].lower()))
+        items.sort(
+            key=lambda it: (
+                0 if (not it.get("systemApp") and it.get("recommended")) else 1,
+                SOURCE_PRIORITY.get(it["source"], 99),
+                it["name"].lower(),
+            )
+        )
         return items
 
     def search_packages_native_first(

@@ -1,0 +1,11 @@
+[Unit]
+Description=NidoOS System & Built-in App Update Checker
+ConditionPathExists=!/run/casper-md5check.json
+ConditionPathExists=!/snap/ubuntu-desktop-bootstrap
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nido-update-check --notify
+NoNewPrivileges=yes
+PrivateTmp=yes

@@ -91,6 +91,7 @@ _nido_is_software_gpu_vm() {
   return 0
 }
 
+export NIDO_OS_MANAGED="${NIDO_OS_MANAGED:-1}"
 export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
 EXTRA_ARGS=()
 
