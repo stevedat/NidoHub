@@ -37,19 +37,31 @@ xdg-open "nidocut://open?path=/absolute/path/to/project.nidocut.json"
 - **Keep edits undoable & atomic:** Prefer structured `timeline apply` / library placement commands that execute cleanly as single undo steps.
 - **Verification before finish:** Run `nidocut review run` and `nidocut review measure` after major timeline edits to check gaps, audio levels, and caption collisions.
 
-## 3. Common Domain Workflows
+## 3. Common Domain Workflows (`nidocut` v0.2.0 — 52 CLI & MCP commands)
 
 ```bash
-# Inspect project media inventory and transcripts
+# Inspect environment, project media inventory, loudness, beats & speech map
+nidocut doctor run
 nidocut media list
-nidocut media transcribe --media <id>
+nidocut media analyze --media <id>
+nidocut audio measure --media <id>
+nidocut beats detect --media <id> --mark
+nidocut media speech-map --media <id>
 
-# Generate captions or synthesize voiceover
+# Multi-track editing, color grading, transitions, motion & auto jump-cut silences
+nidocut clip speed --clip <id> --speed 1.25
+nidocut clip color --clip <id> --look cinematic
+nidocut clip transition --clip <id> --type fade --dur 15
+nidocut clip motion --clip <id> --preset zoom-in
+nidocut clip remove-silences --clip <id>
+nidocut text add --text "Tiêu đề nổi bật" --at 0 --dur 90 --position top
+
+# Generate/import/group captions and export MP4 / OTIO / EDL
 nidocut captions generate
-nidocut voice speak --text "..." --place
-
-# Run automated timeline quality review
+nidocut captions group --max-chars 36
 nidocut review run
+nidocut export start --preset youtube-1080p --normalize
+nidocut export otio
 ```
 
 ## 4. Shared AI Backend (NidoHub)

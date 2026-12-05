@@ -471,10 +471,30 @@ def check_nidocast_readiness(root: Path = Path("/")) -> CheckResult:
         else:
             issues.append("no H.264 GStreamer encoder (MJPEG fallback only)")
     if root == Path("/"):
+        rc_gi, _, _ = _run(
+            [
+                sys.executable,
+                "-c",
+                "import gi; gi.require_version('Gst', '1.0'); gi.require_version('GstVideo', '1.0'); from gi.repository import Gst, GstVideo",
+            ],
+            timeout=4.0,
+        )
+        if rc_gi == 0:
+            notes.append("gi-gst=ok")
+        else:
+            issues.append("missing gir1.2-gstreamer-1.0/gir1.2-gst-plugins-base-1.0")
         if shutil.which("ffmpeg"):
             notes.append("ffmpeg=ok")
         else:
-            notes.append("ffmpeg=missing(studio-video-editor)")
+            issues.append("missing ffmpeg (studio-video-editor)")
+        if shutil.which("tesseract"):
+            notes.append("ocr=ok")
+        else:
+            issues.append("missing tesseract-ocr (nidobox OCR)")
+        if shutil.which("ntfsfix") or (root / "sbin/ntfsfix").exists() or (root / "usr/sbin/ntfsfix").exists():
+            notes.append("ntfs=ok")
+        else:
+            issues.append("missing ntfs-3g/ntfsfix (nidobox NTFS repair)")
 
     if issues:
         return CheckResult("NidoCast Readiness", "WARN", "; ".join(issues + notes))
