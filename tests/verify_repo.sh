@@ -146,7 +146,7 @@ expected = [
     "nido-hub_0.3.9_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.2-2_all.deb",
-    "nido-desktop_0.2.53_all.deb",
+    "nido-desktop_0.2.54_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -375,7 +375,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.53_all.deb":
+        elif fname == "nido-desktop_0.2.54_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -389,7 +389,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.46)", "nido-hub (>= 0.3.9)", "nidoagent-cli (>= 0.2.13)", "nidoai-gateway (>= 0.2.11)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.2-2)", "vielotus (>= 2.0.11+senboard3)", "nido-ime-bridge (>= 0.2.14)", "nidobox (>= 1.5.16+nido1)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.46)", "nido-hub (>= 0.3.9)", "nidoagent-cli (>= 0.2.13)", "nidoai-gateway (>= 0.2.11)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.2-2)", "vielotus (>= 2.0.11+senboard3)", "nido-ime-bridge (>= 0.2.14)", "nidobox (>= 1.5.16+nido2)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"

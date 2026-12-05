@@ -44,8 +44,10 @@ opensc-pkcs11
 pcscd
 pkexec
 polkitd
+pulseaudio-utils
 python3
 python3-gi
+python3-gi-cairo
 shared-mime-info
 systemd-zram-generator
 tesseract-ocr
