@@ -253,14 +253,14 @@ python3 "$DEB_BUILDER" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.41${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.42${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.3.7${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.3.8${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
@@ -285,7 +285,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.48${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.49${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \

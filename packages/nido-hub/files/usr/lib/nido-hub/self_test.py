@@ -3485,6 +3485,25 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
         for bc_s in (bc_st0["summaryVi"], bc_st0["summaryEn"], bc_st1["summaryVi"], bc_st1["summaryEn"]):
             for bad in ("Native Host", "AMO Unlisted", "sudo apt", "nido-browser-companion", "Policy"):
                 assert bad.lower() not in bc_s.lower(), f"Jargon leaked in Browser Extension summary: {bc_s!r}"
+        # v0.3.8 English UI hygiene guard across all i18n.VI_TO_EN values
+        for vi_k, en_v in i18n.VI_TO_EN.items():
+            for bad in (
+                "ubuntu",
+                "flathub",
+                "flatpak",
+                "dpkg",
+                "polkit",
+                "ollama",
+                "api key",
+                "native host",
+                "amo unlisted",
+                "background daemon",
+                "gnome calendar",
+                "gnome-control-center",
+                "nido-telemetry",
+                "enrollment token",
+            ):
+                assert bad not in en_v.lower(), f"Jargon leaked in EN translation {vi_k!r} -> {en_v!r}"
     finally:
         i18n.set_lang("vi")
 

@@ -456,7 +456,7 @@ def parse_fleet_quick_config(raw_text: str) -> tuple[bool, str, dict[str, str]]:
 
     tok = str(data.get("token") or data.get("enrollToken") or "").strip()
     if any(c.isspace() for c in tok):
-        return False, tx("Mã kích hoạt thiết bị trong cấu hình không được chứa khoảng trắng.", "Device enrollment token must not contain spaces."), {}
+        return False, tx("Mã kích hoạt thiết bị trong cấu hình không được chứa khoảng trắng.", "Device activation code must not contain spaces."), {}
 
     grp = str(data.get("group") or data.get("fleetGroup") or data.get("groupHint") or "").strip()
     host = str(data.get("hostname") or data.get("deviceName") or "").strip()

@@ -793,15 +793,15 @@ class NidoAppStore:
         vendors = self.load_vendors()
         vendor = vendors.get(vendor_id)
         if not vendor:
-            return False, tx(f"Không tìm thấy định nghĩa kho hãng '{vendor_id}'", f"Repository definition not found for '{vendor_id}'")
+            return False, tx(f"Không tìm thấy nguồn chính hãng cho '{vendor_id}'", f"Official source not found for '{vendor_id}'")
 
         declared_vendor_arches = vendor.get("supportedArches")
         if is_declared_arch_supported(declared_vendor_arches, self.host_arch) is False:
             res: tuple[bool | None, str] = (
                 False,
                 tx(
-                    f"Kho {vendor['name']} hiện hỗ trợ: {', '.join(str(a) for a in declared_vendor_arches)} (không có {self.host_arch})",
-                    f"{vendor['name']} repository supports: {', '.join(str(a) for a in declared_vendor_arches)} (not {self.host_arch})",
+                    f"{vendor['name']} chưa có phiên bản cho dòng máy này",
+                    f"{vendor['name']} is not yet available for this device type",
                 ),
             )
             self._arch_cache[cache_key] = (now, res[0], res[1])
@@ -815,15 +815,15 @@ class NidoAppStore:
             raw = self.url_fetcher(release_url, 6.0).decode("utf-8", errors="replace")
             arches = parse_release_architectures(raw)
             if not arches:
-                res = (None, tx("Chưa xác định được danh sách kiến trúc từ Release", "Could not determine supported architectures from Release"))
+                res = (None, tx("Chưa rõ thông tin tương thích từ nhà phát hành", "Could not verify device compatibility yet"))
             elif self.host_arch in arches or "all" in arches:
-                res = (True, tx(f"Hỗ trợ native {self.host_arch} (xác minh từ Release)", f"Supports {self.host_arch} natively"))
+                res = (True, tx("Tương thích sẵn với máy NidoOS của bạn", "Compatible with your NidoOS device"))
             else:
                 res = (
                     False,
                     tx(
-                        f"Kho {vendor['name']} hiện hỗ trợ: {', '.join(sorted(arches))} (không có {self.host_arch})",
-                        f"{vendor['name']} repository supports: {', '.join(sorted(arches))} (not {self.host_arch})",
+                        f"{vendor['name']} chưa có phiên bản cho dòng máy này",
+                        f"{vendor['name']} is not yet available for this device type",
                     ),
                 )
         except Exception:
@@ -1307,7 +1307,7 @@ class NidoAppStore:
             vendor_id = str(item.get("vendorId", "")).strip()
             pkgs = [str(p) for p in item.get("packages", []) if p]
             if not vendor_id or not pkgs:
-                return False, tx("Thiếu thông tin kho hãng hoặc tên gói.", "Missing repository or package information."), False
+                return False, tx("Thiếu thông tin ứng dụng để cài đặt.", "Missing app installation details."), False
             ok_arch, arch_note = self.probe_vendor_arch_support(vendor_id)
             if ok_arch is False:
                 return False, arch_note, False
@@ -1318,7 +1318,7 @@ class NidoAppStore:
         if source in ("nido-apt", "ubuntu-apt"):
             pkgs = [str(p) for p in item.get("packages", []) if p]
             if not pkgs:
-                return False, tx("Danh sách gói trống.", "Package list is empty."), False
+                return False, tx("Không có thành phần ứng dụng nào để cài đặt.", "No app components to install."), False
             return self._run_mutating_helper(
                 ["install-apt", *pkgs], op, on_progress=on_progress
             )

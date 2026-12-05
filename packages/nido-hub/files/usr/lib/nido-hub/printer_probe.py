@@ -434,7 +434,7 @@ def resolve_usb_printer(
             adapter_label=adapter_desc,
             recommended_packages=tuple(needed_pkgs),
             configured_queue=matched_queue,
-            note_vi=tx("Cần tải thêm trình điều khiển phù hợp từ kho hệ thống.", "Requires downloading a matching driver from system repositories."),
+            note_vi=tx("Cần tải thêm trình điều khiển phù hợp trên NidoOS.", "Requires downloading a matching driver from NidoOS."),
         )
 
     return PrinterProposal(

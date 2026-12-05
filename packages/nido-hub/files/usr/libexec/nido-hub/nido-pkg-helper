@@ -682,7 +682,7 @@ def main(argv: list[str] | None = None) -> int:
         enforce_root_security_guards(args)
         if args.action == "setup-vendor":
             setup_vendor_repo(args.vendor_id, args.vendors_file, args.root, args.key_file)
-            emit_progress("done", 100, False, _tx(f"Đã thiết lập kho {args.vendor_id}.", f"Configured repository {args.vendor_id}."))
+            emit_progress("done", 100, False, _tx(f"Đã kết nối nguồn chính hãng {args.vendor_id}.", f"Connected official source {args.vendor_id}."))
             return 0
 
         if args.action == "install-vendor":
@@ -1122,7 +1122,7 @@ def main(argv: list[str] | None = None) -> int:
 
             fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
             if not Path(fleet_bin).is_file():
-                raise FileNotFoundError(_tx("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).", "Organization management package (nido-fleet-agent) is not installed."))
+                raise FileNotFoundError(_tx("Chưa cài đặt Quản trị phòng máy NidoOS.", "NidoOS Lab & Organization management is not installed."))
 
             emit_progress("fleet", 25, True, _tx("Đang xác thực kết nối tới máy chủ tổ chức...", "Connecting to organization server..."))
             cmd = [fleet_bin]
@@ -1171,7 +1171,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
             if not Path(fleet_bin).is_file():
-                raise FileNotFoundError(_tx("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).", "Organization management package (nido-fleet-agent) is not installed."))
+                raise FileNotFoundError(_tx("Chưa cài đặt Quản trị phòng máy NidoOS.", "NidoOS Lab & Organization management is not installed."))
             emit_progress("fleet", 40, True, _tx("Đang đồng bộ chính sách từ máy chủ...", "Syncing organization policies..."))
             cmd = [fleet_bin]
             if args.root.resolve() != Path("/"):
@@ -1190,7 +1190,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             fleet_bin = shutil.which("nido-fleet") or "/usr/bin/nido-fleet"
             if not Path(fleet_bin).is_file():
-                raise FileNotFoundError(_tx("Chưa cài đặt gói quản trị phòng máy (nido-fleet-agent).", "Organization management package (nido-fleet-agent) is not installed."))
+                raise FileNotFoundError(_tx("Chưa cài đặt Quản trị phòng máy NidoOS.", "NidoOS Lab & Organization management is not installed."))
             emit_progress("fleet", 40, True, _tx("Đang ngắt kết nối và hoàn tác chính sách quản trị...", "Disconnecting and reverting organization policies..."))
             cmd = [fleet_bin]
             if args.root.resolve() != Path("/"):

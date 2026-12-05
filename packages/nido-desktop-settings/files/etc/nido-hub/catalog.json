@@ -77,7 +77,7 @@
       "vendorId": "mozilla",
       "packages": ["firefox"],
       "description": "Trình duyệt Firefox bản cài trực tiếp từ Mozilla với hiệu năng mượt và cập nhật tự động.",
-      "descriptionEn": "Official Mozilla Firefox desktop package with fast performance and automatic updates."
+      "descriptionEn": "Official Mozilla Firefox desktop browser with fast performance and automatic updates."
     },
     {
       "id": "google-chrome",

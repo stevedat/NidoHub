@@ -2609,7 +2609,7 @@ def undo_organize_folder(home_dir: Path | None, undo_id: str) -> dict[str, Any]:
         return {"ok": False, "message": tx("Không tìm thấy lịch sử hoàn tác.", "No undo history found.")}
     idx = next((i for i, m in enumerate(manifests) if isinstance(m, dict) and m.get("undoId") == undo_id), -1)
     if idx == -1:
-        return {"ok": False, "message": tx("Mã hoàn tác không tồn tại hoặc đã dùng.", "Undo token not found or already used.")}
+        return {"ok": False, "message": tx("Không thể hoàn tác vì thao tác này đã hết hạn hoặc đã thực hiện.", "Cannot undo because this record was not found or was already used.")}
     man = manifests.pop(idx)
     restored = 0
     for mv in reversed(list(man.get("moves") or [])):
