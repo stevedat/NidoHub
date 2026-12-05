@@ -409,12 +409,19 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     test ! -e /etc/xdg/autostart/localsearch-3.desktop
     test -f /etc/goa.conf
     grep -q "^disable=exchange;kerberos$" /etc/goa.conf
-    test -f /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop
+    test ! -e /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop
+    test -f /etc/xdg/autostart/nido-evolution-alarm-notify.desktop
+    test -x /usr/libexec/ubuntu-nido/evolution-alarm-if-configured
     test ! -e /etc/xdg/autostart/snap-userd-autostart.desktop
     test ! -e /etc/apt/apt.conf.d/20packagekit
     test ! -e /etc/apt/apt.conf.d/20packagekit.nido-disabled
     test ! -e /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service
     test -L /etc/systemd/system/packagekit.service
+    test -L /etc/systemd/system/ubuntu-advantage.service
+    test -L /etc/systemd/system/ua-timer.timer
+    test -L /etc/systemd/system/ua-reboot-cmds.service
+    test -L /etc/systemd/system/apport-autoreport.timer
+    test -L /etc/systemd/system/motd-news.timer
     test -L /etc/systemd/user/localsearch-3.service
     test -L /etc/systemd/user/gnome-initial-setup-first-login.service
     test -L /etc/systemd/user/update-notifier-release.path
@@ -515,6 +522,7 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     ! dpkg -s shotwell >/dev/null 2>&1
     test -x /usr/bin/nidobox
     test -x /usr/lib/nidobox/nidobox-engine
+    test -x /usr/bin/ffmpeg
     test -f /usr/share/plymouth/themes/nidoos/nidoos.plymouth
     test -f /usr/share/pixmaps/nidoos-logo.png
     test -f /etc/dconf/db/gdm

@@ -157,6 +157,26 @@ if [ -f /usr/lib/systemd/user/nido-hylki-mcp.service ]; then
 fi
 
 # Mask gnome-initial-setup, update-notifier & idle RAM-heavy services on upgraded installs too
+# Stop running telemetry/Ubuntu Pro timers BEFORE masking so systemd daemon-reload never
+# transitions an active timer (e.g. motd-news.timer) into failed ('Unit to trigger vanished').
+if [ "${1:-}" = "configure" ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  systemctl stop \
+    ubuntu-advantage.service \
+    ubuntu-advantage-desktop-daemon.service \
+    ua-timer.timer \
+    ua-timer.service \
+    ua-reboot-cmds.service \
+    whoopsie.path \
+    whoopsie.service \
+    apport-autoreport.timer \
+    apport-autoreport.path \
+    apport-autoreport.service \
+    apport.service \
+    motd-news.timer \
+    motd-news.service \
+    esm-cache.service \
+    apt-news.service >/dev/null 2>&1 || true
+fi
 mkdir -p /etc/systemd/user /etc/systemd/system
 for sys_unit in \
   ubuntu-advantage.service \
@@ -217,7 +237,13 @@ for usr_unit in \
   update-notifier-livepatch.path \
   update-notifier-livepatch.service \
   update-notifier-release.path \
-  update-notifier-release.service; do
+  update-notifier-release.service \
+  ubuntu-insights-collect.timer \
+  ubuntu-insights-upload.timer \
+  ubuntu-insights-collect.service \
+  ubuntu-insights-upload.service \
+  ubuntu-report.path \
+  ubuntu-report.service; do
   ln -snf /dev/null "/etc/systemd/user/${usr_unit}"
 done
 
@@ -259,15 +285,24 @@ if [ "${1:-}" = "configure" ]; then
   fi
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
-    systemctl stop \
+    systemctl reset-failed \
       ubuntu-advantage.service \
       ubuntu-advantage-desktop-daemon.service \
       ua-timer.timer \
+      ua-timer.service \
       ua-reboot-cmds.service \
+      whoopsie.path \
+      whoopsie.service \
+      apport.service \
+      apport-autoreport.service \
+      apport-autoreport.path \
       apport-autoreport.timer \
-      motd-news.timer \
+      apt-news.service \
       esm-cache.service \
-      apt-news.service >/dev/null 2>&1 || true
+      motd-news.timer \
+      motd-news.service \
+      packagekit.service \
+      packagekit-offline-update.service >/dev/null 2>&1 || true
     systemctl try-restart earlyoom.service >/dev/null 2>&1 || true
     systemctl try-reload-or-restart systemd-oomd.service >/dev/null 2>&1 || true
     # Enable NVIDIA suspend/resume helpers automatically when proprietary NVIDIA units are installed
