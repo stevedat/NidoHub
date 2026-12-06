@@ -155,3 +155,4 @@ Validated automatically in CI (`make check`) via `scripts/validate_app_adapters.
 
 - **Phase 2:** Publish upstream generic Linux release artifacts + `SHA256SUMS.txt` from `NidoBox` (`stevedat/nidobox-releases`), `NidoCut` (`stevedat/nidocut-releases`), and `Hylki`, transitioning them from `vendor-deb-transitional` to `upstream-release`.
 - **Phase 3:** Unify vendor adapter wrappers under shared packaging templates in `NidoHub` so onboarding new Linux apps requires only a manifest + optional bridge without modifying `nido-hub` core.
+- **Cross-Platform Nido Suite Boundary:** Shared backend/policy/account decoupling for Linux, macOS, and Windows is documented in [`docs/NIDO_SUITE_ARCHITECTURE.md`](./NIDO_SUITE_ARCHITECTURE.md).

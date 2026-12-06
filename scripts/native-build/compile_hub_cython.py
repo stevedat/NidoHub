@@ -7,7 +7,7 @@ proxy shims so direct CLI execution, `import`, and `importlib.util.spec_from_fil
 work identically with zero plaintext business logic shipped to end users.
 
 Supported targets:
-- `hub`        : all 13 `nido-hub` modules (11 helpers + `app.py` + `self_test.py`)
+- `hub`        : all 15 `nido-hub` modules (13 helpers + `app.py` + `self_test.py`)
 - `fleet`      : all 6 `nido-fleet-agent` modules (`agent`, `cli`, `crypto_utils`, `inventory`, `local_ai_broker`, `policy_applier`)
 - `kb`         : PA4 Hybrid RAG engine `nido_kb.py` (`nido-desktop-settings`)
 - `office-cli` : OOXML engine `engine.py` (`nidooffice-cli`)
@@ -36,6 +36,7 @@ HUB_CORE_MODULES = (
     "office_formatter.py",
     "printer_probe.py",
     "recovery_manager.py",
+    "platform_adapter.py",
     "app.py",
     "self_test.py",
 )

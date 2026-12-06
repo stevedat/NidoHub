@@ -170,6 +170,13 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "run_user_backup": ("recovery_manager", "run_user_backup"),
     "test_restore_backup": ("recovery_manager", "test_restore_backup"),
     "verify_user_backup": ("recovery_manager", "verify_user_backup"),
+    # platform_adapter
+    "PlatformAdapter": ("platform_adapter", "PlatformAdapter"),
+    "PlatformPaths": ("platform_adapter", "PlatformPaths"),
+    "NoopServiceAdapter": ("platform_adapter", "NoopServiceAdapter"),
+    "build_host_contract_descriptor": ("platform_adapter", "build_host_contract_descriptor"),
+    "create_platform_adapter": ("platform_adapter", "create_platform_adapter"),
+    "resolve_platform_paths": ("platform_adapter", "resolve_platform_paths"),
 }
 
 
@@ -753,25 +760,37 @@ class NidoHubBackend:
         catalog_path: Path | None = None,
         secret_store: Any = None,
         managed_policy_path: Path | None = None,
+        platform_adapter: Any = None,
     ) -> None:
         self._is_custom_home = home_dir is not None
-        self._managed_policy_path = managed_policy_path
-        if home_dir is not None:
-            self.home_dir = home_dir
-            self.nidoai_dir = home_dir / ".nidoai"
-            self.config_dir = home_dir / ".config" / "ubuntu-nido"
+        if platform_adapter is not None:
+            self._platform_adapter = platform_adapter
         else:
-            self.home_dir = Path(os.environ.get("HOME", str(Path.home())))
-            self.nidoai_dir = Path(os.environ.get("NIDOAI_HOME", str(self.home_dir / ".nidoai")))
-            self.config_dir = Path(
-                os.environ.get("XDG_CONFIG_HOME", str(self.home_dir / ".config"))
-            ) / "ubuntu-nido"
-        self.catalog_path = catalog_path or Path(
-            os.environ.get("NIDOHUB_CATALOG", "/etc/nido-hub/catalog.json")
+            platform_hint = (os.environ.get("NIDO_HUB_PLATFORM") or "linux").strip() or "linux"
+            self._platform_adapter = _lazy_attr("create_platform_adapter")(
+                platform_name=platform_hint,
+                home_dir=home_dir,
+                catalog_path=catalog_path,
+                managed_policy_path=managed_policy_path,
+            )
+        paths = self._platform_adapter.paths
+        self.home_dir = paths.home_dir
+        self.nidoai_dir = paths.nidoai_dir
+        self.config_dir = paths.config_dir
+        self.catalog_path = catalog_path or paths.catalog_path
+        self._managed_policy_path = managed_policy_path if managed_policy_path is not None else (
+            paths.managed_policy_path if self._platform_adapter.platform_id != "linux" else None
         )
         self._secret_store = secret_store
         self._app_store: Any = None
         self._nido_account: Any = None
+
+    @property
+    def platform_adapter(self) -> Any:
+        return self._platform_adapter
+
+    def get_platform_capabilities(self) -> dict[str, Any]:
+        return dict(getattr(self._platform_adapter, "capabilities", {}))
 
     @property
     def secret_store(self) -> Any:
@@ -780,7 +799,7 @@ class NidoHubBackend:
             if self._is_custom_home:
                 self._secret_store = store_cls(env={"NIDOAI_SECRET_STORE": "file"})
             else:
-                self._secret_store = store_cls()
+                self._secret_store = store_cls(platform=getattr(self._platform_adapter, "platform_id", None))
         return self._secret_store
 
     @secret_store.setter
@@ -931,93 +950,24 @@ class NidoHubBackend:
                     runtime_file.unlink()
                 except OSError:
                     pass
-        if not restart_service or not shutil.which("systemctl"):
-            return
         if active:
-            subprocess.run(
-                ["systemctl", "--user", "unmask", "nidoai-gateway.socket", "nidoai-gateway.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "disable", "nidoai-gateway.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "enable", "--now", "nidoai-gateway.socket"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            res = subprocess.run(
-                ["systemctl", "--user", "restart", "nidoai-gateway.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            if res.returncode != 0:
-                subprocess.run(
-                    ["systemctl", "--user", "start", "nidoai-gateway.service"],
-                    check=False,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=8,
-                )
-            try:
-                _lazy_attr("resume_enabled_automations")(self.home_dir)
-            except Exception:
-                pass
+            self._platform_adapter.services.apply_gateway_state(active=True, restart_service=restart_service)
+            if restart_service:
+                try:
+                    _lazy_attr("resume_enabled_automations")(self.home_dir)
+                except Exception:
+                    pass
         else:
-            try:
-                _lazy_attr("pause_all_automations")(self.home_dir)
-            except Exception:
-                pass
-            try:
-                _lazy_attr("unload_ollama_models")()
-            except Exception:
-                pass
-            subprocess.run(
-                ["systemctl", "--user", "disable", "--now", "nidoai-gateway.socket", "nidoai-gateway.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "stop", "nidoai-gateway.socket", "nidoai-gateway.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "mask", "nidoai-gateway.socket"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "disable", "--now", "ollama.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "stop", "ollama.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
+            if restart_service:
+                try:
+                    _lazy_attr("pause_all_automations")(self.home_dir)
+                except Exception:
+                    pass
+                try:
+                    _lazy_attr("unload_ollama_models")()
+                except Exception:
+                    pass
+            self._platform_adapter.services.apply_gateway_state(active=False, restart_service=restart_service)
 
     def set_ai_enabled(
         self,
@@ -1168,40 +1118,16 @@ class NidoHubBackend:
         url = f"http://127.0.0.1:{port}/healthz"
         import urllib.request
 
-        try:
-            with urllib.request.urlopen(url, timeout=1.5):
-                return
-        except Exception:
-            pass
+        def _probe_health() -> bool:
+            try:
+                with urllib.request.urlopen(url, timeout=1.5):
+                    return True
+            except Exception:
+                return False
 
-        if shutil.which("systemctl"):
-            subprocess.run(
-                ["systemctl", "--user", "unmask", "nidoai-gateway.socket"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "start", "nidoai-gateway.socket"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            subprocess.run(
-                ["systemctl", "--user", "start", "nidoai-gateway.service"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            for _ in range(6):
-                try:
-                    with urllib.request.urlopen(url, timeout=0.4):
-                        return
-                except Exception:
-                    time.sleep(0.25)
+        if _probe_health():
+            return
+        self._platform_adapter.services.wake_gateway(port=str(port), health_probe_fn=_probe_health)
 
     def save_ai_settings(
         self,
@@ -1555,20 +1481,9 @@ class NidoHubBackend:
         """Evict loaded Ollama weights from RAM/VRAM; optionally stop NidoOS user ollama.service."""
         unloader = unload_fn or _lazy_attr("unload_ollama_models")
         ok_u, unloaded, msg_u = unloader()
-        user_unit = self.home_dir / ".config" / "systemd" / "user" / "ollama.service"
         stopped_user = False
-        if stop_user_service and user_unit.is_file() and shutil.which("systemctl"):
-            try:
-                res = subprocess.run(
-                    ["systemctl", "--user", "stop", "ollama.service"],
-                    check=False,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=8,
-                )
-                stopped_user = res.returncode == 0
-            except Exception:
-                stopped_user = False
+        if stop_user_service:
+            stopped_user = bool(self._platform_adapter.services.stop_local_runtime("ollama", home_dir=self.home_dir))
         if stopped_user and not unloaded:
             return True, tr("Đã tắt AI ngoại tuyến để giải phóng bộ nhớ RAM.")
         if stopped_user:
@@ -1640,22 +1555,10 @@ class NidoHubBackend:
         return _lazy_attr("disconnect_agent_provider")(provider_id, self.home_dir, self.nidoai_dir)
 
     def open_external_url(self, url: str) -> bool:
-        opener = shutil.which("xdg-open") or shutil.which("open")
-        if not opener:
-            return False
-        return _spawn_detached([opener, url])
+        return bool(self._platform_adapter.desktop.open_external_url(url, spawn_fn=_spawn_detached))
 
     def is_package_installed(self, pkg_name: str) -> bool:
-        dpkg_query = shutil.which("dpkg-query")
-        if not dpkg_query:
-            return False
-        res = subprocess.run(
-            [dpkg_query, "-W", "-f=${Status}", pkg_name],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        return res.returncode == 0 and "install ok installed" in res.stdout
+        return bool(self._platform_adapter.packages.is_package_installed(pkg_name))
 
     def load_catalog_items(
         self,
@@ -1668,6 +1571,11 @@ class NidoHubBackend:
         )
 
     def install_packages(self, packages: list[str]) -> tuple[bool, str]:
+        if not self._platform_adapter.capabilities.get("systemPackages", False):
+            return False, tx(
+                "Cài đặt gói hệ thống chỉ áp dụng trên NidoOS.",
+                "System package installation is only available on NidoOS.",
+            )
         ok, msg, _ = self.app_store.install_item(
             {"name": ", ".join(packages), "source": "ubuntu-apt", "packages": packages}
         )
@@ -1681,6 +1589,15 @@ class NidoHubBackend:
         handle: Any = None,
         on_progress: Any = None,
     ) -> tuple[bool, str, bool]:
+        if not self._platform_adapter.capabilities.get("printers", False):
+            return (
+                False,
+                tx(
+                    "Cấu hình máy in tự động chỉ áp dụng trên NidoOS.",
+                    "Automated printer setup is only available on NidoOS.",
+                ),
+                False,
+            )
         op = handle or _lazy_attr("OperationHandle")(label=tx(f"Cấu hình máy in {queue_name}", f"Configure printer {queue_name}"))
         return self.app_store._run_streaming_helper(
             ["configure-printer", "--name", queue_name, "--uri", uri, "--model", model],
@@ -1694,6 +1611,15 @@ class NidoHubBackend:
         on_progress: Any = None,
     ) -> tuple[bool, str, bool]:
         """Install recommended NVIDIA/Wi-Fi drivers via nido-pkg-helper."""
+        if not self._platform_adapter.capabilities.get("drivers", False):
+            return (
+                False,
+                tx(
+                    "Cài đặt trình điều khiển phần cứng chỉ áp dụng trên NidoOS.",
+                    "Hardware driver installation is only available on NidoOS.",
+                ),
+                False,
+            )
         op = handle or _lazy_attr("OperationHandle")(label=tr("Cài đặt trình điều khiển phần cứng"))
         return self.app_store._run_streaming_helper(
             ["install-hardware-drivers"],
@@ -1961,41 +1887,12 @@ class NidoHubBackend:
         stdin_text: str | None = None,
         timeout: float = 60.0,
     ) -> tuple[bool, str]:
-        helper = Path("/usr/libexec/nido-hub/nido-pkg-helper")
-        if not helper.is_file():
-            return False, tr("Không tìm thấy trình hỗ trợ quản trị hệ thống.")
-        argv = [str(helper), "--lang", get_lang(), *subcmd]
-        if hasattr(os, "geteuid") and os.geteuid() != 0:
-            pkexec_bin = shutil.which("pkexec")
-            if not pkexec_bin:
-                return False, tr("Cần quyền quản trị viên để thực hiện tác vụ này.")
-            argv = [pkexec_bin, *argv]
-        try:
-            proc = subprocess.run(
-                argv,
-                input=stdin_text,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return False, tr("Tác vụ quản trị mất quá nhiều thời gian — vui lòng kiểm tra lại kết nối máy chủ.")
-        except Exception as exc:
-            return False, tx(f"Không thể thực thi tác vụ quản trị: {exc}", f"Failed to run management task: {exc}")
-
-        last_done = ""
-        for line in (proc.stdout or "").splitlines():
-            if line.startswith("NIDO_PROGRESS:"):
-                parts = line.split(":", 4)
-                if len(parts) == 5 and parts[4].strip():
-                    last_done = parts[4].strip()
-        if proc.returncode == 0:
-            return True, last_done or tr("Đã hoàn tất tác vụ quản trị.")
-        if proc.returncode in (126, 127):
-            return False, tr("Đã hủy xác thực quyền quản trị.")
-        err_msg = (proc.stderr or proc.stdout or "").strip()
-        return False, (err_msg.splitlines()[-1][:180] if err_msg else tr("Không thể hoàn tất tác vụ quản trị."))
+        return self._platform_adapter.packages.run_privileged_helper(
+            subcmd,
+            lang=get_lang(),
+            stdin_text=stdin_text,
+            timeout=timeout,
+        )
 
     def enroll_fleet_device(
         self,
@@ -2636,25 +2533,16 @@ def parse_hub_argv(argv: list[str] | None = None) -> argparse.Namespace:
     return build_hub_arg_parser().parse_args(argv)
 
 
-def build_settings_panel_argv(panel: str) -> list[str]:
-    """Build a safe argv list to open an allowlisted GNOME Settings panel."""
-    if panel not in ALLOWED_SETTINGS_PANELS:
-        raise ValueError(f"Unsupported settings panel: {panel!r}")
-    gcc = shutil.which("gnome-control-center")
-    if not gcc:
-        raise FileNotFoundError(tr("Không tìm thấy Cài đặt hệ thống NidoOS."))
-    return [gcc, panel]
+def build_settings_panel_argv(panel: str, platform_name: str = "linux") -> list[str]:
+    """Build a safe argv list to open an allowlisted system settings panel via PlatformAdapter."""
+    adapter = _lazy_attr("create_platform_adapter")(platform_name=platform_name)
+    return adapter.desktop.build_settings_panel_argv(panel)
 
 
-def launch_settings_panel(panel: str) -> tuple[bool, str]:
-    """Open an allowlisted GNOME Settings panel in a detached process."""
-    try:
-        argv = build_settings_panel_argv(panel)
-        if _spawn_detached(argv):
-            return True, tx("Đã mở Cài đặt hệ thống NidoOS.", "Opened NidoOS System Settings.")
-        return False, tr("Không thể mở Cài đặt hệ thống NidoOS.")
-    except Exception as exc:
-        return False, str(exc)
+def launch_settings_panel(panel: str, platform_name: str = "linux") -> tuple[bool, str]:
+    """Open an allowlisted system settings panel in a detached process."""
+    adapter = _lazy_attr("create_platform_adapter")(platform_name=platform_name)
+    return adapter.desktop.launch_settings_panel(panel, spawn_fn=_spawn_detached)
 
 
 def run_self_test() -> int:

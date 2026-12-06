@@ -368,6 +368,7 @@ for fname in expected:
                 "./usr/lib/nido-hub/office_formatter.py",
                 "./usr/lib/nido-hub/printer_probe.py",
                 "./usr/lib/nido-hub/recovery_manager.py",
+                "./usr/lib/nido-hub/platform_adapter.py",
                 "./usr/lib/nido-hub/self_test.py",
                 "./usr/libexec/nido-hub/nido-pkg-helper",
                 "./etc/apparmor.d/nido-pkg-helper",
@@ -3401,6 +3402,9 @@ pass "Nido Recovery standalone CLI, encrypted vault & Hub integration E2E passed
 python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/bin/nido-snapshot" --self-test
 python3 "${ROOT_DIR}/tests/test_btrfs_snapshot_pilot.py"
 pass "Btrfs snapshot pilot CLI, APT hook safety & post-rollback reconciliation passed"
+
+PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/tests/test_cross_platform_core.py"
+pass "Cross-platform Nido Core decoupling & 3-OS Platform Adapter suite passed"
 
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'

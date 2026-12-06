@@ -269,6 +269,11 @@ class NidoSecretStore:
                 return "macos-keychain"
             return "file-0600-fallback"
 
+        if self.platform.startswith("win"):
+            if self._has_cmd("powershell") or self._has_cmd("pwsh") or override == "keyring":
+                return "windows-dpapi"
+            return "file-0600-fallback"
+
         return "file-0600-fallback"
 
     @property
@@ -287,10 +292,26 @@ class NidoSecretStore:
                 "macOS Keychain",
                 "macOS Keychain",
             )
+        if mode == "windows-dpapi":
+            return tx(
+                "Windows Credential Store",
+                "Windows Credential Store",
+            )
         return tx(
             "Kho lưu trữ bảo mật trên máy",
             "Secure local storage",
         )
+
+    def _dpapi_secret_path(self, key: str) -> Path:
+        localappdata = (
+            self.env.get("LOCALAPPDATA")
+            or os.environ.get("LOCALAPPDATA")
+            or str(Path.home() / "AppData" / "Local")
+        )
+        return Path(localappdata) / "NidoAI" / "secrets" / f"{key}.dpapi"
+
+    def _windows_shell_bin(self) -> str:
+        return "pwsh" if self._has_cmd("pwsh") else "powershell"
 
     def get_secret(self, key: str) -> str | None:
         if key not in MANAGED_SECRET_KEYS:
@@ -312,6 +333,23 @@ class NidoSecretStore:
                 None,
                 3.0,
             )
+            if res.returncode == 0:
+                val = res.stdout.rstrip("\r\n")
+                return val or None
+            return None
+        if mode == "windows-dpapi":
+            blob_path = self._dpapi_secret_path(key)
+            if not blob_path.is_file():
+                return None
+            ps = self._windows_shell_bin()
+            script = (
+                "Add-Type -AssemblyName System.Security; "
+                f"$b = [IO.File]::ReadAllBytes({str(blob_path)!r}); "
+                "$u = [Security.Cryptography.ProtectedData]::Unprotect($b, $null, "
+                "[Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                "[Text.Encoding]::UTF8.GetString($u)"
+            )
+            res = self.runner([ps, "-NoProfile", "-Command", script], None, 4.0)
             if res.returncode == 0:
                 val = res.stdout.rstrip("\r\n")
                 return val or None
@@ -346,6 +384,21 @@ class NidoSecretStore:
             line = f'add-generic-password -U -s "{KEYRING_SERVICE}" -a "{key}" -w "{esc_val}"\n'
             res = self.runner(["security", "-i"], line, 4.0)
             return res.returncode == 0
+        if mode == "windows-dpapi":
+            blob_path = self._dpapi_secret_path(key)
+            blob_path.parent.mkdir(parents=True, exist_ok=True)
+            ps = self._windows_shell_bin()
+            # Secret passed strictly over stdin, never in process argv.
+            script = (
+                "Add-Type -AssemblyName System.Security; "
+                "$raw = [Console]::In.ReadToEnd().TrimEnd([char[]]@(\"`r\", \"`n\")); "
+                "$bytes = [Text.Encoding]::UTF8.GetBytes($raw); "
+                "$enc = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, "
+                "[Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                f"[IO.File]::WriteAllBytes({str(blob_path)!r}, $enc)"
+            )
+            res = self.runner([ps, "-NoProfile", "-Command", script], f"{trimmed}\n", 4.0)
+            return res.returncode == 0
         return False
 
     def clear_secret(self, key: str) -> bool:
@@ -366,6 +419,15 @@ class NidoSecretStore:
                 3.0,
             )
             return res.returncode == 0
+        if mode == "windows-dpapi":
+            blob_path = self._dpapi_secret_path(key)
+            if not blob_path.exists():
+                return True
+            try:
+                blob_path.unlink()
+                return True
+            except OSError:
+                return False
         return False
 
 
