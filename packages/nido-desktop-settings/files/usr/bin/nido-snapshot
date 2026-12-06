@@ -344,7 +344,13 @@ def verify_rollback_top_level_mount(
 
     actual_uuid = _probe_btrfs_fs_uuid(top, btrfs_bin)
     exp_uuid = (expected_fs_uuid or "").strip().lower()
-    if exp_uuid and actual_uuid and exp_uuid != actual_uuid:
+    if exp_uuid and not actual_uuid:
+        return (
+            False,
+            "fs_uuid_unverifiable",
+            {"expectedFsUuid": exp_uuid, "actualFsUuid": ""},
+        )
+    if exp_uuid and exp_uuid != actual_uuid:
         return (
             False,
             "fs_uuid_mismatch",
@@ -1315,11 +1321,14 @@ def cmd_rollback_apply(
             "message": f"Refusing rollback-apply ({mount_err}): verify subvolid=5 rescue mount, UUID match, and that live / is not active.",
         }
 
-    broken_name = f"@_broken_{_utc_compact()}"
+    base_broken = f"@_broken_{_utc_compact()}"
+    broken_name = base_broken
     broken_dir = top / broken_name
+    broken_seq = 1
     while broken_dir.exists():
-        broken_name = f"@_broken_{_utc_compact()}_1"
+        broken_name = f"{base_broken}_{broken_seq}"
         broken_dir = top / broken_name
+        broken_seq += 1
 
     if dry_run:
         return 0, {

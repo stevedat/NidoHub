@@ -666,6 +666,7 @@ def check_package_integrity(root: Path = Path("/")) -> CheckResult:
         if spec is None:
             return CheckResult("Package Integrity", "WARN", "unable to load nido-security-verify")
         mod = importlib.util.module_from_spec(spec)
+        sys.modules["nido_security_verify"] = mod
         loader.exec_module(mod)
         res = mod.verify_manifests(root=root)
         if res.get("ok"):

@@ -415,6 +415,46 @@ def main() -> int:
         assert (seeded_home / "Documents" / "large_archive.bin").read_bytes() == b"ORIGINAL_LARGE_USER_FILE_MUST_SURVIVE"
         assert (restored_new_dir / "Documents" / "large_archive.bin").read_bytes() == big_payload
 
+        # Encrypted dry-run reuses existing objects-enc blobs when vault-meta.json exists
+        rc_edr, res_edr = _run_cli(
+            [
+                "backup",
+                "--dest",
+                str(enc_dest),
+                "--categories",
+                "documents",
+                "--home",
+                str(big_home),
+                "--encrypt-all",
+                "--dry-run",
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_edr == 0 and res_edr["reusedBlobs"] >= 2 and res_edr["newBlobs"] == 0, res_edr
+
+        # Encrypted insufficient_space aborts BEFORE creating backup_root/vault-meta.json
+        fresh_no_space = root / "fresh_no_space_enc"
+        rc_ens, res_ens = _run_cli(
+            [
+                "backup",
+                "--dest",
+                str(fresh_no_space),
+                "--categories",
+                "documents",
+                "--home",
+                str(big_home),
+                "--encrypt-all",
+                "--max-free-bytes-override",
+                "512",
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_ens == 1 and res_ens["error"] == "insufficient_space", res_ens
+        assert not (fresh_no_space / "nido-backup" / "vault-meta.json").exists()
+        assert not (fresh_no_space / "nido-backup").exists()
+
     print("Nido Recovery E2E passed (streaming 12 MiB, --encrypt-all, pre-flight zero-overwrite, conflict modes & Hub bridge).")
     return 0
 

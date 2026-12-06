@@ -3,6 +3,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  GIT_EPOCH="$(git -C "$ROOT_DIR" log -1 --format=%ct 2>/dev/null || true)"
+  if [[ "$GIT_EPOCH" =~ ^[1-9][0-9]*$ ]]; then
+    export SOURCE_DATE_EPOCH="$GIT_EPOCH"
+  fi
+fi
 DIST_DIR="${SCRIPT_DIR}/dist"
 STAGE_DIR="${SCRIPT_DIR}/nidoai-gateway/stage"
 NIDOHUB_STAGE_DIR="${SCRIPT_DIR}/nido-hub/stage"

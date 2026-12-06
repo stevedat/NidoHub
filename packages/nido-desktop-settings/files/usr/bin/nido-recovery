@@ -813,6 +813,20 @@ def _atomic_write_bytes(dest: Path, data: bytes, mode: int | None = 0o600) -> bo
         raise
 
 
+def _read_existing_backup_salt(backup_root: Path) -> bytes | None:
+    meta_path = backup_root / "vault-meta.json"
+    if not meta_path.is_file():
+        return None
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+        salt_hex = str(data.get("saltHex") or "")
+        if len(salt_hex) >= 32:
+            return bytes.fromhex(salt_hex)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _load_or_create_backup_salt(backup_root: Path) -> tuple[bytes, bool]:
     meta_path = backup_root / "vault-meta.json"
     if meta_path.is_file():
@@ -893,13 +907,15 @@ def _stream_write_encrypted_blob(
 
     fd_out, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(blob_path.parent))
     tmp_path = Path(tmp_name)
-    r_fd, w_fd = os.pipe()
-    os.write(w_fd, (blob_enc_key.hex() + "\n").encode("ascii"))
-    os.close(w_fd)
-
     proc: subprocess.Popen[bytes] | None = None
     feeder_err: list[BaseException] = []
+    r_fd = -1
+    w_fd = -1
     try:
+        r_fd, w_fd = os.pipe()
+        os.write(w_fd, (blob_enc_key.hex() + "\n").encode("ascii"))
+        os.close(w_fd)
+        w_fd = -1
         proc = subprocess.Popen(
             ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "1", "-salt", "-pass", f"fd:{r_fd}"],
             stdin=subprocess.PIPE,
@@ -907,8 +923,27 @@ def _stream_write_encrypted_blob(
             stderr=subprocess.PIPE,
             pass_fds=(r_fd,),
         )
+    except Exception:
+        if w_fd >= 0:
+            try:
+                os.close(w_fd)
+            except OSError:
+                pass
+        try:
+            os.close(fd_out)
+        except OSError:
+            pass
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
     finally:
-        os.close(r_fd)
+        if r_fd >= 0:
+            try:
+                os.close(r_fd)
+            except OSError:
+                pass
 
     def _feed() -> None:
         assert proc is not None and proc.stdin is not None
@@ -1203,12 +1238,11 @@ def cmd_backup(
     mac_master_key = b""
     enc_salt_hex = ""
     permissions_enforced = True
-    if encrypt_all and not dry_run:
-        permissions_enforced &= _ensure_private_dir(backup_root)
-        salt, salt_perm_ok = _load_or_create_backup_salt(backup_root)
-        permissions_enforced &= salt_perm_ok
-        enc_salt_hex = salt.hex()
-        enc_master_key, mac_master_key = _derive_master_keys(passphrase, salt)
+    if encrypt_all:
+        existing_salt = _read_existing_backup_salt(backup_root)
+        if existing_salt is not None:
+            enc_salt_hex = existing_salt.hex()
+            enc_master_key, mac_master_key = _derive_master_keys(passphrase, existing_salt)
 
     # Pass 1 (O(1) RAM): stream-hash each file to plan dedup + estimate required disk space.
     planned_items: list[tuple[str, str, Path | bytes, str, str, int, int]] = []
@@ -1227,12 +1261,8 @@ def cmd_backup(
             sha, size = _stream_hash_file(src)
             mode = src.stat().st_mode & 0o777
         logical_bytes += size
-        if encrypt_all:
-            if dry_run:
-                # In dry-run without touching vault-meta on disk, use deterministic placeholder check
-                blob_id = sha
-            else:
-                blob_id = _encrypted_blob_id(mac_master_key, sha)
+        if encrypt_all and mac_master_key:
+            blob_id = _encrypted_blob_id(mac_master_key, sha)
         else:
             blob_id = sha
         blob_path = objects_dir / blob_id[:2] / blob_id
@@ -1293,14 +1323,21 @@ def cmd_backup(
 
     for priv_dir in (backup_root, objects_dir, snapshots_dir, snap_dir):
         permissions_enforced &= _ensure_private_dir(priv_dir)
+    if encrypt_all:
+        salt, salt_perm_ok = _load_or_create_backup_salt(backup_root)
+        permissions_enforced &= salt_perm_ok
+        if not mac_master_key:
+            enc_salt_hex = salt.hex()
+            enc_master_key, mac_master_key = _derive_master_keys(passphrase, salt)
     _cleanup_stale_tmp_files(objects_dir)
     _cleanup_stale_tmp_files(snap_dir)
 
     # Pass 2 (O(1) RAM): stream new blobs atomically one by one directly to disk.
     manifest_files: list[dict[str, Any]] = []
     stored_delta_bytes = len(vault_bytes)
-    for cat, rel_posix, src, sha, blob_id, size, mode in planned_items:
-        blob_path = objects_dir / blob_id[:2] / blob_id
+    for cat, rel_posix, src, sha, _planned_blob_id, size, mode in planned_items:
+        actual_blob_id = _encrypted_blob_id(mac_master_key, sha) if encrypt_all else sha
+        blob_path = objects_dir / actual_blob_id[:2] / actual_blob_id
         if not blob_path.is_file():
             if encrypt_all:
                 written_len, bperm = _stream_write_encrypted_blob(src, blob_path, enc_master_key, mac_master_key)
@@ -1316,7 +1353,7 @@ def cmd_backup(
             "mode": mode,
         }
         if encrypt_all:
-            entry["blobId"] = blob_id
+            entry["blobId"] = actual_blob_id
         manifest_files.append(entry)
 
     if include_sensitive:

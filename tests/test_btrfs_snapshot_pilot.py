@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -24,6 +25,7 @@ def load_snapshot_module(bin_path: Path):
     spec = importlib.util.spec_from_loader("nido_snapshot", loader)
     assert spec is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules["nido_snapshot"] = mod
     loader.exec_module(mod)
     return mod
 
@@ -465,6 +467,31 @@ def test_rollback_apply_recovery_and_apt_reconcile() -> None:
             require_root=False,
         )
         assert rc_id == 2 and res_id["error"] == "fs_uuid_mismatch", res_id
+
+        # Fail-closed when expected_fs_uuid exists but actual UUID cannot be determined
+        empty_uuid_btrfs = root / "empty-uuid-btrfs"
+        mod._make_mock_btrfs_script(empty_uuid_btrfs, mode="success", fs_uuid="")
+        no_findmnt_dir = root / "no-findmnt-bin"
+        no_findmnt_dir.mkdir(exist_ok=True)
+        fake_findmnt = no_findmnt_dir / "findmnt"
+        fake_findmnt.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        os.chmod(fake_findmnt, 0o755)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{no_findmnt_dir}:{old_path}"
+        try:
+            rc_unv, res_unv = mod.cmd_rollback_apply(
+                snapshot_id=snap_id,
+                top_level_mount=top,
+                mounts_file=rescue_mounts,
+                btrfs_bin=str(empty_uuid_btrfs),
+                yes=True,
+                dry_run=True,
+                current_arch="arm64",
+                require_root=False,
+            )
+        finally:
+            os.environ["PATH"] = old_path
+        assert rc_unv == 2 and res_unv["error"] == "fs_uuid_unverifiable", res_unv
 
         # 2b. If clone fails, @_broken is swapped back cleanly
         rc, fail_rb = mod.cmd_rollback_apply(

@@ -20,6 +20,7 @@ APPS_DIR = ROOT_DIR / "packages/nido-desktop-settings/files/usr/share/nido-agent
 _spec = importlib.util.spec_from_file_location("nido_kb", str(KB_PY))
 assert _spec and _spec.loader
 nido_kb = importlib.util.module_from_spec(_spec)
+sys.modules["nido_kb"] = nido_kb
 _spec.loader.exec_module(nido_kb)
 
 # 42 queries covering all 7 domains (Vietnamese accented, unaccented, English, and multi-intent)
