@@ -815,7 +815,7 @@ VI_TO_EN: dict[str, str] = {
     "Giao diện": "Appearance",
     "Giao diện & Thanh menu": "Appearance & Top Bar",
     "Thanh menu Nido Calm Shell (Thử nghiệm)": "Nido Calm Shell Top Bar (Experimental)",
-    "Giữ nguyên các tiện ích GNOME khác; có thể tắt bất cứ lúc nào.": "Preserves all other desktop extensions and can be turned off anytime.",
+    "Giữ nguyên các tiện ích GNOME khác; có thể cần đăng nhập lại sau khi nâng cấp.": "Preserves all other desktop extensions; a re-login may be needed after upgrading.",
     "Khôi phục giao diện gốc": "Restore Stock Layout",
     "Chế độ màu": "Color style",
     "Tối": "Dark",

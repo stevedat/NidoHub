@@ -439,9 +439,10 @@ cmd_ai_set() {
   if [ "${NIDO_HOST_HUB_BIN:-}" != "none" ]; then
     hub_bin="$(resolve_hub_bin)"
   fi
-  local script_dir repo_core
+  local script_dir repo_core sys_core
   script_dir="$(cd "$(dirname "$0")" && pwd)"
   repo_core="${script_dir}/../../../../../nido-hub/files/usr/lib/nido-hub/core_api.py"
+  sys_core="/usr/lib/nido-hub/core_api.py"
 
   local core_restart=""
   local py_restart=""
@@ -452,12 +453,16 @@ cmd_ai_set() {
 
   if [ -n "$hub_bin" ]; then
     if [ "${NIDO_TEST_FORCE_HOST_WRAPPER:-0}" = "1" ] || [ -x "$hub_bin" ]; then
-      exec "$hub_bin" --core-json ai-set --enabled "$norm" --core-home "${HOME:-}" ${core_restart:+"$core_restart"}
+      exec "$hub_bin" --core-json ai-set --core-enabled "$norm" --core-home "${HOME:-}" ${core_restart:+"$core_restart"}
     fi
   fi
 
   if [ -f "$repo_core" ]; then
     exec python3 "$repo_core" ai-set --enabled "$norm" --home "${HOME:-}" ${py_restart:+"$py_restart"}
+  fi
+
+  if [ -f "$sys_core" ]; then
+    exec python3 "$sys_core" ai-set --enabled "$norm" --home "${HOME:-}" ${py_restart:+"$py_restart"}
   fi
 
   printf '%s\n' '{"ok":false,"error":"hub_unavailable","message":"NidoHub core API unavailable."}'
@@ -607,7 +612,28 @@ txt = open(sys.argv[1]).read()
 assert "report-crash --app nidobox --stack-stdin" in txt and "Traceback: Boom" in txt, txt
 ' "$td/fake-telemetry.out"
 
-  # 6. ai-set unified Core delegation (toggle personal + fail-closed malformed policy)
+  # 6. ai-set unified Core delegation (both nido-hub CLI wrapper flag contract & direct core_api fallback)
+  local self_dir repo_app test_hub_bin=""
+  self_dir="$(cd "$(dirname "$0")" && pwd)"
+  repo_app="${self_dir}/../../../../../nido-hub/files/usr/lib/nido-hub/app.py"
+  if [ -f "$repo_app" ]; then
+    cat > "$td/repo-hub-wrapper" <<SH
+#!/usr/bin/env bash
+exec python3 "${repo_app}" "\$@"
+SH
+    chmod 755 "$td/repo-hub-wrapper"
+    test_hub_bin="$td/repo-hub-wrapper"
+  elif [ -x /usr/bin/nido-hub ]; then
+    test_hub_bin="/usr/bin/nido-hub"
+  fi
+
+  if [ -n "$test_hub_bin" ]; then
+    NIDO_HOST_HUB_BIN="$test_hub_bin" NIDO_TEST_MANAGED_POLICY="$td/sys/no-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
+      XDG_CONFIG_HOME="$td/cfg_base" HOME="$td/aihome" NIDOAI_HOME="$td/aigw" NIDOAI_NO_SYSTEMD_WAKE=1 \
+      bash "$0" ai-set false > "$td/ais_hub_off.json"
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True and d["aiEnabled"] is False and d["state"]["reason"] == "user_policy_disabled", d' "$td/ais_hub_off.json"
+  fi
+
   NIDO_HOST_HUB_BIN=none NIDO_TEST_MANAGED_POLICY="$td/sys/no-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
     XDG_CONFIG_HOME="$td/cfg_base" HOME="$td/aihome" NIDOAI_HOME="$td/aigw" NIDOAI_NO_SYSTEMD_WAKE=1 \
     bash "$0" ai-set false > "$td/ais_off.json"
@@ -618,7 +644,7 @@ assert "report-crash --app nidobox --stack-stdin" in txt and "Traceback: Boom" i
     bash "$0" ai-set true > "$td/ais_on.json"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True and d["aiEnabled"] is True, d' "$td/ais_on.json"
 
-  if NIDO_HOST_HUB_BIN=none NIDO_TEST_MANAGED_POLICY="$td/sys/bad-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
+  if NIDO_HOST_HUB_BIN="${test_hub_bin:-none}" NIDO_TEST_MANAGED_POLICY="$td/sys/bad-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
      XDG_CONFIG_HOME="$td/cfg_base" HOME="$td/aihome" NIDOAI_HOME="$td/aigw" NIDOAI_NO_SYSTEMD_WAKE=1 \
      bash "$0" ai-set true > "$td/ais_bad.json"; then
     echo "Expected ai-set true to fail closed on malformed managed-policy.json" >&2
@@ -626,7 +652,7 @@ assert "report-crash --app nidobox --stack-stdin" in txt and "Traceback: Boom" i
   fi
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["error"] == "ai_policy_locked" and d["aiEnabled"] is False, d' "$td/ais_bad.json"
 
-  echo "nido-host-bridge self-test passed (6 assertions)."
+  echo "nido-host-bridge self-test passed (7 assertions)."
 }
 
 case "${1:-}" in

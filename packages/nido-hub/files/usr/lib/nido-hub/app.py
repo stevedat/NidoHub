@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.11"
+NIDO_HUB_VERSION = "0.3.12"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -6366,7 +6366,7 @@ def run_gtk_app(
                 shell_optin_row = _make_plain_row(
                     Adw.SwitchRow(),
                     "Thanh menu Nido Calm Shell (Thử nghiệm)",
-                    "Giữ nguyên các tiện ích GNOME khác; có thể tắt bất cứ lúc nào.",
+                    "Giữ nguyên các tiện ích GNOME khác; có thể cần đăng nhập lại sau khi nâng cấp.",
                 )
                 restore_stock_btn = Gtk.Button(label=tr("Khôi phục giao diện gốc"), valign=Gtk.Align.CENTER)
                 restore_stock_btn.add_css_class("nido-choice-tile")

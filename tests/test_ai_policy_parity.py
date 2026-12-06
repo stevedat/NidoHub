@@ -470,6 +470,14 @@ def _run_ai_set_parity_tests(node_bin: str, gateway_cli: Path) -> None:
         nidoai_dir.mkdir(parents=True)
         sys_dir.mkdir(parents=True)
 
+        # Build a real nido-hub CLI wrapper so parity also verifies `--core-json ai-set --core-enabled`
+        hub_wrapper = root / "nido-hub-wrapper"
+        hub_wrapper.write_text(
+            f"#!/usr/bin/env bash\nexec {json.dumps(sys.executable)} {json.dumps(str(HUB_LIB_DIR / 'app.py'))} \"$@\"\n",
+            encoding="utf-8",
+        )
+        hub_wrapper.chmod(0o755)
+
         mpol_path = sys_dir / "managed-policy.json"
         marker_path = sys_dir / "ai-disabled"
         env = {
@@ -479,7 +487,7 @@ def _run_ai_set_parity_tests(node_bin: str, gateway_cli: Path) -> None:
             "NIDOAI_HOME": str(nidoai_dir),
             "NIDO_TEST_MANAGED_POLICY": str(mpol_path),
             "NIDO_TEST_AI_DISABLED_MARKER": str(marker_path),
-            "NIDO_HOST_HUB_BIN": "none",
+            "NIDO_HOST_HUB_BIN": str(hub_wrapper),
             "NIDOAI_NO_SYSTEMD_WAKE": "1",
         }
 
