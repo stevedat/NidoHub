@@ -1,0 +1,1852 @@
+#!/usr/bin/env python3
+"""Experimental NidoOS Btrfs snapshot and rollback pilot CLI.
+
+Designed strictly for fresh Btrfs VM pilots (amd64 + arm64) with separate
+@ / @home / @snapshots subvolumes. Opt-in disabled by default so ext4 and
+non-Btrfs systems remain untouched as clean no-ops.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import email.utils
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+SNAPSHOT_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[a-z0-9][a-z0-9._-]{0,48}$")
+LABEL_SANITIZE_RE = re.compile(r"[^a-z0-9._-]+")
+LINE_KV_RE = re.compile(r"^([A-Z0-9_]+)=(.*)$")
+
+DEFAULT_CONFIG_PATH = Path("/etc/ubuntu-nido/snapshot.conf")
+DEFAULT_MOUNTS_PATH = Path("/proc/mounts")
+DEFAULT_STATE_DIR = Path("/var/lib/nido-recovery")
+DEFAULT_LOG_DIR = Path("/var/log")
+DEFAULT_APT_LISTS_DIR = Path("/var/lib/apt/lists")
+DEFAULT_ETC_DIR = Path("/etc")
+DEFAULT_MODULES_DIR = Path("/lib/modules")
+DEFAULT_SOURCES_DIR = Path("/etc/apt/sources.list.d")
+
+SAME_DISK_BACKUP_WARNING = (
+    "Same-disk Btrfs snapshots do NOT replace external backups (nido-recovery backup) "
+    "if the storage device fails or experiences filesystem corruption."
+)
+
+ARCH_ALIAS = {
+    "x86_64": "amd64",
+    "amd64": "amd64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
+
+CORE_SNAPSHOT_NIDO_PKGS = (
+    "nido-desktop",
+    "nido-desktop-settings",
+    "nido-hub",
+    "nidooffice-desktop",
+    "nidooffice-cli",
+    "nidobox",
+    "vielotus",
+    "nidoai-gateway",
+    "nidoagent-cli",
+)
+
+
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _utc_iso(dt: datetime.datetime | None = None) -> str:
+    cur = dt or _utc_now()
+    return cur.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _utc_compact(dt: datetime.datetime | None = None) -> str:
+    cur = dt or _utc_now()
+    return cur.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def normalize_arch(raw: str | None = None) -> str:
+    val = (raw or "").strip().lower()
+    if not val:
+        if shutil.which("dpkg"):
+            try:
+                res = subprocess.run(
+                    ["dpkg", "--print-architecture"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5.0,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    val = res.stdout.strip().lower()
+            except Exception:
+                pass
+    if not val:
+        val = platform.machine().strip().lower()
+    return ARCH_ALIAS.get(val, val or "unknown")
+
+
+def validate_snapshot_id(snapshot_id: str) -> str:
+    sid = (snapshot_id or "").strip()
+    if not sid or "/" in sid or "\\" in sid or ".." in sid or not SNAPSHOT_ID_RE.match(sid):
+        raise ValueError(f"Invalid snapshot id '{snapshot_id}'")
+    return sid
+
+
+def sanitize_label(label: str | None, fallback: str) -> str:
+    raw = (label or fallback or "snapshot").strip().lower()
+    cleaned = LABEL_SANITIZE_RE.sub("-", raw).strip("-._")
+    if not cleaned or not cleaned[0].isalnum():
+        cleaned = f"snap-{cleaned}" if cleaned else fallback
+    return cleaned[:48]
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        parsed = int(str(val).strip())
+    except Exception:
+        return default
+    return max(lo, min(hi, parsed))
+
+
+def _clamp_float(val: Any, default: float, lo: float, hi: float) -> float:
+    try:
+        parsed = float(str(val).strip())
+    except Exception:
+        return default
+    return max(lo, min(hi, parsed))
+
+
+def _parse_bool(val: Any, default: bool) -> bool:
+    s = str(val).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def load_config(config_path: Path, snapshots_dir_override: str | None = None) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        "configPath": str(config_path),
+        "configExists": config_path.is_file(),
+        "enabled": False,
+        "maxSnapshots": 5,
+        "maxManualSnapshots": 3,
+        "minFreePercent": 20.0,
+        "minFreeGiB": 4.0,
+        "aptHookStrict": False,
+        "snapshotsDir": "/.snapshots",
+        "warnings": [],
+    }
+    if config_path.is_file():
+        try:
+            text = config_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            cfg["warnings"].append(f"unreadable_config:{exc}")
+            text = ""
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            m = LINE_KV_RE.match(line)
+            if not m:
+                continue
+            key, raw_val = m.group(1), m.group(2).strip()
+            if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ('"', "'"):
+                raw_val = raw_val[1:-1]
+            if key == "ENABLED":
+                cfg["enabled"] = _parse_bool(raw_val, False)
+            elif key == "MAX_SNAPSHOTS":
+                cfg["maxSnapshots"] = _clamp_int(raw_val, 5, 1, 50)
+            elif key == "MAX_MANUAL_SNAPSHOTS":
+                cfg["maxManualSnapshots"] = _clamp_int(raw_val, 3, 1, 20)
+            elif key == "MIN_FREE_PERCENT":
+                raw_pct = _clamp_float(raw_val, 20.0, 0.0, 100.0)
+                clamped = _clamp_float(raw_val, 20.0, 10.0, 80.0)
+                if raw_pct != clamped:
+                    cfg["warnings"].append(f"MIN_FREE_PERCENT clamped to safe floor/range ({clamped}%)")
+                cfg["minFreePercent"] = clamped
+            elif key == "MIN_FREE_GIB":
+                raw_gib = _clamp_float(raw_val, 4.0, 0.0, 1000.0)
+                clamped = _clamp_float(raw_val, 4.0, 1.0, 100.0)
+                if raw_gib != clamped:
+                    cfg["warnings"].append(f"MIN_FREE_GIB clamped to safe floor/range ({clamped} GiB)")
+                cfg["minFreeGiB"] = clamped
+            elif key == "APT_HOOK_STRICT":
+                cfg["aptHookStrict"] = _parse_bool(raw_val, False)
+            elif key == "SNAPSHOTS_DIR" and raw_val.startswith("/"):
+                cfg["snapshotsDir"] = os.path.normpath(raw_val)
+    if snapshots_dir_override:
+        cfg["snapshotsDir"] = str(Path(snapshots_dir_override))
+    return cfg
+
+
+def render_config_text(cfg: dict[str, Any], enabled: bool) -> str:
+    return (
+        "# NidoOS Experimental Btrfs Snapshot Configuration (Fresh VM Pilot Only)\n"
+        "# Managed safely via `nido-snapshot enable` / `nido-snapshot disable`.\n"
+        f"ENABLED={1 if enabled else 0}\n"
+        f"MAX_SNAPSHOTS={int(cfg.get('maxSnapshots', 5))}\n"
+        f"MAX_MANUAL_SNAPSHOTS={int(cfg.get('maxManualSnapshots', 3))}\n"
+        f"MIN_FREE_PERCENT={cfg.get('minFreePercent', 20.0)}\n"
+        f"MIN_FREE_GIB={cfg.get('minFreeGiB', 4.0)}\n"
+        f"APT_HOOK_STRICT={1 if cfg.get('aptHookStrict', False) else 0}\n"
+        f"SNAPSHOTS_DIR={cfg.get('snapshotsDir', '/.snapshots')}\n"
+    )
+
+
+def _atomic_write_text(path: Path, text: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _decode_mount_field(val: str) -> str:
+    return (
+        val.replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\")
+    )
+
+
+def _extract_subvol(options: str) -> str | None:
+    for opt in options.split(","):
+        if opt.startswith("subvol="):
+            sv = opt.split("=", 1)[1].strip()
+            if sv == "/":
+                return ""
+            return sv.lstrip("/")
+    return None
+
+
+def parse_mounts_text(text: str) -> list[dict[str, Any]]:
+    mounts: list[dict[str, Any]] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        src, target, fstype, opts = (
+            _decode_mount_field(parts[0]),
+            _decode_mount_field(parts[1]),
+            parts[2],
+            parts[3],
+        )
+        mounts.append(
+            {
+                "source": src,
+                "target": target,
+                "fstype": fstype,
+                "options": opts,
+                "subvol": _extract_subvol(opts),
+            }
+        )
+    return mounts
+
+
+def inspect_topology(
+    mounts_file: Path = DEFAULT_MOUNTS_PATH,
+    snapshots_mount_target: str = "/.snapshots",
+) -> dict[str, Any]:
+    if not mounts_file.is_file():
+        return {
+            "mountsFile": str(mounts_file),
+            "rootFsType": "unknown",
+            "isBtrfsRoot": False,
+            "rootSubvol": None,
+            "homeMount": None,
+            "homeSeparateSubvol": False,
+            "snapshotsMount": None,
+            "snapshotsSeparateSubvol": False,
+            "varLogSeparateSubvol": False,
+            "varCacheSeparateSubvol": False,
+            "separateBoot": False,
+            "layoutErrors": ["mounts_file_missing"],
+            "layoutWarnings": [],
+        }
+
+    entries = parse_mounts_text(mounts_file.read_text(encoding="utf-8", errors="replace"))
+    by_target: dict[str, dict[str, Any]] = {}
+    for item in entries:
+        by_target[item["target"]] = item
+
+    root_entry = by_target.get("/")
+    root_fs = root_entry["fstype"] if root_entry else "unknown"
+    root_subvol = root_entry["subvol"] if root_entry else None
+    is_btrfs_root = root_fs == "btrfs"
+
+    home_entry = by_target.get("/home")
+    snap_target = os.path.normpath(snapshots_mount_target or "/.snapshots")
+    snap_entry = by_target.get(snap_target) or by_target.get("/.snapshots")
+    var_log_entry = by_target.get("/var/log")
+    var_cache_entry = by_target.get("/var/cache")
+    boot_entry = by_target.get("/boot")
+
+    def _is_separate_subvol(entry: dict[str, Any] | None, *, allow_non_btrfs_device: bool = False) -> bool:
+        if not entry or not root_entry:
+            return False
+        if entry["fstype"] == "btrfs":
+            if entry["subvol"] is None:
+                return False
+            if root_subvol is None:
+                return bool(entry["subvol"])
+            return entry["subvol"] != root_subvol
+        return allow_non_btrfs_device and entry["target"] != "/"
+
+    home_separate = _is_separate_subvol(home_entry, allow_non_btrfs_device=True)
+    snap_separate = _is_separate_subvol(snap_entry, allow_non_btrfs_device=False)
+    var_log_separate = _is_separate_subvol(var_log_entry, allow_non_btrfs_device=True)
+    var_cache_separate = _is_separate_subvol(var_cache_entry, allow_non_btrfs_device=True)
+    separate_boot = bool(boot_entry is not None)
+
+    layout_errors: list[str] = []
+    layout_warnings: list[str] = []
+
+    if not is_btrfs_root:
+        layout_errors.append(f"non_btrfs_root:{root_fs}")
+    else:
+        if root_subvol != "@":
+            layout_errors.append(f"root_subvol_not_at:{root_subvol or 'top-level'}")
+        if not home_separate:
+            layout_errors.append("home_not_separate_from_root_subvol")
+        if not snap_separate:
+            layout_errors.append("snapshots_not_separate_from_root_subvol")
+        if not var_log_separate:
+            layout_warnings.append("var_log_not_separate_logs_will_revert_on_rollback")
+        if not var_cache_separate:
+            layout_warnings.append("var_cache_not_separate_cache_may_bloat_snapshots")
+        if separate_boot:
+            layout_warnings.append("separate_boot_partition_kernel_sync_required_on_rollback")
+
+    return {
+        "mountsFile": str(mounts_file),
+        "rootFsType": root_fs,
+        "isBtrfsRoot": is_btrfs_root,
+        "rootSubvol": root_subvol,
+        "homeMount": home_entry,
+        "homeSeparateSubvol": home_separate,
+        "snapshotsMount": snap_entry,
+        "snapshotsSeparateSubvol": snap_separate,
+        "varLogSeparateSubvol": var_log_separate,
+        "varCacheSeparateSubvol": var_cache_separate,
+        "separateBoot": separate_boot,
+        "layoutErrors": layout_errors,
+        "layoutWarnings": layout_warnings,
+    }
+
+
+def is_live_iso_session() -> bool:
+    return Path("/run/live/medium").exists() or Path("/cdrom/.disk").exists()
+
+
+def _parse_statvfs_override(raw: str | None) -> tuple[int, int] | None:
+    if not raw:
+        return None
+    parts = raw.split(":", 1)
+    if len(parts) != 2:
+        raise ValueError("--statvfs-override must be <free_bytes>:<total_bytes>")
+    free_b = int(parts[0])
+    total_b = int(parts[1])
+    if free_b < 0 or total_b <= 0:
+        raise ValueError("Invalid statvfs override values")
+    return free_b, total_b
+
+
+def check_disk_headroom(
+    root_path: Path,
+    *,
+    min_free_percent: float,
+    min_free_gib: float,
+    is_btrfs_root: bool,
+    btrfs_bin: str | None = None,
+    statvfs_override: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    if statvfs_override is not None:
+        free_bytes, total_bytes = statvfs_override
+    else:
+        target = root_path if root_path.exists() else Path("/")
+        st = os.statvfs(target)
+        free_bytes = int(st.f_bavail) * int(st.f_frsize)
+        total_bytes = int(st.f_blocks) * int(st.f_frsize)
+
+    free_pct = (free_bytes / total_bytes * 100.0) if total_bytes > 0 else 0.0
+    free_gib = free_bytes / float(1024**3)
+    meets_pct = free_pct >= float(min_free_percent)
+    meets_gib = free_gib >= float(min_free_gib)
+
+    btrfs_usage: dict[str, Any] | None = None
+    if is_btrfs_root and btrfs_bin and statvfs_override is None:
+        resolved = shutil.which(btrfs_bin) if "/" not in btrfs_bin else (btrfs_bin if Path(btrfs_bin).is_file() else None)
+        if resolved:
+            try:
+                res = subprocess.run(
+                    [resolved, "filesystem", "usage", "-b", str(root_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5.0,
+                )
+                if res.returncode == 0:
+                    unalloc = None
+                    for ln in (res.stdout or "").splitlines():
+                        if "Device unallocated:" in ln:
+                            tok = ln.split(":", 1)[1].strip().split()[0]
+                            if tok.isdigit():
+                                unalloc = int(tok)
+                    btrfs_usage = {"checked": True, "unallocatedBytes": unalloc}
+            except Exception:
+                pass
+
+    return {
+        "freeBytes": free_bytes,
+        "totalBytes": total_bytes,
+        "freePercent": round(free_pct, 2),
+        "freeGiB": round(free_gib, 2),
+        "minFreePercent": float(min_free_percent),
+        "minFreeGiB": float(min_free_gib),
+        "meetsPercent": meets_pct,
+        "meetsGiB": meets_gib,
+        "meetsHeadroom": bool(meets_pct and meets_gib),
+        "btrfsUsage": btrfs_usage,
+    }
+
+
+def _resolve_btrfs_bin(btrfs_bin: str | None) -> str | None:
+    candidate = (btrfs_bin or "btrfs").strip()
+    if "/" in candidate:
+        p = Path(candidate)
+        return str(p) if p.is_file() and os.access(p, os.X_OK) else None
+    return shutil.which(candidate)
+
+
+def _dpkg_status_sha256(dpkg_status_path: Path = Path("/var/lib/dpkg/status")) -> str | None:
+    if not dpkg_status_path.is_file():
+        return None
+    h = hashlib.sha256()
+    with dpkg_status_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _probe_nido_package_versions() -> dict[str, str]:
+    if not shutil.which("dpkg-query"):
+        return {}
+    try:
+        res = subprocess.run(
+            ["dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\t${Version}\n", *CORE_SNAPSHOT_NIDO_PKGS],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10.0,
+        )
+        out: dict[str, str] = {}
+        for ln in (res.stdout or "").splitlines():
+            parts = ln.split("\t")
+            if len(parts) == 3 and parts[1].strip() == "ii":
+                out[parts[0].strip()] = parts[2].strip()
+        return out
+    except Exception:
+        return {}
+
+
+def _read_os_pretty_name() -> str:
+    for p in (Path("/etc/nido-release"), Path("/etc/os-release")):
+        if p.is_file():
+            for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if ln.startswith("PRETTY_NAME="):
+                    return ln.split("=", 1)[1].strip().strip('"')
+    return "NidoOS"
+
+
+def _append_audit_log(log_dir: Path, entry: dict[str, Any]) -> None:
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = log_dir / "nido-snapshot.jsonl"
+        payload = {"ts": _utc_iso(), **entry}
+        with log_file.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def load_snapshots(snapshots_dir: Path) -> list[dict[str, Any]]:
+    if not snapshots_dir.is_dir():
+        return []
+    items: list[dict[str, Any]] = []
+    for child in sorted(snapshots_dir.iterdir(), key=lambda p: p.name, reverse=True):
+        if not child.is_dir():
+            continue
+        if not SNAPSHOT_ID_RE.match(child.name):
+            continue
+        info_path = child / "info.json"
+        if not info_path.is_file():
+            continue
+        try:
+            data = json.loads(info_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        snap_subvol = child / "snapshot"
+        data.setdefault("id", child.name)
+        data["path"] = str(child)
+        data["snapshotPath"] = str(snap_subvol)
+        data["snapshotSubvolExists"] = snap_subvol.exists()
+        items.append(data)
+    items.sort(
+        key=lambda d: (int(d.get("createdAtNs") or 0), str(d.get("createdAt", "")), str(d.get("id", ""))),
+        reverse=True,
+    )
+    return items
+
+
+def _delete_snapshot_entry(
+    entry: dict[str, Any],
+    *,
+    btrfs_path: str | None,
+    require_btrfs_subvol_delete: bool,
+    dry_run: bool,
+) -> tuple[bool, str | None]:
+    snap_dir = Path(entry["path"])
+    snap_subvol = snap_dir / "snapshot"
+    if dry_run:
+        return True, None
+    if snap_subvol.exists():
+        if btrfs_path:
+            res = subprocess.run(
+                [btrfs_path, "subvolume", "delete", str(snap_subvol)],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30.0,
+            )
+            if res.returncode != 0:
+                return False, (res.stderr or res.stdout or f"btrfs subvolume delete failed ({res.returncode})").strip()
+        elif require_btrfs_subvol_delete:
+            return False, "btrfs_binary_missing"
+    if snap_dir.exists():
+        shutil.rmtree(snap_dir)
+    return True, None
+
+
+def compute_prune_candidates(
+    snapshots: list[dict[str, Any]],
+    *,
+    max_auto: int,
+    max_manual: int,
+    reserve_for_new_reason: str | None = None,
+) -> list[dict[str, Any]]:
+    auto_snaps = [s for s in snapshots if not s.get("pinned", False) and s.get("reason") != "manual"]
+    manual_snaps = [s for s in snapshots if bool(s.get("pinned", False) or s.get("reason") == "manual")]
+    pinned_manual = [s for s in manual_snaps if bool(s.get("pinned", False))]
+    unpinned_manual = [s for s in manual_snaps if not bool(s.get("pinned", False))]
+
+    auto_limit = max(0, max_auto - 1) if reserve_for_new_reason == "pre-upgrade" else max_auto
+    # auto_snaps is sorted newest-first; drop oldest entries beyond limit
+    to_prune: list[dict[str, Any]] = []
+    if len(auto_snaps) > auto_limit:
+        to_prune.extend(auto_snaps[auto_limit:])
+
+    manual_limit = max(0, max_manual - 1) if reserve_for_new_reason == "manual" else max_manual
+    # Never auto-prune explicitly pinned manual snapshots; only unpinned manual if over manual_limit
+    allowed_unpinned = max(0, manual_limit - len(pinned_manual))
+    if len(unpinned_manual) > allowed_unpinned:
+        to_prune.extend(unpinned_manual[allowed_unpinned:])
+    return to_prune
+
+
+def read_post_rollback_state(state_dir: Path) -> dict[str, Any] | None:
+    p = state_dir / "post-rollback-state.json"
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def cmd_status(
+    *,
+    config_path: Path,
+    mounts_file: Path,
+    snapshots_dir_override: str | None,
+    state_dir: Path,
+    root_mount: Path,
+    btrfs_bin: str | None,
+    statvfs_override: tuple[int, int] | None,
+) -> tuple[int, dict[str, Any]]:
+    cfg = load_config(config_path, snapshots_dir_override)
+    snap_dir = Path(cfg["snapshotsDir"])
+    topo = inspect_topology(mounts_file, snapshots_mount_target=str(snap_dir))
+    resolved_btrfs = _resolve_btrfs_bin(btrfs_bin)
+    headroom = check_disk_headroom(
+        root_mount,
+        min_free_percent=cfg["minFreePercent"],
+        min_free_gib=cfg["minFreeGiB"],
+        is_btrfs_root=topo["isBtrfsRoot"],
+        btrfs_bin=resolved_btrfs,
+        statvfs_override=statvfs_override,
+    )
+    snaps = load_snapshots(snap_dir)
+    auto_count = sum(1 for s in snaps if not s.get("pinned", False) and s.get("reason") != "manual")
+    manual_count = len(snaps) - auto_count
+    supported = bool(topo["isBtrfsRoot"] and not topo["layoutErrors"])
+    pending_rollback = read_post_rollback_state(state_dir)
+
+    return 0, {
+        "ok": True,
+        "experimentalPilot": True,
+        "liveIso": is_live_iso_session(),
+        "enabled": cfg["enabled"],
+        "supported": supported,
+        "ext4Untouched": topo["rootFsType"] == "ext4",
+        "btrfsCliAvailable": bool(resolved_btrfs),
+        "btrfsCliPath": resolved_btrfs,
+        "config": cfg,
+        "topology": topo,
+        "headroom": headroom,
+        "snapshotCounts": {
+            "total": len(snaps),
+            "auto": auto_count,
+            "manual": manual_count,
+        },
+        "pendingRollback": pending_rollback,
+        "sameDiskBackupWarning": SAME_DISK_BACKUP_WARNING,
+    }
+
+
+def cmd_enable(
+    *,
+    config_path: Path,
+    mounts_file: Path,
+    snapshots_dir_override: str | None,
+    btrfs_bin: str | None,
+    yes: bool,
+    dry_run: bool,
+    require_root: bool = True,
+) -> tuple[int, dict[str, Any]]:
+    cfg = load_config(config_path, snapshots_dir_override)
+    snap_dir = Path(cfg["snapshotsDir"])
+    topo = inspect_topology(mounts_file, snapshots_mount_target=str(snap_dir))
+    resolved_btrfs = _resolve_btrfs_bin(btrfs_bin)
+
+    if not topo["isBtrfsRoot"] or topo["layoutErrors"]:
+        return 2, {
+            "ok": False,
+            "error": "unsupported_filesystem_or_layout",
+            "ext4Untouched": topo["rootFsType"] == "ext4",
+            "topology": topo,
+            "message": (
+                "Refusing to enable Btrfs snapshot pilot: requires Btrfs root subvolume '@' "
+                "with separate '/home' and '/.snapshots' subvolumes. Existing ext4 systems stay untouched."
+            ),
+        }
+    if not resolved_btrfs:
+        return 2, {
+            "ok": False,
+            "error": "btrfs_progs_missing",
+            "message": "btrfs-progs (`btrfs` binary) is required before enabling Btrfs snapshots.",
+        }
+    if not yes and not dry_run:
+        return 2, {
+            "ok": False,
+            "error": "confirmation_required",
+            "message": "Pass --yes to enable experimental Btrfs snapshots.",
+        }
+    if dry_run:
+        return 0, {
+            "ok": True,
+            "dryRun": True,
+            "enabled": True,
+            "configPath": str(config_path),
+            "topology": topo,
+            "message": "Dry-run passed: Btrfs subvolume topology is valid for opt-in pilot.",
+        }
+    if require_root and hasattr(os, "geteuid") and os.geteuid() != 0 and str(config_path).startswith("/etc/"):
+        return 1, {
+            "ok": False,
+            "error": "root_required",
+            "message": "Root privileges required to write /etc/ubuntu-nido/snapshot.conf.",
+        }
+
+    _atomic_write_text(config_path, render_config_text(cfg, enabled=True), mode=0o644)
+    return 0, {
+        "ok": True,
+        "enabled": True,
+        "configPath": str(config_path),
+        "topology": topo,
+        "message": "Enabled experimental Btrfs snapshot pilot.",
+    }
+
+
+def cmd_disable(
+    *,
+    config_path: Path,
+    snapshots_dir_override: str | None,
+    yes: bool,
+    require_root: bool = True,
+) -> tuple[int, dict[str, Any]]:
+    cfg = load_config(config_path, snapshots_dir_override)
+    if not yes:
+        return 2, {
+            "ok": False,
+            "error": "confirmation_required",
+            "message": "Pass --yes to disable Btrfs snapshot pilot.",
+        }
+    if require_root and hasattr(os, "geteuid") and os.geteuid() != 0 and str(config_path).startswith("/etc/"):
+        return 1, {
+            "ok": False,
+            "error": "root_required",
+            "message": "Root privileges required to update /etc/ubuntu-nido/snapshot.conf.",
+        }
+    _atomic_write_text(config_path, render_config_text(cfg, enabled=False), mode=0o644)
+    return 0, {
+        "ok": True,
+        "enabled": False,
+        "configPath": str(config_path),
+        "message": "Disabled experimental Btrfs snapshot pilot (existing snapshots preserved).",
+    }
+
+
+def cmd_list(
+    *,
+    config_path: Path,
+    snapshots_dir_override: str | None,
+) -> tuple[int, dict[str, Any]]:
+    cfg = load_config(config_path, snapshots_dir_override)
+    snap_dir = Path(cfg["snapshotsDir"])
+    snaps = load_snapshots(snap_dir)
+    return 0, {
+        "ok": True,
+        "snapshotsDir": str(snap_dir),
+        "count": len(snaps),
+        "snapshots": snaps,
+    }
+
+
+def cmd_prune(
+    *,
+    config_path: Path,
+    snapshots_dir_override: str | None,
+    log_dir: Path,
+    btrfs_bin: str | None,
+    dry_run: bool,
+) -> tuple[int, dict[str, Any]]:
+    cfg = load_config(config_path, snapshots_dir_override)
+    snap_dir = Path(cfg["snapshotsDir"])
+    snaps = load_snapshots(snap_dir)
+    resolved_btrfs = _resolve_btrfs_bin(btrfs_bin)
+    candidates = compute_prune_candidates(
+        snaps,
+        max_auto=cfg["maxSnapshots"],
+        max_manual=cfg["maxManualSnapshots"],
+    )
+    pruned: list[str] = []
+    errors: list[dict[str, str]] = []
+    for item in candidates:
+        ok, err = _delete_snapshot_entry(
+            item,
+            btrfs_path=resolved_btrfs,
+            require_btrfs_subvol_delete=not dry_run,
+            dry_run=dry_run,
+        )
+        if ok:
+            pruned.append(item["id"])
+        else:
+            errors.append({"id": item["id"], "error": err or "delete_failed"})
+
+    if pruned and not dry_run:
+        _append_audit_log(log_dir, {"action": "prune", "ok": not errors, "pruned": pruned, "errors": errors})
+
+    return (0 if not errors else 1), {
+        "ok": not errors,
+        "dryRun": dry_run,
+        "snapshotsDir": str(snap_dir),
+        "prunedIds": pruned,
+        "errors": errors,
+        "remainingCount": len(snaps) - (0 if dry_run else len(pruned)),
+    }
+
+
+def cmd_create(
+    *,
+    config_path: Path,
+    mounts_file: Path,
+    snapshots_dir_override: str | None,
+    log_dir: Path,
+    root_mount: Path,
+    btrfs_bin: str | None,
+    reason: str,
+    label: str | None,
+    pinned: bool,
+    from_apt_hook: bool,
+    dry_run: bool,
+    statvfs_override: tuple[int, int] | None,
+    dpkg_status_path: Path = Path("/var/lib/dpkg/status"),
+    kernel_override: str | None = None,
+    arch_override: str | None = None,
+    force_live_iso: bool = False,
+    require_root: bool = True,
+) -> tuple[int, dict[str, Any]]:
+    cfg = load_config(config_path, snapshots_dir_override)
+    snap_dir = Path(cfg["snapshotsDir"])
+    topo = inspect_topology(mounts_file, snapshots_mount_target=str(snap_dir))
+
+    if from_apt_hook:
+        if force_live_iso or is_live_iso_session():
+            return 0, {
+                "ok": True,
+                "status": "noop_live_iso",
+                "fromAptHook": True,
+                "message": "Live ISO session detected; pre-APT snapshot skipped.",
+            }
+        if not cfg["enabled"]:
+            return 0, {
+                "ok": True,
+                "status": "noop_disabled",
+                "fromAptHook": True,
+                "message": "Experimental Btrfs snapshots disabled; APT hook exited cleanly.",
+            }
+        if not topo["isBtrfsRoot"] or topo["layoutErrors"]:
+            return 0, {
+                "ok": True,
+                "status": "noop_non_btrfs",
+                "fromAptHook": True,
+                "ext4Untouched": topo["rootFsType"] == "ext4",
+                "topology": topo,
+                "message": "Non-Btrfs or non-pilot layout; APT hook left system untouched.",
+            }
+
+    if not topo["isBtrfsRoot"] or topo["layoutErrors"]:
+        return 2, {
+            "ok": False,
+            "status": "unsupported_layout",
+            "ext4Untouched": topo["rootFsType"] == "ext4",
+            "topology": topo,
+            "message": "Refusing snapshot create: requires Btrfs pilot layout (@, @home, @snapshots).",
+        }
+
+    resolved_btrfs = _resolve_btrfs_bin(btrfs_bin)
+    if not resolved_btrfs:
+        rc = 0 if (from_apt_hook and not cfg["aptHookStrict"]) else 2
+        return rc, {
+            "ok": rc == 0,
+            "status": "btrfs_progs_missing",
+            "message": "btrfs CLI missing; cannot create snapshot.",
+        }
+
+    if require_root and not dry_run and hasattr(os, "geteuid") and os.geteuid() != 0 and str(snap_dir).startswith("/."):
+        return 1, {
+            "ok": False,
+            "status": "root_required",
+            "message": "Root privileges required to create system snapshot.",
+        }
+
+    headroom = check_disk_headroom(
+        root_mount,
+        min_free_percent=cfg["minFreePercent"],
+        min_free_gib=cfg["minFreeGiB"],
+        is_btrfs_root=True,
+        btrfs_bin=resolved_btrfs,
+        statvfs_override=statvfs_override,
+    )
+    if not headroom["meetsHeadroom"]:
+        msg = (
+            f"Skipped Btrfs snapshot due to low free headroom "
+            f"({headroom['freePercent']}% / {headroom['freeGiB']} GiB free; "
+            f"requires >= {headroom['minFreePercent']}% and >= {headroom['minFreeGiB']} GiB). "
+            "Run `nido-snapshot prune` or `apt-get clean` to free space."
+        )
+        _append_audit_log(log_dir, {"action": "create", "ok": False, "status": "skipped_low_space", "headroom": headroom})
+        strict_fail = from_apt_hook and cfg["aptHookStrict"]
+        rc = 2 if (not from_apt_hook or strict_fail) else 0
+        return rc, {
+            "ok": False,
+            "status": "skipped_low_space",
+            "fromAptHook": from_apt_hook,
+            "aptHookStrict": cfg["aptHookStrict"],
+            "headroom": headroom,
+            "prunedIds": [],
+            "message": msg,
+        }
+
+    # Rotate out oldest unpinned auto snapshots beyond (maxSnapshots - 1) before taking the new snapshot.
+    existing = load_snapshots(snap_dir)
+    to_prune = compute_prune_candidates(
+        existing,
+        max_auto=cfg["maxSnapshots"],
+        max_manual=cfg["maxManualSnapshots"],
+        reserve_for_new_reason=reason,
+    )
+    pruned_ids: list[str] = []
+    for item in to_prune:
+        ok, err = _delete_snapshot_entry(
+            item,
+            btrfs_path=resolved_btrfs,
+            require_btrfs_subvol_delete=not dry_run,
+            dry_run=dry_run,
+        )
+        if ok:
+            pruned_ids.append(item["id"])
+        elif not dry_run:
+            _append_audit_log(log_dir, {"action": "create_prune_warn", "id": item["id"], "error": err})
+
+    now = _utc_now()
+    slug = sanitize_label(label, reason)
+    base_id = f"{_utc_compact(now)}-{slug}"
+    snap_id = base_id
+    seq = 1
+    while (snap_dir / snap_id).exists():
+        snap_id = f"{base_id[:45]}-{seq}"
+        seq += 1
+    validate_snapshot_id(snap_id)
+
+    snap_entry_dir = snap_dir / snap_id
+    snap_subvol = snap_entry_dir / "snapshot"
+    arch = normalize_arch(arch_override)
+    kernel = (kernel_override or platform.release()).strip()
+    effective_pinned = bool(pinned or reason == "manual")
+
+    metadata = {
+        "schemaVersion": 1,
+        "id": snap_id,
+        "createdAt": _utc_iso(now),
+        "createdAtNs": time.time_ns(),
+        "reason": reason,
+        "pinned": effective_pinned,
+        "arch": arch,
+        "kernel": kernel,
+        "osRelease": _read_os_pretty_name(),
+        "dpkgStatusSha256": _dpkg_status_sha256(dpkg_status_path),
+        "nidoPackages": _probe_nido_package_versions(),
+        "rootSubvol": topo["rootSubvol"],
+        "homeExcluded": True,
+        "varLogExcluded": topo["varLogSeparateSubvol"],
+        "varCacheExcluded": topo["varCacheSeparateSubvol"],
+        "separateBoot": topo["separateBoot"],
+        "freePercentAtCreate": headroom["freePercent"],
+        "freeGiBAtCreate": headroom["freeGiB"],
+    }
+
+    if dry_run:
+        return 0, {
+            "ok": True,
+            "status": "dry_run_ready",
+            "dryRun": True,
+            "snapshotId": snap_id,
+            "wouldPrune": pruned_ids,
+            "headroom": headroom,
+            "metadata": metadata,
+            "plannedCommand": [resolved_btrfs, "subvolume", "snapshot", "-r", str(root_mount), str(snap_subvol)],
+            "sameDiskBackupWarning": SAME_DISK_BACKUP_WARNING,
+        }
+
+    snap_entry_dir.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run(
+        [resolved_btrfs, "subvolume", "snapshot", "-r", str(root_mount), str(snap_subvol)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60.0,
+    )
+    if res.returncode != 0:
+        err_msg = (res.stderr or res.stdout or f"btrfs snapshot exited {res.returncode}").strip()
+        try:
+            if not any(snap_entry_dir.iterdir()):
+                snap_entry_dir.rmdir()
+        except OSError:
+            pass
+        _append_audit_log(log_dir, {"action": "create", "ok": False, "snapshotId": snap_id, "error": err_msg})
+        rc = 0 if (from_apt_hook and not cfg["aptHookStrict"]) else 1
+        return rc, {
+            "ok": False,
+            "status": "btrfs_snapshot_failed",
+            "snapshotId": snap_id,
+            "message": err_msg,
+        }
+
+    _atomic_write_text(snap_entry_dir / "info.json", json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
+    _append_audit_log(
+        log_dir,
+        {
+            "action": "create",
+            "ok": True,
+            "snapshotId": snap_id,
+            "reason": reason,
+            "pinned": effective_pinned,
+            "prunedIds": pruned_ids,
+        },
+    )
+    return 0, {
+        "ok": True,
+        "status": "created",
+        "snapshotId": snap_id,
+        "prunedIds": pruned_ids,
+        "headroom": headroom,
+        "metadata": metadata,
+        "sameDiskBackupWarning": SAME_DISK_BACKUP_WARNING,
+    }
+
+
+def _load_snapshot_metadata(snapshots_dir: Path, snapshot_id: str) -> tuple[Path, dict[str, Any]]:
+    sid = validate_snapshot_id(snapshot_id)
+    entry_dir = snapshots_dir / sid
+    snap_subvol = entry_dir / "snapshot"
+    info_path = entry_dir / "info.json"
+    if not entry_dir.is_dir() or not info_path.is_file() or not snap_subvol.exists():
+        raise FileNotFoundError(f"Snapshot '{sid}' or its metadata/subvolume does not exist in {snapshots_dir}")
+    data = json.loads(info_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Corrupt metadata in {info_path}")
+    return snap_subvol, data
+
+
+def cmd_rollback_plan(
+    *,
+    config_path: Path,
+    mounts_file: Path,
+    snapshots_dir_override: str | None,
+    snapshot_id: str,
+    current_arch: str | None = None,
+    current_kernel: str | None = None,
+) -> tuple[int, dict[str, Any]]:
+    cfg = load_config(config_path, snapshots_dir_override)
+    snap_dir = Path(cfg["snapshotsDir"])
+    try:
+        snap_subvol, meta = _load_snapshot_metadata(snap_dir, snapshot_id)
+    except (ValueError, FileNotFoundError) as exc:
+        return 2, {"ok": False, "safeToProceed": False, "error": "invalid_snapshot", "message": str(exc)}
+
+    topo = inspect_topology(mounts_file, snapshots_mount_target=str(snap_dir))
+    cur_arch = normalize_arch(current_arch)
+    snap_arch = normalize_arch(str(meta.get("arch", "")))
+    cur_kernel = (current_kernel or platform.release()).strip()
+    snap_kernel = str(meta.get("kernel", "")).strip()
+
+    blockers: list[str] = []
+    warnings: list[str] = []
+    if cur_arch and snap_arch and snap_arch != "unknown" and cur_arch != snap_arch:
+        blockers.append(f"cross_arch_mismatch:current={cur_arch}:snapshot={snap_arch}")
+    if snap_kernel and cur_kernel != snap_kernel:
+        warnings.append(
+            f"kernel_version_delta:{cur_kernel}->{snap_kernel}:verify_grub_and_initramfs_in_chroot_if_separate_boot"
+        )
+    if topo.get("separateBoot") or meta.get("separateBoot"):
+        warnings.append("separate_boot_partition_detected:kernel_in_/boot_may_need_reinstall_or_chroot_sync")
+    if not topo.get("homeSeparateSubvol") and topo.get("isBtrfsRoot"):
+        blockers.append("unsafe_topology_home_not_separate")
+
+    exact_steps = [
+        "1. Boot NidoOS Live USB (matching architecture) or rescue environment; do NOT overwrite @ while mounted at /.",
+        "2. Mount Btrfs top-level volume: sudo mount -o subvolid=5 /dev/<btrfs-root-part> /mnt/btrfs-top",
+        f"3. Run rollback: sudo nido-snapshot rollback-apply --id {meta['id']} --top-level-mount /mnt/btrfs-top --yes",
+    ]
+    if topo.get("separateBoot") or meta.get("separateBoot") or (snap_kernel and cur_kernel != snap_kernel):
+        exact_steps.append(
+            "4. (If separate /boot or kernel changed) Mount /mnt/nido-sys with subvol=@, bind /dev,/proc,/sys,/run, mount /boot + /boot/efi, chroot and run `update-initramfs -u && update-grub`."
+        )
+    exact_steps.extend(
+        [
+            "5. Unmount /mnt/btrfs-top cleanly and reboot.",
+            "6. Immediately after reboot, reconcile APT metadata before any upgrade: sudo nido-snapshot post-rollback-apt-check --apply && sudo nido-doctor",
+        ]
+    )
+
+    safe_to_proceed = not blockers
+    return (0 if safe_to_proceed else 2), {
+        "ok": safe_to_proceed,
+        "safeToProceed": safe_to_proceed,
+        "snapshotId": meta["id"],
+        "snapshotSubvol": str(snap_subvol),
+        "snapshotMetadata": meta,
+        "currentArch": cur_arch,
+        "currentKernel": cur_kernel,
+        "kernelDelta": bool(snap_kernel and cur_kernel != snap_kernel),
+        "blockers": blockers,
+        "warnings": warnings,
+        "dataBoundary": {
+            "homePreserved": True,
+            "etcWillRevert": True,
+            "dpkgStatusWillRevert": True,
+            "varLogPreserved": bool(topo.get("varLogSeparateSubvol")),
+            "orgPolicyVerifyRecommended": True,
+        },
+        "exactSteps": exact_steps,
+        "sameDiskBackupWarning": SAME_DISK_BACKUP_WARNING,
+    }
+
+
+def cmd_rollback_apply(
+    *,
+    snapshot_id: str,
+    top_level_mount: Path,
+    btrfs_bin: str | None,
+    yes: bool,
+    dry_run: bool,
+    current_arch: str | None = None,
+    require_root: bool = True,
+) -> tuple[int, dict[str, Any]]:
+    try:
+        sid = validate_snapshot_id(snapshot_id)
+    except ValueError as exc:
+        return 2, {"ok": False, "error": "invalid_snapshot_id", "message": str(exc)}
+
+    top = top_level_mount.resolve()
+    if str(top) == "/":
+        return 2, {
+            "ok": False,
+            "error": "invalid_top_level_mount",
+            "message": "Refusing rollback-apply with top-level-mount='/': mount Btrfs subvolid=5 under /mnt/... instead.",
+        }
+
+    at_dir = top / "@"
+    home_dir = top / "@home"
+    snapshots_root = top / "@snapshots"
+    if not at_dir.is_dir() or not home_dir.is_dir() or not snapshots_root.is_dir():
+        return 2, {
+            "ok": False,
+            "error": "missing_subvolid5_layout",
+            "message": f"Expected @, @home, and @snapshots inside top-level Btrfs mount {top}.",
+        }
+
+    try:
+        snap_subvol, meta = _load_snapshot_metadata(snapshots_root, sid)
+    except (ValueError, FileNotFoundError) as exc:
+        return 2, {"ok": False, "error": "missing_snapshot", "message": str(exc)}
+
+    cur_arch = normalize_arch(current_arch)
+    snap_arch = normalize_arch(str(meta.get("arch", "")))
+    if cur_arch and snap_arch and snap_arch != "unknown" and cur_arch != snap_arch:
+        return 2, {
+            "ok": False,
+            "error": "cross_arch_mismatch",
+            "message": f"Refusing cross-architecture rollback: host={cur_arch}, snapshot={snap_arch}.",
+        }
+
+    resolved_btrfs = _resolve_btrfs_bin(btrfs_bin)
+    if not resolved_btrfs:
+        return 2, {"ok": False, "error": "btrfs_progs_missing", "message": "btrfs CLI is required for rollback."}
+
+    broken_name = f"@_broken_{_utc_compact()}"
+    broken_dir = top / broken_name
+    while broken_dir.exists():
+        broken_name = f"@_broken_{_utc_compact()}_1"
+        broken_dir = top / broken_name
+
+    if dry_run:
+        return 0, {
+            "ok": True,
+            "dryRun": True,
+            "snapshotId": sid,
+            "topLevelMount": str(top),
+            "brokenSubvolBackup": str(broken_dir),
+            "homeSubvolUntouched": str(home_dir),
+            "plannedCommand": [resolved_btrfs, "subvolume", "snapshot", str(snap_subvol), str(at_dir)],
+            "postRollbackNotice": "Run `sudo nido-snapshot post-rollback-apt-check --apply` after rebooting.",
+        }
+
+    if not yes:
+        return 2, {"ok": False, "error": "confirmation_required", "message": "Pass --yes to apply rollback."}
+
+    if require_root and hasattr(os, "geteuid") and os.geteuid() != 0:
+        return 1, {"ok": False, "error": "root_required", "message": "Root privileges required to swap @ subvolume."}
+
+    # Swap @ -> @_broken_<ts>, clone target snapshot into writable @, recover @ if clone fails.
+    os.rename(at_dir, broken_dir)
+    try:
+        res = subprocess.run(
+            [resolved_btrfs, "subvolume", "snapshot", str(snap_subvol), str(at_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60.0,
+        )
+        if res.returncode != 0 or not at_dir.is_dir():
+            err_detail = (res.stderr or res.stdout or f"btrfs exited {res.returncode}").strip()
+            if at_dir.exists():
+                shutil.rmtree(at_dir, ignore_errors=True)
+            os.rename(broken_dir, at_dir)
+            return 1, {
+                "ok": False,
+                "error": "rollback_snapshot_clone_failed_reverted",
+                "revertedOriginalRoot": True,
+                "message": err_detail,
+            }
+    except Exception as exc:
+        if at_dir.exists():
+            shutil.rmtree(at_dir, ignore_errors=True)
+        if broken_dir.exists() and not at_dir.exists():
+            os.rename(broken_dir, at_dir)
+        return 1, {
+            "ok": False,
+            "error": "rollback_exception_reverted",
+            "revertedOriginalRoot": True,
+            "message": str(exc),
+        }
+
+    state_file = at_dir / "var/lib/nido-recovery/post-rollback-state.json"
+    state_payload = {
+        "schemaVersion": 1,
+        "rolledBackAt": _utc_iso(),
+        "targetSnapshotId": sid,
+        "brokenSubvol": broken_name,
+        "snapshotKernel": meta.get("kernel"),
+        "snapshotArch": snap_arch,
+        "separateBootDetected": bool(meta.get("separateBoot", False)),
+        "aptReconciled": False,
+        "homePreserved": True,
+    }
+    _atomic_write_text(state_file, json.dumps(state_payload, ensure_ascii=False, indent=2) + "\n")
+
+    target_log_dir = (top / "@var_log") if (top / "@var_log").is_dir() else (at_dir / "var/log")
+    _append_audit_log(
+        target_log_dir,
+        {
+            "action": "rollback-apply",
+            "ok": True,
+            "targetSnapshotId": sid,
+            "brokenSubvol": broken_name,
+            "homePreserved": True,
+        },
+    )
+
+    return 0, {
+        "ok": True,
+        "snapshotId": sid,
+        "brokenSubvol": str(broken_dir),
+        "newRootSubvol": str(at_dir),
+        "homePreserved": True,
+        "postRollbackStateFile": str(state_file),
+        "nextSteps": [
+            "Verify bootloader/initramfs if kernel changed or /boot is a separate partition.",
+            "Reboot into the restored NidoOS @ subvolume.",
+            "Run `sudo nido-snapshot post-rollback-apt-check --apply` before any `apt upgrade`.",
+        ],
+    }
+
+
+def inspect_apt_lists_valid_until(apt_lists_dir: Path, *, now_epoch: int | None = None) -> dict[str, Any]:
+    cur_epoch = int(now_epoch if now_epoch is not None else _utc_now().timestamp())
+    checked_files = 0
+    expired: list[dict[str, Any]] = []
+    valid_count = 0
+
+    if apt_lists_dir.is_dir():
+        for p in sorted(apt_lists_dir.iterdir()):
+            if not p.is_file():
+                continue
+            if not (p.name.endswith("InRelease") or p.name.endswith("Release")):
+                continue
+            checked_files += 1
+            try:
+                head_lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()[:80]
+            except OSError:
+                continue
+            valid_until_raw = None
+            for ln in head_lines:
+                if ln.startswith("Valid-Until:"):
+                    valid_until_raw = ln.split(":", 1)[1].strip()
+                    break
+            if not valid_until_raw:
+                continue
+            try:
+                dt = email.utils.parsedate_to_datetime(valid_until_raw)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=datetime.timezone.utc)
+                vu_epoch = int(dt.timestamp())
+                if vu_epoch < cur_epoch:
+                    expired.append(
+                        {
+                            "file": p.name,
+                            "validUntil": valid_until_raw,
+                            "expiredBySeconds": cur_epoch - vu_epoch,
+                        }
+                    )
+                else:
+                    valid_count += 1
+            except Exception:
+                expired.append({"file": p.name, "validUntil": valid_until_raw, "parseError": True})
+
+    return {
+        "aptListsDir": str(apt_lists_dir),
+        "checkedFiles": checked_files,
+        "validCount": valid_count,
+        "expiredCount": len(expired),
+        "expiredReleaseFiles": expired,
+    }
+
+
+def check_apt_mirror_policy(sources_dir: Path, arch: str) -> dict[str, Any]:
+    violations: list[str] = []
+    scanned = 0
+    if sources_dir.is_dir():
+        for p in sorted(sources_dir.iterdir()):
+            if not p.is_file() or p.suffix not in (".list", ".sources"):
+                continue
+            scanned += 1
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+            active = "\n".join(ln for ln in txt.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
+            if arch == "arm64":
+                if "archive.ubuntu.com/ubuntu" in active or "security.ubuntu.com/ubuntu" in active:
+                    violations.append(f"{p.name}:arm64_must_use_ports.ubuntu.com")
+            elif arch == "amd64":
+                if "mirror.bizflycloud.vn" in active and "security" in active:
+                    violations.append(f"{p.name}:amd64_must_not_rewrite_security.ubuntu.com")
+    return {"sourcesDir": str(sources_dir), "arch": arch, "scannedFiles": scanned, "compliant": not violations, "violations": violations}
+
+
+def cmd_post_rollback_apt_check(
+    *,
+    state_dir: Path,
+    log_dir: Path,
+    apt_lists_dir: Path,
+    modules_dir: Path,
+    sources_dir: Path,
+    etc_dir: Path,
+    arch_override: str | None,
+    kernel_override: str | None,
+    now_epoch: int | None,
+    apt_bin: str | None,
+    dpkg_bin: str | None,
+    apply: bool,
+    require_root: bool = True,
+) -> tuple[int, dict[str, Any]]:
+    arch = normalize_arch(arch_override)
+    kernel = (kernel_override or platform.release()).strip()
+    state = read_post_rollback_state(state_dir)
+    valid_until_info = inspect_apt_lists_valid_until(apt_lists_dir, now_epoch=now_epoch)
+    mirror_info = check_apt_mirror_policy(sources_dir, arch)
+    kernel_mod_dir = modules_dir / kernel
+    kernel_modules_ok = kernel_mod_dir.is_dir()
+
+    resolved_dpkg = _resolve_btrfs_bin(dpkg_bin or "dpkg") if (dpkg_bin or shutil.which("dpkg")) else None
+    dpkg_audit_ok = True
+    dpkg_audit_output = ""
+    if resolved_dpkg:
+        res_d = subprocess.run([resolved_dpkg, "--audit"], capture_output=True, text=True, check=False, timeout=15.0)
+        dpkg_audit_output = ((res_d.stdout or "") + "\n" + (res_d.stderr or "")).strip()
+        dpkg_audit_ok = res_d.returncode == 0 and not dpkg_audit_output
+
+    managed_policy_exists = (etc_dir / "ubuntu-nido/managed-policy.json").is_file() or (
+        etc_dir / "ubuntu-nido/ai-disabled"
+    ).is_file()
+
+    apply_steps: list[dict[str, Any]] = []
+    if apply:
+        if require_root and hasattr(os, "geteuid") and os.geteuid() != 0 and str(state_dir).startswith("/var/"):
+            return 1, {"ok": False, "error": "root_required", "message": "Root privileges required for --apply."}
+        resolved_apt = _resolve_btrfs_bin(apt_bin or "apt-get") if (apt_bin or shutil.which("apt-get")) else None
+        if not resolved_apt:
+            return 2, {"ok": False, "error": "apt_get_missing", "message": "apt-get binary not found."}
+
+        partial_dir = apt_lists_dir / "partial"
+        if partial_dir.is_dir():
+            for child in partial_dir.iterdir():
+                if child.is_file():
+                    try:
+                        child.unlink()
+                    except OSError:
+                        pass
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
+        for sub_args in (["clean"], ["update"]):
+            r = subprocess.run([resolved_apt, *sub_args], capture_output=True, text=True, check=False, env=env, timeout=180.0)
+            apply_steps.append(
+                {
+                    "cmd": [resolved_apt, *sub_args],
+                    "returncode": r.returncode,
+                    "stderr": (r.stderr or "").strip()[:300],
+                }
+            )
+            if r.returncode != 0:
+                return 1, {
+                    "ok": False,
+                    "error": f"apt_{sub_args[0]}_failed",
+                    "applySteps": apply_steps,
+                    "message": (r.stderr or r.stdout or "apt failed").strip()[:300],
+                }
+        # Re-evaluate Valid-Until and dpkg --audit after refresh.
+        valid_until_info = inspect_apt_lists_valid_until(apt_lists_dir, now_epoch=now_epoch)
+        if resolved_dpkg:
+            res_d2 = subprocess.run([resolved_dpkg, "--audit"], capture_output=True, text=True, check=False, timeout=15.0)
+            dpkg_audit_output = ((res_d2.stdout or "") + "\n" + (res_d2.stderr or "")).strip()
+            dpkg_audit_ok = res_d2.returncode == 0 and not dpkg_audit_output
+
+    issues: list[str] = []
+    if valid_until_info["expiredCount"] > 0:
+        issues.append("stale_apt_valid_until_run_apt_clean_and_update")
+    if not dpkg_audit_ok:
+        issues.append("dpkg_audit_not_clean_run_nido_recovery_repair")
+    if not kernel_modules_ok:
+        issues.append(f"missing_kernel_modules:{kernel_mod_dir}")
+    if not mirror_info["compliant"]:
+        issues.extend(mirror_info["violations"])
+
+    reconciled_ok = not issues
+    if apply and reconciled_ok and state is not None:
+        state["aptReconciled"] = True
+        state["reconciledAt"] = _utc_iso()
+        state["reconciledArch"] = arch
+        _atomic_write_text(state_dir / "post-rollback-state.json", json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+    if apply:
+        _append_audit_log(log_dir, {"action": "post-rollback-apt-check", "ok": reconciled_ok, "issues": issues})
+
+    return (0 if reconciled_ok else 2), {
+        "ok": reconciled_ok,
+        "reconciled": reconciled_ok,
+        "arch": arch,
+        "kernel": kernel,
+        "kernelModulesOk": kernel_modules_ok,
+        "kernelModulesDir": str(kernel_mod_dir),
+        "dpkgAuditOk": dpkg_audit_ok,
+        "dpkgAuditOutput": dpkg_audit_output,
+        "aptListsValidUntil": valid_until_info,
+        "mirrorPolicy": mirror_info,
+        "pendingRollbackState": state,
+        "verifyOrgPolicyRecommended": managed_policy_exists,
+        "applySteps": apply_steps,
+        "issues": issues,
+    }
+
+
+def _make_mock_btrfs_script(script_path: Path, *, mode: str = "success") -> None:
+    if mode == "fail_snapshot":
+        body = (
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['subvolume', 'snapshot']:\n"
+            "    sys.stderr.write('ERROR: simulated Btrfs snapshot failure\\n')\n"
+            "    sys.exit(1)\n"
+            "sys.exit(0)\n"
+        )
+    else:
+        body = (
+            "#!/usr/bin/env python3\n"
+            "import shutil, sys\n"
+            "from pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['subvolume', 'snapshot']:\n"
+            "    rest = [a for a in args[2:] if a != '-r']\n"
+            "    src, dst = Path(rest[0]), Path(rest[1])\n"
+            "    if dst.exists():\n"
+            "        sys.exit(1)\n"
+            "    shutil.copytree(src, dst, symlinks=True)\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['subvolume', 'delete']:\n"
+            "    target = Path(args[2])\n"
+            "    if target.exists():\n"
+            "        shutil.rmtree(target)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n"
+        )
+    script_path.write_text(body, encoding="utf-8")
+    os.chmod(script_path, 0o755)
+
+
+def run_self_test() -> int:
+    with tempfile.TemporaryDirectory(prefix="nido-snapshot-selftest-") as td:
+        root = Path(td)
+        conf = root / "etc/ubuntu-nido/snapshot.conf"
+        log_dir = root / "var/log"
+        state_dir = root / "var/lib/nido-recovery"
+        mock_btrfs = root / "bin/mock-btrfs"
+        mock_btrfs.parent.mkdir(parents=True, exist_ok=True)
+        _make_mock_btrfs_script(mock_btrfs, mode="success")
+
+        # 1. ext4 no-op safety check
+        ext4_mounts = root / "ext4.mounts"
+        ext4_mounts.write_text("/dev/vda2 / ext4 rw,relatime 0 0\n", encoding="utf-8")
+        rc, st_ext4 = cmd_status(
+            config_path=conf,
+            mounts_file=ext4_mounts,
+            snapshots_dir_override=str(root / "snaps"),
+            state_dir=state_dir,
+            root_mount=root,
+            btrfs_bin=str(mock_btrfs),
+            statvfs_override=(20 * 1024**3, 50 * 1024**3),
+        )
+        assert rc == 0 and st_ext4["ext4Untouched"] and not st_ext4["supported"]
+        rc, noop = cmd_create(
+            config_path=conf,
+            mounts_file=ext4_mounts,
+            snapshots_dir_override=str(root / "snaps"),
+            log_dir=log_dir,
+            root_mount=root,
+            btrfs_bin=str(mock_btrfs),
+            reason="pre-upgrade",
+            label=None,
+            pinned=False,
+            from_apt_hook=True,
+            dry_run=False,
+            statvfs_override=(20 * 1024**3, 50 * 1024**3),
+            require_root=False,
+        )
+        assert rc == 0 and noop["status"] == "noop_disabled"
+        rc, refuse_en = cmd_enable(
+            config_path=conf,
+            mounts_file=ext4_mounts,
+            snapshots_dir_override=str(root / "snaps"),
+            btrfs_bin=str(mock_btrfs),
+            yes=True,
+            dry_run=False,
+            require_root=False,
+        )
+        assert rc != 0 and refuse_en["ext4Untouched"]
+
+        # 2. Valid Btrfs pilot layout + space guard + pruning + rollback roundtrip
+        top = root / "btrfs-top"
+        at_root = top / "@"
+        at_home = top / "@home"
+        at_snaps = top / "@snapshots"
+        at_logs = top / "@var_log"
+        for d in (at_root / "etc/ubuntu-nido", at_root / "var/lib/dpkg", at_home / "alice/Documents", at_snaps, at_logs):
+            d.mkdir(parents=True, exist_ok=True)
+        (at_root / "etc/ubuntu-nido/marker").write_text("before-upgrade\n", encoding="utf-8")
+        (at_root / "var/lib/dpkg/status").write_text("Package: nido-hub\nStatus: install ok installed\n", encoding="utf-8")
+        (at_home / "alice/Documents/notes.txt").write_text("user-doc-intact\n", encoding="utf-8")
+
+        btrfs_mounts = root / "btrfs.mounts"
+        btrfs_mounts.write_text(
+            "/dev/vda2 / btrfs rw,subvol=/@ 0 0\n"
+            "/dev/vda2 /home btrfs rw,subvol=/@home 0 0\n"
+            f"/dev/vda2 {at_snaps} btrfs rw,subvol=/@snapshots 0 0\n"
+            "/dev/vda2 /var/log btrfs rw,subvol=/@var_log 0 0\n"
+            "/dev/vda2 /var/cache btrfs rw,subvol=/@var_cache 0 0\n",
+            encoding="utf-8",
+        )
+        rc, en_res = cmd_enable(
+            config_path=conf,
+            mounts_file=btrfs_mounts,
+            snapshots_dir_override=str(at_snaps),
+            btrfs_bin=str(mock_btrfs),
+            yes=True,
+            dry_run=False,
+            require_root=False,
+        )
+        assert rc == 0 and en_res["enabled"]
+
+        # Create snapshot with healthy headroom
+        rc, cr = cmd_create(
+            config_path=conf,
+            mounts_file=btrfs_mounts,
+            snapshots_dir_override=str(at_snaps),
+            log_dir=at_logs,
+            root_mount=at_root,
+            btrfs_bin=str(mock_btrfs),
+            reason="pre-upgrade",
+            label="before-test",
+            pinned=False,
+            from_apt_hook=True,
+            dry_run=False,
+            statvfs_override=(15 * 1024**3, 50 * 1024**3),
+            dpkg_status_path=at_root / "var/lib/dpkg/status",
+            kernel_override="6.14.0-1-generic",
+            arch_override="arm64",
+            require_root=False,
+        )
+        assert rc == 0 and cr["status"] == "created"
+        snap_id = cr["snapshotId"]
+
+        # Low headroom skips snapshot gracefully for non-strict APT hook
+        rc, low = cmd_create(
+            config_path=conf,
+            mounts_file=btrfs_mounts,
+            snapshots_dir_override=str(at_snaps),
+            log_dir=at_logs,
+            root_mount=at_root,
+            btrfs_bin=str(mock_btrfs),
+            reason="pre-upgrade",
+            label="low-space",
+            pinned=False,
+            from_apt_hook=True,
+            dry_run=False,
+            statvfs_override=(2 * 1024**3, 50 * 1024**3),
+            dpkg_status_path=at_root / "var/lib/dpkg/status",
+            require_root=False,
+        )
+        assert rc == 0 and low["status"] == "skipped_low_space"
+
+        # Mutate @ and rollback via top-level mount
+        (at_root / "etc/ubuntu-nido/marker").write_text("broken-upgrade\n", encoding="utf-8")
+        rc, rb_plan = cmd_rollback_plan(
+            config_path=conf,
+            mounts_file=btrfs_mounts,
+            snapshots_dir_override=str(at_snaps),
+            snapshot_id=snap_id,
+            current_arch="arm64",
+            current_kernel="6.14.0-2-generic",
+        )
+        assert rc == 0 and rb_plan["safeToProceed"] and rb_plan["kernelDelta"]
+        rc, rb_ok = cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            btrfs_bin=str(mock_btrfs),
+            yes=True,
+            dry_run=False,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc == 0 and rb_ok["ok"]
+        assert (at_root / "etc/ubuntu-nido/marker").read_text(encoding="utf-8") == "before-upgrade\n"
+        assert (at_home / "alice/Documents/notes.txt").read_text(encoding="utf-8") == "user-doc-intact\n"
+        assert (at_root / "var/lib/nido-recovery/post-rollback-state.json").is_file()
+
+        # Stale Valid-Until detection
+        apt_lists = root / "apt-lists"
+        apt_lists.mkdir(parents=True, exist_ok=True)
+        (apt_lists / "ports.ubuntu.com_InRelease").write_text(
+            "Origin: Ubuntu\nValid-Until: Mon, 01 Jan 2024 00:00:00 +0000\n",
+            encoding="utf-8",
+        )
+        mod_dir = root / "lib/modules"
+        (mod_dir / "6.14.0-1-generic").mkdir(parents=True, exist_ok=True)
+        rc, apt_chk = cmd_post_rollback_apt_check(
+            state_dir=at_root / "var/lib/nido-recovery",
+            log_dir=at_logs,
+            apt_lists_dir=apt_lists,
+            modules_dir=mod_dir,
+            sources_dir=root / "sources",
+            etc_dir=at_root / "etc",
+            arch_override="arm64",
+            kernel_override="6.14.0-1-generic",
+            now_epoch=1760000000,
+            apt_bin=None,
+            dpkg_bin="true",
+            apply=False,
+            require_root=False,
+        )
+        assert rc == 2 and apt_chk["aptListsValidUntil"]["expiredCount"] == 1
+
+    print("nido-snapshot --self-test: ALL CHECKS PASSED")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="nido-snapshot",
+        description="Experimental NidoOS Btrfs snapshot and rollback CLI (fresh VM pilot only; ext4 untouched)",
+    )
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Path to snapshot.conf")
+    parser.add_argument("--mounts-file", type=Path, default=DEFAULT_MOUNTS_PATH, help="Mounts file (default /proc/mounts)")
+    parser.add_argument("--snapshots-dir", default=None, help="Override snapshot storage directory")
+    parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR, help="State directory")
+    parser.add_argument("--log-dir", type=Path, default=DEFAULT_LOG_DIR, help="Audit log directory")
+    parser.add_argument("--root-mount", type=Path, default=Path("/"), help="Root subvolume mountpoint")
+    parser.add_argument("--btrfs-bin", default="btrfs", help="Path to btrfs binary")
+    parser.add_argument("--statvfs-override", default=None, help="Override headroom check as <free_bytes>:<total_bytes>")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in self-test suite")
+
+    sub = parser.add_subparsers(dest="command")
+
+    p_st = sub.add_parser("status", help="Inspect Btrfs pilot eligibility, topology, and headroom")
+    p_st.add_argument("--json", action="store_true")
+
+    p_en = sub.add_parser("enable", help="Opt-in enable experimental Btrfs pre-upgrade snapshots")
+    p_en.add_argument("--yes", action="store_true")
+    p_en.add_argument("--dry-run", action="store_true")
+    p_en.add_argument("--json", action="store_true")
+
+    p_dis = sub.add_parser("disable", help="Disable experimental Btrfs snapshots without deleting existing ones")
+    p_dis.add_argument("--yes", action="store_true")
+    p_dis.add_argument("--json", action="store_true")
+
+    p_ls = sub.add_parser("list", help="List available Btrfs snapshots")
+    p_ls.add_argument("--json", action="store_true")
+
+    p_pr = sub.add_parser("prune", help="Enforce snapshot retention caps")
+    p_pr.add_argument("--dry-run", action="store_true")
+    p_pr.add_argument("--json", action="store_true")
+
+    p_cr = sub.add_parser("create", help="Create a read-only Btrfs OS snapshot (@ only; @home excluded)")
+    p_cr.add_argument("--reason", choices=("pre-upgrade", "manual"), default="manual")
+    p_cr.add_argument("--label", default=None)
+    p_cr.add_argument("--pinned", action="store_true")
+    p_cr.add_argument("--from-apt-hook", action="store_true")
+    p_cr.add_argument("--dry-run", action="store_true")
+    p_cr.add_argument("--dpkg-status", type=Path, default=Path("/var/lib/dpkg/status"))
+    p_cr.add_argument("--kernel", default=None)
+    p_cr.add_argument("--arch", default=None)
+    p_cr.add_argument("--force-live-iso", action="store_true")
+    p_cr.add_argument("--json", action="store_true")
+
+    p_rp = sub.add_parser("rollback-plan", help="Preview rollback impact, kernel delta, and rescue commands")
+    p_rp.add_argument("--id", required=True)
+    p_rp.add_argument("--arch", default=None)
+    p_rp.add_argument("--kernel", default=None)
+    p_rp.add_argument("--json", action="store_true")
+
+    p_ra = sub.add_parser("rollback-apply", help="Atomically rotate @ to @_broken and clone snapshot as new @")
+    p_ra.add_argument("--id", required=True)
+    p_ra.add_argument("--top-level-mount", type=Path, required=True)
+    p_ra.add_argument("--yes", action="store_true")
+    p_ra.add_argument("--dry-run", action="store_true")
+    p_ra.add_argument("--arch", default=None)
+    p_ra.add_argument("--json", action="store_true")
+
+    p_ap = sub.add_parser("post-rollback-apt-check", help="Check/reconcile APT Valid-Until, kernel modules, and mirror policy after rollback")
+    p_ap.add_argument("--apply", action="store_true")
+    p_ap.add_argument("--apt-lists-dir", type=Path, default=DEFAULT_APT_LISTS_DIR)
+    p_ap.add_argument("--modules-dir", type=Path, default=DEFAULT_MODULES_DIR)
+    p_ap.add_argument("--sources-dir", type=Path, default=DEFAULT_SOURCES_DIR)
+    p_ap.add_argument("--etc-dir", type=Path, default=DEFAULT_ETC_DIR)
+    p_ap.add_argument("--arch", default=None)
+    p_ap.add_argument("--kernel", default=None)
+    p_ap.add_argument("--now-epoch", type=int, default=None)
+    p_ap.add_argument("--apt-bin", default=None)
+    p_ap.add_argument("--dpkg-bin", default=None)
+    p_ap.add_argument("--json", action="store_true")
+
+    return parser
+
+
+def _emit(payload: dict[str, Any], use_json: bool) -> None:
+    if use_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        msg = payload.get("message") or payload.get("status") or ("OK" if payload.get("ok") else "FAILED")
+        print(msg)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return run_self_test()
+    if not args.command:
+        parser.print_help()
+        return 2
+
+    statvfs_ov = _parse_statvfs_override(args.statvfs_override) if args.statvfs_override else None
+    use_json = bool(getattr(args, "json", False))
+
+    if args.command == "status":
+        rc, data = cmd_status(
+            config_path=args.config,
+            mounts_file=args.mounts_file,
+            snapshots_dir_override=args.snapshots_dir,
+            state_dir=args.state_dir,
+            root_mount=args.root_mount,
+            btrfs_bin=args.btrfs_bin,
+            statvfs_override=statvfs_ov,
+        )
+    elif args.command == "enable":
+        rc, data = cmd_enable(
+            config_path=args.config,
+            mounts_file=args.mounts_file,
+            snapshots_dir_override=args.snapshots_dir,
+            btrfs_bin=args.btrfs_bin,
+            yes=bool(args.yes),
+            dry_run=bool(args.dry_run),
+        )
+    elif args.command == "disable":
+        rc, data = cmd_disable(
+            config_path=args.config,
+            snapshots_dir_override=args.snapshots_dir,
+            yes=bool(args.yes),
+        )
+    elif args.command == "list":
+        rc, data = cmd_list(
+            config_path=args.config,
+            snapshots_dir_override=args.snapshots_dir,
+        )
+    elif args.command == "prune":
+        rc, data = cmd_prune(
+            config_path=args.config,
+            snapshots_dir_override=args.snapshots_dir,
+            log_dir=args.log_dir,
+            btrfs_bin=args.btrfs_bin,
+            dry_run=bool(args.dry_run),
+        )
+    elif args.command == "create":
+        rc, data = cmd_create(
+            config_path=args.config,
+            mounts_file=args.mounts_file,
+            snapshots_dir_override=args.snapshots_dir,
+            log_dir=args.log_dir,
+            root_mount=args.root_mount,
+            btrfs_bin=args.btrfs_bin,
+            reason=args.reason,
+            label=args.label,
+            pinned=bool(args.pinned),
+            from_apt_hook=bool(args.from_apt_hook),
+            dry_run=bool(args.dry_run),
+            statvfs_override=statvfs_ov,
+            dpkg_status_path=args.dpkg_status,
+            kernel_override=args.kernel,
+            arch_override=args.arch,
+            force_live_iso=bool(args.force_live_iso),
+        )
+    elif args.command == "rollback-plan":
+        rc, data = cmd_rollback_plan(
+            config_path=args.config,
+            mounts_file=args.mounts_file,
+            snapshots_dir_override=args.snapshots_dir,
+            snapshot_id=args.id,
+            current_arch=args.arch,
+            current_kernel=args.kernel,
+        )
+    elif args.command == "rollback-apply":
+        rc, data = cmd_rollback_apply(
+            snapshot_id=args.id,
+            top_level_mount=args.top_level_mount,
+            btrfs_bin=args.btrfs_bin,
+            yes=bool(args.yes),
+            dry_run=bool(args.dry_run),
+            current_arch=args.arch,
+        )
+    elif args.command == "post-rollback-apt-check":
+        rc, data = cmd_post_rollback_apt_check(
+            state_dir=args.state_dir,
+            log_dir=args.log_dir,
+            apt_lists_dir=args.apt_lists_dir,
+            modules_dir=args.modules_dir,
+            sources_dir=args.sources_dir,
+            etc_dir=args.etc_dir,
+            arch_override=args.arch,
+            kernel_override=args.kernel,
+            now_epoch=args.now_epoch,
+            apt_bin=args.apt_bin,
+            dpkg_bin=args.dpkg_bin,
+            apply=bool(args.apply),
+        )
+    else:
+        parser.print_help()
+        return 2
+
+    _emit(data, use_json)
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

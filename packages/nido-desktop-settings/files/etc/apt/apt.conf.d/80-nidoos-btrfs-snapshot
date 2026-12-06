@@ -1,0 +1,3 @@
+// Experimental Btrfs pre-upgrade snapshot hook (Fresh VM Pilot Only; disabled by default)
+// Exits cleanly as a fast no-op on ext4, non-Btrfs, Live ISO, or when ENABLED!=1 in /etc/ubuntu-nido/snapshot.conf.
+DPkg::Pre-Invoke { "if [ -x /usr/libexec/ubuntu-nido/nido-apt-pre-snapshot ]; then /usr/libexec/ubuntu-nido/nido-apt-pre-snapshot; fi"; };

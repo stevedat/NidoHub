@@ -123,6 +123,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-vietnamese-ime" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-apt-pre-snapshot" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-box-uri-open" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-host-bridge" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/local/bin/nido-welcome" \
@@ -133,6 +134,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-kb" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-recovery" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-security-verify" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-snapshot" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-telemetry" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-update-check" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/lib/systemd/user-environment-generators/60-nido-vm-gsk" \

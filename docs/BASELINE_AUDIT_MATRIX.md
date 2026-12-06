@@ -16,6 +16,7 @@
 | Chính sách APT mirror (`arm64` giữ `ports.ubuntu.com`; `amd64` giữ `security.ubuntu.com`) | `arm64` / `amd64` | **Verified** (`nido-baseline-collect.sh --self-test`) | **Verified** (`arm64` & `amd64`, `policyCompliant=true`) | Pending | Pending |
 | Hợp đồng AI Policy thống nhất (Hub + Gateway + Host Bridge + Live transition) | `arm64` / `amd64` | **Verified** (`test_ai_policy_parity.py`, 14 fixtures + live) | **Verified** (`arm64` & `amd64`, user `nobody` + `chmod 000` + `.deb`) | Pending | Pending |
 | Nido Recovery gọn nhẹ (Kiểm tra 4 nhóm, xem/chặn sửa gói lõi, sao lưu gia tăng mã hóa, thử khôi phục, cứu hộ không cần Hub) | `arm64` / `amd64` | **Verified** (`nido-recovery --self-test`, `test_recovery_e2e.py`, `nido-hub self_test`) | **Verified** (`arm64` & `amd64`: cứu hộ CLI không cần Hub + OpenSSL 3.x vault user `nobody`) | Pending (GTK4 UI & Live USB chroot) | Pending |
+| Thử nghiệm Btrfs Snapshot & Rollback Pilot (Opt-in trên VM mới, giữ nguyên `ext4`, APT hook an toàn, kiểm soát dung lượng, đối soát APT sau rollback) | `arm64` / `amd64` | **Verified** (`nido-snapshot --self-test`, `test_btrfs_snapshot_pilot.py`) | **Verified** (`arm64` & `amd64`: no-op hook khi `apt-get` chạy thật + mock CLI/hook E2E; kernel host container không bật module `btrfs`) | Pending (`btrfs` subvolume thật, GRUB/UEFI & `post-rollback-apt-check` sau boot) | Pending |
 | Hệ thống khởi động `systemd-analyze`, Idle RAM @ T+60s, PSS/RSS | `arm64` / `amd64` | Không áp dụng | Collector verified (`baseline.json`/`.md`, no systemd in container) | Pending | Pending |
 | GNOME Wayland, Dock, App Grid, Bộ gõ SenBoard (`vielotus` Telex/VNI, `Super+Space`) | `arm64` / `amd64` | Kiểm tra cấu hình dconf/gschema | Không áp dụng | Pending | Pending |
 | Cài đặt ISO Live, White-label installer, Onboarding sau cài, Nâng cấp & Recovery | `arm64` / `amd64` | Kiểm tra hooks & scripts | Không áp dụng | Pending | Pending |
@@ -65,3 +66,5 @@ Những hạng mục dưới đây **không thể chứng minh chỉ bằng scri
 4. **Mạng, Cập nhật & Phục hồi sự cố:**
    - [ ] Kết nối mạng (Ethernet/Wi-Fi), `sudo apt-get update`, UFW profile (`NidoKVM 54322/tcp`, `NidoCast 54323/udp`).
    - [ ] Kiểm chứng `nido-doctor --json` sau boot, sau `apt upgrade`, và thử nghiệm chặn gỡ nhầm gói lõi trên hệ thống đã cài đầy đủ.
+5. **Btrfs Snapshot Pilot (chỉ VM cài mới `arm64` + `amd64`, không áp dụng cho `ext4`):**
+   - [ ] Chạy đủ 6 bước trong [`BTRFS_SNAPSHOT_DESIGN.md`](./BTRFS_SNAPSHOT_DESIGN.md): `nido-snapshot enable`, hook APT `pre-upgrade`, rollback từ Live USB `subvolid=5`, giữ nguyên `@home`, boot qua GRUB/UEFI, và `post-rollback-apt-check --apply` trước khi `apt upgrade` lại.

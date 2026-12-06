@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+# Fast no-op guards so ext4, non-Btrfs, Live ISO, and default installs add <5ms overhead.
+if [ "${NIDO_SKIP_PRE_SNAPSHOT:-0}" = "1" ]; then
+  exit 0
+fi
+
+if [ -e /run/live/medium ] || [ -e /cdrom/.disk ]; then
+  exit 0
+fi
+
+CONF_FILE="${NIDO_SNAPSHOT_CONF:-/etc/ubuntu-nido/snapshot.conf}"
+if [ ! -f "$CONF_FILE" ]; then
+  exit 0
+fi
+
+if ! grep -Eq '^[[:space:]]*ENABLED=(1|true|yes|on)([[:space:]]|$)' "$CONF_FILE"; then
+  exit 0
+fi
+
+SNAPSHOT_BIN="${NIDO_SNAPSHOT_BIN:-/usr/bin/nido-snapshot}"
+if [ ! -x "$SNAPSHOT_BIN" ]; then
+  exit 0
+fi
+
+if ! "$SNAPSHOT_BIN" --config "$CONF_FILE" create --reason pre-upgrade --from-apt-hook --json >/dev/null; then
+  if grep -Eq '^[[:space:]]*APT_HOOK_STRICT=(1|true|yes|on)([[:space:]]|$)' "$CONF_FILE"; then
+    echo "nido-apt-pre-snapshot: pre-upgrade Btrfs snapshot failed under APT_HOOK_STRICT=1; aborting APT." >&2
+    exit 1
+  fi
+  echo "nido-apt-pre-snapshot: pre-upgrade snapshot skipped/failed (non-strict mode); continuing APT." >&2
+fi
+
+exit 0

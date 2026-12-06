@@ -22,6 +22,7 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/packages/nido-desktop-settings/DEBIAN/prerm"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/bind-installer-fonts"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall"
+  "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-apt-pre-snapshot"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-box-uri-open"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-host-bridge"
   "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/lib/systemd/user-environment-generators/65-nido-app-contract"
@@ -222,6 +223,8 @@ for fname in expected:
         elif fname == "nido-desktop-settings_0.2.48_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
+                "./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot",
+                "./etc/ubuntu-nido/snapshot.conf.example",
                 "./usr/bin/nido-update-check",
                 "./usr/lib/systemd/user/nido-update-check.service",
                 "./usr/lib/systemd/user/nido-update-check.timer",
@@ -272,6 +275,7 @@ for fname in expected:
                 "./usr/bin/nido-doctor",
                 "./usr/bin/nido-kb",
                 "./usr/bin/nido-recovery",
+                "./usr/bin/nido-snapshot",
                 "./usr/lib/nido-agent/nido_kb.py",
                 "./usr/share/nido-agent/apps/email/manifest.json",
                 "./usr/share/nido-agent/apps/email/playbook.md",
@@ -293,6 +297,7 @@ for fname in expected:
                 "./usr/libexec/ubuntu-nido/configure-firewall",
                 "./usr/libexec/ubuntu-nido/ensure-vietnamese-ime",
                 "./usr/libexec/ubuntu-nido/nidobox-tray",
+                "./usr/libexec/ubuntu-nido/nido-apt-pre-snapshot",
                 "./usr/libexec/ubuntu-nido/nido-box-uri-open",
                 "./usr/libexec/ubuntu-nido/nido-host-bridge",
                 "./usr/share/applications/nido-box-uri.desktop",
@@ -338,6 +343,10 @@ for fname in expected:
             assert "[NidoCast]" in ufw_app and "54323/udp" in ufw_app, f"{fname}: ufw profile missing NidoCast 54323/udp"
             never_auto = tf.extractfile("./etc/apt/apt.conf.d/50-nidoos-never-autoremove").read().decode("utf-8")
             assert "APT::NeverAutoRemove" in never_auto and '"^nido-hub$"' in never_auto and '"^nido-browser-companion$"' in never_auto, f"{fname}: invalid 50-nidoos-never-autoremove"
+            snap_apt = tf.extractfile("./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot").read().decode("utf-8")
+            assert "DPkg::Pre-Invoke" in snap_apt and "nido-apt-pre-snapshot" in snap_apt, f"{fname}: invalid 80-nidoos-btrfs-snapshot"
+            snap_ex = tf.extractfile("./etc/ubuntu-nido/snapshot.conf.example").read().decode("utf-8")
+            assert "\nENABLED=0\n" in snap_ex, f"{fname}: snapshot.conf.example must default to ENABLED=0"
             goa_conf = tf.extractfile("./etc/goa.conf").read().decode("utf-8")
             assert "[providers]" in goa_conf and "disable=exchange;kerberos" in goa_conf, f"{fname}: invalid /etc/goa.conf"
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
@@ -3388,6 +3397,10 @@ pass "Unified AI Policy cross-runtime parity and live transition passed"
 python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/bin/nido-recovery" --self-test
 python3 "${ROOT_DIR}/tests/test_recovery_e2e.py"
 pass "Nido Recovery standalone CLI, encrypted vault & Hub integration E2E passed"
+
+python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/bin/nido-snapshot" --self-test
+python3 "${ROOT_DIR}/tests/test_btrfs_snapshot_pilot.py"
+pass "Btrfs snapshot pilot CLI, APT hook safety & post-rollback reconciliation passed"
 
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'

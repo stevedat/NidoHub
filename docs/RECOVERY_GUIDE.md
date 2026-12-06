@@ -122,3 +122,19 @@ sudo reboot
 - Thao tác `restore` **không bao giờ** ghi đè tệp chính sách quản trị do root quản lý dưới `/etc/ubuntu-nido/`.
 - Khi máy đang bị khóa AI bởi tổ chức (`managed-policy.json` ở chế độ `disabled` / `managed-proxy`, `Exam Mode`, marker `/etc/ubuntu-nido/ai-disabled`, hoặc tệp policy lỗi/không đọc được), `nido-recovery restore` **tự động bỏ qua** `.config/ubuntu-nido/ai-policy.json` và `.nidoai/.env.local` để bản backup cũ từ máy cá nhân không thể bật lại AI trái phép.
 - Mọi bản sao lưu chứa dữ liệu nhạy cảm (`--include-sensitive`) bắt buộc dùng mật khẩu dài tối thiểu 8 ký tự (truyền qua `--passphrase-fd` hoặc `--passphrase-file`), mã hóa AES-256-CBC PBKDF2 + thẻ xác thực HMAC-SHA256 trước khi ghi xuống đĩa.
+
+---
+
+## 5. Thử nghiệm Snapshot & Rollback Btrfs (Pilot VM mới — Opt-in)
+
+> **Trạng thái:** Chỉ thử nghiệm trên **máy ảo cài mới (`amd64` + `arm64`)** có bố cục subvolume Btrfs chuẩn (`@`, `@home`, `@snapshots`). Toàn bộ hệ thống cài `ext4` hiện tại **giữ nguyên không đổi**.
+
+- Tài liệu thiết kế và quy trình cứu hộ chi tiết: [`BTRFS_SNAPSHOT_DESIGN.md`](./BTRFS_SNAPSHOT_DESIGN.md).
+- Kiểm tra trạng thái tương thích trên máy hiện tại (chỉ đọc):
+  ```bash
+  nido-snapshot status --json
+  ```
+- Quy tắc an toàn bắt buộc:
+  1. Snapshot trên **cùng ổ đĩa vật lý** **không thay thế** bản sao lưu ngoài bằng `nido-recovery backup`.
+  2. Thư mục `/home` (`@home`) được tách khỏi `@` nên rollback hệ điều hành **không xóa tài liệu hay tài khoản cá nhân**.
+  3. Ngay sau khi khởi động lại từ bản rollback Btrfs, bắt buộc chạy `sudo nido-snapshot post-rollback-apt-check --apply` trước khi nâng cấp `apt` tiếp.

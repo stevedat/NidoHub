@@ -1,0 +1,22 @@
+# NidoOS Experimental Btrfs Snapshot Configuration (Fresh VM Pilot Only)
+#
+# WARNING:
+# - Default is ENABLED=0. Existing ext4 systems MUST NOT be converted in-place.
+# - Only enable via `sudo nido-snapshot enable --yes` on fresh VM installations
+#   using the NidoOS Btrfs pilot layout (@, @home, @snapshots, @var_log, @var_cache).
+# - Same-disk Btrfs snapshots do NOT replace external backups (`nido-recovery backup`).
+
+ENABLED=0
+
+# Retention limits (clamped safely by nido-snapshot):
+MAX_SNAPSHOTS=5
+MAX_MANUAL_SNAPSHOTS=3
+
+# Disk reserve headroom (clamped to minimum floor 10% and 1.0 GiB):
+MIN_FREE_PERCENT=20
+MIN_FREE_GIB=4
+
+# Set APT_HOOK_STRICT=1 only if you want APT upgrades to abort when a pre-upgrade snapshot cannot be created.
+APT_HOOK_STRICT=0
+
+SNAPSHOTS_DIR=/.snapshots
