@@ -3,6 +3,7 @@ Type=Application
 Name=NidoBox URI Handler
 Name[vi]=Trình mở liên kết NidoBox
 Comment=Open NidoBox tools via nidobox:// links
+Comment[vi]=Mở tiện ích NidoBox qua liên kết nidobox://
 Exec=/usr/libexec/ubuntu-nido/nido-box-uri-open %u
 Icon=com.nidoholdings.NidoBox
 Terminal=false

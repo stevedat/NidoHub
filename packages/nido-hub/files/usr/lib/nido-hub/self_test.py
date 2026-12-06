@@ -110,15 +110,21 @@ from assistant_actions import (  # noqa: E402
 )
 import office_formatter  # noqa: E402
 from assistant_tools import (  # noqa: E402
+    DEFAULT_VISIBLE_CHAT_MESSAGES,
+    MAX_CHAT_MESSAGE_CHARS,
     add_calendar_event,
     append_chat_message,
     build_assistant_turn_prompt,
     cancel_reminder,
+    clear_all_chat_sessions,
+    clear_chat_session,
     create_chat_session,
     create_note,
     create_office_document,
     default_ocr_watch_path,
+    delete_chat_session,
     delete_kb_user_memory,
+    slice_visible_chat_messages,
     evaluate_math_expression,
     fetch_public_webpage_text,
     fire_reminder_by_id,
@@ -1995,14 +2001,36 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         )
         assert len(fb_cards) == 1 and fb_cards[0]["type"] == "xlsx" and Path(fb_cards[0]["path"]).is_file()
 
-        # Chat session persistence & streaming run_agent_task
+        # Chat session persistence, clear history, blank-session dedup, and display windowing
         cs = create_chat_session(asst_home)
+        cs_dup = create_chat_session(asst_home)
+        assert cs_dup["id"] == cs["id"], "Repeated blank create_chat_session must reuse empty top session"
         append_chat_message(asst_home, cs["id"], "user", "Xin chào")
         append_chat_message(asst_home, cs["id"], "assistant", "Chào bạn!")
         loaded_cs = load_chat_sessions(asst_home)
         assert loaded_cs["sessions"][0]["title"] == "Xin chào" and len(loaded_cs["sessions"][0]["messages"]) == 2, loaded_cs
         prompt_ctx = build_assistant_turn_prompt("Tiếp tục", history=loaded_cs["sessions"][0]["messages"])
         assert "Chào bạn!" in prompt_ctx
+
+        # Display slicing & message truncation bounds
+        long_msgs = [{"role": "user", "text": f"msg-{i}"} for i in range(20)]
+        vis_m, hid_cnt = slice_visible_chat_messages(long_msgs, DEFAULT_VISIBLE_CHAT_MESSAGES)
+        assert len(vis_m) == DEFAULT_VISIBLE_CHAT_MESSAGES and hid_cnt == 20 - DEFAULT_VISIBLE_CHAT_MESSAGES, (len(vis_m), hid_cnt)
+        assert vis_m[-1]["text"] == "msg-19"
+        append_chat_message(asst_home, cs["id"], "assistant", "A" * (MAX_CHAT_MESSAGE_CHARS + 500))
+        loaded_trunc = load_chat_sessions(asst_home)
+        assert len(loaded_trunc["sessions"][0]["messages"][-1]["text"]) <= MAX_CHAT_MESSAGE_CHARS
+
+        # Clear single session, delete session, and clear all history
+        cs2 = create_chat_session(asst_home)
+        append_chat_message(asst_home, cs2["id"], "user", "Phiên 2")
+        st_clr1 = clear_chat_session(asst_home, cs2["id"])
+        s2_after = next(s for s in st_clr1["sessions"] if s["id"] == cs2["id"])
+        assert s2_after["messages"] == [], s2_after
+        st_del = delete_chat_session(asst_home, cs2["id"])
+        assert all(s["id"] != cs2["id"] for s in st_del["sessions"]), st_del
+        st_all = clear_all_chat_sessions(asst_home)
+        assert len(st_all["sessions"]) == 1 and st_all["sessions"][0]["messages"] == [], st_all
 
         fake_stream_agent = root / "fake-nidoagent-stream.py"
         fake_stream_agent.write_text(
@@ -3059,7 +3087,20 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
 
         # v0.3.0 Connected apps strip, Kho B memory UI helpers & inline missing_slots card
         conn_apps = get_kb_connected_apps(home_dir=vi_home)
-        assert len(conn_apps) == 7 and {a["appId"] for a in conn_apps} >= {"email", "office", "nidobox", "nidocut"}, conn_apps
+        assert len(conn_apps) >= 6 and {a["appId"] for a in conn_apps} >= {"email", "office", "nidobox", "browser", "system", "agent"}, conn_apps
+        conn_with_cut = get_kb_connected_apps(
+            home_dir=vi_home,
+            live_state={
+                "email": {"hylki": True, "hylkiMcpSocket": True, "himalaya": True, "himalayaAccounts": 1, "geary": False},
+                "office": {"cli": True, "desktop": True},
+                "utilities": {"nidobox": True, "nidoboxEngine": True},
+                "browser": {"host": True, "firefoxPolicySynced": True, "amoXpiPresent": True, "firefox": True},
+                "video": {"nidocut": True, "mcp": True, "app": True},
+                "policy": {"aiEnabled": True, "examMode": False},
+                "gateway": {"runtimeReady": True},
+            },
+        )
+        assert "nidocut" in {a["appId"] for a in conn_with_cut}, conn_with_cut
         m_set = set_kb_user_memory("defaultSaveDir", str(vi_home / "Documents"), home_dir=vi_home)
         assert m_set["ok"] and m_set["items"]["defaultSaveDir"] == str(vi_home / "Documents"), m_set
         assert (vi_home / ".config/ubuntu-nido/user-memory.json").stat().st_mode & 0o777 == 0o600
@@ -3187,14 +3228,14 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         t_sk = try_instant_local_command("Đồng bộ bộ skills", home_dir=vi_home, action_runner=_v32_runner)
         assert t_sk and t_sk["handled"], t_sk
 
-        # NidoCut: absent -> open_store(media, nidocut), present -> runs CLI
+        # NidoCut: absent -> guides APT install (not Hub store recommendation), present -> runs CLI
         old_path = os.environ.get("PATH", "")
         os.environ["PATH"] = str(vi_home.parent / "empty-bin-v32")
         try:
             nc_miss = nidocut_inspect_timeline(home_dir=vi_home)
-            assert not nc_miss["ok"] and nc_miss["actions"][0]["kind"] == "open_store" and nc_miss["actions"][0]["category"] == "media" and nc_miss["actions"][0]["query"] == "nidocut", nc_miss
+            assert not nc_miss["ok"] and "sudo apt install nidocut" in nc_miss["reply"] and nc_miss["actions"] == [], nc_miss
             nc_cap_miss = nidocut_generate_captions(home_dir=vi_home)
-            assert not nc_cap_miss["ok"] and nc_cap_miss["actions"][0]["kind"] == "open_store", nc_cap_miss
+            assert not nc_cap_miss["ok"] and "sudo apt install nidocut" in nc_cap_miss["reply"] and nc_cap_miss["actions"] == [], nc_cap_miss
         finally:
             os.environ["PATH"] = old_path
 
@@ -3236,6 +3277,9 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
     assert i18n.detect_system_lang({"LANG": "en_US.UTF-8"}) == "en"
     assert i18n.detect_system_lang({"LC_ALL": "fr_FR.UTF-8", "LANG": "vi_VN.UTF-8"}) == "en"
     assert i18n.detect_system_lang({"LC_MESSAGES": "vi_VN.UTF-8", "LANG": "en_US.UTF-8"}) == "vi"
+    assert i18n.detect_system_lang({"LANGUAGE": "en_US:en", "LC_MESSAGES": "vi_VN.UTF-8", "LANG": "vi_VN.UTF-8"}) == "en"
+    assert i18n.detect_system_lang({"LANGUAGE": ":vi_VN:en", "LANG": "en_US.UTF-8"}) == "vi"
+    assert i18n.detect_system_lang({"LC_ALL": "C.UTF-8", "LANGUAGE": "en_US:en"}) == "vi"
 
     # 2. Preference persistence & NIDO_HUB_LANG precedence
     cfg_dir = root / "i18n-cfg"
@@ -3510,7 +3554,7 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
             )
             by_id = {e["appId"]: e for e in kb_list}
             assert by_id["email"]["setupState"] == "needs_setup" and by_id["email"]["launchCmd"] in {"hylki", "geary"}, by_id["email"]
-            assert by_id["nidocut"]["setupState"] == "needs_install" and by_id["nidocut"]["actionKind"] == "install", by_id["nidocut"]
+            assert "nidocut" not in by_id, f"Uninstalled APT-only nidocut must not be promoted in Connected Apps strip: {by_id}"
             assert all("`" not in e["summary"] and not e["summary"].endswith("(") for e in kb_list), kb_list
 
         # v0.3.7 End-user NidoOS brand hygiene guard (zero Ubuntu / Flathub / APT / dpkg / Polkit / Ollama jargon)

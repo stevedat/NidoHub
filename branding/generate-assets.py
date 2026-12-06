@@ -560,12 +560,16 @@ def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
     write_rgb_png(p_wm, w, h, wm)
     generated.append(p_wm)
 
-    # 2. GRUB/ISOLINUX splash.png (640x480 required for vesamenu.c32 & GRUB padding)
+    # 2. GRUB/ISOLINUX splash.png (640x480 required for vesamenu.c32 & GRUB fallback)
     w, h = 640, 480
-    sp = make_gradient_canvas(w, h, (11, 17, 32), (20, 30, 48))
+    sp = make_gradient_canvas(w, h, (9, 17, 29), (15, 23, 42))
     draw_rounded_box(
-        sp, w, h, w / 2.0, h * 0.36, 118.0, 118.0, 32.0,
-        stroke_color=(245, 158, 11), stroke_width=2.0, stroke_opacity=0.28,
+        sp, w, h, w / 2.0, h * 0.36, 120.0, 120.0, 32.0,
+        stroke_color=(16, 185, 129), stroke_width=2.2, stroke_opacity=0.30,
+    )
+    draw_rounded_box(
+        sp, w, h, w / 2.0, h * 0.36, 156.0, 156.0, 42.0,
+        stroke_color=(13, 148, 136), stroke_width=1.4, stroke_opacity=0.16,
     )
     draw_nido_emblem(sp, w, h, w / 2.0, h * 0.36, 0.96, with_badge=True)
     p_sp = out_dir / "splash.png"
@@ -593,6 +597,269 @@ def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
     write_rgba_png(p_logo, 160, 160, render_nidoos_badge_rgba(160))
     generated.append(p_logo)
 
+    # 5. NidoOS GRUB2 graphical theme (shared by ISO Live Boot & installed dual-boot menu)
+    grub_dir = out_dir.parent.parent / "grub" / "themes" / "nidoos"
+    generated.extend(generate_grub_theme(grub_dir))
+
+    return generated
+
+
+def _render_rounded_panel_rgba(
+    w: int,
+    h: int,
+    radius: float,
+    fill_rgba: tuple[int, int, int, int],
+    border_rgba: tuple[int, int, int, int] | None = None,
+    border_width: float = 1.0,
+) -> bytearray:
+    """Render an antialiased rounded RGBA panel suitable for GRUB2 9-slice pixmap styles."""
+    buf = bytearray(w * h * 4)
+    cx = (w - 1) / 2.0
+    cy = (h - 1) / 2.0
+    hx = w / 2.0
+    hy = h / 2.0
+    r = min(radius, hx, hy)
+    fr, fg, fb, fa = fill_rgba
+    br, bg, bb, ba = border_rgba if border_rgba is not None else (0, 0, 0, 0)
+    idx = 0
+    for y in range(h):
+        dy = abs(y - cy) - (hy - r)
+        for x in range(w):
+            dx = abs(x - cx) - (hx - r)
+            out_d = math.hypot(max(dx, 0.0), max(dy, 0.0)) + min(max(dx, dy), 0.0) - r
+            cov = max(0.0, min(1.0, 0.5 - out_d))
+            if cov <= 0.0:
+                idx += 4
+                continue
+            pr, pg, pb, pa = fr, fg, fb, int(round(fa * cov))
+            if border_rgba is not None and ba > 0 and out_d > -(border_width + 0.5):
+                b_cov = max(0.0, min(1.0, (out_d + border_width + 0.5))) * cov
+                a_src = (ba / 255.0) * b_cov
+                a_dst = pa / 255.0
+                a_out = a_src + a_dst * (1.0 - a_src)
+                if a_out > 1e-6:
+                    pr = int(round((br * a_src + pr * a_dst * (1.0 - a_src)) / a_out))
+                    pg = int(round((bg * a_src + pg * a_dst * (1.0 - a_src)) / a_out))
+                    pb = int(round((bb * a_src + pb * a_dst * (1.0 - a_src)) / a_out))
+                    pa = int(round(a_out * 255.0))
+            buf[idx] = max(0, min(255, pr))
+            buf[idx + 1] = max(0, min(255, pg))
+            buf[idx + 2] = max(0, min(255, pb))
+            buf[idx + 3] = max(0, min(255, pa))
+            idx += 4
+    return buf
+
+
+def _write_nine_slice_rgba(
+    theme_dir: Path,
+    prefix: str,
+    corner: int,
+    fill_rgba: tuple[int, int, int, int],
+    border_rgba: tuple[int, int, int, int] | None = None,
+    border_width: float = 1.0,
+) -> list[Path]:
+    """Emit all 9 GRUB2 pixmap slices (<prefix>_{nw,n,ne,w,c,e,sw,s,se}.png)."""
+    mid = 8
+    full_w = corner * 2 + mid
+    full_h = corner * 2 + mid
+    panel = _render_rounded_panel_rgba(full_w, full_h, float(corner), fill_rgba, border_rgba, border_width)
+
+    def crop(x0: int, y0: int, cw: int, ch: int) -> bytearray:
+        out = bytearray(cw * ch * 4)
+        for row in range(ch):
+            src_off = ((y0 + row) * full_w + x0) * 4
+            dst_off = (row * cw) * 4
+            out[dst_off : dst_off + cw * 4] = panel[src_off : src_off + cw * 4]
+        return out
+
+    xs = [(0, corner), (corner, mid), (corner + mid, corner)]
+    ys = [(0, corner), (corner, mid), (corner + mid, corner)]
+    names = [
+        ("nw", "n", "ne"),
+        ("w", "c", "e"),
+        ("sw", "s", "se"),
+    ]
+    written: list[Path] = []
+    for yi, (y0, ch) in enumerate(ys):
+        for xi, (x0, cw) in enumerate(xs):
+            p = theme_dir / f"{prefix}_{names[yi][xi]}.png"
+            write_rgba_png(p, cw, ch, crop(x0, y0, cw, ch))
+            written.append(p)
+    return written
+
+
+def generate_grub_theme(theme_dir: Path, nido_version: str = "") -> list[Path]:
+    """Generate a compact, crisp NidoOS Teal-Slate GRUB2 graphical theme (UEFI & BIOS)."""
+    theme_dir.mkdir(parents=True, exist_ok=True)
+    generated: list[Path] = []
+
+    # 1. Background (1280x800, crisp deep slate with soft Teal radial accent halo at top-center)
+    w, h = 1280, 800
+    bg = make_gradient_canvas(w, h, (9, 17, 29), (15, 23, 42))
+    cx, cy = w / 2.0, h * 0.21
+    max_r = 340.0
+    inv_r2 = 1.0 / (max_r * max_r)
+    y_min = max(0, int(cy - max_r))
+    y_max = min(h, int(cy + max_r) + 1)
+    x_min = max(0, int(cx - max_r))
+    x_max = min(w, int(cx + max_r) + 1)
+    for y in range(y_min, y_max):
+        dy2 = (y - cy) * (y - cy)
+        row_off = y * w * 3
+        for x in range(x_min, x_max):
+            d2 = (x - cx) * (x - cx) + dy2
+            if d2 >= max_r * max_r:
+                continue
+            falloff = 1.0 - math.sqrt(d2 * inv_r2)
+            a = 0.11 * falloff * falloff
+            off = row_off + x * 3
+            bg[off] = int(bg[off] * (1.0 - a) + 16 * a)
+            bg[off + 1] = int(bg[off + 1] * (1.0 - a) + 185 * a)
+            bg[off + 2] = int(bg[off + 2] * (1.0 - a) + 129 * a)
+    p_bg = theme_dir / "background.png"
+    write_rgb_png(p_bg, w, h, bg)
+    generated.append(p_bg)
+
+    # 2. Centered NidoOS emblem badge (96x96 RGBA)
+    p_logo = theme_dir / "logo.png"
+    write_rgba_png(p_logo, 96, 96, render_nidoos_badge_rgba(96))
+    generated.append(p_logo)
+
+    # 3. Translucent Slate Glass menu card & terminal frame (9-slice)
+    generated.extend(
+        _write_nine_slice_rgba(
+            theme_dir,
+            "menu",
+            corner=14,
+            fill_rgba=(15, 23, 42, 208),
+            border_rgba=(16, 185, 129, 76),
+            border_width=1.0,
+        )
+    )
+
+    # 4. NidoOS Teal active selection pill (9-slice)
+    generated.extend(
+        _write_nine_slice_rgba(
+            theme_dir,
+            "select",
+            corner=10,
+            fill_rgba=(13, 148, 136, 232),
+            border_rgba=(52, 211, 153, 128),
+            border_width=1.0,
+        )
+    )
+
+    # 5. Slim Emerald countdown progress bar & Slate track (9-slice)
+    generated.extend(
+        _write_nine_slice_rgba(
+            theme_dir,
+            "progress_frame",
+            corner=4,
+            fill_rgba=(30, 41, 59, 195),
+            border_rgba=(148, 163, 184, 52),
+            border_width=1.0,
+        )
+    )
+    generated.extend(
+        _write_nine_slice_rgba(
+            theme_dir,
+            "progress_bar",
+            corner=4,
+            fill_rgba=(16, 185, 129, 240),
+            border_rgba=(52, 211, 153, 160),
+            border_width=1.0,
+        )
+    )
+
+    # 6. Minimal, balanced NidoOS GRUB2 theme.txt (pure ASCII for 100% firmware font safety)
+    ver_clean = nido_version.strip()
+    title_line = f"NidoOS {ver_clean}" if ver_clean else "NidoOS"
+    theme_txt = f"""# NidoOS Teal-Slate GRUB2 Boot Theme
+title-text: ""
+desktop-color: "#09111D"
+desktop-image: "background.png"
+desktop-image-scale-method: "crop"
+desktop-image-h-align: "center"
+desktop-image-v-align: "center"
+terminal-left: "12%"
+terminal-top: "14%"
+terminal-width: "76%"
+terminal-height: "72%"
+terminal-border: "12"
+terminal-box: "menu_*.png"
+
++ image {{
+  left = 50%-48
+  top = 11%
+  width = 96
+  height = 96
+  file = "logo.png"
+}}
+
++ label {{
+  left = 20%
+  top = 26%
+  width = 60%
+  height = 28
+  align = "center"
+  color = "#F8FAFC"
+  text = "{title_line}"
+}}
+
++ label {{
+  left = 20%
+  top = 31%
+  width = 60%
+  height = 22
+  align = "center"
+  color = "#94A3B8"
+  text = "AI-Native Desktop"
+}}
+
++ boot_menu {{
+  left = 24%
+  top = 39%
+  width = 52%
+  height = 36%
+  menu_pixmap_style = "menu_*.png"
+  item_color = "#CBD5E1"
+  selected_item_color = "#FFFFFF"
+  selected_item_pixmap_style = "select_*.png"
+  item_height = 42
+  item_padding = 16
+  item_spacing = 8
+  icon_width = 0
+  icon_height = 0
+  item_icon_space = 0
+  scrollbar = false
+}}
+
++ progress_bar {{
+  id = "__timeout__"
+  left = 28%
+  top = 80%
+  width = 44%
+  height = 20
+  show_text = true
+  text = "@TIMEOUT_NOTIFICATION_SHORT@"
+  text_color = "#94A3B8"
+  bar_style = "progress_frame_*.png"
+  highlight_style = "progress_bar_*.png"
+}}
+
++ label {{
+  left = 14%
+  top = 89%
+  width = 72%
+  height = 22
+  align = "center"
+  color = "#64748B"
+  text = "Enter: Boot   |   Up/Down: Select   |   E: Edit Options"
+}}
+"""
+    p_theme = theme_dir / "theme.txt"
+    p_theme.write_text(theme_txt, encoding="utf-8")
+    generated.append(p_theme)
     return generated
 
 
@@ -703,6 +970,18 @@ def main() -> None:
         default=None,
         help="Optional /usr/share/desktop-provision staging dir for installer white-label SVGs & slides.",
     )
+    parser.add_argument(
+        "--grub-theme-dir",
+        type=Path,
+        default=None,
+        help="Optional GRUB2 theme destination directory (writes NidoOS Teal-Slate theme.txt + PNG slices).",
+    )
+    parser.add_argument(
+        "--grub-version",
+        type=str,
+        default="",
+        help="Optional NidoOS version label embedded in GRUB2 theme.txt.",
+    )
     args = parser.parse_args()
 
     if args.hub_icon_dir is not None:
@@ -713,6 +992,8 @@ def main() -> None:
         files = generate_fleet_icons(args.fleet_icon_dir)
     elif args.desktop_provision_dir is not None:
         files = generate_desktop_provision_assets(args.desktop_provision_dir)
+    elif args.grub_theme_dir is not None:
+        files = generate_grub_theme(args.grub_theme_dir, nido_version=args.grub_version)
     else:
         target = Path(os.environ.get("NIDO_ASSETS_DIR", str(OUT_DIR)))
         files = generate_all(target)

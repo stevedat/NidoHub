@@ -66,12 +66,12 @@
     "summaryVi": "NidoCut (`nidocut` / `nidocut-mcp`) chưa được cài đặt trên máy NidoOS Linux này.",
     "summaryEn": "NidoCut (`nidocut` / `nidocut-mcp`) is not installed on this NidoOS Linux host.",
     "stepsVi": [
-      "Mở NidoHub → Ứng dụng → mục Đề xuất cho NidoOS để cài đặt NidoCut Video Editor (tùy chọn, không cài sẵn mặc định).",
-      "Hoặc cài nhanh qua dòng lệnh: `sudo apt install nidocut`, sau đó kiểm tra bằng `nidoagent capabilities --json` (mục `capabilities.video`)."
+      "NidoCut là gói tùy chọn nằm trong kho APT NidoOS (không hiển thị trong mục Đề xuất của NidoHub).",
+      "Cài nhanh qua dòng lệnh: `sudo apt install nidocut`, sau đó kiểm tra bằng `nidoagent capabilities --json` (mục `capabilities.video`)."
     ],
     "stepsEn": [
-      "Open NidoHub → Apps → Recommended for NidoOS to install NidoCut Video Editor (optional app).",
-      "Or install via `sudo apt install nidocut`, then verify with `nidoagent capabilities --json` (`capabilities.video`)."
+      "NidoCut is an optional package in the NidoOS APT repository (not promoted in NidoHub recommendations).",
+      "Install via `sudo apt install nidocut`, then verify with `nidoagent capabilities --json` (`capabilities.video`)."
     ],
     "deepLink": "nidocut://"
   },

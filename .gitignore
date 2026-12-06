@@ -36,6 +36,7 @@ apt-repo/
 
 # Generated Local Branding PNGs & Checksums
 iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/*.png
+iso-builder/config/includes.chroot/usr/share/grub/themes/nidoos/
 *.log
 SHA256SUMS
 SHA256SUMS*.txt

@@ -110,7 +110,7 @@ Privacy & retention controls: pass `--no-history` per command, set `NIDOAGENT_HI
 
 ## NidoAgent Desktop IDE (`nidoagent-desktop` & `nidoagent-ide`)
 
-When the optional `nidoagent-desktop` package is installed (via NidoHub → Apps or `sudo apt install nidoagent-desktop`), NidoOS provides the full multi-agent AI Coding IDE at `/opt/NidoAgent`:
+When the optional `nidoagent-desktop` package is installed from the NidoOS APT repository (`sudo apt install nidoagent-desktop`), NidoOS provides the full multi-agent AI Coding IDE at `/opt/NidoAgent`:
 
 - **Launch & Update:** `nidoagent-desktop` (enforces NidoOS Managed Policy & blocks launch cleanly during Exam Mode), `nidoagent-desktop --check-update`, `sudo nidoagent-desktop --update`.
 - **Isolated IDE CLI:** `/usr/local/bin/nidoagent-ide` (alias `nidoagent-desktop --cli`) runs the IDE's own CLI (`projects`, `terminals`, `browser`, `computer`, `emulator`, `automations`, `session-search`, `skills`) without shadowing `/usr/bin/nidoagent`.

@@ -43,6 +43,7 @@ cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-
   "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper.png"
 cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/nidoos-logo.png" \
   "${SETTINGS_STAGE_DIR}/usr/share/pixmaps/nidoos-logo.png"
+python3 "${ROOT_DIR}/branding/generate-assets.py" --grub-theme-dir "${SETTINGS_STAGE_DIR}/usr/share/grub/themes/nidoos"
 
 # Hide unwanted Snap/Ubuntu/duplicate clutter in /usr/local/share/applications
 # (highest XDG priority across both Live ISO and installed NidoOS).
@@ -254,14 +255,14 @@ python3 "$DEB_BUILDER" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.46${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.47${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.3.9${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.3.10${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
@@ -286,7 +287,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.56${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.57${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \

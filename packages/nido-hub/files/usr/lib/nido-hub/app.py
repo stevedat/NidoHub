@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.9"
+NIDO_HUB_VERSION = "0.3.10"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -102,14 +102,18 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "extract_topic_from_user_prompt": ("office_formatter", "extract_topic_from_user_prompt"),
     # assistant_tools
     "sanitize_assistant_display_text": ("assistant_tools", "sanitize_assistant_display_text"),
+    "DEFAULT_VISIBLE_CHAT_MESSAGES": ("assistant_tools", "DEFAULT_VISIBLE_CHAT_MESSAGES"),
     "append_chat_message": ("assistant_tools", "append_chat_message"),
     "build_assistant_turn_prompt": ("assistant_tools", "build_assistant_turn_prompt"),
     "cancel_reminder": ("assistant_tools", "cancel_reminder"),
+    "clear_all_chat_sessions": ("assistant_tools", "clear_all_chat_sessions"),
+    "clear_chat_session": ("assistant_tools", "clear_chat_session"),
     "create_chat_session": ("assistant_tools", "create_chat_session"),
     "create_office_document": ("assistant_tools", "create_office_document"),
     "default_ocr_watch_path": ("assistant_tools", "default_ocr_watch_path"),
     "delete_automation": ("assistant_tools", "delete_automation"),
     "delete_chat_session": ("assistant_tools", "delete_chat_session"),
+    "slice_visible_chat_messages": ("assistant_tools", "slice_visible_chat_messages"),
     "evaluate_math_expression": ("assistant_tools", "evaluate_math_expression"),
     "extract_urls_from_text": ("assistant_tools", "extract_urls_from_text"),
     "fetch_public_webpage_text": ("assistant_tools", "fetch_public_webpage_text"),
@@ -6871,6 +6875,16 @@ def run_gtk_app(
                     q_low = search_entry.get_text().strip().lower()
 
                     _sys_only, store_only = _lazy_attr("split_system_and_store_items")(items_to_show)
+                    has_recommended = any(
+                        bool(it.get("recommended")) and (it.get("archSupported") is not False or it.get("installed"))
+                        for it in store_only
+                    )
+                    if "recommended" in cat_pill_btns:
+                        cat_pill_btns["recommended"].set_visible(has_recommended)
+                    if selected_cat == "recommended" and not has_recommended:
+                        selected_cat = "all"
+                        selected_cat_ref[0] = "all"
+                        _sync_cat_pills()
                     rec_cnt = 0
                     store_cnt = 0
                     inst_total = sum(1 for it in store_only if it.get("installed"))
@@ -7567,6 +7581,24 @@ def run_gtk_app(
                 session_dd.set_list_factory(_make_ellipsized_dd_factory(46))
                 session_dd.set_size_request(140, -1)
                 new_chat_btn = Gtk.Button(label=tr("Mới"))
+                clear_hist_btn = Gtk.MenuButton(icon_name="user-trash-symbolic")
+                clear_hist_btn.add_css_class("flat")
+                clear_hist_btn.set_tooltip_text(tr("Xóa lịch sử trò chuyện"))
+                clear_pop = Gtk.Popover()
+                clear_pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                clear_pop_box.set_margin_top(6)
+                clear_pop_box.set_margin_bottom(6)
+                clear_pop_box.set_margin_start(6)
+                clear_pop_box.set_margin_end(6)
+                clear_cur_btn = Gtk.Button(label=tr("Xóa cuộc trò chuyện này"))
+                clear_cur_btn.add_css_class("flat")
+                clear_all_btn = Gtk.Button(label=tr("Xóa toàn bộ lịch sử"))
+                clear_all_btn.add_css_class("flat")
+                clear_all_btn.add_css_class("destructive-action")
+                clear_pop_box.append(clear_cur_btn)
+                clear_pop_box.append(clear_all_btn)
+                clear_pop.set_child(clear_pop_box)
+                clear_hist_btn.set_popover(clear_pop)
                 source_pill_btn = Gtk.Button(label=tr("Đang kiểm tra..."))
                 source_pill_btn.add_css_class("pill")
                 source_pill_btn.add_css_class("nido-status-badge")
@@ -7574,6 +7606,7 @@ def run_gtk_app(
                 source_pill_btn.set_tooltip_text(tr("Mở Cài đặt AI để đổi mô hình hoặc tài khoản"))
                 chat_top_controls.append(session_dd)
                 chat_top_controls.append(new_chat_btn)
+                chat_top_controls.append(clear_hist_btn)
                 chat_top_controls.append(source_pill_btn)
                 top_bar.append(chat_top_controls)
 
@@ -8273,10 +8306,19 @@ def run_gtk_app(
                         "text_ref": text_ref,
                     }
 
+                session_visible_limits: dict[str, int] = {}
+
+                def _sync_clear_hist_state() -> None:
+                    sess_list_now = list(sessions_store.get("sessions") or [])
+                    has_any = any(bool(s.get("messages")) for s in sess_list_now) or len(sess_list_now) > 1
+                    clear_hist_btn.set_sensitive(bool(has_any and not chat_busy[0]))
+
                 def _render_active_session_messages() -> None:
                     _clear_container(messages_box)
                     sess = _get_active_session()
+                    sid_cur = str(sess.get("id") or "")
                     msgs = list(sess.get("messages") or [])
+                    _sync_clear_hist_state()
                     if not msgs:
                         empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
                         empty_box.set_valign(Gtk.Align.CENTER)
@@ -8319,7 +8361,36 @@ def run_gtk_app(
                         messages_box.append(empty_box)
                         return
 
-                    for m in msgs:
+                    default_vis = int(_lazy_attr("DEFAULT_VISIBLE_CHAT_MESSAGES"))
+                    vis_limit = int(session_visible_limits.get(sid_cur, default_vis))
+                    visible_msgs, hidden_count = _lazy_attr("slice_visible_chat_messages")(msgs, vis_limit)
+                    if hidden_count > 0:
+                        hist_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                        hist_bar.set_halign(Gtk.Align.CENTER)
+                        hist_bar.set_margin_bottom(4)
+                        older_btn = Gtk.Button(
+                            label=tx(
+                                f"Hiển thị thêm {hidden_count} tin nhắn cũ hơn",
+                                f"Show {hidden_count} older messages",
+                            )
+                        )
+                        older_btn.add_css_class("pill")
+                        older_btn.add_css_class("nido-chip-btn")
+
+                        def _on_show_older(_b: Gtk.Button, sid_k: str = sid_cur, step: int = default_vis) -> None:
+                            session_visible_limits[sid_k] = int(session_visible_limits.get(sid_k, step)) + step
+                            _render_active_session_messages()
+
+                        older_btn.connect("clicked", _on_show_older)
+                        quick_clr_btn = Gtk.Button(label=tr("Xóa lịch sử"))
+                        quick_clr_btn.add_css_class("flat")
+                        quick_clr_btn.add_css_class("nido-chip-btn")
+                        quick_clr_btn.connect("clicked", lambda _b: _on_clear_current_chat(_b))
+                        hist_bar.append(older_btn)
+                        hist_bar.append(quick_clr_btn)
+                        messages_box.append(hist_bar)
+
+                    for m in visible_msgs:
                         _add_message_bubble(
                             str(m.get("role") or "assistant"),
                             str(m.get("text") or ""),
@@ -8368,6 +8439,7 @@ def run_gtk_app(
                     active_tasks["agent"] = agent_handle
                     chat_busy[0] = True
                     send_btn.set_sensitive(False)
+                    clear_hist_btn.set_sensitive(False)
                     stop_chat_btn.set_visible(True)
                     stop_chat_btn.set_sensitive(True)
 
@@ -8467,6 +8539,14 @@ def run_gtk_app(
                                 final_reply,
                                 actions=actions,
                             )
+                            sessions_store.update(_lazy_attr("load_chat_sessions")(backend.home_dir))
+                            _sync_clear_hist_state()
+                            # Keep live chat display bounded so long conversations never clutter the view
+                            live_msgs = list(_get_active_session().get("messages") or [])
+                            default_vis = int(_lazy_attr("DEFAULT_VISIBLE_CHAT_MESSAGES"))
+                            cur_vis = int(session_visible_limits.get(str(sess["id"]), default_vis))
+                            if len(live_msgs) > cur_vis + 4:
+                                _render_active_session_messages()
                             _scroll_chat_bottom()
                             return False
 
@@ -8501,8 +8581,43 @@ def run_gtk_app(
                         return
                     sess = _lazy_attr("create_chat_session")(backend.home_dir)
                     active_session_id[0] = sess["id"]
+                    session_visible_limits.pop(str(sess["id"]), None)
                     _sync_session_dropdown()
                     _render_active_session_messages()
+
+                def _on_clear_current_chat(_b: Gtk.Button) -> None:
+                    clear_pop.popdown()
+                    if chat_busy[0]:
+                        return
+                    cur_sess = _get_active_session()
+                    cur_id = str(cur_sess.get("id") or "")
+                    sess_list_now = list(sessions_store.get("sessions") or [])
+                    if not cur_sess.get("messages") and len(sess_list_now) <= 1:
+                        _add_toast(toast_overlay, "Lịch sử trò chuyện đang trống.")
+                        return
+                    session_visible_limits.pop(cur_id, None)
+                    if len(sess_list_now) > 1:
+                        updated_store = _lazy_attr("delete_chat_session")(backend.home_dir, cur_id)
+                        sessions_store.update(updated_store)
+                        active_session_id[0] = str(updated_store.get("activeSessionId") or "")
+                    else:
+                        updated_store = _lazy_attr("clear_chat_session")(backend.home_dir, cur_id)
+                        sessions_store.update(updated_store)
+                    _sync_session_dropdown()
+                    _render_active_session_messages()
+                    _add_toast(toast_overlay, "Đã xóa cuộc trò chuyện.")
+
+                def _on_clear_all_chats(_b: Gtk.Button) -> None:
+                    clear_pop.popdown()
+                    if chat_busy[0]:
+                        return
+                    updated_store = _lazy_attr("clear_all_chat_sessions")(backend.home_dir)
+                    sessions_store.update(updated_store)
+                    session_visible_limits.clear()
+                    active_session_id[0] = str(updated_store.get("activeSessionId") or "")
+                    _sync_session_dropdown()
+                    _render_active_session_messages()
+                    _add_toast(toast_overlay, "Đã xóa toàn bộ lịch sử trò chuyện.")
 
                 def _on_session_changed(_dd: Any, _param: Any) -> None:
                     if syncing_session_dd[0] or chat_busy[0]:
@@ -8531,6 +8646,8 @@ def run_gtk_app(
                 submit_chat_cb[0] = _submit_prompt_text
                 stop_chat_btn.connect("clicked", _on_stop_chat)
                 new_chat_btn.connect("clicked", _on_new_chat)
+                clear_cur_btn.connect("clicked", _on_clear_current_chat)
+                clear_all_btn.connect("clicked", _on_clear_all_chats)
                 session_dd.connect("notify::selected", _on_session_changed)
 
                 _sync_session_dropdown()

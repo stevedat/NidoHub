@@ -1053,7 +1053,8 @@ def build_ai_readiness_report(
     rec_models = recommend_local_models(hw)
 
     gpu_part = (
-        f"Đồ họa {hw.gpu_name}" + (f" ({hw.gpu_vram_gb:.1f} GB)" if hw.gpu_vram_gb > 0 else "")
+        tx(f"Đồ họa {hw.gpu_name}", f"Graphics {hw.gpu_name}")
+        + (f" ({hw.gpu_vram_gb:.1f} GB)" if hw.gpu_vram_gb > 0 else "")
         if hw.gpu_name
         else tx("đồ họa tích hợp", "integrated graphics")
     )

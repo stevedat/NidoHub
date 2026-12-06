@@ -27,8 +27,10 @@ from typing import Any, Callable
 
 from i18n import is_en, tx
 
-MAX_CHAT_SESSIONS = 30
+MAX_CHAT_SESSIONS = 20
 MAX_MESSAGES_PER_SESSION = 30
+DEFAULT_VISIBLE_CHAT_MESSAGES = 12
+MAX_CHAT_MESSAGE_CHARS = 16000
 MAX_AUTOMATION_LOGS = 50
 MAX_ACTION_CARDS = 6
 
@@ -3186,6 +3188,9 @@ def get_kb_connected_apps(
         sum_vi, sum_en = _KB_UI_APP_SUMMARIES.get(aid, ("", ""))
         st = str(card.get("status") or "ready")
         setup_state, action_kind, launch_cmd = _resolve_kb_setup_state(aid, st, resolved_live)
+        # Keep optional APT-only apps like NidoCut out of Hub recommendations unless already installed.
+        if aid == "nidocut" and setup_state == "needs_install":
+            continue
         actions_cnt = len(card.get("actions") or [])
         summary = (sum_en if is_en() else sum_vi) or str(card.get("summary") or "")
         out.append(
@@ -4261,12 +4266,35 @@ def load_chat_sessions(home_dir: Path | None = None) -> dict[str, Any]:
     }
 
 
+def slice_visible_chat_messages(
+    messages: list[dict[str, Any]],
+    limit: int = DEFAULT_VISIBLE_CHAT_MESSAGES,
+) -> tuple[list[dict[str, Any]], int]:
+    """Return the newest bounded slice of chat messages plus how many older turns are hidden."""
+    clean = [m for m in (messages or []) if isinstance(m, dict)]
+    lim = max(1, int(limit or DEFAULT_VISIBLE_CHAT_MESSAGES))
+    if len(clean) <= lim:
+        return clean, 0
+    return clean[-lim:], len(clean) - lim
+
+
+def _truncate_chat_text(text: str, max_chars: int = MAX_CHAT_MESSAGE_CHARS) -> str:
+    raw = str(text or "")
+    if len(raw) <= max_chars:
+        return raw
+    return raw[: max_chars - 1].rstrip() + "…"
+
+
 def save_chat_sessions(home_dir: Path | None, store: dict[str, Any]) -> None:
     sessions = [s for s in (store.get("sessions") or []) if isinstance(s, dict)][:MAX_CHAT_SESSIONS]
     for sess in sessions:
         msgs = list(sess.get("messages") or [])
         if len(msgs) > MAX_MESSAGES_PER_SESSION:
-            sess["messages"] = msgs[-MAX_MESSAGES_PER_SESSION:]
+            msgs = msgs[-MAX_MESSAGES_PER_SESSION:]
+        for m in msgs:
+            if isinstance(m, dict) and isinstance(m.get("text"), str) and len(m["text"]) > MAX_CHAT_MESSAGE_CHARS:
+                m["text"] = _truncate_chat_text(m["text"])
+        sess["messages"] = msgs
     payload = {
         "schemaVersion": 1,
         "activeSessionId": str(store.get("activeSessionId") or ""),
@@ -4278,14 +4306,24 @@ def save_chat_sessions(home_dir: Path | None, store: dict[str, Any]) -> None:
 def create_chat_session(home_dir: Path | None = None, title: str | None = None) -> dict[str, Any]:
     default_title = tx("Cuộc trò chuyện mới", "New conversation")
     store = load_chat_sessions(home_dir)
+    # Avoid piling up redundant blank sessions when the top session is already empty
+    if not title and store["sessions"]:
+        top = store["sessions"][0]
+        if isinstance(top, dict) and not (top.get("messages") or []):
+            top["title"] = default_title
+            top["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            store["activeSessionId"] = str(top["id"])
+            save_chat_sessions(home_dir, store)
+            return top
+    # Drop older redundant blank sessions before inserting a new one
+    non_empty = [s for s in store["sessions"] if s.get("messages")]
     sess = {
         "id": uuid.uuid4().hex[:10],
         "title": (title or default_title).strip()[:60],
         "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "messages": [],
     }
-    store["sessions"].insert(0, sess)
-    store["sessions"] = store["sessions"][:MAX_CHAT_SESSIONS]
+    store["sessions"] = [sess, *non_empty][:MAX_CHAT_SESSIONS]
     store["activeSessionId"] = sess["id"]
     save_chat_sessions(home_dir, store)
     return sess
@@ -4311,7 +4349,7 @@ def append_chat_message(
         store["sessions"].insert(0, target)
     msg = {
         "role": role,
-        "text": text,
+        "text": _truncate_chat_text(text),
         "files": list(files or []),
         "actions": list(actions or [])[:MAX_ACTION_CARDS],
         "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -4327,10 +4365,53 @@ def append_chat_message(
     return target
 
 
+def clear_chat_session(home_dir: Path | None, session_id: str) -> dict[str, Any]:
+    """Reset messages and title of one chat session without losing the active slot."""
+    default_title = tx("Cuộc trò chuyện mới", "New conversation")
+    store = load_chat_sessions(home_dir)
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    found = False
+    for sess in store["sessions"]:
+        if sess.get("id") == session_id:
+            sess["messages"] = []
+            sess["title"] = default_title
+            sess["updatedAt"] = now_iso
+            found = True
+            break
+    if not found:
+        sess = {
+            "id": session_id or uuid.uuid4().hex[:10],
+            "title": default_title,
+            "updatedAt": now_iso,
+            "messages": [],
+        }
+        store["sessions"].insert(0, sess)
+        store["activeSessionId"] = sess["id"]
+    save_chat_sessions(home_dir, store)
+    return store
+
+
 def delete_chat_session(home_dir: Path | None, session_id: str) -> dict[str, Any]:
     store = load_chat_sessions(home_dir)
     store["sessions"] = [s for s in store["sessions"] if s.get("id") != session_id]
     if store.get("activeSessionId") == session_id:
         store["activeSessionId"] = store["sessions"][0]["id"] if store["sessions"] else ""
+    save_chat_sessions(home_dir, store)
+    return store
+
+
+def clear_all_chat_sessions(home_dir: Path | None) -> dict[str, Any]:
+    """Delete all saved conversations and leave one clean empty session."""
+    fresh = {
+        "id": uuid.uuid4().hex[:10],
+        "title": tx("Cuộc trò chuyện mới", "New conversation"),
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "messages": [],
+    }
+    store = {
+        "schemaVersion": 1,
+        "activeSessionId": fresh["id"],
+        "sessions": [fresh],
+    }
     save_chat_sessions(home_dir, store)
     return store

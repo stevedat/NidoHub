@@ -514,16 +514,24 @@ def _tray_lang() -> str:
                         return "vi"
     except OSError:
         pass
-    loc = (
-        os.environ.get("LC_ALL")
-        or os.environ.get("LC_MESSAGES")
-        or os.environ.get("LANGUAGE")
-        or os.environ.get("LANG")
-        or ""
-    ).strip()
-    low = loc.split(".", 1)[0].split(":", 1)[0].lower()
-    if low and not low.startswith(("c", "posix", "vi")):
-        return "en"
+    lc_all = (os.environ.get("LC_ALL") or "").strip()
+    if lc_all:
+        head = lc_all.split(":", 1)[0].split(".", 1)[0].split("@", 1)[0].strip().lower()
+        return "en" if (head and not head.startswith(("c", "posix", "vi"))) else "vi"
+    for key in ("LANGUAGE", "LC_MESSAGES", "LANG"):
+        raw = (os.environ.get(key) or "").strip()
+        if not raw:
+            continue
+        parts = raw.split(":") if key == "LANGUAGE" else [raw]
+        for part in parts:
+            head = part.split(".", 1)[0].split("@", 1)[0].strip().lower()
+            if not head:
+                continue
+            if head in ("c", "posix"):
+                if key == "LANGUAGE":
+                    continue
+                return "vi"
+            return "vi" if head.startswith("vi") else "en"
     return "vi"
 
 

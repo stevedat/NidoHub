@@ -174,31 +174,6 @@
       "descriptionEn": "Optional tool for schools and organizations: manage labs, exam mode, and student session resets centrally."
     },
     {
-      "id": "nidocut",
-      "name": "NidoCut Video Editor",
-      "nameEn": "NidoCut Video Editor",
-      "category": "media",
-      "source": "nido-apt",
-      "recommended": true,
-      "systemApp": false,
-      "protected": false,
-      "packages": ["nidocut"],
-      "description": "Trình dựng video thông minh tích hợp sẵn Trợ lý AI NidoHub, tạo phụ đề tự động, dựng timeline nhiều lớp và xuất video chất lượng cao.",
-      "descriptionEn": "AI-powered video editor integrated with NidoHub AI Assistant, automatic captions, multi-track timeline, and fast export."
-    },
-    {
-      "id": "nidoagent-desktop",
-      "name": "NidoAgent IDE",
-      "category": "dev",
-      "source": "nido-apt",
-      "recommended": true,
-      "systemApp": false,
-      "protected": false,
-      "packages": ["nidoagent-desktop"],
-      "description": "Không gian lập trình cùng Trợ lý AI đa tác nhân (100% tiếng Việt), tích hợp trình duyệt, dòng lệnh và theo dõi lỗi dự án trên NidoOS.",
-      "descriptionEn": "Multi-agent AI coding workspace (Vietnamese/English) with integrated browser, terminal, and project diagnostics for NidoOS."
-    },
-    {
       "id": "docker-ce",
       "name": "Docker",
       "category": "dev",

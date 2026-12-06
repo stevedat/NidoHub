@@ -2901,17 +2901,10 @@ def _nidocut_not_installed_reply() -> dict[str, Any]:
         "ok": False,
         "installed": False,
         "reply": tx(
-            "**NidoCut** chưa được cài đặt trên máy này. Hãy mở tab **Ứng dụng → Đồ họa & Media** để cài đặt NidoCut trước khi chỉnh sửa timeline hoặc tạo phụ đề.",
-            "**NidoCut** is not installed on this device yet. Open **Apps → Graphics & Media** to install NidoCut before inspecting timelines or generating captions.",
+            "**NidoCut** chưa được cài đặt trên máy này. Bạn có thể cài thêm từ kho APT NidoOS bằng lệnh `sudo apt install nidocut` trước khi chỉnh sửa timeline hoặc tạo phụ đề.",
+            "**NidoCut** is not installed on this device yet. Install it from the NidoOS APT repository via `sudo apt install nidocut` before inspecting timelines or generating captions.",
         ),
-        "actions": [
-            {
-                "kind": "open_store",
-                "label": tx("Mở Kho cài NidoCut", "Install NidoCut in Store"),
-                "category": "media",
-                "query": "nidocut",
-            }
-        ],
+        "actions": [],
     }
 
 

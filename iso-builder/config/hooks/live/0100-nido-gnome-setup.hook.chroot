@@ -25,7 +25,6 @@ locale-gen vi_VN.UTF-8 en_US.UTF-8 >/dev/null 2>&1 || locale-gen >/dev/null 2>&1
 
 cat > /etc/default/locale <<'LOCALE'
 LANG=vi_VN.UTF-8
-LANGUAGE=vi_VN:en
 LOCALE
 
 ln -snf /usr/share/zoneinfo/Asia/Ho_Chi_Minh /etc/localtime

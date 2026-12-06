@@ -11,7 +11,7 @@ Use `nidocut` (or `nidocut-mcp` over stdio MCP) when the user asks to inspect, e
 
 ## 1. Preflight & Open State
 
-Check availability first (NidoCut is an optional recommended app on NidoOS Linux — install via **NidoHub → Apps → Recommended for NidoOS** or `sudo apt install nidocut`):
+Check availability first (NidoCut is an optional package in the NidoOS APT repository, not shown in Hub recommendations — install via `sudo apt install nidocut`):
 
 ```bash
 nidoagent capabilities --json

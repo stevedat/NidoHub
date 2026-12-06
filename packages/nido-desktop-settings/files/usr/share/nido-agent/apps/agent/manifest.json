@@ -214,11 +214,11 @@
       "risk": "write",
       "preconditions": ["ide.desktop"],
       "stepsVi": [
-        "1. Nếu chưa cài `nidoagent-desktop`, cài từ NidoHub → Ứng dụng (`nidohub://apps`) hoặc `sudo apt install nidoagent-desktop`.",
+        "1. Nếu chưa cài `nidoagent-desktop`, cài từ kho APT NidoOS bằng `sudo apt install nidoagent-desktop`.",
         "2. Mở IDE bằng `nidoagent-desktop` (hoặc CLI `nidoagent-ide` / `nidoagent-desktop --cli`). Chế độ Thi (`examMode`) sẽ tự động chặn mở IDE."
       ],
       "stepsEn": [
-        "1. If `nidoagent-desktop` is absent, install from NidoHub Apps (`nidohub://apps`) or `sudo apt install nidoagent-desktop`.",
+        "1. If `nidoagent-desktop` is absent, install from the NidoOS APT repository via `sudo apt install nidoagent-desktop`.",
         "2. Launch via `nidoagent-desktop` (or CLI `nidoagent-ide` / `nidoagent-desktop --cli`). Exam Mode automatically blocks IDE launch."
       ],
       "askSlots": [],

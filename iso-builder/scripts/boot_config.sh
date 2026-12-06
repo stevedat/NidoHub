@@ -13,12 +13,41 @@ step_boot_config() {
   fi
 
   local brand_name="NidoOS"
-  local brand_title="${brand_name} ${NIDO_VERSION} (${TARGET_ARCH})"
+  local brand_title="Start ${brand_name} ${NIDO_VERSION}"
   local boot_splash="$SCRIPT_DIR/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/splash.png"
+  local grub_theme_src="$SCRIPT_DIR/config/includes.chroot/usr/share/grub/themes/nidoos"
+  local asset_gen="$SCRIPT_DIR/../branding/generate-assets.py"
 
+  mkdir -p "$iso_dir/boot/grub"
   if [ -f "$boot_splash" ]; then
-    mkdir -p "$iso_dir/boot/grub"
     cp "$boot_splash" "$iso_dir/boot/grub/splash.png"
+    if [ -d "$iso_dir/isolinux" ]; then
+      cp "$boot_splash" "$iso_dir/isolinux/splash.png"
+    fi
+  fi
+
+  # Stage NidoOS Teal-Slate GRUB2 graphical theme into ISO /boot/grub/themes/nidoos/
+  if [ -f "$asset_gen" ]; then
+    python3 "$asset_gen" \
+      --grub-theme-dir "$iso_dir/boot/grub/themes/nidoos" \
+      --grub-version "$NIDO_VERSION" >/dev/null
+    ok "  Generated NidoOS GRUB2 boot theme (/boot/grub/themes/nidoos)"
+  elif [ -d "$grub_theme_src" ] && [ -f "$grub_theme_src/theme.txt" ]; then
+    rm -rf "$iso_dir/boot/grub/themes/nidoos"
+    mkdir -p "$iso_dir/boot/grub/themes/nidoos"
+    cp -a "$grub_theme_src/." "$iso_dir/boot/grub/themes/nidoos/"
+    ok "  Copied prebuilt NidoOS GRUB2 boot theme (/boot/grub/themes/nidoos)"
+  fi
+
+  # Ensure a GRUB bitmap font is available for gfxterm graphical rendering
+  if [ ! -f "$iso_dir/boot/grub/font.pf2" ]; then
+    local host_font
+    for host_font in /usr/share/grub/unicode.pf2 /boot/grub/fonts/unicode.pf2 /usr/share/grub/ascii.pf2; do
+      if [ -f "$host_font" ]; then
+        cp "$host_font" "$iso_dir/boot/grub/font.pf2"
+        break
+      fi
+    done
   fi
 
   if [ -f "$iso_dir/.disk/info" ]; then
@@ -53,18 +82,46 @@ from pathlib import Path
 cfg_path = Path(sys.argv[1])
 brand_name, brand_title, nido_ver, debug_flag = sys.argv[2:6]
 is_debug = debug_flag == "1"
-
 raw = cfg_path.read_text(encoding="utf-8", errors="replace")
-out_lines: list[str] = []
+is_main_grub = (
+    cfg_path.name == "grub.cfg"
+    and cfg_path.parent.name == "grub"
+    and "menuentry" in raw.lower()
+)
 
+# Strip any previous NidoOS theme block so repeated runs remain 100% idempotent
+raw = re.sub(
+    r"(?ms)^# BEGIN NIDOOS GRUB THEME\n.*?^# END NIDOOS GRUB THEME\n*",
+    "",
+    raw,
+)
+
+# Drop noisy OEM install menuentry blocks on ISO boot menus (unneeded clutter)
+if cfg_path.suffix == ".cfg" and cfg_path.name in ("grub.cfg", "loopback.cfg"):
+    raw = re.sub(
+        r'(?ms)^[ \t]*menuentry[ \t]+["\']OEM install[^"\']*["\'][^\{]*\{.*?\n[ \t]*\}\n*',
+        "",
+        raw,
+    )
+
+out_lines: list[str] = []
 for line in raw.splitlines():
     stripped = line.lstrip()
     low = stripped.lower()
 
+    if is_main_grub and (
+        re.match(r"^set\s+timeout\s*=", low)
+        or re.match(r"^set\s+timeout_style\s*=", low)
+        or re.match(r"^set\s+menu_color_(?:normal|highlight)\s*=", low)
+        or re.match(r"^set\s+color_(?:normal|highlight)\s*=", low)
+    ):
+        # Replaced cleanly by our unified NidoOS theme header block below
+        continue
+
     if low.startswith(("menuentry ", "menuentry\t", "menu label ")):
         # Normalize idempotently so repeated runs never duplicate brand tokens
         norm = re.sub(
-            rf"(?:{re.escape(brand_name)}|Ubuntu-Nido)(?:-Nido)*\s+{re.escape(nido_ver)}\s+\([^)]+\)",
+            rf"(?:Start\s+)?(?:{re.escape(brand_name)}|Ubuntu-Nido)(?:-Nido)*\s+{re.escape(nido_ver)}(?:\s+\([^)]+\))?",
             "Try or Install Ubuntu",
             line,
         )
@@ -73,14 +130,19 @@ for line in raw.splitlines():
 
         def _brand_repl(m: re.Match[str]) -> str:
             tok = m.group(0)
+            tok_low = tok.lower()
             if tok == "Try or Install Ubuntu":
                 return brand_title
-            if "safe graphics" in tok:
-                return f"{brand_name} (safe graphics)"
+            if "safe graphics" in tok_low:
+                return f"{brand_name} (Safe Graphics)"
+            if tok == "Boot from next volume":
+                return "Boot from Existing Drive"
+            if tok == "Test memory":
+                return "Memory Test"
             return brand_name
 
         line = re.sub(
-            r"Try or Install Ubuntu|Ubuntu \(safe graphics\)|\bUbuntu\b",
+            r"Try or Install Ubuntu|Ubuntu \([Ss]afe [Gg]raphics\)|Boot from next volume|Test memory|\bUbuntu\b",
             _brand_repl,
             norm,
         )
@@ -100,7 +162,47 @@ for line in raw.splitlines():
 
     out_lines.append(line)
 
-cfg_path.write_text("\n".join(out_lines) + ("\n" if raw.endswith("\n") else ""), encoding="utf-8")
+body = "\n".join(out_lines).lstrip("\n")
+
+if is_main_grub:
+    theme_block = (
+        "# BEGIN NIDOOS GRUB THEME\n"
+        "set timeout_style=menu\n"
+        "set timeout=8\n"
+        "set menu_color_normal=light-gray/black\n"
+        "set menu_color_highlight=white/cyan\n"
+        "set color_normal=light-gray/black\n"
+        "set color_highlight=white/cyan\n"
+        "set nido_font_ok=0\n"
+        "if loadfont unicode ; then\n"
+        "  set nido_font_ok=1\n"
+        "elif loadfont /boot/grub/fonts/unicode.pf2 ; then\n"
+        "  set nido_font_ok=1\n"
+        "elif loadfont /boot/grub/font.pf2 ; then\n"
+        "  set nido_font_ok=1\n"
+        "fi\n"
+        "if [ \"$nido_font_ok\" = \"1\" ]; then\n"
+        "  set gfxmode=auto\n"
+        "  set gfxpayload=keep\n"
+        "  insmod efi_gop\n"
+        "  insmod efi_uga\n"
+        "  insmod all_video\n"
+        "  insmod gfxterm\n"
+        "  insmod png\n"
+        "  insmod gfxmenu\n"
+        "  terminal_output gfxterm\n"
+        "  if [ -f /boot/grub/themes/nidoos/theme.txt ]; then\n"
+        "    set theme=/boot/grub/themes/nidoos/theme.txt\n"
+        "    export theme\n"
+        "  elif [ -f /boot/grub/splash.png ]; then\n"
+        "    background_image /boot/grub/splash.png\n"
+        "  fi\n"
+        "fi\n"
+        "# END NIDOOS GRUB THEME\n\n"
+    )
+    body = theme_block + body
+
+cfg_path.write_text(body + ("\n" if not body.endswith("\n") else ""), encoding="utf-8")
 PY
     ok "  Updated boot config: $(basename "$cfg")"
   done < <(find "$iso_dir" \( -path "*/grub/*.cfg" -o -path "*/EFI/boot/*.cfg" -o -path "*/isolinux/*.cfg" -o -path "*/syslinux/*.cfg" \) -type f -print0 2>/dev/null)

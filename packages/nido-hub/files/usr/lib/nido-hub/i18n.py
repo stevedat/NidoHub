@@ -33,22 +33,33 @@ def _normalize_lang_code(raw: str | None) -> str | None:
 
 
 def detect_system_lang(env: Mapping[str, str] | None = None) -> str:
-    """Detect effective UI language ('vi' or 'en') from POSIX locale env vars."""
+    """Detect effective UI language ('vi' or 'en') using GNU gettext precedence."""
     src = os.environ if env is None else env
-    loc = ""
-    for key in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
-        val = (src.get(key) or "").strip()
-        if val:
-            loc = val
-            break
-    if not loc:
-        return "vi"
-    head = loc.split(":", 1)[0].split(".", 1)[0].split("@", 1)[0].strip().lower()
-    if not head or head in ("c", "posix"):
-        return "vi"
-    if head.startswith("vi"):
-        return "vi"
-    return "en"
+    lc_all = (src.get("LC_ALL") or "").strip()
+    if lc_all:
+        head = lc_all.split(":", 1)[0].split(".", 1)[0].split("@", 1)[0].strip().lower()
+        if not head or head in ("c", "posix") or head.startswith("vi"):
+            return "vi"
+        return "en"
+
+    # GNU gettext / GNOME Region & Language precedence: LANGUAGE > LC_MESSAGES > LANG
+    for key in ("LANGUAGE", "LC_MESSAGES", "LANG"):
+        raw = (src.get(key) or "").strip()
+        if not raw:
+            continue
+        parts = raw.split(":") if key == "LANGUAGE" else [raw]
+        for part in parts:
+            head = part.split(".", 1)[0].split("@", 1)[0].strip().lower()
+            if not head:
+                continue
+            if head in ("c", "posix"):
+                if key == "LANGUAGE":
+                    continue
+                return "vi"
+            if head.startswith("vi"):
+                return "vi"
+            return "en"
+    return "vi"
 
 
 def get_lang_preference() -> str:
@@ -718,6 +729,13 @@ VI_TO_EN: dict[str, str] = {
     "Đề xuất cho NidoOS": "Recommended for NidoOS",
     "Ứng dụng mở rộng từ hệ sinh thái Nido tích hợp sâu Trợ lý AI — tùy chọn cài thêm hoặc gỡ bỏ bất cứ lúc nào.": "Optional Nido ecosystem apps deeply integrated with Nido AI — install or remove anytime.",
     "Địa chỉ máy chủ AI trên máy": "Local AI server address",
+    "Xóa lịch sử trò chuyện": "Clear chat history",
+    "Xóa cuộc trò chuyện này": "Delete this conversation",
+    "Xóa toàn bộ lịch sử": "Clear all history",
+    "Xóa lịch sử": "Clear history",
+    "Đã xóa cuộc trò chuyện.": "Conversation deleted.",
+    "Đã xóa toàn bộ lịch sử trò chuyện.": "All chat history cleared.",
+    "Lịch sử trò chuyện đang trống.": "Chat history is already empty.",
 }
 
 

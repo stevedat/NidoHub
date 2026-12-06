@@ -140,8 +140,8 @@ repack_layered_live_overlays() {
         sed -i \
           -e "/^Name\[vi\]=/d" \
           -e "/^Comment\[vi\]=/d" \
-          -e "s/^Name=.*/Name=Cài đặt NidoOS\nName[vi]=Cài đặt NidoOS/" \
-          -e "s/^Comment=.*/Comment=Cài đặt NidoOS lên máy tính của bạn\nComment[vi]=Cài đặt NidoOS lên máy tính của bạn/" \
+          -e "s/^Name=.*/Name=Install NidoOS\nName[vi]=Cài đặt NidoOS/" \
+          -e "s/^Comment=.*/Comment=Install NidoOS on your computer\nComment[vi]=Cài đặt NidoOS lên máy tính của bạn/" \
           -e "s/^Icon=.*/Icon=nidoos-logo/" \
           "$inst_desk" || true
       fi
