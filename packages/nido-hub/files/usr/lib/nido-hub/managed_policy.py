@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -104,7 +105,7 @@ def _path_exists_or_inaccessible(path: Path) -> bool:
 
 def default_managed_policy_path(
     platform_name: str | None = None,
-    proc_env: dict[str, str] | None = None,
+    proc_env: Mapping[str, str] | None = None,
 ) -> Path:
     pid = (platform_name or "linux").strip().lower()
     if pid in ("darwin", "macos", "osx"):
@@ -118,7 +119,7 @@ def default_managed_policy_path(
 
 def default_ai_disabled_marker_path(
     platform_name: str | None = None,
-    proc_env: dict[str, str] | None = None,
+    proc_env: Mapping[str, str] | None = None,
 ) -> Path:
     pid = (platform_name or "linux").strip().lower()
     if pid in ("darwin", "macos", "osx"):
@@ -132,7 +133,7 @@ def default_ai_disabled_marker_path(
 
 def resolve_managed_policy_path(
     explicit: Path | str | None = None,
-    proc_env: dict[str, str] | None = None,
+    proc_env: Mapping[str, str] | None = None,
     platform_name: str | None = None,
 ) -> Path:
     """Resolve the managed policy path obeying the fail-closed override rule."""
@@ -150,7 +151,7 @@ def resolve_managed_policy_path(
 
 def resolve_ai_disabled_marker_path(
     explicit: Path | str | None = None,
-    proc_env: dict[str, str] | None = None,
+    proc_env: Mapping[str, str] | None = None,
     platform_name: str | None = None,
 ) -> Path:
     """Resolve the AI disabled marker path obeying the fail-closed override rule."""
@@ -300,7 +301,7 @@ def _build_fail_closed_policy(
 def load_managed_policy(
     explicit: Path | str | None = None,
     ai_disabled_marker: Path | str | None = None,
-    proc_env: dict[str, str] | None = None,
+    proc_env: Mapping[str, str] | None = None,
     platform_name: str | None = None,
 ) -> dict[str, Any]:
     """Load and normalize the root-managed policy (fail-closed if unreadable/malformed/invalid).
@@ -418,7 +419,7 @@ def evaluate_ai_policy_state(
     ai_disabled_marker: Path | str | None = None,
     user_policy_path: Path | str | None = None,
     env_file_path: Path | str | None = None,
-    proc_env: dict[str, str] | None = None,
+    proc_env: Mapping[str, str] | None = None,
     platform_name: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate the canonical NidoOS AI Policy decision object (Contract v1)."""

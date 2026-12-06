@@ -175,6 +175,7 @@ def compile_modules_to_so(
                     compiler_directives={
                         "language_level": "3",
                         "embedsignature": False,
+                        "annotation_typing": False,
                     },
                 ),
             )
