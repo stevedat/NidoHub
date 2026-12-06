@@ -3,6 +3,25 @@
   "appId": "office",
   "name": "NidoOffice CLI & Desktop",
   "nameVi": "NidoOffice (Word / Excel / PowerPoint / PDF / Markdown / HTML)",
+  "adapter": {
+    "contractVersion": 1,
+    "distribution": "upstream-release",
+    "channels": [
+      "cli-json",
+      "uri-scheme"
+    ],
+    "hostCapabilities": [
+      "ai-gateway",
+      "updates",
+      "locale-sync"
+    ],
+    "osBridges": [
+      "/usr/lib/nidooffice-desktop/install-runtime.sh",
+      "/usr/bin/nidooffice-desktop",
+      "/usr/bin/pkcs11-helper"
+    ],
+    "upstreamRepo": "stevedat/nidooffice-releases"
+  },
   "what": {
     "domain": "office",
     "summaryVi": "Tạo, đọc, kiểm tra thông số, chỉnh sửa, chuyển đổi, in/xuất PDF, ký số USB Token PKCS#11 và xuất ảnh xem trước cho Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF (.pdf), Markdown (.md) và HTML (.html).",

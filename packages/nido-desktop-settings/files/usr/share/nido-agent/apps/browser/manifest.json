@@ -3,6 +3,19 @@
   "appId": "browser",
   "name": "Nido Browser Companion & Firefox DEB",
   "nameVi": "Trình duyệt Firefox & Nido Browser Companion",
+  "adapter": {
+    "contractVersion": 1,
+    "distribution": "vendor-deb-transitional",
+    "channels": [
+      "cli-json"
+    ],
+    "hostCapabilities": [
+      "browser-policy"
+    ],
+    "osBridges": [
+      "/usr/libexec/nido-browser-companion/nido-browser-policy-sync"
+    ]
+  },
   "what": {
     "domain": "browser",
     "summaryVi": "Kiểm tra sức khỏe Nido Browser Companion (AMO signed .xpi, Native Messaging Host), đồng bộ Firefox Enterprise Policy, mở trang web và deep link hệ sinh thái.",

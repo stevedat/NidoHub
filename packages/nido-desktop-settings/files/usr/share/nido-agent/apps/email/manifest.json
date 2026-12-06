@@ -3,6 +3,22 @@
   "appId": "email",
   "name": "Email (Hylki MCP & Himalaya)",
   "nameVi": "Email (Hylki MCP & Himalaya)",
+  "adapter": {
+    "contractVersion": 1,
+    "distribution": "vendor-deb-transitional",
+    "channels": [
+      "mcp-unix",
+      "cli-json",
+      "uri-scheme"
+    ],
+    "hostCapabilities": [
+      "locale-sync"
+    ],
+    "osBridges": [
+      "/usr/libexec/ubuntu-nido/hylki-mcp-service"
+    ],
+    "upstreamRepo": "stevedat/hylki-releases"
+  },
   "what": {
     "domain": "email",
     "summaryVi": "Đọc, tìm kiếm, tóm tắt hộp thư và mở nháp trả lời/soạn thư qua Hylki MCP, Himalaya CLI hoặc Geary.",

@@ -3,6 +3,20 @@
   "appId": "nidocut",
   "name": "NidoCut Video Editor",
   "nameVi": "NidoCut (Dựng video, Phụ đề, Voiceover & MCP)",
+  "adapter": {
+    "contractVersion": 1,
+    "distribution": "vendor-deb-transitional",
+    "channels": [
+      "mcp-stdio",
+      "cli-json",
+      "uri-scheme"
+    ],
+    "hostCapabilities": [
+      "locale-sync"
+    ],
+    "osBridges": [],
+    "upstreamRepo": "stevedat/nidocut-releases"
+  },
   "what": {
     "domain": "video",
     "summaryVi": "Kiểm tra, gỡ băng, tạo phụ đề, lồng tiếng, đánh giá chất lượng và dựng timeline dự án video .nidocut qua nidocut CLI hoặc nidocut-mcp.",

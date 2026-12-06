@@ -124,6 +124,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-vietnamese-ime" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-box-uri-open" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-host-bridge" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/local/bin/nido-welcome" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/local/bin/nidoagent-quicklaunch" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/etc/skel/.local/share/nautilus/scripts/Giao-cho-NidoAgent" \
@@ -134,6 +135,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-telemetry" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-update-check" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/lib/systemd/user-environment-generators/60-nido-vm-gsk" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/lib/systemd/user-environment-generators/65-nido-app-contract" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/etc/skel/.local/share/nautilus/scripts/Giai-nen-Chuan-Tieng-Viet" \
   "${SCRIPT_DIR}/nido-hub/DEBIAN/postinst" \
   "${SCRIPT_DIR}/nido-hub/DEBIAN/prerm" \
@@ -255,7 +257,7 @@ python3 "$DEB_BUILDER" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.47${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.48${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
@@ -287,7 +289,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.57${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.58${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \

@@ -3,6 +3,29 @@
   "appId": "nidobox",
   "name": "NidoBox Utilities & Studio",
   "nameVi": "NidoBox (Chụp & Quay màn hình Studio, Sửa video nhanh, OCR, Ảnh, Nén file, NidoDrop LAN & NidoCast)",
+  "adapter": {
+    "contractVersion": 1,
+    "distribution": "vendor-deb-transitional",
+    "channels": [
+      "cli-json",
+      "uri-scheme",
+      "dbus-sni"
+    ],
+    "hostCapabilities": [
+      "ai-gateway",
+      "updates",
+      "crash-hook",
+      "tray-handoff",
+      "locale-sync",
+      "uri-handler"
+    ],
+    "osBridges": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "/usr/libexec/ubuntu-nido/nidobox-tray",
+      "/usr/libexec/ubuntu-nido/nido-box-uri-open"
+    ],
+    "upstreamRepo": "stevedat/nidobox-releases"
+  },
   "what": {
     "domain": "utilities",
     "summaryVi": "Chụp ảnh & quay màn hình kèm trình sửa video nhanh (cắt ghép, crop, che mờ, tốc độ, xuất MP4), OCR ảnh hóa đơn/tài liệu sang Office, dịch Anh–Việt, chuyển đổi & nén ảnh hàng loạt, nén/giải nén an toàn tiếng Việt, chia sẻ LAN NidoDrop, NidoKVM và trình chiếu NidoCast.",

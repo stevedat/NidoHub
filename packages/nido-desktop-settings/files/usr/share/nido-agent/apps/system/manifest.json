@@ -3,6 +3,26 @@
   "appId": "system",
   "name": "NidoOS System, Notes, Reminders & Fleet",
   "nameVi": "Hệ thống NidoOS (Cài đặt máy, Ghi chú, Nhắc việc, Máy in, Doctor & Fleet)",
+  "adapter": {
+    "contractVersion": 1,
+    "distribution": "os-native",
+    "channels": [
+      "cli-json",
+      "uri-scheme",
+      "ibus-bridge"
+    ],
+    "hostCapabilities": [
+      "ai-gateway",
+      "updates",
+      "crash-hook",
+      "locale-sync",
+      "ime-sync"
+    ],
+    "osBridges": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "/usr/libexec/ubuntu-nido/ensure-vietnamese-ime"
+    ]
+  },
   "what": {
     "domain": "system",
     "summaryVi": "Điều chỉnh giao diện sáng/tối, âm lượng, độ sáng, Wi-Fi, Bluetooth, DND, ghi chú, nhắc việc, kiểm tra sức khỏe `nido-doctor`, dò máy in và quản trị NidoFleet.",

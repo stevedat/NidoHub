@@ -1,0 +1,41 @@
+{
+  "contractVersion": 1,
+  "hostName": "NidoOS",
+  "hostUiName": "NidoHub",
+  "bridgeBin": "/usr/libexec/ubuntu-nido/nido-host-bridge",
+  "ai": {
+    "policyFile": "~/.config/ubuntu-nido/ai-policy.json",
+    "envFile": "~/.nidoai/.env.local",
+    "runtimeFile": "~/.nidoai/runtime.json",
+    "defaultPort": 18090,
+    "wakeCommand": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "wake-ai"
+    ],
+    "settingsCommand": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "open-ai-settings"
+    ]
+  },
+  "updates": {
+    "statusFile": "~/.cache/ubuntu-nido/update-status.json",
+    "openCommand": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "open-updates",
+      "{app}"
+    ]
+  },
+  "telemetry": {
+    "crashHookCommand": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "report-crash"
+    ]
+  },
+  "apps": {
+    "nidobox": {
+      "trayBin": "/usr/libexec/ubuntu-nido/nidobox-tray",
+      "trayDbusName": "com.nidoholdings.NidoBoxTray",
+      "uriHandler": "/usr/libexec/ubuntu-nido/nido-box-uri-open"
+    }
+  }
+}

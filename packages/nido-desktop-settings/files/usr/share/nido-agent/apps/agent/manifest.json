@@ -3,6 +3,24 @@
   "appId": "agent",
   "name": "NidoAgent IDE & CLI, NidoAI Gateway & Local RAG KB",
   "nameVi": "NidoAgent IDE & CLI, NidoAI Gateway, NidoPulse APM & Kho tri thức RAG cục bộ",
+  "adapter": {
+    "contractVersion": 1,
+    "distribution": "upstream-release",
+    "channels": [
+      "cli-json",
+      "uri-scheme"
+    ],
+    "hostCapabilities": [
+      "ai-gateway",
+      "updates",
+      "locale-sync"
+    ],
+    "osBridges": [
+      "/usr/lib/nidoagent-desktop/install-runtime.sh",
+      "/usr/bin/nidoagent-desktop"
+    ],
+    "upstreamRepo": "stevedat/nidoagent-releases"
+  },
   "what": {
     "domain": "agent",
     "summaryVi": "Mở NidoAgent IDE lập trình đa tác nhân AI (Git worktree, NidoPulse/Rustrak APM cục bộ cổng 18080, Computer Use, tự động nạp OS Skills & NidoAI Gateway), tra cứu năng lực hệ điều hành (`capabilities`), đồng bộ OS Skills, quản lý tài khoản NidoAI và truy vấn kho tri thức/bộ nhớ cục bộ (`nido-kb`).",
