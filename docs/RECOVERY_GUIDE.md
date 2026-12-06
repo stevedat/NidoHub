@@ -14,7 +14,7 @@ Mở **NidoHub → Cài đặt → Kiểm tra & khôi phục** (hoặc chạy `n
 - **Sửa cài đặt ứng dụng:** chạy **Xem kế hoạch** trước (chỉ đọc), sau đó bấm **Sửa cài đặt** để xác nhận quản trị viên. Hệ thống tự động hủy nếu kế hoạch sửa làm gỡ bỏ bất kỳ gói cốt lõi nào trong [`CORE_PROTECTION_MANIFEST.md`](./CORE_PROTECTION_MANIFEST.md).
 - **Tạo bản sao lưu & Thử khôi phục:** đọc, băm và nén theo luồng (`stream 256 KiB`, RAM hữu hạn cho tệp lớn hơn RAM). Phạm vi bảo mật được tách bạch rõ ngay trên giao diện:
   - **Mặc định (nén gia tăng):** chỉ nén dữ liệu thành phần đã chọn với quyền riêng tư `0700`/`0600` (không phải bản sao lưu mã hóa toàn bộ).
-  - **Mã hóa toàn bộ (`--encrypt-all`):** mã hóa **mọi** tệp tài liệu, cấu hình và danh sách ứng dụng bằng `AES-256-CBC + HMAC-SHA256` trước khi ghi xuống đĩa — **bắt buộc khuyến nghị** khi lưu ra USB/ổ ngoài (`exFAT`/`FAT32`) nơi hệ điều hành không áp dụng quyền `0700`/`0600` Unix.
+  - **Mã hóa toàn bộ (`--encrypt-all`):** mã hóa **mọi** tệp tài liệu, cấu hình và danh sách ứng dụng bằng `AES-256-CBC + HMAC-SHA256` vào `objects-enc/` trước khi ghi xuống đĩa — **bắt buộc khuyến nghị** khi lưu ra USB/ổ ngoài (`exFAT`/`FAT32`) nơi hệ điều hành không áp dụng quyền `0700`/`0600` Unix. Lưu ý phần nội dung tệp và tùy chọn `sensitive.vault.enc` được mã hóa, còn `manifest.json` được giữ quyền `0600` dạng siêu dữ liệu (đường dẫn tương đối, kích thước, SHA-256) để kiểm tra và lập kế hoạch khôi phục offline.
   - **Kèm dữ liệu nhạy cảm (`--include-sensitive`):** đóng gói riêng `.nidoai/.env.local` và `account-profile.json` vào phần mã hóa mật khẩu (`sensitive.vault.enc`).
 
 ---

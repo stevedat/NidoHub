@@ -27,6 +27,7 @@ def _load_mod(name: str, path: Path):
     spec = importlib.util.spec_from_loader(name, loader)
     assert spec is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
     loader.exec_module(mod)
     return mod
 
