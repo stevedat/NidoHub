@@ -35,6 +35,7 @@ HUB_CORE_MODULES = (
     "markdown_render.py",
     "office_formatter.py",
     "printer_probe.py",
+    "recovery_manager.py",
     "app.py",
     "self_test.py",
 )

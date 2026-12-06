@@ -162,6 +162,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "parse_fleet_quick_config": ("managed_policy", "parse_fleet_quick_config"),
     "probe_fleet_server": ("managed_policy", "probe_fleet_server"),
     "read_fleet_sync_logs": ("managed_policy", "read_fleet_sync_logs"),
+    # recovery_manager
+    "load_recovery_history": ("recovery_manager", "load_recovery_history"),
+    "preview_repair_plan": ("recovery_manager", "preview_repair_plan"),
+    "record_recovery_event": ("recovery_manager", "record_recovery_event"),
+    "run_machine_diagnose": ("recovery_manager", "run_machine_diagnose"),
+    "run_user_backup": ("recovery_manager", "run_user_backup"),
+    "test_restore_backup": ("recovery_manager", "test_restore_backup"),
+    "verify_user_backup": ("recovery_manager", "verify_user_backup"),
 }
 
 
@@ -213,6 +221,7 @@ PAGE_ALIASES: dict[str, str] = {
     "printers": "apps",
     "settings": "settings",
     "fleet": "settings",
+    "recovery": "settings",
     "welcome": "settings",
 }
 
@@ -230,6 +239,11 @@ def wants_fleet_focus(raw: str | None) -> bool:
 def wants_updates_focus(raw: str | None) -> bool:
     """Return True when CLI requested focusing/expanding the NidoOS System Updates section."""
     return str(raw or "").strip().lower() == "updates"
+
+
+def wants_recovery_focus(raw: str | None) -> bool:
+    """Return True when CLI requested focusing the Diagnostics & Recovery section."""
+    return str(raw or "").strip().lower() == "recovery"
 
 
 def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
@@ -260,6 +274,8 @@ def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
         return {"page": "settings", "focus_fleet": False, "onboarding": True, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
     if target == "fleet":
         return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
+    if target == "recovery":
+        return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_recovery": True, "focus_update_app": ""}
     return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
 
 
@@ -2822,6 +2838,7 @@ def run_gtk_app(
     focus_fleet: bool = False,
     focus_browser: bool = False,
     focus_updates: bool = False,
+    focus_recovery: bool = False,
 ) -> int:
     import gi  # type: ignore
 
@@ -2928,6 +2945,7 @@ def run_gtk_app(
                 focus_fleet,
                 focus_browser,
                 focus_updates,
+                focus_recovery,
             )
 
         def do_command_line(self, command_line: Any) -> int:
@@ -2949,6 +2967,7 @@ def run_gtk_app(
                     req_focus_fleet = bool(uri_req["focus_fleet"])
                     req_focus_browser = bool(uri_req["focus_browser"])
                     req_focus_updates = bool(uri_req.get("focus_updates"))
+                    req_focus_recovery = bool(uri_req.get("focus_recovery"))
                 else:
                     pkg = _resolve_opened_package_path(parsed.package_file, base_dir=caller_cwd)
                     req_page = "apps" if pkg is not None else resolve_page_name(parsed.page)
@@ -2958,7 +2977,8 @@ def run_gtk_app(
                     req_focus_fleet = bool(pkg is None and wants_fleet_focus(parsed.page))
                     req_focus_browser = False
                     req_focus_updates = bool(pkg is None and wants_updates_focus(parsed.page))
-                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet, req_focus_browser, req_focus_updates)
+                    req_focus_recovery = bool(pkg is None and wants_recovery_focus(parsed.page))
+                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet, req_focus_browser, req_focus_updates, req_focus_recovery)
                 self._win.present()
                 return 0
             self.do_activate()
@@ -2968,7 +2988,7 @@ def run_gtk_app(
             if self._win is not None:
                 self._win.present()
                 return
-            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet, req_focus_browser, req_focus_updates = self._initial_req
+            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet, req_focus_browser, req_focus_updates, req_focus_recovery = self._initial_req
             _install_css()
             Gtk.Window.set_default_icon_name("com.nidoholdings.NidoHub")
             win = Adw.ApplicationWindow(application=self)
@@ -5803,6 +5823,589 @@ def run_gtk_app(
                 sys_page.append(advanced_system_group)
                 sys_page.append(fleet_group)
 
+                recovery_scroll, recovery_page = _make_scrolled_canvas(max_width=760)
+                recovery_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
+                recovery_tiles: dict[str, tuple[Any, Any]] = {}
+                for rk, rtitle in (
+                    ("health", tr("Tình trạng máy")),
+                    ("repair", tr("Cài đặt ứng dụng")),
+                    ("backup", tr("Bản sao lưu")),
+                ):
+                    rtile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                    rtile.add_css_class("nido-status-tile")
+                    rhdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    rt_lbl = Gtk.Label(label=rtitle, xalign=0.0, hexpand=True)
+                    rt_lbl.set_ellipsize(3)
+                    rt_lbl.add_css_class("nido-status-title")
+                    rb_lbl = Gtk.Label()
+                    rb_lbl.add_css_class("nido-status-badge")
+                    rhdr.append(rt_lbl)
+                    rhdr.append(rb_lbl)
+                    rd_lbl = Gtk.Label(xalign=0.0)
+                    rd_lbl.set_ellipsize(3)
+                    rd_lbl.add_css_class("dim-label")
+                    rtile.append(rhdr)
+                    rtile.append(rd_lbl)
+                    recovery_strip.append(rtile)
+                    recovery_tiles[rk] = (rb_lbl, rd_lbl)
+                _set_badge_state(recovery_tiles["health"][0], "Chưa kiểm tra", False)
+                recovery_tiles["health"][1].set_text(tr("Bấm Kiểm tra máy để xem chi tiết."))
+                _set_badge_state(recovery_tiles["repair"][0], "Sẵn sàng", True)
+                recovery_tiles["repair"][1].set_text(tr("Chưa phát hiện cài đặt dở."))
+                _set_badge_state(recovery_tiles["backup"][0], "Chưa sao lưu", False)
+                recovery_tiles["backup"][1].set_text(tr("Chọn thư mục để sao lưu an toàn."))
+                recovery_page.append(recovery_strip)
+
+                # Group 1: Kiểm tra máy
+                diag_group = _make_group(
+                    title=tr("Kiểm tra máy"),
+                    description=tr("Kiểm tra tình trạng hệ thống, dịch vụ AI và bảo mật thiết bị."),
+                )
+                diag_btn = Gtk.Button(label=tr("Kiểm tra máy"), valign=Gtk.Align.CENTER)
+                diag_btn.add_css_class("suggested-action")
+                if hasattr(diag_group, "set_header_suffix"):
+                    diag_group.set_header_suffix(diag_btn)
+                diag_summary_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    tr("Kết quả kiểm tra gần nhất"),
+                    tr("Phân tách rõ mục đạt, cảnh báo, lỗi và mục chưa kiểm tra."),
+                )
+                diag_badge = Gtk.Label(valign=Gtk.Align.CENTER)
+                diag_badge.add_css_class("nido-status-badge")
+                _set_badge_state(diag_badge, "Chưa kiểm tra", False)
+                diag_summary_row.add_suffix(diag_badge)
+                diag_group.add(diag_summary_row)
+
+                diag_details_exp = _make_plain_row(
+                    Adw.ExpanderRow(),
+                    tr("Chi tiết từng mục kiểm tra"),
+                    tr("Hiển thị các lỗi, cảnh báo và mục chưa kiểm tra khi không dùng mạng."),
+                )
+                diag_details_exp.set_expanded(False)
+                diag_detail_rows: list[Any] = []
+                diag_group.add(diag_details_exp)
+                recovery_page.append(diag_group)
+
+                # Group 2: Sửa cài đặt ứng dụng
+                repair_group = _make_group(
+                    title=tr("Sửa cài đặt ứng dụng"),
+                    description=tr("Xem trước thay đổi và hoàn tất các cài đặt còn dang dở an toàn."),
+                )
+                repair_plan_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    tr("Kế hoạch sửa chữa hiện tại"),
+                    tr("Bấm Xem kế hoạch để kiểm tra các gói bị ảnh hưởng trước khi thực thi."),
+                )
+                repair_btns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                repair_btns_box.set_valign(Gtk.Align.CENTER)
+                repair_preview_btn = Gtk.Button(label=tr("Xem kế hoạch"), valign=Gtk.Align.CENTER)
+                repair_preview_btn.add_css_class("nido-chip-btn")
+                repair_exec_btn = Gtk.Button(label=tr("Sửa cài đặt"), valign=Gtk.Align.CENTER)
+                repair_exec_btn.add_css_class("nido-chip-btn")
+                repair_btns_box.append(repair_preview_btn)
+                repair_btns_box.append(repair_exec_btn)
+                repair_plan_row.add_suffix(repair_btns_box)
+                repair_group.add(repair_plan_row)
+
+                repair_hist_exp = _make_plain_row(
+                    Adw.ExpanderRow(),
+                    tr("Nhật ký kiểm tra và khôi phục"),
+                    tr("Các lần sửa chữa và sao lưu gần đây trên thiết bị."),
+                )
+                repair_hist_exp.set_expanded(False)
+                repair_hist_rows: list[Any] = []
+                repair_group.add(repair_hist_exp)
+                recovery_page.append(repair_group)
+
+                # Group 3: Tạo bản sao lưu
+                backup_group = _make_group(
+                    title=tr("Tạo bản sao lưu"),
+                    description=tr("Sao lưu chọn lọc tài liệu, cấu hình NidoOS và danh sách ứng dụng."),
+                )
+                default_backup_dir = str((backend.home_dir / "Backups" / "NidoOS").expanduser())
+                backup_dest_row = Adw.EntryRow()
+                backup_dest_row.set_title(tr("Thư mục lưu bản sao lưu"))
+                backup_dest_row.set_text(default_backup_dir)
+                pick_backup_btn = Gtk.Button(label=tr("Chọn thư mục"), valign=Gtk.Align.CENTER)
+                pick_backup_btn.add_css_class("nido-chip-btn")
+                backup_dest_row.add_suffix(pick_backup_btn)
+                backup_group.add(backup_dest_row)
+
+                backup_space_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    tr("Dung lượng khả dụng tại thư mục đích"),
+                    "—",
+                )
+                backup_group.add(backup_space_row)
+
+                bak_doc_sw = _make_plain_row(
+                    Adw.SwitchRow(),
+                    tr("Tài liệu cá nhân"),
+                    tr("Sao lưu toàn bộ thư mục Tài liệu với dữ liệu gia tăng."),
+                )
+                bak_doc_sw.set_active(True)
+                bak_desk_sw = _make_plain_row(
+                    Adw.SwitchRow(),
+                    tr("Màn hình nền"),
+                    tr("Sao lưu tệp đang để ngoài màn hình nền."),
+                )
+                bak_desk_sw.set_active(False)
+                bak_cfg_sw = _make_plain_row(
+                    Adw.SwitchRow(),
+                    tr("Cấu hình NidoOS an toàn"),
+                    tr("Không tự xuất mật khẩu hay khóa cá nhân; giữ nguyên chính sách tổ chức khi khôi phục."),
+                )
+                bak_cfg_sw.set_active(True)
+                bak_apps_sw = _make_plain_row(
+                    Adw.SwitchRow(),
+                    tr("Danh sách ứng dụng đã cài"),
+                    tr("Ghi nhận danh mục ứng dụng để tiện cài lại trên máy mới."),
+                )
+                bak_apps_sw.set_active(True)
+                bak_sens_sw = _make_plain_row(
+                    Adw.SwitchRow(),
+                    tr("Kèm dữ liệu nhạy cảm có mã hóa"),
+                    tr("Bắt buộc đặt mật khẩu riêng để mã hóa khóa và thông tin tài khoản."),
+                )
+                bak_sens_sw.set_active(False)
+
+                bak_pass_row = Adw.PasswordEntryRow()
+                bak_pass_row.set_title(tr("Mật khẩu mã hóa (tối thiểu 8 ký tự)"))
+                bak_pass_row.set_visible(False)
+                bak_pass_confirm_row = Adw.PasswordEntryRow()
+                bak_pass_confirm_row.set_title(tr("Nhập lại mật khẩu mã hóa"))
+                bak_pass_confirm_row.set_visible(False)
+
+                def _on_bak_sens_toggled(_sw: Any, _param: Any) -> None:
+                    on = bool(bak_sens_sw.get_active())
+                    bak_pass_row.set_visible(on)
+                    bak_pass_confirm_row.set_visible(on)
+
+                bak_sens_sw.connect("notify::active", _on_bak_sens_toggled)
+
+                for bw in (
+                    bak_doc_sw,
+                    bak_desk_sw,
+                    bak_cfg_sw,
+                    bak_apps_sw,
+                    bak_sens_sw,
+                    bak_pass_row,
+                    bak_pass_confirm_row,
+                ):
+                    backup_group.add(bw)
+
+                backup_actions_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    tr("Thực hiện và kiểm tra khôi phục"),
+                    tr("Kiểm tra bản sao lưu trên thư mục tạm để chắc chắn có thể khôi phục."),
+                )
+                bak_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                bak_btns.set_valign(Gtk.Align.CENTER)
+                bak_create_btn = Gtk.Button(label=tr("Tạo bản sao lưu"), valign=Gtk.Align.CENTER)
+                bak_create_btn.add_css_class("suggested-action")
+                bak_verify_btn = Gtk.Button(label=tr("Kiểm tra bản sao lưu"), valign=Gtk.Align.CENTER)
+                bak_verify_btn.add_css_class("nido-chip-btn")
+                bak_restore_test_btn = Gtk.Button(label=tr("Thử khôi phục"), valign=Gtk.Align.CENTER)
+                bak_restore_test_btn.add_css_class("nido-chip-btn")
+                bak_btns.append(bak_create_btn)
+                bak_btns.append(bak_verify_btn)
+                bak_btns.append(bak_restore_test_btn)
+                backup_actions_row.add_suffix(bak_btns)
+                backup_group.add(backup_actions_row)
+                recovery_page.append(backup_group)
+
+                recovery_sidebar_badge = Gtk.Label(label="", valign=Gtk.Align.CENTER)
+                recovery_sidebar_badge.add_css_class("nido-status-badge")
+                recovery_sidebar_badge.add_css_class("nido-badge-muted")
+                recovery_sidebar_badge.set_visible(False)
+
+                def _update_backup_space_label() -> None:
+                    raw_dest = backup_dest_row.get_text().strip() or default_backup_dir
+                    probe = Path(raw_dest).expanduser()
+                    while not probe.exists() and probe.parent != probe:
+                        probe = probe.parent
+                    try:
+                        st_v = os.statvfs(str(probe))
+                        free_gib = (st_v.f_bavail * st_v.f_frsize) / (1024 ** 3)
+                        backup_space_row.set_subtitle(
+                            tx(
+                                f"Còn trống khoảng {free_gib:.1f} GiB tại {probe}",
+                                f"Approximately {free_gib:.1f} GiB free at {probe}",
+                            )
+                        )
+                    except OSError:
+                        backup_space_row.set_subtitle(str(probe))
+
+                backup_dest_row.connect("changed", lambda _e: _update_backup_space_label())
+
+                def _refresh_recovery_history_ui() -> None:
+                    entries = _lazy_attr("load_recovery_history")(limit=10)
+                    for old in repair_hist_rows:
+                        repair_hist_exp.remove(old)
+                    repair_hist_rows.clear()
+                    if not entries:
+                        erow = _make_plain_row(
+                            Adw.ActionRow(),
+                            tr("Chưa có nhật ký"),
+                            tr("Các lần sửa chữa và sao lưu sẽ hiển thị tại đây."),
+                        )
+                        repair_hist_exp.add_row(erow)
+                        repair_hist_rows.append(erow)
+                        return
+                    for ent in entries[:8]:
+                        ok_e = bool(ent.get("ok"))
+                        act_e = str(ent.get("action") or "recovery")
+                        ts_e = str(ent.get("timestampUtc") or "")[:19].replace("T", " ")
+                        hrow = _make_plain_row(
+                            Adw.ActionRow(),
+                            f"{act_e} ({ts_e})" if ts_e else act_e,
+                            str(ent.get("summary") or "")[:140],
+                        )
+                        hb = Gtk.Label(label=tr("Đạt") if ok_e else tr("Lỗi"), valign=Gtk.Align.CENTER)
+                        hb.add_css_class("nido-status-badge")
+                        hb.add_css_class("nido-badge-ok" if ok_e else "nido-badge-warn")
+                        hrow.add_suffix(hb)
+                        repair_hist_exp.add_row(hrow)
+                        repair_hist_rows.append(hrow)
+
+                def _on_pick_backup_folder(_b: Gtk.Button) -> None:
+                    if hasattr(Gtk, "FileDialog"):
+                        dlg = Gtk.FileDialog(title=tr("Chọn thư mục lưu bản sao lưu"))
+
+                        def _on_done(d: Any, res: Any) -> None:
+                            try:
+                                folder = d.select_folder_finish(res)
+                                if folder is not None and folder.get_path():
+                                    backup_dest_row.set_text(folder.get_path())
+                            except Exception:
+                                pass
+
+                        dlg.select_folder(win, None, _on_done)
+                    else:
+                        _add_toast(toast_overlay, tr("Nhập trực tiếp đường dẫn thư mục vào ô bên trái."))
+
+                pick_backup_btn.connect("clicked", _on_pick_backup_folder)
+
+                def _run_diagnose_ui() -> None:
+                    diag_btn.set_sensitive(False)
+                    diag_summary_row.set_subtitle(tr("Đang kiểm tra trạng thái hệ thống..."))
+
+                    def _wk() -> None:
+                        res_d = _lazy_attr("run_machine_diagnose")()
+
+                        def _apply() -> bool:
+                            diag_btn.set_sensitive(True)
+                            cnt = res_d.get("counts") or {}
+                            errs = int(cnt.get("errors") or 0)
+                            warns = int(cnt.get("warnings") or 0)
+                            passed_c = int(cnt.get("passed") or 0)
+                            unck_c = int(cnt.get("notChecked") or 0)
+                            all_ok = bool(res_d.get("ok", False))
+                            _set_badge_state(
+                                diag_badge,
+                                "Ổn định" if (all_ok and warns == 0) else ("Cần chú ý" if errs == 0 else "Có lỗi"),
+                                all_ok and warns == 0,
+                            )
+                            _set_badge_state(
+                                recovery_tiles["health"][0],
+                                "Ổn định" if (all_ok and warns == 0) else ("Cần chú ý" if errs == 0 else "Có lỗi"),
+                                all_ok and warns == 0,
+                            )
+                            summary_line = tx(
+                                f"{passed_c} đạt · {warns} cảnh báo · {errs} lỗi · {unck_c} chưa kiểm tra",
+                                f"{passed_c} passed · {warns} warnings · {errs} errors · {unck_c} not checked",
+                            )
+                            diag_summary_row.set_subtitle(summary_line)
+                            recovery_tiles["health"][1].set_text(summary_line)
+                            recovery_sidebar_badge.set_visible(errs > 0 or warns > 0)
+                            if errs > 0:
+                                recovery_sidebar_badge.set_text(tx(f"{errs} lỗi", f"{errs} error(s)"))
+                                recovery_sidebar_badge.remove_css_class("nido-badge-muted")
+                                recovery_sidebar_badge.add_css_class("nido-badge-warn")
+                            elif warns > 0:
+                                recovery_sidebar_badge.set_text(tx(f"{warns} cảnh báo", f"{warns} warn"))
+                                recovery_sidebar_badge.remove_css_class("nido-badge-muted")
+                                recovery_sidebar_badge.add_css_class("nido-badge-warn")
+
+                            for old in diag_detail_rows:
+                                diag_details_exp.remove(old)
+                            diag_detail_rows.clear()
+                            combined = (
+                                [(tr("Lỗi"), "nido-badge-warn", x) for x in (res_d.get("errors") or [])]
+                                + [(tr("Cảnh báo"), "nido-badge-warn", x) for x in (res_d.get("warnings") or [])]
+                                + [(tr("Chưa kiểm tra"), "nido-badge-muted", x) for x in (res_d.get("notChecked") or [])]
+                                + [(tr("Đạt"), "nido-badge-ok", x) for x in (res_d.get("passed") or [])[:6]]
+                            )
+                            for lbl_b, cls_b, item in combined[:16]:
+                                drow = _make_plain_row(
+                                    Adw.ActionRow(),
+                                    str(item.get("name") or ""),
+                                    str(item.get("detail") or ""),
+                                )
+                                dbadge = Gtk.Label(label=lbl_b, valign=Gtk.Align.CENTER)
+                                dbadge.add_css_class("nido-status-badge")
+                                dbadge.add_css_class(cls_b)
+                                drow.add_suffix(dbadge)
+                                diag_details_exp.add_row(drow)
+                                diag_detail_rows.append(drow)
+                            if errs > 0 or warns > 0:
+                                diag_details_exp.set_expanded(True)
+                            _lazy_attr("record_recovery_event")("diagnose", all_ok, summary_line)
+                            _refresh_recovery_history_ui()
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_wk, daemon=True).start()
+
+                diag_btn.connect("clicked", lambda _b: _run_diagnose_ui())
+
+                last_repair_plan: list[dict[str, Any]] = [{}]
+
+                def _preview_repair_ui(on_ready: Any = None) -> None:
+                    repair_preview_btn.set_sensitive(False)
+
+                    def _wk() -> None:
+                        plan = _lazy_attr("preview_repair_plan")()
+
+                        def _apply() -> bool:
+                            repair_preview_btn.set_sensitive(True)
+                            last_repair_plan[0] = plan
+                            blocked = list(plan.get("blockedProtectedRemovals") or [])
+                            safe = bool(plan.get("safeToRun", True))
+                            needs = bool(plan.get("needsAction", False))
+                            if blocked:
+                                blocked_s = ", ".join(blocked)
+                                msg_p = tx(
+                                    f"Đã chặn sửa vì có nguy cơ gỡ gói cốt lõi: {blocked_s}",
+                                    f"Repair blocked to protect core packages: {blocked_s}",
+                                )
+                                repair_exec_btn.set_sensitive(False)
+                                _set_badge_state(recovery_tiles["repair"][0], "Đã chặn", False)
+                                recovery_tiles["repair"][1].set_text(msg_p)
+                            elif needs:
+                                pending = list(plan.get("unconfiguredPackages") or []) + list(plan.get("toInstall") or [])
+                                msg_p = tx(
+                                    f"Phát hiện {len(pending)} mục cần hoàn tất hoặc sửa phụ thuộc.",
+                                    f"Found {len(pending)} item(s) needing completion or dependency repair.",
+                                )
+                                repair_exec_btn.set_sensitive(True)
+                                _set_badge_state(recovery_tiles["repair"][0], "Cần sửa", False)
+                                recovery_tiles["repair"][1].set_text(msg_p)
+                            else:
+                                msg_p = tr("Các gói ứng dụng hiện tại đang ở trạng thái ổn định.")
+                                repair_exec_btn.set_sensitive(safe)
+                                _set_badge_state(recovery_tiles["repair"][0], "Sẵn sàng", True)
+                                recovery_tiles["repair"][1].set_text(msg_p)
+                            repair_plan_row.set_subtitle(msg_p)
+                            if on_ready is not None:
+                                on_ready(plan)
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_wk, daemon=True).start()
+
+                repair_preview_btn.connect("clicked", lambda _b: _preview_repair_ui())
+
+                def _execute_repair_confirmed() -> None:
+                    repair_exec_btn.set_sensitive(False)
+                    repair_plan_row.set_subtitle(tr("Đang hoàn tất và sửa cài đặt ứng dụng..."))
+
+                    def _wk() -> None:
+                        ok_r, msg_r, _can = backend.app_store.repair_apt()
+
+                        def _apply() -> bool:
+                            repair_exec_btn.set_sensitive(True)
+                            _lazy_attr("record_recovery_event")("repair-apt", ok_r, msg_r[:160])
+                            _refresh_recovery_history_ui()
+                            _set_badge_state(recovery_tiles["repair"][0], "Đã sửa" if ok_r else "Lỗi", ok_r)
+                            recovery_tiles["repair"][1].set_text(msg_r[:140])
+                            repair_plan_row.set_subtitle(msg_r[:160])
+                            _add_toast(toast_overlay, msg_r[:160])
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_wk, daemon=True).start()
+
+                def _on_repair_exec_clicked(_b: Gtk.Button) -> None:
+                    def _show_confirm(plan: dict[str, Any]) -> None:
+                        if not bool(plan.get("safeToRun", True)):
+                            _add_toast(toast_overlay, tr("Thao tác bị chặn để bảo vệ thành phần cốt lõi."))
+                            return
+                        pend = list(plan.get("unconfiguredPackages") or []) + list(plan.get("toInstall") or [])
+                        preview_desc = (
+                            tx(
+                                f"Hệ thống sẽ hoàn tất {len(pend)} gói còn dở và sửa phụ thuộc. Bạn sẽ được yêu cầu nhập mật khẩu quản trị.",
+                                f"The system will complete {len(pend)} pending package(s) and fix dependencies. Administrator authentication will be requested.",
+                            )
+                            if pend
+                            else tr("Hệ thống sẽ kiểm tra và đồng bộ lại các cài đặt ứng dụng. Bạn sẽ được yêu cầu nhập mật khẩu quản trị.")
+                        )
+                        if hasattr(Adw, "AlertDialog"):
+                            dlg_r = Adw.AlertDialog(
+                                heading=tr("Xác nhận sửa cài đặt ứng dụng"),
+                                body=preview_desc,
+                            )
+                            dlg_r.add_response("cancel", tr("Hủy"))
+                            dlg_r.add_response("apply", tr("Xác nhận sửa"))
+                            dlg_r.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
+                            dlg_r.set_default_response("cancel")
+                            dlg_r.connect("response", lambda _d, rid: _execute_repair_confirmed() if rid == "apply" else None)
+                            dlg_r.present(win)
+                        else:
+                            _execute_repair_confirmed()
+
+                    _preview_repair_ui(on_ready=_show_confirm)
+
+                repair_exec_btn.connect("clicked", _on_repair_exec_clicked)
+
+                def _selected_backup_categories() -> list[str]:
+                    cats: list[str] = []
+                    if bak_doc_sw.get_active():
+                        cats.append("documents")
+                    if bak_desk_sw.get_active():
+                        cats.append("desktop")
+                    if bak_cfg_sw.get_active():
+                        cats.append("nido_config")
+                    if bak_apps_sw.get_active():
+                        cats.append("app_list")
+                    return cats
+
+                def _on_create_backup_clicked(_b: Gtk.Button) -> None:
+                    cats = _selected_backup_categories()
+                    if not cats:
+                        _add_toast(toast_overlay, tr("Hãy chọn ít nhất một nhóm nội dung để sao lưu."))
+                        return
+                    inc_sens = bool(bak_sens_sw.get_active())
+                    pp1 = bak_pass_row.get_text() if hasattr(bak_pass_row, "get_text") else ""
+                    pp2 = bak_pass_confirm_row.get_text() if hasattr(bak_pass_confirm_row, "get_text") else ""
+                    if inc_sens:
+                        if len(pp1) < 8:
+                            _add_toast(toast_overlay, tr("Mật khẩu mã hóa phải dài ít nhất 8 ký tự."))
+                            return
+                        if pp1 != pp2:
+                            _add_toast(toast_overlay, tr("Hai lần nhập mật khẩu mã hóa không khớp."))
+                            return
+                    dest_p = Path(backup_dest_row.get_text().strip() or default_backup_dir).expanduser()
+                    bak_create_btn.set_sensitive(False)
+
+                    def _wk() -> None:
+                        res_b = _lazy_attr("run_user_backup")(
+                            dest=dest_p,
+                            categories=cats,
+                            include_sensitive=inc_sens,
+                            passphrase=pp1,
+                            home_dir=backend.home_dir,
+                        )
+
+                        def _apply() -> bool:
+                            bak_create_btn.set_sensitive(True)
+                            ok_b = bool(res_b.get("ok"))
+                            if ok_b:
+                                n_files = int(res_b.get("totalFiles") or 0)
+                                msg_b = tx(
+                                    f"Đã sao lưu {n_files} tệp vào {res_b.get('snapshotId')}.",
+                                    f"Backed up {n_files} files in {res_b.get('snapshotId')}.",
+                                )
+                                _set_badge_state(recovery_tiles["backup"][0], "Đã sao lưu", True)
+                                recovery_tiles["backup"][1].set_text(msg_b)
+                                bak_pass_row.set_text("")
+                                bak_pass_confirm_row.set_text("")
+                            else:
+                                msg_b = str(res_b.get("message") or tr("Không tạo được bản sao lưu."))
+                                _set_badge_state(recovery_tiles["backup"][0], "Lỗi sao lưu", False)
+                                recovery_tiles["backup"][1].set_text(msg_b[:120])
+                            backup_actions_row.set_subtitle(msg_b[:160])
+                            _refresh_recovery_history_ui()
+                            _update_backup_space_label()
+                            _add_toast(toast_overlay, msg_b[:160])
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_wk, daemon=True).start()
+
+                def _on_verify_backup_clicked(_b: Gtk.Button) -> None:
+                    dest_p = Path(backup_dest_row.get_text().strip() or default_backup_dir).expanduser()
+                    pp1 = bak_pass_row.get_text() if (bak_sens_sw.get_active() and hasattr(bak_pass_row, "get_text")) else ""
+                    bak_verify_btn.set_sensitive(False)
+
+                    def _wk() -> None:
+                        res_v = _lazy_attr("verify_user_backup")(backup_dir=dest_p, passphrase=pp1)
+
+                        def _apply() -> bool:
+                            bak_verify_btn.set_sensitive(True)
+                            ok_v = bool(res_v.get("ok"))
+                            if ok_v:
+                                msg_v = tx(
+                                    f"Bản sao lưu toàn vẹn ({int(res_v.get('verifiedFiles') or 0)} tệp đạt kiểm tra).",
+                                    f"Backup verified cleanly ({int(res_v.get('verifiedFiles') or 0)} files checked).",
+                                )
+                            else:
+                                msg_v = str(res_v.get("vaultError") or res_v.get("message") or tr("Bản sao lưu chưa đạt kiểm tra."))
+                            backup_actions_row.set_subtitle(msg_v[:160])
+                            _add_toast(toast_overlay, msg_v[:160])
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_wk, daemon=True).start()
+
+                def _on_restore_test_clicked(_b: Gtk.Button) -> None:
+                    dest_p = Path(backup_dest_row.get_text().strip() or default_backup_dir).expanduser()
+                    inc_sens = bool(bak_sens_sw.get_active())
+                    pp1 = bak_pass_row.get_text() if (inc_sens and hasattr(bak_pass_row, "get_text")) else ""
+                    if inc_sens and len(pp1) < 8:
+                        _add_toast(toast_overlay, tr("Nhập mật khẩu mã hóa để thử khôi phục dữ liệu nhạy cảm."))
+                        return
+                    bak_restore_test_btn.set_sensitive(False)
+
+                    def _wk() -> None:
+                        res_r = _lazy_attr("test_restore_backup")(
+                            backup_dir=dest_p,
+                            include_sensitive=inc_sens,
+                            passphrase=pp1,
+                            verify=True,
+                        )
+
+                        def _apply() -> bool:
+                            bak_restore_test_btn.set_sensitive(True)
+                            ok_r = bool(res_r.get("ok") and res_r.get("verifyOk"))
+                            if ok_r:
+                                vcnt = int(res_r.get("verifiedFiles") or 0)
+                                skip_cnt = len(res_r.get("skippedPolicyProtected") or [])
+                                msg_r = tx(
+                                    f"Thử khôi phục thành công {vcnt} tệp trên thư mục tạm (giữ nguyên {skip_cnt} mục chính sách tổ chức).",
+                                    f"Test restore verified {vcnt} files in temp folder ({skip_cnt} organization policy files preserved).",
+                                )
+                            else:
+                                msg_r = str(res_r.get("message") or tr("Thử khôi phục chưa thành công."))
+                            backup_actions_row.set_subtitle(msg_r[:160])
+                            _refresh_recovery_history_ui()
+                            _add_toast(toast_overlay, msg_r[:160])
+                            return False
+
+                        _ui_idle(_apply)
+
+                    threading.Thread(target=_wk, daemon=True).start()
+
+                bak_create_btn.connect("clicked", _on_create_backup_clicked)
+                bak_verify_btn.connect("clicked", _on_verify_backup_clicked)
+                bak_restore_test_btn.connect("clicked", _on_restore_test_clicked)
+
+                def _refresh_recovery_panel() -> None:
+                    _update_backup_space_label()
+                    _refresh_recovery_history_ui()
+
+                def focus_recovery_section() -> None:
+                    if settings_section_cb[0] is not None:
+                        settings_section_cb[0]("recovery")
+                    _refresh_recovery_panel()
+
+                ui_hooks["focus_recovery"] = focus_recovery_section
+
                 settings_detail_stack = Gtk.Stack()
                 settings_detail_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
                 if hasattr(settings_detail_stack, "set_hhomogeneous"):
@@ -5815,6 +6418,7 @@ def run_gtk_app(
                 settings_detail_stack.add_named(conn_scroll, "connected")
                 settings_detail_stack.add_named(mem_set_scroll, "memory")
                 settings_detail_stack.add_named(priv_scroll, "privacy")
+                settings_detail_stack.add_named(recovery_scroll, "recovery")
                 settings_detail_stack.add_named(sys_scroll, "system")
                 settings_detail_stack.set_visible_child_name("ai")
 
@@ -5833,6 +6437,7 @@ def run_gtk_app(
                     ("connected", tr("Ứng dụng AI"), "network-workgroup-symbolic", conn_sidebar_badge),
                     ("memory", tr("Trí nhớ cá nhân"), "bookmark-new-symbolic", None),
                     ("privacy", tr("Quyền riêng tư"), "security-high-symbolic", None),
+                    ("recovery", tr("Kiểm tra & khôi phục"), "document-revert-symbolic", recovery_sidebar_badge),
                     ("system", tr("Hệ thống & Quản trị"), "preferences-system-symbolic", None),
                 ]
                 sidebar_rows: dict[str, Any] = {}
@@ -5924,6 +6529,8 @@ def run_gtk_app(
                         _refresh_connected_apps_settings()
                     elif key == "memory":
                         _refresh_settings_mem()
+                    elif key == "recovery":
+                        _refresh_recovery_panel()
                     if split_view_ref[0] is not None and split_view_ref[0].get_collapsed():
                         split_view_ref[0].set_show_content(True)
 
@@ -5938,6 +6545,8 @@ def run_gtk_app(
                                 _refresh_connected_apps_settings()
                             elif skey == "memory":
                                 _refresh_settings_mem()
+                            elif skey == "recovery":
+                                _refresh_recovery_panel()
                             if split_view_ref[0] is not None and split_view_ref[0].get_collapsed():
                                 split_view_ref[0].set_show_content(True)
                             break
@@ -9838,6 +10447,7 @@ def run_gtk_app(
                 req_focus_fleet_flag: bool = False,
                 req_focus_browser_flag: bool = False,
                 req_focus_updates_flag: bool = False,
+                req_focus_recovery_flag: bool = False,
             ) -> None:
                 if req_ob:
                     _enter_onboarding_view()
@@ -9856,6 +10466,8 @@ def run_gtk_app(
                     ui_hooks["focus_browser"]()
                 elif req_focus_updates_flag and ui_hooks.get("focus_updates") is not None:
                     ui_hooks["focus_updates"]()
+                elif req_focus_recovery_flag and ui_hooks.get("focus_recovery") is not None:
+                    ui_hooks["focus_recovery"]()
 
             self._reopen_handler = _handle_reopen
             win.connect("close-request", on_window_close_request)
@@ -9877,6 +10489,8 @@ def run_gtk_app(
                         ui_hooks["focus_browser"]()
                     elif req_focus_updates and ui_hooks.get("focus_updates") is not None:
                         ui_hooks["focus_updates"]()
+                    elif req_focus_recovery and ui_hooks.get("focus_recovery") is not None:
+                        ui_hooks["focus_recovery"]()
                 return False
 
             GLib.idle_add(_populate_initial_view)
@@ -10020,6 +10634,7 @@ def main() -> int:
         focus_fleet = bool(uri_req["focus_fleet"])
         focus_browser = bool(uri_req["focus_browser"])
         focus_updates = bool(uri_req.get("focus_updates"))
+        focus_recovery = bool(uri_req.get("focus_recovery"))
         open_onboarding = bool(uri_req["onboarding"])
     else:
         opened_pkg = _resolve_opened_package_path(args.package_file)
@@ -10027,6 +10642,7 @@ def main() -> int:
         focus_fleet = bool(opened_pkg is None and wants_fleet_focus(args.page))
         focus_browser = False
         focus_updates = bool(opened_pkg is None and wants_updates_focus(args.page))
+        focus_recovery = bool(opened_pkg is None and wants_recovery_focus(args.page))
         open_onboarding = bool(
             opened_pkg is None and (args.onboarding or (args.first_login and backend.is_onboarding_required()))
         )
@@ -10040,6 +10656,7 @@ def main() -> int:
         focus_fleet=focus_fleet,
         focus_browser=focus_browser,
         focus_updates=focus_updates,
+        focus_recovery=focus_recovery,
     )
 
 

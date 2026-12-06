@@ -2503,6 +2503,66 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         parsed_fl = app_mod.parse_hub_argv(["--page", "fleet"])
         assert parsed_fl.page == "fleet"
         assert app_mod.resolve_page_name("fleet") == "settings"
+        assert app_mod.resolve_page_name("recovery") == "settings"
+        assert app_mod.wants_recovery_focus("recovery") is True
+        uri_rec = app_mod.parse_nido_uri("nidohub://recovery")
+        assert uri_rec and uri_rec["page"] == "settings" and uri_rec["focus_recovery"] is True
+
+        # 21b. Recovery manager diagnose, repair-plan, incremental encrypted backup, verify & restore
+        import recovery_manager as rm_mod  # noqa: E402
+
+        rec_bin = rm_mod.resolve_recovery_bin()
+        assert rec_bin is not None, "Could not locate nido-recovery binary"
+        sample_diag = root / "sample-doctor.json"
+        sample_diag.write_text(
+            json.dumps(
+                {
+                    "ok": False,
+                    "checks": [
+                        {"name": "OS Identity", "status": "PASS", "detail": "ok"},
+                        {"name": "AppArmor", "status": "WARN", "detail": "warn"},
+                        {"name": "Managed Policy", "status": "FAIL", "detail": "fail"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        diag_res = rm_mod.run_machine_diagnose(recovery_bin=rec_bin, sample_json=sample_diag)
+        assert diag_res["ok"] is False and diag_res["counts"]["errors"] == 1 and diag_res["counts"]["notChecked"] >= 2
+        sim_bad = root / "sim-bad.txt"
+        sim_bad.write_text("Remv nido-hub [0.3.10]\n", encoding="utf-8")
+        plan_res = rm_mod.preview_repair_plan(recovery_bin=rec_bin, sim_output_file=sim_bad, audit_output_file=sample_diag)
+        assert plan_res["safeToRun"] is False and "nido-hub" in plan_res["blockedProtectedRemovals"]
+
+        rec_home = root / "rec-home"
+        (rec_home / "Documents").mkdir(parents=True)
+        (rec_home / "Documents" / "readme.txt").write_text("Stage 2 Recovery Test", encoding="utf-8")
+        (rec_home / ".nidoai").mkdir(parents=True)
+        (rec_home / ".nidoai" / ".env.local").write_text("NIDOAI_ENABLED=1\n", encoding="utf-8")
+        rec_dest = root / "rec-bak"
+        rec_log = root / "rec.log"
+        bak_r = rm_mod.run_user_backup(
+            dest=rec_dest,
+            categories=["documents", "nido_config"],
+            include_sensitive=True,
+            passphrase="NidoRecoveryPass9!",
+            home_dir=rec_home,
+            log_file=rec_log,
+            recovery_bin=rec_bin,
+        )
+        assert bak_r["ok"] is True and bak_r["vaultIncluded"] is True, bak_r
+        ver_r = rm_mod.verify_user_backup(backup_dir=rec_dest, passphrase="NidoRecoveryPass9!", recovery_bin=rec_bin)
+        assert ver_r["ok"] is True and ver_r["vaultVerified"] is True, ver_r
+        rest_r = rm_mod.test_restore_backup(
+            backup_dir=rec_dest,
+            include_sensitive=True,
+            passphrase="NidoRecoveryPass9!",
+            verify=True,
+            log_file=rec_log,
+            recovery_bin=rec_bin,
+        )
+        assert rest_r["ok"] is True and rest_r["verifyOk"] is True, rest_r
+        assert len(rm_mod.load_recovery_history(limit=5, log_file=rec_log, recovery_bin=rec_bin)) >= 2
         assert app_mod.wants_fleet_focus("fleet") is True
         assert app_mod.wants_fleet_focus("settings") is False
 

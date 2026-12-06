@@ -271,6 +271,7 @@ for fname in expected:
                 "./usr/lib/systemd/system/nido-installer-fonts.service",
                 "./usr/bin/nido-doctor",
                 "./usr/bin/nido-kb",
+                "./usr/bin/nido-recovery",
                 "./usr/lib/nido-agent/nido_kb.py",
                 "./usr/share/nido-agent/apps/email/manifest.json",
                 "./usr/share/nido-agent/apps/email/playbook.md",
@@ -357,6 +358,7 @@ for fname in expected:
                 "./usr/lib/nido-hub/markdown_render.py",
                 "./usr/lib/nido-hub/office_formatter.py",
                 "./usr/lib/nido-hub/printer_probe.py",
+                "./usr/lib/nido-hub/recovery_manager.py",
                 "./usr/lib/nido-hub/self_test.py",
                 "./usr/libexec/nido-hub/nido-pkg-helper",
                 "./etc/apparmor.d/nido-pkg-helper",
@@ -3382,6 +3384,10 @@ pass "Dual-arch baseline collector self-test passed"
 
 NO_PROXY=127.0.0.1,localhost python3 "${ROOT_DIR}/tests/test_ai_policy_parity.py"
 pass "Unified AI Policy cross-runtime parity and live transition passed"
+
+python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/bin/nido-recovery" --self-test
+python3 "${ROOT_DIR}/tests/test_recovery_e2e.py"
+pass "Nido Recovery standalone CLI, encrypted vault & Hub integration E2E passed"
 
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'

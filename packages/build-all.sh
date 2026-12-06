@@ -131,6 +131,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/etc/skel/.local/share/nautilus/scripts/Gui-qua-NidoDrop-LAN" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-doctor" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-kb" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-recovery" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-security-verify" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-telemetry" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-update-check" \

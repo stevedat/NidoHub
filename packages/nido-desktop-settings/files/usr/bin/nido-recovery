@@ -1,0 +1,1470 @@
+#!/usr/bin/env python3
+"""Standalone NidoOS recovery, package repair, diagnostic, and incremental backup CLI.
+
+Designed to function both inside NidoHub and standalone from TTY / SSH / Live USB chroot
+without GTK, Adwaita, or GUI dependencies.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import fnmatch
+import hashlib
+import hmac
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zlib
+from pathlib import Path
+from typing import Any
+
+PROTECTED_CORE_PACKAGES = frozenset(
+    {
+        "apt",
+        "base-files",
+        "bash",
+        "ca-certificates",
+        "coreutils",
+        "dbus",
+        "dpkg",
+        "fwupd",
+        "gdm3",
+        "gnome-shell",
+        "ibus",
+        "init",
+        "libc6",
+        "linux-generic",
+        "mutter",
+        "nautilus",
+        "network-manager",
+        "nido-browser-companion",
+        "nido-desktop",
+        "nido-desktop-settings",
+        "nido-hub",
+        "nido-ime-bridge",
+        "nidoagent-cli",
+        "nidoai-gateway",
+        "nidobox",
+        "nidooffice-cli",
+        "nidooffice-desktop",
+        "pipewire",
+        "polkitd",
+        "snapd",
+        "sudo",
+        "systemd",
+        "systemd-sysv",
+        "ubuntu-desktop-minimal",
+        "ubuntu-minimal",
+        "ubuntu-standard",
+        "unattended-upgrades",
+        "vielotus",
+    }
+)
+
+REMV_RE = re.compile(r"^Remv\s+([^\s\[]+)")
+INST_RE = re.compile(r"^Inst\s+([^\s\[]+)")
+CONF_RE = re.compile(r"^Conf\s+([^\s\[]+)")
+
+VALID_BACKUP_CATEGORIES = ("documents", "desktop", "nido_config", "app_list")
+DEFAULT_BACKUP_CATEGORIES = ("documents", "nido_config", "app_list")
+VAULT_MAGIC = b"NIDOVAULT1\n"
+MIN_PASSPHRASE_LEN = 8
+
+SENSITIVE_DIR_NAMES = frozenset(
+    {
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        "keyrings",
+        "__pycache__",
+    }
+)
+SENSITIVE_FILE_GLOBS = (
+    ".env",
+    ".env.*",
+    "*token*",
+    "*secret*",
+    "*.key",
+    "*.pem",
+    "*.p12",
+    "*.pfx",
+    "account-profile.json",
+    "runtime.json",
+    "Cookies*",
+    "Login Data*",
+)
+SENSITIVE_TAR_ALLOWED = frozenset(
+    {
+        ".nidoai/.env.local",
+        ".config/ubuntu-nido/account-profile.json",
+    }
+)
+ORG_POLICY_PROTECTED_RELPATHS = frozenset(
+    {
+        ".config/ubuntu-nido/ai-policy.json",
+        ".nidoai/.env.local",
+    }
+)
+VALID_AI_MODES = frozenset({"user-managed", "disabled", "managed-proxy"})
+
+
+def _utc_now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _default_log_file() -> Path:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return Path("/var/log/nido-recovery.log")
+    state_base = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+    return state_base / "nido-recovery" / "repair.log"
+
+
+def _append_history(
+    log_file: Path,
+    action: str,
+    ok: bool,
+    summary: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    try:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "timestampUtc": _utc_now_iso(),
+            "action": action,
+            "ok": bool(ok),
+            "summary": str(summary),
+            "details": details or {},
+        }
+        with log_file.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def cmd_history(log_file: Path, limit: int = 20) -> dict[str, Any]:
+    entries: list[dict[str, Any]] = []
+    if log_file.is_file():
+        try:
+            lines = log_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+            for raw in lines[-max(1, limit) :]:
+                s = raw.strip()
+                if not s:
+                    continue
+                try:
+                    parsed = json.loads(s)
+                    if isinstance(parsed, dict):
+                        entries.append(parsed)
+                except ValueError:
+                    continue
+        except OSError:
+            pass
+    entries.reverse()
+    return {
+        "ok": True,
+        "logFile": str(log_file),
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+def _evaluate_host_policy_lock(
+    managed_policy_path: Path | None = None,
+    ai_disabled_marker: Path | None = None,
+) -> tuple[bool, str]:
+    """Fail-closed check whether AI configuration on this machine is locked by org/marker/error."""
+    sys_marker = Path("/etc/ubuntu-nido/ai-disabled")
+    sys_pol = Path("/etc/ubuntu-nido/managed-policy.json")
+
+    def _exists_or_err(p: Path) -> bool:
+        try:
+            os.lstat(p)
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            return True
+
+    marker = sys_marker if _exists_or_err(sys_marker) else (
+        ai_disabled_marker
+        if ai_disabled_marker is not None
+        else Path((os.environ.get("NIDO_TEST_AI_DISABLED_MARKER") or str(sys_marker)).strip())
+    )
+    if _exists_or_err(marker):
+        return True, "ai_disabled_marker"
+
+    pol = sys_pol if _exists_or_err(sys_pol) else (
+        managed_policy_path
+        if managed_policy_path is not None
+        else Path((os.environ.get("NIDO_TEST_MANAGED_POLICY") or str(sys_pol)).strip())
+    )
+    if not _exists_or_err(pol):
+        return False, ""
+
+    try:
+        raw = json.loads(pol.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True, "unreadable_or_malformed_managed_policy"
+
+    if not isinstance(raw, dict):
+        return True, "invalid_managed_policy_schema"
+    if "schemaVersion" in raw:
+        sv = raw["schemaVersion"]
+        if isinstance(sv, bool) or not isinstance(sv, int) or sv != 1:
+            return True, "invalid_managed_policy_schema"
+    if "managed" in raw and not isinstance(raw["managed"], bool):
+        return True, "invalid_managed_policy_schema"
+    exam = raw.get("examMode")
+    if exam is not None:
+        if not isinstance(exam, dict) or ("active" in exam and not isinstance(exam["active"], bool)):
+            return True, "invalid_managed_policy_schema"
+        if exam.get("active") is True:
+            return True, "exam_mode"
+    ai_obj = raw.get("ai")
+    if ai_obj is not None:
+        if not isinstance(ai_obj, dict):
+            return True, "invalid_managed_policy_schema"
+        mode_val = ai_obj.get("mode")
+        if mode_val is not None:
+            if not isinstance(mode_val, str) or mode_val.strip().lower() not in VALID_AI_MODES:
+                return True, "invalid_managed_policy_schema"
+            if raw.get("managed") is True and mode_val.strip().lower() in {"disabled", "managed-proxy"}:
+                return True, f"managed_{mode_val.strip().lower()}"
+    return False, ""
+
+
+def bucket_doctor_report(
+    report: dict[str, Any],
+    *,
+    online_checked: bool = False,
+    apt_checked: bool = False,
+) -> dict[str, Any]:
+    errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+    passed: list[dict[str, str]] = []
+    not_checked: list[dict[str, str]] = []
+
+    seen_names: set[str] = set()
+    for item in report.get("checks") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "unknown")
+        status = str(item.get("status") or "INFO").upper()
+        detail = str(item.get("detail") or "")
+        seen_names.add(name)
+        rec = {"name": name, "status": status, "detail": detail}
+        if status == "FAIL":
+            errors.append(rec)
+        elif status == "WARN":
+            warnings.append(rec)
+        elif status == "PASS":
+            passed.append(rec)
+        else:
+            not_checked.append(rec)
+
+    if not apt_checked and "Live APT Update" not in seen_names:
+        not_checked.append(
+            {
+                "name": "Live APT Update",
+                "status": "NOT_CHECKED",
+                "detail": "Skipped unless run as root with --apt.",
+            }
+        )
+    if not (online_checked or apt_checked) and "Clock & NTP" not in seen_names and not any("clock" in n.lower() for n in seen_names):
+        not_checked.append(
+            {
+                "name": "HTTP Clock Drift",
+                "status": "NOT_CHECKED",
+                "detail": "Skipped unless --online is requested.",
+            }
+        )
+
+    return {
+        "ok": len(errors) == 0,
+        "checkedAtUtc": _utc_now_iso(),
+        "counts": {
+            "errors": len(errors),
+            "warnings": len(warnings),
+            "passed": len(passed),
+            "notChecked": len(not_checked),
+        },
+        "errors": errors,
+        "warnings": warnings,
+        "passed": passed,
+        "notChecked": not_checked,
+        "summary": report.get("summary") or {},
+    }
+
+
+def cmd_diagnose(
+    *,
+    online: bool = False,
+    apt: bool = False,
+    doctor_bin: str = "",
+    sample_json: Path | None = None,
+) -> dict[str, Any]:
+    if sample_json is not None:
+        raw = json.loads(sample_json.read_text(encoding="utf-8"))
+        return bucket_doctor_report(raw, online_checked=online, apt_checked=apt)
+
+    resolved_bin = doctor_bin or shutil.which("nido-doctor") or "/usr/bin/nido-doctor"
+    if not Path(resolved_bin).is_file():
+        repo_fallback = Path(__file__).resolve().parent / "nido-doctor"
+        if repo_fallback.is_file():
+            resolved_bin = str(repo_fallback)
+        else:
+            return {
+                "ok": False,
+                "checkedAtUtc": _utc_now_iso(),
+                "counts": {"errors": 1, "warnings": 0, "passed": 0, "notChecked": 0},
+                "errors": [{"name": "Doctor Binary", "status": "FAIL", "detail": f"Missing {resolved_bin}"}],
+                "warnings": [],
+                "passed": [],
+                "notChecked": [],
+                "summary": {},
+            }
+
+    cmd = [resolved_bin, "--json"]
+    if online:
+        cmd.append("--online")
+    if apt and hasattr(os, "geteuid") and os.geteuid() == 0:
+        cmd.append("--apt")
+
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60.0)
+    stdout = (res.stdout or "").strip()
+    if not stdout:
+        err_msg = (res.stderr or "").strip() or f"doctor exited {res.returncode} without JSON output"
+        return {
+            "ok": False,
+            "checkedAtUtc": _utc_now_iso(),
+            "counts": {"errors": 1, "warnings": 0, "passed": 0, "notChecked": 0},
+            "errors": [{"name": "Diagnostic Runner", "status": "FAIL", "detail": err_msg}],
+            "warnings": [],
+            "passed": [],
+            "notChecked": [],
+            "summary": {},
+        }
+    parsed = json.loads(stdout)
+    return bucket_doctor_report(
+        parsed,
+        online_checked=online,
+        apt_checked=bool(apt and hasattr(os, "geteuid") and os.geteuid() == 0),
+    )
+
+
+def parse_repair_plan(
+    *,
+    sim_output: str = "",
+    audit_output: str = "",
+    broken_pkgs: list[str] | None = None,
+) -> dict[str, Any]:
+    to_remove: list[str] = []
+    to_install: list[str] = []
+    to_configure: list[str] = []
+    seen_rm: set[str] = set()
+    seen_inst: set[str] = set()
+    seen_conf: set[str] = set()
+
+    for raw in sim_output.splitlines():
+        line = raw.strip()
+        m_rm = REMV_RE.match(line)
+        if m_rm:
+            pkg = m_rm.group(1)
+            if pkg not in seen_rm:
+                seen_rm.add(pkg)
+                to_remove.append(pkg)
+        m_in = INST_RE.match(line)
+        if m_in:
+            pkg = m_in.group(1)
+            if pkg not in seen_inst:
+                seen_inst.add(pkg)
+                to_install.append(pkg)
+        m_cf = CONF_RE.match(line)
+        if m_cf:
+            pkg = m_cf.group(1)
+            if pkg not in seen_conf:
+                seen_conf.add(pkg)
+                to_configure.append(pkg)
+
+    unconfigured = list(broken_pkgs or [])
+    for raw in audit_output.splitlines():
+        s = raw.strip()
+        if s and not s.startswith(("The following", "dpkg:", "(")):
+            tok = s.split()[0].rstrip(":")
+            if tok and re.match(r"^[a-z0-9][a-z0-9+.-]+$", tok) and tok not in unconfigured:
+                unconfigured.append(tok)
+
+    blocked = [p for p in to_remove if p in PROTECTED_CORE_PACKAGES]
+    needs_action = bool(unconfigured or to_configure or to_install or to_remove)
+    safe_to_run = len(blocked) == 0
+
+    commands = [
+        "sudo dpkg --configure -a",
+        "sudo apt-get install -f -y",
+    ]
+    return {
+        "ok": True,
+        "safeToRun": safe_to_run,
+        "needsAction": needs_action,
+        "unconfiguredPackages": unconfigured,
+        "toConfigure": to_configure,
+        "toInstall": to_install,
+        "toRemove": to_remove,
+        "blockedProtectedRemovals": blocked,
+        "commands": commands,
+        "summary": (
+            f"Blocked: repair simulation proposes removing protected package(s): {', '.join(blocked)}"
+            if blocked
+            else (
+                f"Needs repair ({len(unconfigured)} pending, {len(to_install)} install, {len(to_remove)} remove)"
+                if needs_action
+                else "All installed packages look healthy; no repair required."
+            )
+        ),
+    }
+
+
+def cmd_repair_plan(
+    *,
+    sim_output_file: Path | None = None,
+    audit_output_file: Path | None = None,
+) -> dict[str, Any]:
+    if audit_output_file is not None:
+        audit_text = audit_output_file.read_text(encoding="utf-8", errors="ignore")
+        broken: list[str] = []
+    else:
+        audit_text = ""
+        broken = []
+        if shutil.which("dpkg"):
+            res_a = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True, check=False, timeout=15.0)
+            audit_text = res_a.stdout or ""
+        if shutil.which("dpkg-query"):
+            res_q = subprocess.run(
+                ["dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\n"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15.0,
+            )
+            if res_q.returncode == 0:
+                for ln in (res_q.stdout or "").splitlines():
+                    parts = ln.split("\t")
+                    if len(parts) == 2 and parts[1].strip() not in ("ii", "un", ""):
+                        broken.append(parts[0].strip())
+
+    if sim_output_file is not None:
+        sim_text = sim_output_file.read_text(encoding="utf-8", errors="ignore")
+    else:
+        sim_text = ""
+        if shutil.which("apt-get"):
+            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
+            res_s = subprocess.run(
+                ["apt-get", "-s", "-o", "Debug::NoLocking=true", "install", "-f"],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+                timeout=30.0,
+            )
+            sim_text = (res_s.stdout or "") + "\n" + (res_s.stderr or "")
+
+    return parse_repair_plan(sim_output=sim_text, audit_output=audit_text, broken_pkgs=broken)
+
+
+def cmd_repair_apply(
+    *,
+    yes: bool,
+    dry_run: bool,
+    log_file: Path,
+    sim_output_file: Path | None = None,
+    audit_output_file: Path | None = None,
+) -> tuple[int, dict[str, Any]]:
+    plan = cmd_repair_plan(sim_output_file=sim_output_file, audit_output_file=audit_output_file)
+    if not plan["safeToRun"]:
+        res = {
+            "ok": False,
+            "error": "protected_package_removal_blocked",
+            "plan": plan,
+            "message": plan["summary"],
+        }
+        _append_history(log_file, "repair-apply", False, res["message"], {"blocked": plan["blockedProtectedRemovals"]})
+        return 2, res
+
+    if dry_run:
+        return 0, {
+            "ok": True,
+            "dryRun": True,
+            "plan": plan,
+            "message": "Dry-run passed: repair plan is safe.",
+        }
+
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        return 1, {
+            "ok": False,
+            "error": "root_required",
+            "plan": plan,
+            "message": "Root privileges required (run: sudo nido-recovery repair-apply --yes).",
+        }
+
+    if not yes:
+        return 2, {
+            "ok": False,
+            "error": "confirmation_required",
+            "plan": plan,
+            "message": "Pass --yes to apply package repair.",
+        }
+
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
+    r1 = subprocess.run(["dpkg", "--configure", "-a"], capture_output=True, text=True, check=False, env=env, timeout=180.0)
+    r2 = subprocess.run(
+        [
+            "apt-get",
+            "-o",
+            "DPkg::Lock::Timeout=120",
+            "-o",
+            "Dpkg::Options::=--force-confdef",
+            "-o",
+            "Dpkg::Options::=--force-confold",
+            "install",
+            "-f",
+            "-y",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        timeout=300.0,
+    )
+    ok = r1.returncode == 0 and r2.returncode == 0
+    detail_msg = "Package repair completed cleanly." if ok else (r2.stderr or r1.stderr or "Repair failed").strip()[:300]
+    _append_history(
+        log_file,
+        "repair-apply",
+        ok,
+        detail_msg,
+        {
+            "dpkgConfigureRc": r1.returncode,
+            "aptInstallFixRc": r2.returncode,
+            "repairedPackages": plan["unconfiguredPackages"],
+        },
+    )
+    return (0 if ok else (r2.returncode or r1.returncode or 1)), {
+        "ok": ok,
+        "plan": plan,
+        "dpkgConfigureRc": r1.returncode,
+        "aptInstallFixRc": r2.returncode,
+        "message": detail_msg,
+    }
+
+
+def _read_passphrase(*, passphrase_fd: int | None, passphrase_file: Path | None) -> str:
+    if passphrase_fd is not None:
+        raw = os.read(passphrase_fd, 4096).decode("utf-8", errors="replace")
+        return raw.rstrip("\r\n")
+    if passphrase_file is not None:
+        if not passphrase_file.is_file():
+            raise ValueError(f"Passphrase file not found: {passphrase_file}")
+        return passphrase_file.read_text(encoding="utf-8").rstrip("\r\n")
+    return ""
+
+
+def _should_exclude_rel(rel_parts: tuple[str, ...]) -> bool:
+    for part in rel_parts[:-1]:
+        if part in SENSITIVE_DIR_NAMES or part.startswith(".Trash"):
+            return True
+    name = rel_parts[-1]
+    if name in SENSITIVE_DIR_NAMES:
+        return True
+    for pat in SENSITIVE_FILE_GLOBS:
+        if fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(name.lower(), pat.lower()):
+            return True
+    return False
+
+
+def _collect_safe_backup_sources(home: Path, categories: list[str]) -> list[tuple[str, str, Path | bytes]]:
+    """Return list of (category, relPath, sourcePath_or_bytes)."""
+    entries: list[tuple[str, str, Path | bytes]] = []
+    seen_rel: set[str] = set()
+
+    def _walk_dir(cat: str, base_rel: str, src_dir: Path) -> None:
+        if not src_dir.is_dir():
+            return
+        for cur_root, dirnames, filenames in os.walk(src_dir, followlinks=False):
+            rel_dir = Path(cur_root).relative_to(home)
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if not Path(cur_root, d).is_symlink() and not _should_exclude_rel((*rel_dir.parts, d))
+            )
+            for fname in sorted(filenames):
+                fp = Path(cur_root) / fname
+                if fp.is_symlink() or not fp.is_file():
+                    continue
+                rel = fp.relative_to(home)
+                if _should_exclude_rel(rel.parts):
+                    continue
+                rel_posix = rel.as_posix()
+                if rel_posix not in seen_rel:
+                    seen_rel.add(rel_posix)
+                    entries.append((cat, rel_posix, fp))
+
+    if "documents" in categories:
+        _walk_dir("documents", "Documents", home / "Documents")
+    if "desktop" in categories:
+        _walk_dir("desktop", "Desktop", home / "Desktop")
+    if "nido_config" in categories:
+        for sub in ("ubuntu-nido", "vielotus", "nidobox", "nidooffice", "geary"):
+            _walk_dir("nido_config", f".config/{sub}", home / ".config" / sub)
+    if "app_list" in categories:
+        inv: dict[str, Any] = {
+            "schemaVersion": 1,
+            "generatedAtUtc": _utc_now_iso(),
+            "arch": platform.machine(),
+            "manualAptPackages": [],
+            "nidoPackages": {},
+            "flatpakApps": [],
+        }
+        if shutil.which("apt-mark"):
+            r_am = subprocess.run(["apt-mark", "showmanual"], capture_output=True, text=True, check=False, timeout=10.0)
+            if r_am.returncode == 0:
+                inv["manualAptPackages"] = [x.strip() for x in r_am.stdout.splitlines() if x.strip()][:500]
+        if shutil.which("dpkg-query"):
+            r_dq = subprocess.run(["dpkg-query", "-W", "-f=${Package}\t${Version}\n"], capture_output=True, text=True, check=False, timeout=10.0)
+            if r_dq.returncode == 0:
+                for ln in r_dq.stdout.splitlines():
+                    p = ln.split("\t")
+                    if len(p) == 2 and (p[0].startswith("nido") or p[0] in ("vielotus", "hylki")):
+                        inv["nidoPackages"][p[0]] = p[1]
+        if shutil.which("flatpak"):
+            r_fp = subprocess.run(["flatpak", "list", "--app", "--columns=application"], capture_output=True, text=True, check=False, timeout=10.0)
+            if r_fp.returncode == 0:
+                inv["flatpakApps"] = [x.strip() for x in r_fp.stdout.splitlines() if x.strip()]
+        entries.append(("app_list", ".config/ubuntu-nido/nido-app-inventory.json", json.dumps(inv, indent=2).encode("utf-8")))
+
+    return entries
+
+
+def _encrypt_sensitive_vault(home: Path, passphrase: str) -> tuple[bytes, list[str]]:
+    if not shutil.which("openssl"):
+        raise RuntimeError("openssl binary is required for encrypted sensitive backup")
+    files_to_pack: list[tuple[str, Path]] = []
+    for rel_str in sorted(SENSITIVE_TAR_ALLOWED):
+        cand = home / rel_str
+        if cand.is_file() and not cand.is_symlink():
+            files_to_pack.append((rel_str, cand))
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for rel_str, src in files_to_pack:
+            ti = tarfile.TarInfo(name=rel_str)
+            data = src.read_bytes()
+            ti.size = len(data)
+            ti.mode = 0o600
+            ti.mtime = int(src.stat().st_mtime)
+            tf.addfile(ti, io.BytesIO(data))
+    tar_bytes = buf.getvalue()
+
+    r_fd, w_fd = os.pipe()
+    os.write(w_fd, (passphrase + "\n").encode("utf-8"))
+    os.close(w_fd)
+    try:
+        proc = subprocess.run(
+            ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-salt", "-pass", f"fd:{r_fd}"],
+            input=tar_bytes,
+            pass_fds=(r_fd,),
+            capture_output=True,
+            check=False,
+            timeout=30.0,
+        )
+    finally:
+        os.close(r_fd)
+    if proc.returncode != 0:
+        raise RuntimeError(f"openssl encryption failed: {proc.stderr.decode(errors='replace').strip()}")
+
+    ct = proc.stdout
+    mac_salt = os.urandom(16)
+    mac_key = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), mac_salt, 200_000, 32)
+    tag = hmac.new(mac_key, b"NIDOVAULT1:" + mac_salt + ct, hashlib.sha256).digest()
+    return VAULT_MAGIC + mac_salt + tag + ct, [r for r, _ in files_to_pack]
+
+
+def _decrypt_sensitive_vault(vault_path: Path, passphrase: str) -> dict[str, bytes]:
+    if not shutil.which("openssl"):
+        raise RuntimeError("openssl binary is required to verify/decrypt sensitive vault")
+    raw = vault_path.read_bytes()
+    if not raw.startswith(VAULT_MAGIC) or len(raw) < len(VAULT_MAGIC) + 48:
+        raise ValueError("invalid_vault_header")
+    pos = len(VAULT_MAGIC)
+    mac_salt = raw[pos : pos + 16]
+    tag = raw[pos + 16 : pos + 48]
+    ct = raw[pos + 48 :]
+
+    mac_key = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), mac_salt, 200_000, 32)
+    expected = hmac.new(mac_key, b"NIDOVAULT1:" + mac_salt + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, expected):
+        raise ValueError("invalid_passphrase_or_tampered_vault")
+
+    r_fd, w_fd = os.pipe()
+    os.write(w_fd, (passphrase + "\n").encode("utf-8"))
+    os.close(w_fd)
+    try:
+        proc = subprocess.run(
+            ["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-pass", f"fd:{r_fd}"],
+            input=ct,
+            pass_fds=(r_fd,),
+            capture_output=True,
+            check=False,
+            timeout=30.0,
+        )
+    finally:
+        os.close(r_fd)
+    if proc.returncode != 0:
+        raise ValueError("openssl_decrypt_failed")
+
+    recovered: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isreg() or member.name not in SENSITIVE_TAR_ALLOWED:
+                raise ValueError(f"unsafe_vault_member:{member.name}")
+            extracted = tf.extractfile(member)
+            assert extracted is not None
+            recovered[member.name] = extracted.read()
+    return recovered
+
+
+def _atomic_write_bytes(dest: Path, data: bytes, mode: int | None = None) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(dest.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if mode is not None:
+            os.chmod(tmp_name, mode)
+        os.replace(tmp_name, dest)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def cmd_backup(
+    *,
+    dest_root: Path,
+    categories: list[str],
+    home: Path,
+    include_sensitive: bool,
+    passphrase: str,
+    dry_run: bool,
+    max_free_bytes_override: int | None,
+    log_file: Path,
+) -> tuple[int, dict[str, Any]]:
+    bad_cats = [c for c in categories if c not in VALID_BACKUP_CATEGORIES]
+    if bad_cats:
+        return 2, {"ok": False, "error": "invalid_category", "message": f"Unknown categories: {', '.join(bad_cats)}"}
+
+    if include_sensitive and len(passphrase) < MIN_PASSPHRASE_LEN:
+        return 2, {
+            "ok": False,
+            "error": "passphrase_required",
+            "message": f"Encrypted sensitive backup requires a passphrase of at least {MIN_PASSPHRASE_LEN} characters.",
+        }
+
+    backup_root = dest_root if dest_root.name == "nido-backup" else (dest_root / "nido-backup")
+    objects_dir = backup_root / "objects"
+    snapshots_dir = backup_root / "snapshots"
+    latest_file = backup_root / "latest.json"
+
+    sources = _collect_safe_backup_sources(home, categories)
+    vault_bytes = b""
+    vault_members: list[str] = []
+    if include_sensitive:
+        vault_bytes, vault_members = _encrypt_sensitive_vault(home, passphrase)
+
+    manifest_files: list[dict[str, Any]] = []
+    blobs_to_write: dict[str, bytes] = {}
+    logical_bytes = 0
+    stored_delta_bytes = len(vault_bytes)
+    reused_blobs = 0
+    new_blobs = 0
+
+    for cat, rel_posix, src in sources:
+        raw = src if isinstance(src, bytes) else src.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        logical_bytes += len(raw)
+        blob_path = objects_dir / sha[:2] / sha
+        if blob_path.is_file() or sha in blobs_to_write:
+            reused_blobs += 1
+        else:
+            comp = zlib.compress(raw, level=6)
+            blobs_to_write[sha] = comp
+            stored_delta_bytes += len(comp)
+            new_blobs += 1
+        mode = 0o644 if isinstance(src, bytes) else (src.stat().st_mode & 0o777)
+        manifest_files.append(
+            {
+                "category": cat,
+                "relPath": rel_posix,
+                "sha256": sha,
+                "size": len(raw),
+                "mode": mode,
+            }
+        )
+
+    # Space check (require delta * 1.15 + 1 MiB margin)
+    required_bytes = int(stored_delta_bytes * 1.15) + (1024 * 1024)
+    if max_free_bytes_override is not None:
+        avail_bytes = max_free_bytes_override
+    else:
+        probe = backup_root if backup_root.exists() else dest_root
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        st_fs = os.statvfs(str(probe))
+        avail_bytes = st_fs.f_bavail * st_fs.f_frsize
+
+    if avail_bytes < required_bytes:
+        return 1, {
+            "ok": False,
+            "error": "insufficient_space",
+            "requiredBytes": required_bytes,
+            "availableBytes": avail_bytes,
+            "message": f"Insufficient free space ({avail_bytes} bytes free, {required_bytes} bytes required).",
+        }
+
+    parent_id = ""
+    if latest_file.is_file():
+        try:
+            parent_id = str(json.loads(latest_file.read_text(encoding="utf-8")).get("snapshotId") or "")
+        except (OSError, ValueError):
+            parent_id = ""
+
+    snap_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ-%f")
+    snap_dir = snapshots_dir / snap_id
+    manifest = {
+        "schemaVersion": 1,
+        "snapshotId": snap_id,
+        "parentSnapshotId": parent_id,
+        "createdAtUtc": _utc_now_iso(),
+        "hostname": socket.gethostname(),
+        "arch": platform.machine(),
+        "categories": list(categories),
+        "totalFiles": len(manifest_files),
+        "logicalBytes": logical_bytes,
+        "storedDeltaBytes": stored_delta_bytes,
+        "reusedBlobs": reused_blobs,
+        "newBlobs": new_blobs,
+        "sensitiveVault": (
+            {
+                "filename": "sensitive.vault.enc",
+                "sha256": hashlib.sha256(vault_bytes).hexdigest(),
+                "memberCount": len(vault_members),
+                "members": vault_members,
+            }
+            if include_sensitive
+            else None
+        ),
+        "files": manifest_files,
+    }
+
+    if dry_run:
+        return 0, {
+            "ok": True,
+            "dryRun": True,
+            "backupDir": str(backup_root),
+            "snapshotId": snap_id,
+            "totalFiles": len(manifest_files),
+            "logicalBytes": logical_bytes,
+            "storedDeltaBytes": stored_delta_bytes,
+            "reusedBlobs": reused_blobs,
+            "newBlobs": new_blobs,
+            "vaultIncluded": include_sensitive,
+        }
+
+    for sha, comp in blobs_to_write.items():
+        _atomic_write_bytes(objects_dir / sha[:2] / sha, comp, mode=0o644)
+
+    if include_sensitive:
+        _atomic_write_bytes(snap_dir / "sensitive.vault.enc", vault_bytes, mode=0o600)
+
+    _atomic_write_bytes(snap_dir / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode("utf-8"), mode=0o644)
+    _atomic_write_bytes(
+        latest_file,
+        (json.dumps({"snapshotId": snap_id, "createdAtUtc": manifest["createdAtUtc"], "totalFiles": len(manifest_files)}, indent=2) + "\n").encode("utf-8"),
+        mode=0o644,
+    )
+
+    _append_history(
+        log_file,
+        "backup",
+        True,
+        f"Snapshot {snap_id}: {len(manifest_files)} files ({reused_blobs} reused, {new_blobs} new)",
+        {"backupDir": str(backup_root), "snapshotId": snap_id},
+    )
+    return 0, {
+        "ok": True,
+        "dryRun": False,
+        "backupDir": str(backup_root),
+        "snapshotId": snap_id,
+        "parentSnapshotId": parent_id,
+        "totalFiles": len(manifest_files),
+        "logicalBytes": logical_bytes,
+        "storedDeltaBytes": stored_delta_bytes,
+        "reusedBlobs": reused_blobs,
+        "newBlobs": new_blobs,
+        "vaultIncluded": include_sensitive,
+    }
+
+
+def _resolve_snapshot_dir(backup_dir: Path, snapshot: str) -> tuple[Path, Path]:
+    base = backup_dir if (backup_dir / "snapshots").is_dir() else (backup_dir / "nido-backup")
+    if not (base / "snapshots").is_dir():
+        raise FileNotFoundError(f"Backup directory missing snapshots/: {backup_dir}")
+    snap_id = snapshot
+    if snapshot == "latest":
+        latest_file = base / "latest.json"
+        if latest_file.is_file():
+            snap_id = str(json.loads(latest_file.read_text(encoding="utf-8")).get("snapshotId") or "")
+        else:
+            cands = sorted(d.name for d in (base / "snapshots").iterdir() if d.is_dir())
+            snap_id = cands[-1] if cands else ""
+    if not snap_id:
+        raise FileNotFoundError("No snapshots available")
+    snap_dir = base / "snapshots" / snap_id
+    if not (snap_dir / "manifest.json").is_file():
+        raise FileNotFoundError(f"Missing manifest for snapshot: {snap_id}")
+    return base, snap_dir
+
+
+def _is_safe_rel_path(rel_str: str) -> bool:
+    if not rel_str or "\x00" in rel_str or rel_str.startswith("/"):
+        return False
+    p = Path(rel_str)
+    if p.is_absolute():
+        return False
+    return all(part not in ("", ".", "..") for part in p.parts)
+
+
+def cmd_backup_verify(
+    *,
+    backup_dir: Path,
+    snapshot: str,
+    passphrase: str,
+) -> tuple[int, dict[str, Any]]:
+    try:
+        base, snap_dir = _resolve_snapshot_dir(backup_dir, snapshot)
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        return 1, {"ok": False, "error": "snapshot_not_found", "message": str(exc)}
+
+    manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+    missing_blobs: list[str] = []
+    corrupted_blobs: list[str] = []
+    verified_files = 0
+
+    for item in manifest.get("files") or []:
+        rel = str(item.get("relPath") or "")
+        sha = str(item.get("sha256") or "")
+        if not _is_safe_rel_path(rel) or not re.match(r"^[0-9a-f]{64}$", sha):
+            corrupted_blobs.append(rel or "invalid-entry")
+            continue
+        blob = base / "objects" / sha[:2] / sha
+        if not blob.is_file():
+            missing_blobs.append(rel)
+            continue
+        try:
+            raw = zlib.decompress(blob.read_bytes())
+        except zlib.error:
+            corrupted_blobs.append(rel)
+            continue
+        if hashlib.sha256(raw).hexdigest() != sha:
+            corrupted_blobs.append(rel)
+            continue
+        verified_files += 1
+
+    vault_info = manifest.get("sensitiveVault")
+    vault_present = isinstance(vault_info, dict)
+    vault_verified = False
+    vault_error = ""
+    if vault_present:
+        vpath = snap_dir / str(vault_info.get("filename") or "sensitive.vault.enc")
+        if not vpath.is_file():
+            vault_error = "missing_vault_file"
+        elif hashlib.sha256(vpath.read_bytes()).hexdigest() != vault_info.get("sha256"):
+            vault_error = "vault_hash_mismatch"
+        elif passphrase:
+            try:
+                _decrypt_sensitive_vault(vpath, passphrase)
+                vault_verified = True
+            except (ValueError, RuntimeError) as exc:
+                vault_error = str(exc)
+
+    ok = not missing_blobs and not corrupted_blobs and not vault_error
+    return (0 if ok else 1), {
+        "ok": ok,
+        "snapshotId": manifest.get("snapshotId"),
+        "verifiedFiles": verified_files,
+        "missingBlobs": missing_blobs,
+        "corruptedBlobs": corrupted_blobs,
+        "vaultPresent": vault_present,
+        "vaultVerified": vault_verified,
+        "vaultError": vault_error,
+    }
+
+
+def cmd_restore(
+    *,
+    backup_dir: Path,
+    snapshot: str,
+    target_home: Path,
+    categories: list[str] | None,
+    include_sensitive: bool,
+    passphrase: str,
+    dry_run: bool,
+    verify: bool,
+    managed_policy_path: Path | None,
+    ai_disabled_marker: Path | None,
+    log_file: Path,
+) -> tuple[int, dict[str, Any]]:
+    try:
+        base, snap_dir = _resolve_snapshot_dir(backup_dir, snapshot)
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        return 1, {"ok": False, "error": "snapshot_not_found", "message": str(exc)}
+
+    manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+    files = manifest.get("files") or []
+    wanted_cats = set(categories) if categories else None
+
+    for item in files:
+        rel = str(item.get("relPath") or "")
+        if not _is_safe_rel_path(rel):
+            return 2, {"ok": False, "error": "unsafe_path", "path": rel, "message": f"Unsafe path in manifest: {rel}"}
+
+    policy_locked, lock_reason = _evaluate_host_policy_lock(
+        managed_policy_path=managed_policy_path,
+        ai_disabled_marker=ai_disabled_marker,
+    )
+
+    selected: list[dict[str, Any]] = []
+    skipped_policy: list[str] = []
+    for item in files:
+        cat = str(item.get("category") or "")
+        rel = str(item.get("relPath") or "")
+        if wanted_cats is not None and cat not in wanted_cats:
+            continue
+        if policy_locked and rel in ORG_POLICY_PROTECTED_RELPATHS:
+            skipped_policy.append(rel)
+            continue
+        selected.append(item)
+
+    vault_info = manifest.get("sensitiveVault")
+    vault_data: dict[str, bytes] = {}
+    if include_sensitive:
+        if not isinstance(vault_info, dict):
+            return 2, {"ok": False, "error": "vault_not_present", "message": "Snapshot does not contain a sensitive vault."}
+        if not passphrase:
+            return 2, {"ok": False, "error": "passphrase_required", "message": "Passphrase required to restore sensitive vault."}
+        vpath = snap_dir / str(vault_info.get("filename") or "sensitive.vault.enc")
+        try:
+            vault_data = _decrypt_sensitive_vault(vpath, passphrase)
+        except (ValueError, RuntimeError) as exc:
+            return 1, {"ok": False, "error": str(exc), "message": f"Vault decrypt failed: {exc}"}
+
+    if dry_run:
+        return 0, {
+            "ok": True,
+            "dryRun": True,
+            "snapshotId": manifest.get("snapshotId"),
+            "wouldRestoreFiles": len(selected),
+            "skippedPolicyProtected": skipped_policy,
+            "policyLocked": policy_locked,
+            "policyLockReason": lock_reason,
+            "wouldRestoreVaultMembers": [k for k in vault_data if not (policy_locked and k in ORG_POLICY_PROTECTED_RELPATHS)],
+        }
+
+    target_home = target_home.resolve()
+    target_home.mkdir(parents=True, exist_ok=True)
+    restored_checks: list[tuple[Path, str]] = []
+    for item in selected:
+        rel = str(item["relPath"])
+        sha = str(item["sha256"])
+        mode = int(item.get("mode") or 0o644)
+        blob = base / "objects" / sha[:2] / sha
+        if not blob.is_file():
+            return 1, {"ok": False, "error": "missing_blob", "path": rel}
+        raw = zlib.decompress(blob.read_bytes())
+        if hashlib.sha256(raw).hexdigest() != sha:
+            return 1, {"ok": False, "error": "corrupted_blob", "path": rel}
+
+        dst = (target_home / rel).resolve()
+        if not str(dst).startswith(str(target_home) + os.sep):
+            return 2, {"ok": False, "error": "unsafe_path", "path": rel}
+        _atomic_write_bytes(dst, raw, mode=mode & 0o777)
+        restored_checks.append((dst, sha))
+
+    restored_vault: list[str] = []
+    for rel, raw in vault_data.items():
+        if policy_locked and rel in ORG_POLICY_PROTECTED_RELPATHS:
+            if rel not in skipped_policy:
+                skipped_policy.append(rel)
+            continue
+        dst = (target_home / rel).resolve()
+        if not str(dst).startswith(str(target_home) + os.sep):
+            return 2, {"ok": False, "error": "unsafe_path", "path": rel}
+        _atomic_write_bytes(dst, raw, mode=0o600)
+        restored_checks.append((dst, hashlib.sha256(raw).hexdigest()))
+        restored_vault.append(rel)
+
+    verified_count = 0
+    if verify:
+        for dst, expected_sha in restored_checks:
+            if not dst.is_file() or hashlib.sha256(dst.read_bytes()).hexdigest() != expected_sha:
+                return 1, {"ok": False, "error": "post_restore_verify_failed", "path": str(dst)}
+            verified_count += 1
+
+    _append_history(
+        log_file,
+        "restore",
+        True,
+        f"Restored {len(restored_checks)} files from {manifest.get('snapshotId')}",
+        {"targetHome": str(target_home), "skippedPolicyProtected": skipped_policy, "verified": verify},
+    )
+    return 0, {
+        "ok": True,
+        "dryRun": False,
+        "snapshotId": manifest.get("snapshotId"),
+        "restoredFiles": len(selected),
+        "restoredVaultMembers": restored_vault,
+        "skippedPolicyProtected": skipped_policy,
+        "policyLocked": policy_locked,
+        "policyLockReason": lock_reason,
+        "verifiedFiles": verified_count if verify else 0,
+        "verifyOk": True if verify else None,
+    }
+
+
+def run_self_test() -> int:
+    with tempfile.TemporaryDirectory(prefix="nido-recovery-selftest-") as td:
+        root = Path(td)
+        log_file = root / "recovery.log"
+
+        # 1. Diagnose 4-bucket check (do not collapse notChecked into passed)
+        sample_doc = root / "doctor.json"
+        sample_doc.write_text(
+            json.dumps(
+                {
+                    "ok": False,
+                    "checks": [
+                        {"name": "OS Identity", "status": "PASS", "detail": "ok"},
+                        {"name": "AppArmor", "status": "WARN", "detail": "warn"},
+                        {"name": "Managed Policy", "status": "FAIL", "detail": "bad"},
+                        {"name": "Clock", "status": "INFO", "detail": "offline"},
+                    ],
+                    "summary": {"arch": "arm64"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        diag = cmd_diagnose(online=False, apt=False, sample_json=sample_doc)
+        assert diag["ok"] is False
+        assert diag["counts"]["errors"] == 1
+        assert diag["counts"]["warnings"] == 1
+        assert diag["counts"]["passed"] == 1
+        assert diag["counts"]["notChecked"] >= 2
+
+        # 2. repair-plan blocks protected package removal
+        bad_sim = root / "bad_sim.txt"
+        bad_sim.write_text("Remv nido-hub [0.3.10]\nConf nido-desktop-settings\n", encoding="utf-8")
+        plan_bad = cmd_repair_plan(sim_output_file=bad_sim, audit_output_file=sample_doc)
+        assert plan_bad["safeToRun"] is False and "nido-hub" in plan_bad["blockedProtectedRemovals"]
+        rc_apply, res_apply = cmd_repair_apply(yes=True, dry_run=False, log_file=log_file, sim_output_file=bad_sim, audit_output_file=sample_doc)
+        assert rc_apply == 2 and res_apply["error"] == "protected_package_removal_blocked"
+
+        # 3. Incremental backup, secret exclusion, disk space guard, encrypted vault & tamper check
+        home_src = root / "home_src"
+        (home_src / "Documents").mkdir(parents=True)
+        (home_src / ".config/ubuntu-nido").mkdir(parents=True)
+        (home_src / ".nidoai").mkdir(parents=True)
+        (home_src / ".ssh").mkdir(parents=True)
+        (home_src / "Documents/notes.txt").write_text("Hello NidoOS", encoding="utf-8")
+        (home_src / "Documents/api.key").write_text("SECRET_KEY_MATERIAL", encoding="utf-8")
+        (home_src / ".ssh/id_ed25519").write_text("PRIVATE", encoding="utf-8")
+        (home_src / ".config/ubuntu-nido/ai-policy.json").write_text(json.dumps({"aiEnabled": True}), encoding="utf-8")
+        (home_src / ".config/ubuntu-nido/account-profile.json").write_text(json.dumps({"email": "u@nido.test"}), encoding="utf-8")
+        (home_src / ".nidoai/.env.local").write_text("NIDOAI_ENABLED=1\n", encoding="utf-8")
+
+        dest = root / "backup_dest"
+        rc_space, res_space = cmd_backup(
+            dest_root=dest,
+            categories=["documents", "nido_config"],
+            home=home_src,
+            include_sensitive=False,
+            passphrase="",
+            dry_run=False,
+            max_free_bytes_override=128,
+            log_file=log_file,
+        )
+        assert rc_space == 1 and res_space["error"] == "insufficient_space"
+
+        rc_nopass, res_nopass = cmd_backup(
+            dest_root=dest,
+            categories=["documents"],
+            home=home_src,
+            include_sensitive=True,
+            passphrase="short",
+            dry_run=False,
+            max_free_bytes_override=None,
+            log_file=log_file,
+        )
+        assert rc_nopass == 2 and res_nopass["error"] == "passphrase_required"
+
+        pass_secret = "CorrectHorse99!"
+        rc_b1, res_b1 = cmd_backup(
+            dest_root=dest,
+            categories=["documents", "nido_config"],
+            home=home_src,
+            include_sensitive=True,
+            passphrase=pass_secret,
+            dry_run=False,
+            max_free_bytes_override=None,
+            log_file=log_file,
+        )
+        assert rc_b1 == 0 and res_b1["ok"] is True and res_b1["vaultIncluded"] is True, res_b1
+
+        # Second incremental run with one new file reuses existing blobs
+        (home_src / "Documents/extra.txt").write_text("Second run", encoding="utf-8")
+        rc_b2, res_b2 = cmd_backup(
+            dest_root=dest,
+            categories=["documents", "nido_config"],
+            home=home_src,
+            include_sensitive=False,
+            passphrase="",
+            dry_run=False,
+            max_free_bytes_override=None,
+            log_file=log_file,
+        )
+        assert rc_b2 == 0 and res_b2["reusedBlobs"] >= 2 and res_b2["newBlobs"] == 1, res_b2
+
+        # Verify encrypted snapshot #1
+        snap1 = res_b1["snapshotId"]
+        rc_v1, res_v1 = cmd_backup_verify(backup_dir=dest, snapshot=snap1, passphrase=pass_secret)
+        assert rc_v1 == 0 and res_v1["ok"] is True and res_v1["vaultVerified"] is True, res_v1
+        rc_v_bad, res_v_bad = cmd_backup_verify(backup_dir=dest, snapshot=snap1, passphrase="WrongPassphrase!")
+        assert rc_v_bad != 0 and res_v_bad["vaultError"] == "invalid_passphrase_or_tampered_vault", res_v_bad
+
+        # Verify restored files match and secrets were excluded from plaintext objects
+        home_clean = root / "home_clean"
+        rc_r1, res_r1 = cmd_restore(
+            backup_dir=dest,
+            snapshot=snap1,
+            target_home=home_clean,
+            categories=None,
+            include_sensitive=True,
+            passphrase=pass_secret,
+            dry_run=False,
+            verify=True,
+            managed_policy_path=root / "no-mpol.json",
+            ai_disabled_marker=root / "no-marker",
+            log_file=log_file,
+        )
+        assert rc_r1 == 0 and res_r1["verifyOk"] is True
+        assert (home_clean / "Documents/notes.txt").read_text() == "Hello NidoOS"
+        assert not (home_clean / "Documents/api.key").exists()
+        assert not (home_clean / ".ssh/id_ed25519").exists()
+        assert (home_clean / ".nidoai/.env.local").exists()
+
+        # 4. Restore into managed/locked machine MUST NOT overwrite ai-policy.json or .env.local
+        home_locked = root / "home_locked"
+        (home_locked / ".config/ubuntu-nido").mkdir(parents=True)
+        (home_locked / ".nidoai").mkdir(parents=True)
+        (home_locked / ".config/ubuntu-nido/ai-policy.json").write_text('{"aiEnabled":false}', encoding="utf-8")
+        mpol_exam = root / "exam-mpol.json"
+        mpol_exam.write_text(json.dumps({"schemaVersion": 1, "managed": True, "examMode": {"active": True}}), encoding="utf-8")
+        rc_rl, res_rl = cmd_restore(
+            backup_dir=dest,
+            snapshot=snap1,
+            target_home=home_locked,
+            categories=None,
+            include_sensitive=True,
+            passphrase=pass_secret,
+            dry_run=False,
+            verify=True,
+            managed_policy_path=mpol_exam,
+            ai_disabled_marker=root / "no-marker",
+            log_file=log_file,
+        )
+        assert rc_rl == 0 and res_rl["policyLocked"] is True
+        assert ".config/ubuntu-nido/ai-policy.json" in res_rl["skippedPolicyProtected"]
+        assert ".nidoai/.env.local" in res_rl["skippedPolicyProtected"]
+        assert json.loads((home_locked / ".config/ubuntu-nido/ai-policy.json").read_text())["aiEnabled"] is False
+
+        hist = cmd_history(log_file, limit=10)
+        assert hist["count"] >= 3
+
+    print("nido-recovery self-test passed (diagnose, repair-plan block, incremental dedup, OpenSSL vault + HMAC, restore verify & org-policy guard).")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="NidoOS standalone rescue, diagnostics, and backup tool.")
+    p.add_argument("--self-test", action="store_true", help="Run built-in unit self-tests")
+    sub = p.add_subparsers(dest="command")
+
+    p_diag = sub.add_parser("diagnose", help="Run system health check with 4-bucket status")
+    p_diag.add_argument("--online", action="store_true")
+    p_diag.add_argument("--apt", action="store_true")
+    p_diag.add_argument("--doctor-bin", default="")
+    p_diag.add_argument("--sample-json", type=Path, default=None)
+    p_diag.add_argument("--json", action="store_true")
+
+    p_plan = sub.add_parser("repair-plan", help="Preview package repair actions safely")
+    p_plan.add_argument("--sim-output-file", type=Path, default=None)
+    p_plan.add_argument("--audit-output-file", type=Path, default=None)
+    p_plan.add_argument("--json", action="store_true")
+
+    p_apply = sub.add_parser("repair-apply", help="Apply safe package repair (root required)")
+    p_apply.add_argument("--yes", action="store_true")
+    p_apply.add_argument("--dry-run", action="store_true")
+    p_apply.add_argument("--log-file", type=Path, default=_default_log_file())
+    p_apply.add_argument("--sim-output-file", type=Path, default=None)
+    p_apply.add_argument("--audit-output-file", type=Path, default=None)
+    p_apply.add_argument("--json", action="store_true")
+
+    p_bak = sub.add_parser("backup", help="Create incremental user backup")
+    p_bak.add_argument("--dest", type=Path, required=True)
+    p_bak.add_argument("--categories", default=",".join(DEFAULT_BACKUP_CATEGORIES))
+    p_bak.add_argument("--home", type=Path, default=Path.home())
+    p_bak.add_argument("--include-sensitive", action="store_true")
+    p_bak.add_argument("--passphrase-fd", type=int, default=None)
+    p_bak.add_argument("--passphrase-file", type=Path, default=None)
+    p_bak.add_argument("--dry-run", action="store_true")
+    p_bak.add_argument("--max-free-bytes-override", type=int, default=None)
+    p_bak.add_argument("--log-file", type=Path, default=_default_log_file())
+    p_bak.add_argument("--json", action="store_true")
+
+    p_ver = sub.add_parser("backup-verify", help="Verify backup snapshot blobs and optional encrypted vault")
+    p_ver.add_argument("--backup-dir", type=Path, required=True)
+    p_ver.add_argument("--snapshot", default="latest")
+    p_ver.add_argument("--passphrase-fd", type=int, default=None)
+    p_ver.add_argument("--passphrase-file", type=Path, default=None)
+    p_ver.add_argument("--json", action="store_true")
+
+    p_res = sub.add_parser("restore", help="Restore backup into target home directory")
+    p_res.add_argument("--backup-dir", type=Path, required=True)
+    p_res.add_argument("--snapshot", default="latest")
+    p_res.add_argument("--target-home", type=Path, required=True)
+    p_res.add_argument("--categories", default="")
+    p_res.add_argument("--include-sensitive", action="store_true")
+    p_res.add_argument("--passphrase-fd", type=int, default=None)
+    p_res.add_argument("--passphrase-file", type=Path, default=None)
+    p_res.add_argument("--dry-run", action="store_true")
+    p_res.add_argument("--verify", action="store_true")
+    p_res.add_argument("--managed-policy-path", type=Path, default=None)
+    p_res.add_argument("--ai-disabled-marker", type=Path, default=None)
+    p_res.add_argument("--log-file", type=Path, default=_default_log_file())
+    p_res.add_argument("--json", action="store_true")
+
+    p_hist = sub.add_parser("history", help="Show recent recovery & backup log entries")
+    p_hist.add_argument("--log-file", type=Path, default=_default_log_file())
+    p_hist.add_argument("--limit", type=int, default=20)
+    p_hist.add_argument("--json", action="store_true")
+
+    return p
+
+
+def _emit(data: dict[str, Any], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(data.get("message") or data.get("summary") or json.dumps(data, ensure_ascii=False))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return run_self_test()
+    if not args.command:
+        parser.print_help()
+        return 2
+
+    if args.command == "diagnose":
+        res = cmd_diagnose(online=args.online, apt=args.apt, doctor_bin=args.doctor_bin, sample_json=args.sample_json)
+        _emit(res, args.json)
+        return 0 if res.get("ok") else 1
+
+    if args.command == "repair-plan":
+        res = cmd_repair_plan(sim_output_file=args.sim_output_file, audit_output_file=args.audit_output_file)
+        _emit(res, args.json)
+        return 0 if res.get("safeToRun") else 2
+
+    if args.command == "repair-apply":
+        rc, res = cmd_repair_apply(
+            yes=args.yes,
+            dry_run=args.dry_run,
+            log_file=args.log_file,
+            sim_output_file=args.sim_output_file,
+            audit_output_file=args.audit_output_file,
+        )
+        _emit(res, args.json)
+        return rc
+
+    if args.command == "backup":
+        cats = [c.strip() for c in str(args.categories).split(",") if c.strip()]
+        pp = _read_passphrase(passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file) if args.include_sensitive else ""
+        rc, res = cmd_backup(
+            dest_root=args.dest,
+            categories=cats,
+            home=args.home.expanduser(),
+            include_sensitive=args.include_sensitive,
+            passphrase=pp,
+            dry_run=args.dry_run,
+            max_free_bytes_override=args.max_free_bytes_override,
+            log_file=args.log_file,
+        )
+        _emit(res, args.json)
+        return rc
+
+    if args.command == "backup-verify":
+        pp = _read_passphrase(passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file)
+        rc, res = cmd_backup_verify(backup_dir=args.backup_dir, snapshot=args.snapshot, passphrase=pp)
+        _emit(res, args.json)
+        return rc
+
+    if args.command == "restore":
+        cats = [c.strip() for c in str(args.categories).split(",") if c.strip()] or None
+        pp = _read_passphrase(passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file) if args.include_sensitive else ""
+        rc, res = cmd_restore(
+            backup_dir=args.backup_dir,
+            snapshot=args.snapshot,
+            target_home=args.target_home.expanduser(),
+            categories=cats,
+            include_sensitive=args.include_sensitive,
+            passphrase=pp,
+            dry_run=args.dry_run,
+            verify=args.verify,
+            managed_policy_path=args.managed_policy_path,
+            ai_disabled_marker=args.ai_disabled_marker,
+            log_file=args.log_file,
+        )
+        _emit(res, args.json)
+        return rc
+
+    if args.command == "history":
+        res = cmd_history(args.log_file, limit=args.limit)
+        _emit(res, args.json)
+        return 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

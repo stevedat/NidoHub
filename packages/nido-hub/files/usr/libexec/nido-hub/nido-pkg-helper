@@ -155,6 +155,16 @@ INST_UPGRADE_RE = re.compile(
 REMV_PKG_RE = re.compile(r"^Remv\s+([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?\b")
 
 
+def find_protected_removals_in_sim(sim_stdout: str) -> list[str]:
+    """Return protected core packages that an apt-get simulation proposes to remove."""
+    blocked: list[str] = []
+    for raw_line in (sim_stdout or "").splitlines():
+        m_rem = REMV_PKG_RE.match(raw_line.strip())
+        if m_rem and m_rem.group(1) in PROTECTED_PACKAGES and m_rem.group(1) not in blocked:
+            blocked.append(m_rem.group(1))
+    return blocked
+
+
 def classify_apt_update_origin(pkg_name: str, origin: str) -> str:
     o = origin.strip().lower()
     pkg = pkg_name.strip().lower()
@@ -837,11 +847,7 @@ def main(argv: list[str] | None = None) -> int:
                 env=sim_env,
                 timeout=30,
             )
-            blocked_remv: list[str] = []
-            for raw_line in (sim_scoped.stdout or "").splitlines():
-                m_rem = REMV_PKG_RE.match(raw_line.strip())
-                if m_rem and m_rem.group(1) in PROTECTED_PACKAGES and m_rem.group(1) not in blocked_remv:
-                    blocked_remv.append(m_rem.group(1))
+            blocked_remv = find_protected_removals_in_sim(sim_scoped.stdout or "")
             if blocked_remv:
                 raise ValueError(
                     _tx(
@@ -902,6 +908,24 @@ def main(argv: list[str] | None = None) -> int:
             if args.dry_run:
                 emit_progress("done", 100, False, "Dry-run OK: repair-apt")
                 return 0
+            if shutil.which("apt-get"):
+                sim_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
+                sim_rep = subprocess.run(
+                    ["apt-get", "-s", "-o", "Debug::NoLocking=true", "install", "-f"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=sim_env,
+                    timeout=30,
+                )
+                blocked_rep = find_protected_removals_in_sim(sim_rep.stdout or "")
+                if blocked_rep:
+                    raise ValueError(
+                        _tx(
+                            f"Thao tác sửa lỗi bị chặn vì ảnh hưởng thành phần hệ thống NidoOS: {', '.join(blocked_rep)}",
+                            f"Repair blocked because it would remove core NidoOS components: {', '.join(blocked_rep)}",
+                        )
+                    )
             emit_progress("apt-repair", 15, False, _tx("Đang kiểm tra và hoàn tất cài đặt còn dang dở...", "Finishing pending installations..."))
             rc1 = _run_apt_streaming(["dpkg", "--configure", "-a"], "apt-repair", 15, 55)
             emit_progress("apt-repair", 56, False, _tx("Đang tự động sửa lỗi phụ thuộc ứng dụng...", "Repairing app dependencies..."))
