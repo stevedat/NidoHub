@@ -31,9 +31,9 @@
       <description>Exposes one-click Word, Excel, and Presentation actions in the Nido menu and Quick Settings.</description>
     </key>
     <key name="show-nidobox-pill" type="b">
-      <default>false</default>
-      <summary>Show experimental NidoBox top-bar indicator</summary>
-      <description>Opt-in NidoBox indicator inside Nido Calm Shell; nidobox-tray restores the stock indicator automatically when disabled.</description>
+      <default>true</default>
+      <summary>Show NidoBox top-bar indicator</summary>
+      <description>Unified NidoBox indicator inside Nido Calm Shell; nidobox-tray restores the fallback indicator automatically if disabled or if Shell restarts.</description>
     </key>
     <key name="show-senboard-chip" type="b">
       <default>false</default>

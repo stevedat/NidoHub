@@ -10,7 +10,6 @@ import {
     launchNidoOffice,
     openNidoHub,
     runNidoBoxTrayAction,
-    spawnDetached,
     tr,
     vBoxProps,
 } from './compat.js';
@@ -59,20 +58,6 @@ class NidoMenuButton extends PanelMenu.Button {
         return btn;
     }
 
-    _makeFooterIcon(iconName, tooltip, onClick) {
-        const btn = new St.Button({
-            style_class: 'nido-footer-icon-btn',
-            can_focus: true,
-            accessible_name: tooltip,
-        });
-        btn.set_child(new St.Icon({icon_name: iconName, icon_size: 15}));
-        btn.connect('clicked', () => {
-            this.menu.close();
-            onClick();
-        });
-        return btn;
-    }
-
     _buildMenu() {
         this.menu.removeAll();
 
@@ -84,14 +69,15 @@ class NidoMenuButton extends PanelMenu.Button {
 
         const root = new St.BoxLayout(vBoxProps({style_class: 'nido-menu-root'}));
 
-        // Nido Menu owns apps & frequent workspace destinations (canonical names shared with Hub/Quick Bar)
+        // Nido Menu owns core Nido apps & workspace destinations only.
+        // System Settings, Lock, Log out, and Power stay solely in GNOME Quick Settings (zero duplication).
         const tiles = [
             ['nidoos-symbolic', 'preferences-desktop-apps-symbolic', 'NidoHub', () => openNidoHub('assistant'), true],
             ['nidooffice-symbolic', 'x-office-document-symbolic', 'NidoOffice', () => launchNidoOffice(), false],
             ['nidobox-symbolic', 'applets-screenshooter-symbolic', 'NidoBox', () => runNidoBoxTrayAction('open_nidobox'), false],
+            ['view-app-grid-symbolic', 'system-software-install-symbolic', tr('Ứng dụng', 'Apps'), () => openNidoHub('apps'), false],
             ['preferences-desktop-appearance-symbolic', 'preferences-desktop-theme-symbolic', tr('Giao diện', 'Appearance'), () => openNidoHub('nidohub://appearance'), false],
             ['document-revert-symbolic', 'edit-undo-symbolic', tr('Kiểm tra & khôi phục', 'Recovery'), () => openNidoHub('nidohub://recovery'), false],
-            ['preferences-system-symbolic', 'emblem-system-symbolic', tr('Cài đặt hệ thống', 'System Settings'), () => spawnDetached(['gnome-control-center']), false],
         ];
 
         for (let i = 0; i < tiles.length; i += 2) {
@@ -110,9 +96,6 @@ class NidoMenuButton extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
         footer.add_child(brand);
-        footer.add_child(this._makeFooterIcon('system-lock-screen-symbolic', tr('Khóa màn hình', 'Lock screen'), () => spawnDetached(['loginctl', 'lock-session'])));
-        footer.add_child(this._makeFooterIcon('system-log-out-symbolic', tr('Đăng xuất', 'Log out'), () => spawnDetached(['gnome-session-quit', '--logout'])));
-        footer.add_child(this._makeFooterIcon('system-shutdown-symbolic', tr('Tắt máy', 'Power off'), () => spawnDetached(['gnome-session-quit', '--power-off'])));
         root.add_child(footer);
 
         item.add_child(root);

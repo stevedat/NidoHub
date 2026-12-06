@@ -573,12 +573,24 @@ def render_nidofleet_badge_rgba(size: int) -> bytearray:
     return _apply_squircle_badge_rgba(rgb, size)
 
 
-def render_calm_silk_wallpaper(width: int, height: int, *, dark: bool = True) -> bytearray:
-    """Render an anti-banded architectural layered silk-wave wallpaper (Obsidian & Jade / Mist Slate)."""
+def render_calm_silk_wallpaper(
+    width: int,
+    height: int,
+    *,
+    dark: bool = True,
+    palette: str = "jade",
+) -> bytearray:
+    """Render an anti-banded architectural layered silk-wave wallpaper.
+
+    Palettes:
+      - ``jade``: Obsidian & Jade (dark) / Mist Slate (light) — primary NidoOS identity.
+      - ``slate``: Deep Ocean Slate (dark) / Soft Morning Slate (light) — neutral companion.
+    """
     gw, gh = 240, 135
     grid_r = [0.0] * (gw * gh)
     grid_g = [0.0] * (gw * gh)
     grid_b = [0.0] * (gw * gh)
+    is_slate = palette == "slate"
 
     sin = math.sin
     cos = math.cos
@@ -593,51 +605,71 @@ def render_calm_silk_wallpaper(width: int, height: int, *, dark: bool = True) ->
             # Diagonal deep canvas gradient (quiet top edge for floating pills)
             t = 0.58 * v + 0.42 * u
             if dark:
-                r = 8.5 + 8.5 * t
-                g = 14.0 + 14.5 * t
-                b = 20.5 + 16.5 * t
+                if is_slate:
+                    r = 10.0 + 10.5 * t
+                    g = 13.5 + 13.5 * t
+                    b = 20.5 + 19.5 * t
+                else:
+                    r = 8.5 + 8.5 * t
+                    g = 14.0 + 14.5 * t
+                    b = 20.5 + 16.5 * t
             else:
-                r = 241.0 - 21.0 * t
-                g = 246.0 - 15.0 * t
-                b = 245.0 - 14.0 * t
+                if is_slate:
+                    r = 238.0 - 18.0 * t
+                    g = 242.0 - 16.0 * t
+                    b = 247.0 - 13.0 * t
+                else:
+                    r = 241.0 - 21.0 * t
+                    g = 246.0 - 15.0 * t
+                    b = 245.0 - 14.0 * t
 
-            # Soft atmospheric jade horizon bloom (off-center right, keeping top bar & center quiet)
-            dx1 = (u - 0.72) * 1.05
-            dy1 = (v - 0.56) * 1.25
+            # Soft atmospheric horizon bloom (off-center right, keeping top bar & center quiet)
+            phase = 0.55 if is_slate else 0.0
+            dx1 = (u - (0.68 if is_slate else 0.72)) * 1.05
+            dy1 = (v - (0.52 if is_slate else 0.56)) * 1.25
             bloom1 = exp(-(dx1 * dx1 + dy1 * dy1) * 2.6)
 
-            # Secondary cool slate-teal counterbalance bloom (lower-left)
-            dx2 = (u - 0.22) * 1.05
+            # Secondary cool counterbalance bloom (lower-left)
+            dx2 = (u - (0.26 if is_slate else 0.22)) * 1.05
             dy2 = (v - 0.80) * 1.30
             bloom2 = exp(-(dx2 * dx2 + dy2 * dy2) * 2.8)
 
             # Three overlapping architectural silk strata (calm layered waves matching Stitch spec)
-            c1 = 0.48 - 0.11 * sin(u * 2.45 + 0.30) + 0.03 * cos(u * 4.4)
+            c1 = 0.48 - 0.11 * sin(u * 2.45 + 0.30 + phase) + 0.03 * cos(u * 4.4)
             d1 = v - c1
             fold1 = 1.0 / (1.0 + exp(-d1 * 28.0))
             rim1 = exp(-(d1 * d1) * 900.0)
             glow1 = exp(-(d1 * d1) * 28.0)
 
-            c2 = 0.67 - 0.12 * sin(u * 2.15 - 0.75) - 0.025 * sin(u * 4.8 + 0.9)
+            c2 = 0.67 - 0.12 * sin(u * 2.15 - 0.75 + phase) - 0.025 * sin(u * 4.8 + 0.9)
             d2 = v - c2
             fold2 = 1.0 / (1.0 + exp(-d2 * 26.0))
             rim2 = exp(-(d2 * d2) * 820.0)
             glow2 = exp(-(d2 * d2) * 24.0)
 
-            c3 = 0.84 - 0.08 * cos(u * 2.35 + 0.55) + 0.018 * sin(u * 4.1)
+            c3 = 0.84 - 0.08 * cos(u * 2.35 + 0.55 + phase) + 0.018 * sin(u * 4.1)
             d3 = v - c3
             fold3 = 1.0 / (1.0 + exp(-d3 * 24.0))
             rim3 = exp(-(d3 * d3) * 760.0)
 
             if dark:
-                r += 4.5 * bloom1 + 2.5 * bloom2 + 2.0 * glow1 + 2.5 * glow2
-                g += 22.0 * bloom1 + 14.0 * bloom2 + 9.0 * glow1 + 11.0 * glow2
-                b += 22.0 * bloom1 + 17.0 * bloom2 + 10.0 * glow1 + 12.0 * glow2
+                if is_slate:
+                    r += 7.5 * bloom1 + 4.5 * bloom2 + 3.0 * glow1 + 3.5 * glow2
+                    g += 13.5 * bloom1 + 9.5 * bloom2 + 6.5 * glow1 + 7.5 * glow2
+                    b += 24.0 * bloom1 + 17.5 * bloom2 + 11.5 * glow1 + 13.0 * glow2
 
-                # Layered deep jade strata + whisper-thin specular ridge (zero bright glare behind UI)
-                r += 3.0 * fold1 - 2.0 * fold2 + 4.0 * fold3 + 4.0 * rim1 + 4.5 * rim2 + 3.5 * rim3
-                g += 13.0 * fold1 + 10.0 * fold2 + 11.0 * fold3 + 15.0 * rim1 + 16.0 * rim2 + 13.0 * rim3
-                b += 14.0 * fold1 + 11.0 * fold2 + 11.0 * fold3 + 14.0 * rim1 + 15.0 * rim2 + 12.0 * rim3
+                    r += 5.0 * fold1 + 1.5 * fold2 + 4.5 * fold3 + 6.5 * rim1 + 7.0 * rim2 + 5.5 * rim3
+                    g += 9.0 * fold1 + 7.5 * fold2 + 8.5 * fold3 + 11.0 * rim1 + 12.0 * rim2 + 9.5 * rim3
+                    b += 15.5 * fold1 + 12.5 * fold2 + 12.5 * fold3 + 16.5 * rim1 + 17.5 * rim2 + 14.0 * rim3
+                else:
+                    r += 4.5 * bloom1 + 2.5 * bloom2 + 2.0 * glow1 + 2.5 * glow2
+                    g += 22.0 * bloom1 + 14.0 * bloom2 + 9.0 * glow1 + 11.0 * glow2
+                    b += 22.0 * bloom1 + 17.0 * bloom2 + 10.0 * glow1 + 12.0 * glow2
+
+                    # Layered deep jade strata + whisper-thin specular ridge (zero bright glare behind UI)
+                    r += 3.0 * fold1 - 2.0 * fold2 + 4.0 * fold3 + 4.0 * rim1 + 4.5 * rim2 + 3.5 * rim3
+                    g += 13.0 * fold1 + 10.0 * fold2 + 11.0 * fold3 + 15.0 * rim1 + 16.0 * rim2 + 13.0 * rim3
+                    b += 14.0 * fold1 + 11.0 * fold2 + 11.0 * fold3 + 14.0 * rim1 + 15.0 * rim2 + 12.0 * rim3
 
                 # Subtle calm vignette keeping top pills & dock ultra-legible
                 vx = (u - 0.5) * 2.0
@@ -647,13 +679,22 @@ def render_calm_silk_wallpaper(width: int, height: int, *, dark: bool = True) ->
                 g *= vig
                 b *= vig
             else:
-                r += -16.0 * bloom1 - 10.0 * bloom2 - 4.0 * glow1
-                g += -3.0 * bloom1 - 2.5 * bloom2 + 1.5 * glow1
-                b += -4.0 * bloom1 - 2.0 * bloom2 + 1.0 * glow1
+                if is_slate:
+                    r += -12.0 * bloom1 - 8.0 * bloom2 - 3.0 * glow1
+                    g += -7.5 * bloom1 - 5.0 * bloom2 - 1.0 * glow1
+                    b += -1.5 * bloom1 - 1.0 * bloom2 + 2.0 * glow1
 
-                r += -15.0 * fold1 - 12.0 * fold2 - 9.0 * fold3 + 10.0 * rim1 + 9.0 * rim2 + 8.0 * rim3
-                g += -5.5 * fold1 - 5.0 * fold2 - 4.5 * fold3 + 12.0 * rim1 + 11.0 * rim2 + 9.0 * rim3
-                b += -6.5 * fold1 - 6.0 * fold2 - 5.0 * fold3 + 11.0 * rim1 + 10.0 * rim2 + 9.0 * rim3
+                    r += -13.0 * fold1 - 10.5 * fold2 - 8.0 * fold3 + 9.0 * rim1 + 8.5 * rim2 + 7.5 * rim3
+                    g += -9.0 * fold1 - 7.5 * fold2 - 6.0 * fold3 + 10.5 * rim1 + 9.5 * rim2 + 8.5 * rim3
+                    b += -4.5 * fold1 - 4.0 * fold2 - 3.5 * fold3 + 12.0 * rim1 + 11.0 * rim2 + 9.5 * rim3
+                else:
+                    r += -16.0 * bloom1 - 10.0 * bloom2 - 4.0 * glow1
+                    g += -3.0 * bloom1 - 2.5 * bloom2 + 1.5 * glow1
+                    b += -4.0 * bloom1 - 2.0 * bloom2 + 1.0 * glow1
+
+                    r += -15.0 * fold1 - 12.0 * fold2 - 9.0 * fold3 + 10.0 * rim1 + 9.0 * rim2 + 8.0 * rim3
+                    g += -5.5 * fold1 - 5.0 * fold2 - 4.5 * fold3 + 12.0 * rim1 + 11.0 * rim2 + 9.0 * rim3
+                    b += -6.5 * fold1 - 6.0 * fold2 - 5.0 * fold3 + 11.0 * rim1 + 10.0 * rim2 + 9.0 * rim3
 
             idx = row_off + gx
             grid_r[idx] = r
@@ -732,15 +773,23 @@ def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
     write_rgb_png(p_sp, w, h, sp)
     generated.append(p_sp)
 
-    # 3. GNOME desktop wallpapers (1920x1080) — Calm Obsidian & Jade (dark) + Mist Slate (light)
+    # 3. GNOME desktop wallpapers (1920x1080) — Jade Silk + Deep Slate adaptive light/dark pairs
     w, h = 1920, 1080
     p_wp = out_dir / "wallpaper.png"
-    write_rgb_png(p_wp, w, h, render_calm_silk_wallpaper(w, h, dark=True))
+    write_rgb_png(p_wp, w, h, render_calm_silk_wallpaper(w, h, dark=True, palette="jade"))
     generated.append(p_wp)
 
     p_wp_light = out_dir / "wallpaper-light.png"
-    write_rgb_png(p_wp_light, w, h, render_calm_silk_wallpaper(w, h, dark=False))
+    write_rgb_png(p_wp_light, w, h, render_calm_silk_wallpaper(w, h, dark=False, palette="jade"))
     generated.append(p_wp_light)
+
+    p_wp_slate = out_dir / "wallpaper-slate.png"
+    write_rgb_png(p_wp_slate, w, h, render_calm_silk_wallpaper(w, h, dark=True, palette="slate"))
+    generated.append(p_wp_slate)
+
+    p_wp_slate_light = out_dir / "wallpaper-slate-light.png"
+    write_rgb_png(p_wp_slate_light, w, h, render_calm_silk_wallpaper(w, h, dark=False, palette="slate"))
+    generated.append(p_wp_slate_light)
 
     # 4. Transparent RGBA32 NidoOS logo (160x160) for initrd Plymouth overlay, GDM & About
     p_logo = out_dir / "nidoos-logo.png"

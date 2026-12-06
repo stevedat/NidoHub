@@ -120,6 +120,20 @@ DISTRIB_CODENAME=${UBUNTU_CODENAME}
 DISTRIB_DESCRIPTION="NidoOS ${NIDO_VERSION} LTS"
 LSBREL
 
+for _iss in /etc/issue /etc/issue.net; do
+  _iss_div="${_iss}.ubuntu"
+  if ! dpkg-divert --list "$_iss" 2>/dev/null | grep -Fq "$_iss_div"; then
+    if [ -e "$_iss" ]; then
+      dpkg-divert --local --rename --divert "$_iss_div" --add "$_iss" >/dev/null 2>&1 || true
+    else
+      dpkg-divert --local --no-rename --divert "$_iss_div" --add "$_iss" >/dev/null 2>&1 || true
+    fi
+  fi
+done
+unset _iss _iss_div
+printf 'NidoOS %s LTS \\n \\l\n\n' "${NIDO_VERSION}" > /etc/issue
+printf 'NidoOS %s LTS\n' "${NIDO_VERSION}" > /etc/issue.net
+
 if [ -d /etc/dconf/db/local.d ]; then
   dconf compile /etc/dconf/db/local /etc/dconf/db/local.d >/dev/null 2>&1 || dconf update >/dev/null 2>&1 || true
 fi

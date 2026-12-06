@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.12"
+NIDO_HUB_VERSION = "0.3.13"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -434,14 +434,14 @@ def set_nido_shell_enabled(enabled: bool, runner: Any = None) -> bool:
 def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
     """Read current Nido Shell & desktop appearance preferences safely (cross-platform defaults)."""
     prefs: dict[str, Any] = {
-        "nido_shell_enabled": False,
+        "nido_shell_enabled": True,
         "color_scheme": "prefer-dark",
         "bar_style": "floating-pills",
         "enable-blur": False,
         "show-workspace-dots": True,
         "show-quick-bar-button": True,
         "show-quick-create": False,
-        "show-nidobox-pill": False,
+        "show-nidobox-pill": True,
         "show-senboard-chip": False,
         "show-ai-quick-toggle": True,
         "compact-dock": True,
@@ -6363,16 +6363,6 @@ def run_gtk_app(
                         pass
 
                 style_grp = _make_group(title="Giao diện & Thanh menu")
-                shell_optin_row = _make_plain_row(
-                    Adw.SwitchRow(),
-                    "Thanh menu Nido Calm Shell (Thử nghiệm)",
-                    "Giữ nguyên các tiện ích GNOME khác; có thể cần đăng nhập lại sau khi nâng cấp.",
-                )
-                restore_stock_btn = Gtk.Button(label=tr("Khôi phục giao diện gốc"), valign=Gtk.Align.CENTER)
-                restore_stock_btn.add_css_class("nido-choice-tile")
-                shell_optin_row.add_suffix(restore_stock_btn)
-                style_grp.add(shell_optin_row)
-
                 theme_row = _make_plain_row(Adw.ActionRow(), "Chế độ màu")
                 theme_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
                 btn_theme_dark = Gtk.Button(label=tr("Tối"))
@@ -6401,8 +6391,7 @@ def run_gtk_app(
                     ("show-workspace-dots", "Chấm không gian"),
                     ("show-quick-bar-button", "Tìm nhanh (Super+K)"),
                     ("show-ai-quick-toggle", "Nút NidoAI trong menu nhanh"),
-                    ("show-nidobox-pill", "NidoBox trên thanh menu (Thử nghiệm)"),
-                    ("show-senboard-chip", "Chỉ báo SenBoard phụ (Thử nghiệm)"),
+                    ("show-nidobox-pill", "NidoBox trên thanh menu"),
                     ("compact-dock", "Dock gọn nổi"),
                 ):
                     sw_r = _make_plain_row(Adw.SwitchRow(), stitle)
@@ -6444,12 +6433,6 @@ def run_gtk_app(
                     _shell_prefs_syncing[0] = True
                     try:
                         cur = read_shell_ui_prefs()
-                        shell_on = bool(cur.get("nido_shell_enabled", False))
-                        shell_optin_row.set_active(shell_on)
-                        restore_stock_btn.set_sensitive(shell_on)
-                        bar_row.set_sensitive(shell_on)
-                        bar_items_grp.set_sensitive(shell_on)
-
                         is_dark = cur["color_scheme"] == "prefer-dark"
                         is_pills = cur["bar_style"] != "solid"
                         for btn_w, active in (
@@ -6466,21 +6449,6 @@ def run_gtk_app(
                             sw_w.set_active(bool(cur.get(sk, False)))
                     finally:
                         _shell_prefs_syncing[0] = False
-
-                def _on_shell_optin_changed(widget: Any, _pspec: Any) -> None:
-                    if _shell_prefs_syncing[0]:
-                        return
-                    set_nido_shell_enabled(bool(widget.get_active()))
-                    _refresh_appearance_panel()
-
-                def _restore_stock_shell() -> None:
-                    set_nido_shell_enabled(False)
-                    apply_shell_ui_pref("show-nidobox-pill", False)
-                    apply_shell_ui_pref("show-senboard-chip", False)
-                    _refresh_appearance_panel()
-
-                shell_optin_row.connect("notify::active", _on_shell_optin_changed)
-                restore_stock_btn.connect("clicked", lambda _b: _restore_stock_shell())
 
                 def _set_theme(val: str) -> None:
                     apply_shell_ui_pref("color_scheme", val)
@@ -9900,6 +9868,13 @@ def run_gtk_app(
                         "Giao diện", "Tối", "Sáng",
                         _ob_init_prefs["color_scheme"] == "prefer-dark",
                         lambda is_dark: apply_shell_ui_pref("color_scheme", "prefer-dark" if is_dark else "default"),
+                    )
+                )
+                ob_quick_bar.append(
+                    _make_ob_pair(
+                        "Thanh menu", "Nổi", "Liền",
+                        _ob_init_prefs["bar_style"] != "solid",
+                        lambda is_pills: apply_shell_ui_pref("bar-style", "floating-pills" if is_pills else "solid"),
                     )
                 )
                 ob_quick_bar.append(

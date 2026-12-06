@@ -63,7 +63,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     python3 "${SCRIPT_DIR}/compile_hub_cython.py" \
       --arch "$a" \
       --target all \
-      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.12_${a}.deb" \
+      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.13_${a}.deb" \
       --dry-run
     bash "${SCRIPT_DIR}/build_gateway_sea.sh" "$a" "${REPO_ROOT}/packages/dist/native/${a}" --dry-run
   done
@@ -140,7 +140,7 @@ assemble_native_debs() {
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-hub_0.3.12${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-hub_0.3.13${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 2. Native nidoai-gateway_<ver>_<arch>.deb (Sealed V8 bytecode + AES-256-GCM SEA ELF, zero raw JS)
   local gw_work="${work_tmp}/nidoai-gateway"
@@ -214,6 +214,7 @@ PY
   else
     mkdir -p "${st_extra}/usr/share/backgrounds/ubuntu-nido" "${st_extra}/usr/share/pixmaps" \
       "${st_extra}/usr/share/icons/hicolor" "${st_extra}/usr/share/desktop-provision" \
+      "${st_extra}/usr/local/share/applications" \
       "${st_extra}/usr/bin" "${st_extra}/usr/libexec/ubuntu-nido"
     python3 "${REPO_ROOT}/branding/generate-assets.py"
     python3 "${REPO_ROOT}/branding/generate-assets.py" --desktop-provision-dir "${st_extra}/usr/share/desktop-provision"
@@ -223,8 +224,34 @@ PY
       "${st_extra}/usr/share/backgrounds/ubuntu-nido/wallpaper.png"
     cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png" \
       "${st_extra}/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png"
+    cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-slate.png" \
+      "${st_extra}/usr/share/backgrounds/ubuntu-nido/wallpaper-slate.png"
+    cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-slate-light.png" \
+      "${st_extra}/usr/share/backgrounds/ubuntu-nido/wallpaper-slate-light.png"
     cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/nidoos-logo.png" \
       "${st_extra}/usr/share/pixmaps/nidoos-logo.png"
+    local hidden_desktop
+    for hidden_desktop in \
+      thunderbird_thunderbird.desktop \
+      snap-store_snap-store.desktop \
+      desktop-security-center_desktop-security-center.desktop \
+      firefox_firefox.desktop \
+      yelp.desktop \
+      org.gnome.Yelp.desktop \
+      software-properties-gtk.desktop \
+      software-properties-drivers.desktop \
+      software-properties-livepatch.desktop \
+      update-manager.desktop \
+      apport-gtk.desktop \
+      gnome-initial-setup.desktop \
+      ubuntu-report-on-upgrade.desktop \
+      ibus-setup-Unikey.desktop \
+      ibus-setup-hangul.desktop \
+      org.freedesktop.IBus.Setup.desktop \
+      im-config.desktop; do
+      printf '[Desktop Entry]\nType=Application\nHidden=true\nNoDisplay=true\n' \
+        > "${st_extra}/usr/local/share/applications/${hidden_desktop}"
+    done
     cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/bin/nido-telemetry" "${st_extra}/usr/bin/nido-telemetry"
     cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray"
     python3 "${REPO_ROOT}/scripts/harden_dist.py" "${st_extra}/usr/bin/nido-telemetry" "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray"
@@ -239,7 +266,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.50${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.51${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 6. Native nidooffice-cli_<ver>_<arch>.deb (Cython _engine_native.so + thin shim)
   local oc_work="${work_tmp}/nidooffice-cli"

@@ -68,6 +68,10 @@ PRUNE_PATTERNS=(
   # (only a Recommends of ubuntu-desktop-minimal; apport/whoopsie are masked;
   # QA/developers can opt back in anytime via: sudo apt install kdump-tools).
   'kdump-tools'
+  # Pure telemetry packages (Recommends only of ubuntu-desktop-minimal; never add
+  # ubuntu-wallpapers since gnome-shell hard-Depends on it).
+  'ubuntu-report'
+  'ubuntu-insights'
 )
 
 if dpkg -s ptyxis >/dev/null 2>&1; then
@@ -123,6 +127,36 @@ if [ -e /usr/share/applications/gnome-ubuntu-panel.desktop ]; then
   fi
   rm -f /usr/share/applications/gnome-ubuntu-panel.desktop
 fi
+
+# Hide stock Ubuntu/GNOME wallpaper catalogs cleanly via dpkg-divert so Settings
+# only shows NidoOS wallpapers (gnome-shell hard-Depends on ubuntu-wallpapers).
+mkdir -p /var/lib/ubuntu-nido/disabled
+if [ -d /usr/share/gnome-background-properties ]; then
+  for _bg_xml in /usr/share/gnome-background-properties/*.xml; do
+    [ -e "$_bg_xml" ] || continue
+    _bg_base="$(basename "$_bg_xml")"
+    [ "$_bg_base" = "nidoos-wallpapers.xml" ] && continue
+    _bg_div="/var/lib/ubuntu-nido/disabled/bg-${_bg_base}"
+    if ! dpkg-divert --list "$_bg_xml" 2>/dev/null | grep -Fq "$_bg_div"; then
+      dpkg-divert --local --rename --divert "$_bg_div" --add "$_bg_xml" >/dev/null 2>&1 || true
+    fi
+    rm -f "$_bg_xml"
+  done
+  unset _bg_xml _bg_base _bg_div
+fi
+
+# Silence Ubuntu-branded SSH/TTY MOTD promo & upgrade nag scripts
+for _motd_script in \
+  /etc/update-motd.d/10-help-text \
+  /etc/update-motd.d/50-motd-news \
+  /etc/update-motd.d/91-contract-ua-esm-status \
+  /etc/update-motd.d/91-release-upgrade \
+  /etc/update-motd.d/95-hwe-eol; do
+  if [ -f "$_motd_script" ]; then
+    chmod -x "$_motd_script" >/dev/null 2>&1 || true
+  fi
+done
+unset _motd_script
 
 # Disable Ubuntu Pro, Ubuntu Insights, Ubuntu Report, Whoopsie, Apport,
 # gnome-initial-setup (clashes with NidoHub onboarding), and update-notifier popups

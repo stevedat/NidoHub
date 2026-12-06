@@ -26,12 +26,14 @@ Canonical spec & maturity status: `docs/DESIGN_SYSTEM.md`.
    - **NEVER** guess `nidobox/session.json` paths or invent `--record`/`--share`/`--cast` CLI flags.
    - Query `nidobox-tray --status-json` and execute only `nidobox-tray --action <name>` actions (`capture`, `open_nidobox`, `stop_drop`, `stop_live`, `stop_kvm`, `copy_drop_url`, `copy_cast_url`).
    - `nidobox-tray` must remain resident and automatically re-advertise its SNI/DBusMenu icon within seconds if `nido-shell` is disabled, `show-nidobox-pill` turns `false`, or GNOME Shell exits unexpectedly (`_should_advertise_sni`).
-4. **Opt-in Default & Non-Destructive Extension Enable/Disable:**
-   - Keep `nido-shell@nidoholdings.com` **excluded** from `00-ubuntu-nido-settings` `enabled-extensions` until live VM verification on `noble` + `resolute` passes.
-   - When toggling `nido-shell` in NidoHub (`set_nido_shell_enabled`), always preserve every other user extension in `org.gnome.shell enabled-extensions` / `disabled-extensions`.
-5. **No Guessed App CLI Flags / Canonical Naming:**
+4. **Default-Enabled Shell with CLI Escape Hatch & Non-Destructive Helpers:**
+   - `nido-shell@nidoholdings.com` and `show-nidobox-pill=true` are enabled by default in `00-ubuntu-nido-settings` (and `org.nidoholdings.shell.gschema.xml` for `show-nidobox-pill`). **NEVER** lock `enabled-extensions` in dconf locks so `gnome-extensions disable nido-shell@nidoholdings.com` / `nido-doctor` remains a safe recovery hatch.
+   - Keep `read_nido_shell_enabled()` / `set_nido_shell_enabled()` in NidoHub preserving every other user extension in `org.gnome.shell enabled-extensions` / `disabled-extensions`, while keeping the normal NidoHub `Giao diện` UI clean (no `(Thử nghiệm)` switches or duplicate keyboard toggles).
+5. **No Guessed App CLI Flags / Zero Duplicate Controls:**
    - Never invoke unverified app flags (like guessed `--new document` on `nidooffice-desktop`).
-   - De-duplicate UI roles: Nido Menu opens apps & destinations; Quick Bar (`Super+K`) searches; Quick Settings holds quick toggles (`NidoAI`) + status only; NidoHub holds full config.
+   - De-duplicate UI roles strictly: Nido Menu owns core Nido destinations only (`NidoHub`, `NidoOffice`, `NidoBox`, `Ứng dụng`, `Giao diện`, `Kiểm tra & khôi phục` — NEVER duplicate Lock/Logout/Power/System Settings); Quick Bar (`Super+K`) searches; Quick Settings owns Lock/Power/Settings gear + quick `NidoAI` toggle; NidoHub owns full config.
+6. **Clean NidoOS Branding & Wallpaper Catalog:**
+   - **NEVER** `apt-get purge ubuntu-wallpapers` (`gnome-shell` hard-`Depends:` on it). Hide non-NidoOS `/usr/share/gnome-background-properties/*.xml` files via `dpkg-divert` into `/var/lib/ubuntu-nido/disabled/bg-*` and ship `nidoos-wallpapers.xml`.
 
 ---
 
@@ -41,7 +43,7 @@ Canonical spec & maturity status: `docs/DESIGN_SYSTEM.md`.
 2. **`St.BoxLayout` orientation (`vertical` deprecated in GNOME 48, removed in 51):** use `compat.js:vBoxProps(extra)`.
 3. **Quick Settings CSS classes:** style both `.quick-toggle-has-menu` (48–50) and `.quick-menu-toggle` (46–47).
 4. **VM GPU guard:** keep `enable-blur` `false` by default and skip when `isSoftwareRenderer()` is true.
-5. **Accessibility & Small Screens:** set `accessible_name` on every interactive button/dot/tile, include visible `:focus` rings in `stylesheet.css`, and use `max-width` constraints for 1280×720 screens and large text.
+5. **Accessibility, `St` CSS Units & Small Screens:** set `accessible_name` on every interactive button/dot/tile, include visible `:focus` rings in `stylesheet.css`, and **NEVER use `%` length units** in `stylesheet.css` (GNOME Shell `St` logs `percentage lengths not currently supported`). Use `px` limits in CSS and compute responsive widths from `Main.layoutManager.primaryMonitor.width` in JS.
 6. **Honest Claims Only:** `node --check` only validates ESM syntax, never GNOME runtime APIs. Document clearly in `docs/DESIGN_SYSTEM.md` whether each surface is Design Target (Stitch), Code Ready, VM Observed, or Test Verified.
 
 ---

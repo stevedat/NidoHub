@@ -1,9 +1,9 @@
 {
   "uuid": "nido-shell@nidoholdings.com",
   "name": "Nido Shell",
-  "description": "Opt-in first-party NidoOS desktop shell: 3-island top bar, Quick Bar search, and Quick Settings NidoAI toggle wired to Nido Core/host-bridge (targets GNOME 46/48/49/50; experimental until live VM verification).",
+  "description": "First-party NidoOS desktop shell: 3-island top bar, Quick Bar search (Super+K), unified NidoBox indicator, and Quick Settings NidoAI toggle backed by Nido Core/host-bridge.",
   "shell-version": ["46", "48", "49", "50"],
   "settings-schema": "org.nidoholdings.shell",
   "url": "https://nido-holdings.com",
-  "version": 2
+  "version": 3
 }

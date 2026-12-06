@@ -101,7 +101,65 @@ DISTRIB_CODENAME=${NIDO_CODENAME}
 DISTRIB_DESCRIPTION="NidoOS ${NIDO_VER} LTS"
 LSBREL
   fi
+
+  for _iss in /etc/issue /etc/issue.net; do
+    _iss_div="${_iss}.ubuntu"
+    if ! dpkg-divert --list "$_iss" 2>/dev/null | grep -Fq "$_iss_div"; then
+      if [ -e "$_iss" ]; then
+        dpkg-divert --local --rename --divert "$_iss_div" --add "$_iss" >/dev/null 2>&1 || true
+      else
+        dpkg-divert --local --no-rename --divert "$_iss_div" --add "$_iss" >/dev/null 2>&1 || true
+      fi
+    fi
+  done
+  unset _iss _iss_div
+  if [ ! -f /etc/issue ] || ! grep -qs "^NidoOS ${NIDO_VER} " /etc/issue 2>/dev/null; then
+    printf 'NidoOS %s LTS \\n \\l\n\n' "${NIDO_VER}" > /etc/issue
+  fi
+  if [ ! -f /etc/issue.net ] || ! grep -qs "^NidoOS ${NIDO_VER} " /etc/issue.net 2>/dev/null; then
+    printf 'NidoOS %s LTS\n' "${NIDO_VER}" > /etc/issue.net
+  fi
 fi
+
+# Hide stock Ubuntu/GNOME wallpaper catalogs cleanly via dpkg-divert
+# (gnome-shell hard-Depends on ubuntu-wallpapers, so never purge the package).
+mkdir -p /var/lib/ubuntu-nido/disabled
+if [ -d /usr/share/gnome-background-properties ] && command -v dpkg-divert >/dev/null 2>&1; then
+  for _bg_xml in /usr/share/gnome-background-properties/*.xml; do
+    [ -e "$_bg_xml" ] || continue
+    _bg_base="$(basename "$_bg_xml")"
+    [ "$_bg_base" = "nidoos-wallpapers.xml" ] && continue
+    _bg_div="/var/lib/ubuntu-nido/disabled/bg-${_bg_base}"
+    if ! dpkg-divert --list "$_bg_xml" 2>/dev/null | grep -Fq "$_bg_div"; then
+      dpkg-divert --local --rename --divert "$_bg_div" --add "$_bg_xml" >/dev/null 2>&1 || true
+    fi
+    rm -f "$_bg_xml"
+  done
+  unset _bg_xml _bg_base _bg_div
+fi
+
+# Ensure stock "Ubuntu Desktop" GNOME Settings panel stays hidden on upgraded installs too
+if [ -e /usr/share/applications/gnome-ubuntu-panel.desktop ] && command -v dpkg-divert >/dev/null 2>&1; then
+  if ! dpkg-divert --list /usr/share/applications/gnome-ubuntu-panel.desktop 2>/dev/null | grep -q gnome-ubuntu-panel.desktop; then
+    dpkg-divert --local --rename \
+      --divert /usr/share/applications/gnome-ubuntu-panel.desktop.nido-disabled \
+      --add /usr/share/applications/gnome-ubuntu-panel.desktop >/dev/null 2>&1 || true
+  fi
+  rm -f /usr/share/applications/gnome-ubuntu-panel.desktop
+fi
+
+# Silence Ubuntu-branded SSH/TTY MOTD promo & upgrade nag scripts (keeps 00-header reading NidoOS os-release)
+for _motd_script in \
+  /etc/update-motd.d/10-help-text \
+  /etc/update-motd.d/50-motd-news \
+  /etc/update-motd.d/91-contract-ua-esm-status \
+  /etc/update-motd.d/91-release-upgrade \
+  /etc/update-motd.d/95-hwe-eol; do
+  if [ -f "$_motd_script" ]; then
+    chmod -x "$_motd_script" >/dev/null 2>&1 || true
+  fi
+done
+unset _motd_script
 
 rm -f /etc/dconf/db/local.d/05-nido-terminal-fallback
 
@@ -278,6 +336,9 @@ fi
 
 if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/share/applications ]; then
   update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/local/share/applications ]; then
+  update-desktop-database -q /usr/local/share/applications >/dev/null 2>&1 || true
 fi
 
 if [ -d /etc/sysctl.d ] && command -v sysctl >/dev/null 2>&1; then

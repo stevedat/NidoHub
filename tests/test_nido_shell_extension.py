@@ -91,6 +91,19 @@ BG_DIR = (
     / "backgrounds"
     / "ubuntu-nido"
 )
+BG_XML = (
+    ROOT
+    / "packages"
+    / "nido-desktop-settings"
+    / "files"
+    / "usr"
+    / "share"
+    / "gnome-background-properties"
+    / "nidoos-wallpapers.xml"
+)
+SETTINGS_POSTINST = ROOT / "packages" / "nido-desktop-settings" / "DEBIAN" / "postinst"
+HOOK_0100 = ROOT / "iso-builder" / "config" / "hooks" / "live" / "0100-nido-gnome-setup.hook.chroot"
+HOOK_0110 = ROOT / "iso-builder" / "config" / "hooks" / "live" / "0110-nido-minimal-prune.hook.chroot"
 
 EXPECTED_JS_FILES = {
     "aiStateModel.js",
@@ -224,6 +237,18 @@ def test_metadata_and_js_contracts() -> None:
     assert "mapAiStateToUi" in qs_src and "queryAiStateAsync" in qs_src and "setAiEnabledAsync" in qs_src
     assert "NidoToolsQuickToggle" not in qs_src, "Quick Settings must stay minimal (no duplicated tools menu)"
 
+    menu_src = (EXT_DIR / "nidoMenu.js").read_text(encoding="utf-8")
+    for forbidden_dup in ("gnome-session-quit", "loginctl", "lock-session", "gnome-control-center"):
+        assert forbidden_dup not in menu_src, (
+            f"nidoMenu.js must NOT duplicate Quick Settings control: {forbidden_dup}"
+        )
+    assert "openNidoHub('apps')" in menu_src
+
+    qb_src = (EXT_DIR / "quickBar.js").read_text(encoding="utf-8")
+    assert "primaryMonitor" in qb_src and "set_style(" in qb_src, (
+        "quickBar.js must compute dynamic px width from primaryMonitor instead of CSS percentages"
+    )
+
     # Accessibility: accessible_name across interactive widgets
     for fname in ("nidoMenu.js", "quickBar.js", "ecosystemIndicators.js", "quickSettings.js"):
         assert "accessible_name" in (EXT_DIR / fname).read_text(encoding="utf-8"), (
@@ -231,7 +256,7 @@ def test_metadata_and_js_contracts() -> None:
         )
 
 
-def test_gsettings_schema_and_optin_defaults() -> None:
+def test_gsettings_schema_and_defaults() -> None:
     assert SCHEMA_FILE.is_file(), f"Missing {SCHEMA_FILE}"
     tree = ET.parse(SCHEMA_FILE)
     root = tree.getroot()
@@ -244,8 +269,8 @@ def test_gsettings_schema_and_optin_defaults() -> None:
     for el in schema_el.findall("key"):
         key_defaults[el.attrib.get("name")] = (el.findtext("default") or "").strip()
     assert set(key_defaults.keys()) == EXPECTED_SCHEMA_KEYS, key_defaults
-    assert key_defaults["show-nidobox-pill"] == "false", "show-nidobox-pill must default false (opt-in)"
-    assert key_defaults["show-senboard-chip"] == "false", "show-senboard-chip must default false (opt-in)"
+    assert key_defaults["show-nidobox-pill"] == "true", "show-nidobox-pill must default true (unified indicator)"
+    assert key_defaults["show-senboard-chip"] == "false", "show-senboard-chip must default false (single keyboard indicator)"
 
     compiler = shutil.which("glib-compile-schemas")
     if compiler:
@@ -259,10 +284,18 @@ def test_gsettings_schema_and_optin_defaults() -> None:
 
     dconf_txt = DCONF_DEFAULTS.read_text(encoding="utf-8")
     en_line = next((ln for ln in dconf_txt.splitlines() if ln.startswith("enabled-extensions=")), "")
-    assert "nido-shell@nidoholdings.com" not in en_line, (
-        f"nido-shell must stay OPT-IN (disabled by default in ISO dconf): {en_line}"
+    assert "'nido-shell@nidoholdings.com'" in en_line, (
+        f"nido-shell must be enabled by default in 00-ubuntu-nido-settings: {en_line}"
     )
-    assert "show-nidobox-pill=false" in dconf_txt
+    # Keep enabled-extensions unlocked so CLI gnome-extensions disable remains a safe fallback
+    locks_dir = DCONF_DEFAULTS.parent / "locks"
+    if locks_dir.is_dir():
+        for lf in locks_dir.iterdir():
+            if lf.is_file():
+                assert "/org/gnome/shell/enabled-extensions" not in lf.read_text(encoding="utf-8"), (
+                    f"{lf.name} must not lock enabled-extensions (preserve CLI recovery hatch)"
+                )
+    assert "show-nidobox-pill=true" in dconf_txt
     assert "show-senboard-chip=false" in dconf_txt
     assert "wallpaper-light.png" in dconf_txt
     assert "wallpaper.png" in dconf_txt
@@ -281,6 +314,11 @@ def test_stylesheets() -> None:
     assert ":focus" in shell_css, "Missing keyboard :focus styling"
     assert "max-width" in shell_css, "Missing small-screen max-width safeguard"
     assert ".nido-ai-dot-managed" in shell_css
+    cleaned_shell_css = _strip_css_comments(shell_css)
+    pct_matches = re.findall(r"[^;{}\n]*:\s*[^;{}\n]*\d+(?:\.\d+)?%", cleaned_shell_css)
+    assert not pct_matches, (
+        f"GNOME Shell St CSS does not support percentage lengths (logs runtime warnings): {pct_matches}"
+    )
     _check_balanced_braces(GTK4_CSS)
 
 
@@ -393,9 +431,15 @@ def test_nidohub_appearance_and_extension_preservation() -> None:
     assert prefs["bar_style"] == "solid"
     assert prefs["enable-blur"] is True
     assert prefs["show-workspace-dots"] is False
-    assert prefs["show-nidobox-pill"] is False
+    assert prefs["show-nidobox-pill"] is True
     assert prefs["show-senboard-chip"] is False
     assert prefs["senboard_mode"] == "vni"
+
+    app_src = (HUB_DIR / "app.py").read_text(encoding="utf-8")
+    assert "shell_optin_row" not in app_src and "restore_stock_btn" not in app_src, (
+        "NidoHub Appearance UI must not expose experimental Shell opt-in / duplicate restore controls"
+    )
+    assert "(Thử nghiệm)" not in app_src, "Remove stale experimental labels from NidoHub Appearance UI"
 
     assert mod.apply_shell_ui_pref("senboard_mode", "telex", runner=fake_runner) is True
     new_mru = store[("org.gnome.desktop.input-sources", "mru-sources")]
@@ -408,20 +452,57 @@ def test_wallpapers_and_symbolic_icons() -> None:
 
     dark_path = BG_DIR / "wallpaper.png"
     light_path = BG_DIR / "wallpaper-light.png"
-    assert dark_path.is_file(), f"Missing generated {dark_path} (run make assets first)"
-    assert light_path.is_file(), f"Missing generated {light_path} (run make assets first)"
+    slate_dark_path = BG_DIR / "wallpaper-slate.png"
+    slate_light_path = BG_DIR / "wallpaper-slate-light.png"
+    for p in (dark_path, light_path, slate_dark_path, slate_light_path):
+        assert p.is_file(), f"Missing generated {p} (run make assets first)"
 
-    with Image.open(dark_path) as d_img:
-        assert d_img.size == (1920, 1080) and d_img.mode == "RGB"
-        dark_luma = ImageStat.Stat(d_img.convert("L")).mean[0]
+    for d_p, l_p in ((dark_path, light_path), (slate_dark_path, slate_light_path)):
+        with Image.open(d_p) as d_img:
+            assert d_img.size == (1920, 1080) and d_img.mode == "RGB"
+            dark_luma = ImageStat.Stat(d_img.convert("L")).mean[0]
+        with Image.open(l_p) as l_img:
+            assert l_img.size == (1920, 1080) and l_img.mode == "RGB"
+            light_luma = ImageStat.Stat(l_img.convert("L")).mean[0]
+        assert dark_luma < 60, f"{d_p.name} too bright (mean luma={dark_luma:.1f})"
+        assert light_luma > 180, f"{l_p.name} too dark (mean luma={light_luma:.1f})"
+        assert light_luma - dark_luma > 120
 
-    with Image.open(light_path) as l_img:
-        assert l_img.size == (1920, 1080) and l_img.mode == "RGB"
-        light_luma = ImageStat.Stat(l_img.convert("L")).mean[0]
+    assert dark_path.read_bytes() != slate_dark_path.read_bytes(), "Slate wallpaper must differ from Jade"
 
-    assert dark_luma < 60, f"Dark wallpaper too bright (mean luma={dark_luma:.1f})"
-    assert light_luma > 180, f"Light wallpaper too dark (mean luma={light_luma:.1f})"
-    assert light_luma - dark_luma > 120
+    # Validate NidoOS-only GNOME background properties XML catalog
+    assert BG_XML.is_file(), f"Missing {BG_XML}"
+    xml_tree = ET.parse(BG_XML)
+    xml_root = xml_tree.getroot()
+    assert xml_root.tag == "wallpapers"
+    wp_entries = xml_root.findall("wallpaper")
+    assert len(wp_entries) == 2, f"Expected 2 adaptive NidoOS wallpapers, got {len(wp_entries)}"
+    referenced = set()
+    for wp in wp_entries:
+        fn = (wp.findtext("filename") or "").strip()
+        fn_dark = (wp.findtext("filename-dark") or "").strip()
+        assert fn.startswith("/usr/share/backgrounds/ubuntu-nido/"), fn
+        assert fn_dark.startswith("/usr/share/backgrounds/ubuntu-nido/"), fn_dark
+        referenced.add(Path(fn).name)
+        referenced.add(Path(fn_dark).name)
+    assert referenced == {
+        "wallpaper.png",
+        "wallpaper-light.png",
+        "wallpaper-slate.png",
+        "wallpaper-slate-light.png",
+    }, referenced
+
+    # Ensure Ubuntu wallpaper catalogs & /etc/issue are diverted cleanly (never purge ubuntu-wallpapers!)
+    postinst_txt = SETTINGS_POSTINST.read_text(encoding="utf-8")
+    h0100_txt = HOOK_0100.read_text(encoding="utf-8")
+    h0110_txt = HOOK_0110.read_text(encoding="utf-8")
+    assert "nidoos-wallpapers.xml" in postinst_txt and "/var/lib/ubuntu-nido/disabled/bg-" in postinst_txt
+    assert "nidoos-wallpapers.xml" in h0110_txt and "/var/lib/ubuntu-nido/disabled/bg-" in h0110_txt
+    assert "/etc/issue" in postinst_txt and "/etc/issue.net" in postinst_txt
+    assert "/etc/issue" in h0100_txt and "/etc/issue.net" in h0100_txt
+    assert "'ubuntu-wallpapers'" not in h0110_txt, (
+        "NEVER purge ubuntu-wallpapers in 0110 (gnome-shell hard-Depends on it)"
+    )
 
     gen_mod_name = "nido_generate_assets_test"
     spec = importlib.util.spec_from_file_location(gen_mod_name, ROOT / "branding" / "generate-assets.py")
@@ -444,12 +525,12 @@ def test_wallpapers_and_symbolic_icons() -> None:
 
 def main() -> int:
     test_metadata_and_js_contracts()
-    test_gsettings_schema_and_optin_defaults()
+    test_gsettings_schema_and_defaults()
     test_stylesheets()
     test_nidobox_tray_contract_and_recovery()
     test_nidohub_appearance_and_extension_preservation()
     test_wallpapers_and_symbolic_icons()
-    print("OK: Nido Calm Shell contracts, opt-in defaults, accessibility, tray handover, NidoHub preservation & assets verified.")
+    print("OK: Nido Calm Shell contracts, default-on layout, zero-% CSS, deduplication, tray handover, NidoOS wallpapers & branding hygiene verified.")
     return 0
 
 

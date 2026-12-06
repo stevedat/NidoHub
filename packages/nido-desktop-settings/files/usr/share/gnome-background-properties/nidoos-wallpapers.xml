@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<wallpapers>
+  <wallpaper deleted="false">
+    <name>NidoOS Jade Silk</name>
+    <name xml:lang="vi">NidoOS Lụa Ngọc</name>
+    <filename>/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png</filename>
+    <filename-dark>/usr/share/backgrounds/ubuntu-nido/wallpaper.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0B1117</pcolor>
+    <scolor>#121B24</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>NidoOS Deep Slate</name>
+    <name xml:lang="vi">NidoOS Đá Xám</name>
+    <filename>/usr/share/backgrounds/ubuntu-nido/wallpaper-slate-light.png</filename>
+    <filename-dark>/usr/share/backgrounds/ubuntu-nido/wallpaper-slate.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0B1018</pcolor>
+    <scolor>#1A2738</scolor>
+  </wallpaper>
+</wallpapers>

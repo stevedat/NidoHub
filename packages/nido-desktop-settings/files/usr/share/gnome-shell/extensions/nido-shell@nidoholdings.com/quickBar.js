@@ -3,6 +3,7 @@ import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
@@ -43,6 +44,7 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
         this._selectedIndex = 0;
 
         const container = new St.BoxLayout(vBoxProps({style_class: 'nido-quickbar-box'}));
+        this._container = container;
 
         const inputRow = new St.BoxLayout({style_class: 'nido-quickbar-input-row'});
         inputRow.add_child(createSymbolicIcon('nido-search-symbolic', 'edit-find-symbolic', 16, 'nido-quickbar-lead-icon'));
@@ -211,6 +213,9 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
     }
 
     openFresh() {
+        const monWidth = Main.layoutManager.primaryMonitor?.width || 1280;
+        const boxWidth = Math.min(540, Math.max(320, Math.round(monWidth * 0.86)));
+        this._container.set_style(`width: ${boxWidth}px;`);
         this._entry.set_text('');
         this._refreshResults();
         this.open(global.get_current_time());

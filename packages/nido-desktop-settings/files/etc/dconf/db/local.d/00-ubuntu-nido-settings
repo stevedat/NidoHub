@@ -36,7 +36,7 @@ picture-options='zoom'
 
 [org/gnome/shell]
 favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop']
-enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com']
+enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'nido-shell@nidoholdings.com']
 
 [org/nidoholdings/shell]
 bar-style='floating-pills'
@@ -44,7 +44,7 @@ enable-blur=false
 show-workspace-dots=true
 show-quick-bar-button=true
 show-quick-create=false
-show-nidobox-pill=false
+show-nidobox-pill=true
 show-senboard-chip=false
 show-ai-quick-toggle=true
 compact-dock=true
