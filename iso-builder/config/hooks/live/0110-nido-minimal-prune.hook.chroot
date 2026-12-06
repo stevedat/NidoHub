@@ -9,10 +9,17 @@ export DEBIAN_FRONTEND=noninteractive
 APT_LOCK_TIMEOUT="${APT_LOCK_TIMEOUT:-600}"
 APT_GET=(apt-get -o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}")
 
+# Also keep initramfs-tools-core / busybox-initramfs (auto-installed under Ubuntu 26.04 dracut)
+# because minimal.standard.live.squashfs ships casper, cryptsetup-initramfs & initramfs-tools
+# depending on them when kdump-tools is purged below.
 for core_meta in \
   ubuntu-desktop-minimal \
   ubuntu-minimal \
   ubuntu-standard \
+  busybox-initramfs \
+  initramfs-tools-core \
+  initramfs-tools-bin \
+  klibc-utils \
   nido-desktop \
   nido-desktop-settings \
   nido-hub \
