@@ -58,8 +58,8 @@ Tệp [`export_nido_core_bundle.py`](../scripts/export_nido_core_bundle.py) xu�
 
 | Hạng mục | Trạng thái hiện tại | Bằng chứng / Ghi chú |
 | --- | --- | --- |
-| Tách lõi thuần `NidoCoreEngine` (`core_engine.py`) khỏi `app.py` / GTK4 / `systemd` / `APT` / `xdg-open` | **Verified (Repo CI, `python3 -I` air-gap & `.deb` Stage-1); Linux Container `arm64`/`amd64` Pending** | AST guard trên `app.py`, `core_engine.py`, `core_api.py` + `export_nido_core_bundle.py --self-test`; chưa chạy container vì daemon Docker/Kiri đang tắt |
-| Giao thức `core_api.py` (`apiVersion: 1`) & `managed_policy.py` 3 OS | **Verified (Repo CI & gói `.deb` Stage-1)** | Kiểm chứng đủ 8 lệnh JSON không cần GTK4, lọc `redact_secrets`, và khóa fail-closed theo `ai-disabled` trên 3 OS |
+| Tách lõi thuần `NidoCoreEngine` (`core_engine.py`) khỏi `app.py` / GTK4 / `systemd` / `APT` / `xdg-open` | **Verified (Repo CI, `python3 -I` air-gap, `.deb` Stage-1 & Linux Container `arm64`/`amd64`)** | AST guard trên `app.py`, `core_engine.py`, `core_api.py`, `export_nido_core_bundle.py --self-test` và container `ubuntu:24.04` cả 2 kiến trúc dưới `root` & `nobody` |
+| Giao thức `core_api.py` (`apiVersion: 1`) & `managed_policy.py` 3 OS | **Verified (Repo CI, `.deb` Stage-1 & Linux Container `arm64`/`amd64`)** | Kiểm chứng đủ 9 lệnh JSON không cần GTK4, lọc `redact_secrets`, và khóa fail-closed theo `ai-disabled` trên cả `arm64` & `amd64` |
 | Hợp đồng `PlatformPaths`, `DesktopIntegrationAdapter`, `Host Contract` 3 OS | **Verified (Mocked & Headless)** | Kiểm chứng đường dẫn XDG/macOS/Windows, `ALLOWED_SETTINGS_PANELS` và `NoopServiceAdapter` |
 | `NidoSecretStore` 3 hệ điều hành (`libsecret`, `Keychain`, `DPAPI`) | **Verified (Mock runner parity)** | Kiểm chứng giao thức truyền bí mật qua `stdin` cho cả 3 backend |
 | Shell giao diện bản địa macOS/Windows (không GTK4) & bộ cài `.dmg`/`.exe` | **Pending** | UI hiện tại của NidoHub (`run_gtk_app`) vẫn dùng GTK4/Libadwaita trên Linux; chưa build hay thử nghiệm thực tế trên Windows hoặc dịch vụ `launchd`/DPAPI sống |
