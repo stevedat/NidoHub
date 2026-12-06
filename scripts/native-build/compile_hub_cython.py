@@ -235,7 +235,17 @@ def populate_native_stage(repo: Path, extra_stage: Path, verify: bool = True) ->
 
     if verify:
         print(f"==> Verifying {len(generated_sos)} compiled nido-hub Cython .so modules via app.py --self-test...")
-        subprocess.run([sys.executable, str(lib_out / "app.py"), "--self-test"], check=True)
+        verify_env = os.environ.copy()
+        rec_src = repo / "packages/nido-desktop-settings/files/usr/bin/nido-recovery"
+        kb_mod_src = repo / "packages/nido-desktop-settings/files/usr/lib/nido-agent"
+        kb_apps_src = repo / "packages/nido-desktop-settings/files/usr/share/nido-agent/apps"
+        if rec_src.is_file():
+            verify_env.setdefault("NIDO_RECOVERY_BIN", str(rec_src))
+        if kb_mod_src.is_dir():
+            verify_env.setdefault("NIDO_KB_MODULE_DIR", str(kb_mod_src))
+        if kb_apps_src.is_dir():
+            verify_env.setdefault("NIDO_KB_APPS_DIR", str(kb_apps_src))
+        subprocess.run([sys.executable, str(lib_out / "app.py"), "--self-test"], env=verify_env, check=True)
         _print_elf_summary(generated_sos)
 
     return generated_sos

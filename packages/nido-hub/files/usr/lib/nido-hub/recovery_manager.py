@@ -32,11 +32,13 @@ def resolve_recovery_bin(explicit: Path | str | None = None) -> Path | None:
     here = Path(__file__).resolve()
     cands: list[Path] = [
         Path(shutil.which("nido-recovery") or "/nonexistent"),
-        here.parents[2] / "bin" / "nido-recovery",
-        Path("/usr/bin/nido-recovery"),
     ]
-    if len(here.parents) > 5:
-        cands.append(here.parents[5] / "nido-desktop-settings" / "files" / "usr" / "bin" / "nido-recovery")
+    if len(here.parents) > 2:
+        cands.append(here.parents[2] / "bin" / "nido-recovery")
+    cands.append(Path("/usr/bin/nido-recovery"))
+    for parent in here.parents:
+        cands.append(parent / "nido-desktop-settings" / "files" / "usr" / "bin" / "nido-recovery")
+        cands.append(parent / "packages" / "nido-desktop-settings" / "files" / "usr" / "bin" / "nido-recovery")
     for cand in cands:
         if cand.is_file():
             return cand
