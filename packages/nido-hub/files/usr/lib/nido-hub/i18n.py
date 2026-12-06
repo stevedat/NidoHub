@@ -358,6 +358,7 @@ VI_TO_EN: dict[str, str] = {
     "Chế độ Thi": "Exam Mode",
     "Chế độ Thi đang bật — AI bị khóa bởi quản trị viên.": "Exam Mode is active — AI is locked by administrator.",
     "Chế độ Thi đang bật — quản trị viên đã khóa Trợ lý AI.": "Exam Mode is active — administrator locked AI Assistant.",
+    "Tệp chính sách quản trị bị lỗi hoặc không đọc được — AI bị khóa tắt an toàn (chạy nido-doctor để kiểm tra).": "Managed policy file is invalid or unreadable — AI is safely locked off (run nido-doctor to inspect).",
     "Chính sách tổ chức/trường học đang tắt Trợ lý AI trên máy này.": "Organization/school policy disables AI Assistant on this PC.",
     "Cấu hình Trợ lý AI đang được quản trị bởi tổ chức.": "AI Assistant configuration is managed by your organization.",
     "Cấu hình AI đang được quản trị viên khóa theo chính sách tổ chức.": "AI configuration is locked by administrator policy.",

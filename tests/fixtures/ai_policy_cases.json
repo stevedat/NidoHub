@@ -1,0 +1,346 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "personal_default_enabled",
+      "markerExists": false,
+      "managedPolicy": null,
+      "userPolicy": null,
+      "envLocal": null,
+      "processEnv": {},
+      "expected": {
+        "enabled": true,
+        "mode": "user-managed",
+        "reason": "user_enabled",
+        "source": "default",
+        "locked": false,
+        "managed": false,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "personal_user_policy_enabled",
+      "markerExists": false,
+      "managedPolicy": null,
+      "userPolicy": {
+        "schemaVersion": 1,
+        "setupCompleted": true,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": true,
+        "mode": "user-managed",
+        "reason": "user_enabled",
+        "source": "user_policy",
+        "locked": false,
+        "managed": false,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "personal_user_policy_disabled",
+      "markerExists": false,
+      "managedPolicy": null,
+      "userPolicy": {
+        "schemaVersion": 1,
+        "setupCompleted": true,
+        "aiEnabled": false
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "user-managed",
+        "reason": "user_policy_disabled",
+        "source": "user_policy",
+        "locked": false,
+        "managed": false,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "personal_env_file_disabled",
+      "markerExists": false,
+      "managedPolicy": null,
+      "userPolicy": {
+        "schemaVersion": 1,
+        "setupCompleted": true,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=0\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "user-managed",
+        "reason": "env_disabled",
+        "source": "env_file",
+        "locked": false,
+        "managed": false,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "personal_process_env_disabled",
+      "markerExists": false,
+      "managedPolicy": null,
+      "userPolicy": {
+        "schemaVersion": 1,
+        "setupCompleted": true,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {
+        "NIDOAI_ENABLED": "off"
+      },
+      "expected": {
+        "enabled": false,
+        "mode": "user-managed",
+        "reason": "env_disabled",
+        "source": "process_env",
+        "locked": false,
+        "managed": false,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "managed_proxy_overrides_user_off",
+      "markerExists": false,
+      "managedPolicy": {
+        "schemaVersion": 1,
+        "managed": true,
+        "orgName": "THPT Nido Demo",
+        "ai": {
+          "mode": "managed-proxy",
+          "proxyUrl": "https://fleet.local/v1"
+        },
+        "examMode": {
+          "active": false
+        }
+      },
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": false
+      },
+      "envLocal": "NIDOAI_ENABLED=0\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": true,
+        "mode": "managed-proxy",
+        "reason": "managed_proxy",
+        "source": "managed_policy",
+        "locked": true,
+        "managed": true,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "managed_disabled_overrides_user_on",
+      "markerExists": false,
+      "managedPolicy": {
+        "schemaVersion": 1,
+        "managed": true,
+        "orgName": "THPT Nido Demo",
+        "ai": {
+          "mode": "disabled"
+        },
+        "examMode": {
+          "active": false
+        }
+      },
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "disabled",
+        "reason": "org_policy_disabled",
+        "source": "managed_policy",
+        "locked": true,
+        "managed": true,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "managed_user_managed_respects_user_off",
+      "markerExists": false,
+      "managedPolicy": {
+        "schemaVersion": 1,
+        "managed": true,
+        "orgName": "THPT Nido Demo",
+        "ai": {
+          "mode": "user-managed"
+        },
+        "examMode": {
+          "active": false
+        }
+      },
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": false
+      },
+      "envLocal": null,
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "user-managed",
+        "reason": "user_policy_disabled",
+        "source": "user_policy",
+        "locked": false,
+        "managed": true,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "exam_mode_overrides_managed_proxy",
+      "markerExists": false,
+      "managedPolicy": {
+        "schemaVersion": 1,
+        "managed": true,
+        "ai": {
+          "mode": "managed-proxy",
+          "proxyUrl": "https://fleet.local/v1"
+        },
+        "examMode": {
+          "active": true,
+          "reason": "Midterm"
+        }
+      },
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "disabled",
+        "reason": "exam_mode",
+        "source": "managed_policy",
+        "locked": true,
+        "managed": true,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "ai_disabled_marker_overrides_managed_proxy",
+      "markerExists": true,
+      "managedPolicy": {
+        "schemaVersion": 1,
+        "managed": true,
+        "ai": {
+          "mode": "managed-proxy",
+          "proxyUrl": "https://fleet.local/v1"
+        },
+        "examMode": {
+          "active": false
+        }
+      },
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "disabled",
+        "reason": "ai_disabled_marker",
+        "source": "system_marker",
+        "locked": true,
+        "managed": true,
+        "policyError": ""
+      }
+    },
+    {
+      "id": "malformed_managed_policy_fail_closed",
+      "markerExists": false,
+      "managedPolicyRaw": "{broken-json",
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "disabled",
+        "reason": "malformed_managed_policy",
+        "source": "managed_policy",
+        "locked": true,
+        "managed": true,
+        "policyError": "malformed_managed_policy"
+      }
+    },
+    {
+      "id": "invalid_schema_managed_policy_array_fail_closed",
+      "markerExists": false,
+      "managedPolicyRaw": "[]",
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "disabled",
+        "reason": "invalid_managed_policy_schema",
+        "source": "managed_policy",
+        "locked": true,
+        "managed": true,
+        "policyError": "invalid_managed_policy_schema"
+      }
+    },
+    {
+      "id": "invalid_schema_managed_policy_bad_mode_fail_closed",
+      "markerExists": false,
+      "managedPolicy": {
+        "schemaVersion": 1,
+        "managed": true,
+        "ai": {
+          "mode": "unrestricted-magic"
+        }
+      },
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "disabled",
+        "reason": "invalid_managed_policy_schema",
+        "source": "managed_policy",
+        "locked": true,
+        "managed": true,
+        "policyError": "invalid_managed_policy_schema"
+      }
+    },
+    {
+      "id": "unreadable_managed_policy_dir_fail_closed",
+      "markerExists": false,
+      "managedPolicyDir": true,
+      "userPolicy": {
+        "schemaVersion": 1,
+        "aiEnabled": true
+      },
+      "envLocal": "NIDOAI_ENABLED=1\n",
+      "processEnv": {},
+      "expected": {
+        "enabled": false,
+        "mode": "disabled",
+        "reason": "unreadable_managed_policy",
+        "source": "managed_policy",
+        "locked": true,
+        "managed": true,
+        "policyError": "unreadable_managed_policy"
+      }
+    }
+  ]
+}

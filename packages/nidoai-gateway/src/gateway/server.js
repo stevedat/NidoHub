@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CHAT_BACKEND_KINDS, MIN_CLIENT_TOKEN_LENGTH, PKG_VERSION, isChatBackendKind, loadConfig, maskSecret, saveConfigUpdatesToEnvLocal, } from '../config.js';
+import { CHAT_BACKEND_KINDS, MIN_CLIENT_TOKEN_LENGTH, PKG_VERSION, evaluateAiPolicyState, isChatBackendKind, loadConfig, maskSecret, resolveAiDisabledMarkerPath, resolveManagedPolicyPath, saveConfigUpdatesToEnvLocal, } from '../config.js';
 import { SUPPORTED_CHAT_COMPLETION_FIELDS, hasMultimodalContent, validateChatCompletionRequest, } from './schema.js';
 import { ANTHROPIC_API_VERSION, executeAnthropicUpstreamCall, } from './anthropic-adapter.js';
 import { DEFAULT_NIDO_MODEL, NIDO_CURATED_MODELS, executeNidoAccountUpstreamCall, fetchNidoAccountQuota, formatNidoPlanName, getNidoAccountProfilePath, isJwtFresh, loginNidoAccount, logoutNidoAccount, readNidoAccountProfile, refreshNidoAccountTokens, resolveNidoAccountProviderConfig, resolveNidoConfigDir, writeNidoAccountProfile, } from './nido-account-adapter.js';
@@ -674,9 +674,32 @@ export async function startGatewayServer(initialConfig, options = {}) {
             return -1;
         }
     };
+    const computePolicyFingerprint = () => {
+        const mpolPath = resolveManagedPolicyPath(process.env);
+        const markerPath = resolveAiDisabledMarkerPath(process.env);
+        const explicitUserPol = String(process.env.NIDO_AI_POLICY_PATH ?? process.env.NIDO_HOST_AI_POLICY_FILE ?? '').trim();
+        const userPolPath = explicitUserPol || path.join(configDir, 'ai-policy.json');
+        const sig = (p) => {
+            try {
+                const st = fs.lstatSync(p);
+                return `${p}:${st.mtimeMs}:${st.size}`;
+            }
+            catch (err) {
+                const code = err && typeof err === 'object' ? err.code : '';
+                return `${p}:${code}`;
+            }
+        };
+        return `${sig(markerPath)}|${sig(mpolPath)}|${sig(userPolPath)}`;
+    };
     let lastEnvMtimeMs = statMtimeMs(envLocalPath);
     let lastAccountMtimeMs = statMtimeMs(accountProfilePath);
+    let lastPolicySig = computePolicyFingerprint();
     let lastKeyringRetryAt = 0;
+    const getCurrentAiPolicyState = () => evaluateAiPolicyState({
+        stateDir,
+        configDir,
+        env: process.env,
+    });
     const reloadCurrentConfig = () => {
         currentConfig = loadConfig({ cwd: stateDir, useSecretStore });
         if (activeClientToken && activeClientToken.length >= MIN_CLIENT_TOKEN_LENGTH) {
@@ -685,11 +708,13 @@ export async function startGatewayServer(initialConfig, options = {}) {
         }
         lastEnvMtimeMs = statMtimeMs(envLocalPath);
         lastAccountMtimeMs = statMtimeMs(accountProfilePath);
+        lastPolicySig = computePolicyFingerprint();
     };
     const ensureFreshConfig = () => {
         const envMtime = statMtimeMs(envLocalPath);
         const acctMtime = statMtimeMs(accountProfilePath);
-        const mtimeChanged = envMtime !== lastEnvMtimeMs || acctMtime !== lastAccountMtimeMs;
+        const polSig = computePolicyFingerprint();
+        const mtimeChanged = envMtime !== lastEnvMtimeMs || acctMtime !== lastAccountMtimeMs || polSig !== lastPolicySig;
         const now = Date.now();
         const needKeyringRetry = !mtimeChanged &&
             acctMtime > 0 &&
@@ -731,6 +756,34 @@ export async function startGatewayServer(initialConfig, options = {}) {
             sync: profile?.sync || { enabled: false, lastSyncAt: '', items: ['vielotus', 'nidobox', 'ai-policy'] },
             updatedAt: profile?.updatedAt || '',
         };
+    };
+    const rejectIfAiDisabled = (res, pathname, method, requestId, requestStartMs) => {
+        const aiPolicy = getCurrentAiPolicyState();
+        if (aiPolicy.enabled) {
+            return false;
+        }
+        const totalMs = Math.round(performance.now() - requestStartMs);
+        sendJson(res, 403, {
+            error: {
+                type: 'policy_error',
+                code: 'ai_disabled_by_policy',
+                reason: aiPolicy.reason,
+                mode: aiPolicy.mode,
+                source: aiPolicy.source,
+                locked: aiPolicy.locked,
+                remediation: aiPolicy.remediation,
+                message: `AI is disabled by NidoOS policy (${aiPolicy.reason}).`,
+            },
+        });
+        recordLog({
+            timestamp: new Date().toISOString(),
+            requestId,
+            method,
+            path: pathname,
+            status: 403,
+            totalMs,
+        });
+        return true;
     };
     const buildHealthNidoSummary = () => {
         const acct = buildSanitizedAccountPayload();
@@ -1069,6 +1122,7 @@ export async function startGatewayServer(initialConfig, options = {}) {
                         },
                     },
                     nidoAccount: buildSanitizedAccountPayload(),
+                    aiPolicy: getCurrentAiPolicyState(),
                     agentsStatus: readAgentsStatus(),
                     codex: {
                         running: codexWorker ? codexWorker.isRunning() : false,
@@ -1188,6 +1242,10 @@ export async function startGatewayServer(initialConfig, options = {}) {
                 return;
             }
             if (method === 'POST' && pathname === '/api/admin/playground/chat') {
+                ensureFreshConfig();
+                if (rejectIfAiDisabled(res, pathname, method, requestId, requestStartMs)) {
+                    return;
+                }
                 try {
                     const { text: raw } = await readRequestBody(req);
                     const body = JSON.parse(raw || '{}');
@@ -1230,6 +1288,10 @@ export async function startGatewayServer(initialConfig, options = {}) {
                 return;
             }
             if (method === 'POST' && pathname === '/api/admin/codex/thread/start') {
+                ensureFreshConfig();
+                if (rejectIfAiDisabled(res, pathname, method, requestId, requestStartMs)) {
+                    return;
+                }
                 try {
                     const { text: raw } = await readRequestBody(req);
                     const body = JSON.parse(raw || '{}');
@@ -1251,6 +1313,10 @@ export async function startGatewayServer(initialConfig, options = {}) {
                 return;
             }
             if (method === 'POST' && pathname === '/api/admin/codex/thread/resume') {
+                ensureFreshConfig();
+                if (rejectIfAiDisabled(res, pathname, method, requestId, requestStartMs)) {
+                    return;
+                }
                 try {
                     const { text: raw } = await readRequestBody(req);
                     const body = JSON.parse(raw || '{}');
@@ -1278,6 +1344,10 @@ export async function startGatewayServer(initialConfig, options = {}) {
                 return;
             }
             if (method === 'POST' && pathname === '/api/admin/codex/turn/run') {
+                ensureFreshConfig();
+                if (rejectIfAiDisabled(res, pathname, method, requestId, requestStartMs)) {
+                    return;
+                }
                 try {
                     const { text: raw } = await readRequestBody(req);
                     const body = JSON.parse(raw || '{}');
@@ -1344,6 +1414,7 @@ export async function startGatewayServer(initialConfig, options = {}) {
         // 1. GET /healthz
         if ((method === 'GET' || method === 'HEAD') && pathname === '/healthz') {
             ensureFreshConfig();
+            const aiPolicy = getCurrentAiPolicyState();
             const primary = currentConfig.backends[currentConfig.primaryBackend];
             const localProbe = currentConfig.backends.local.configured && method === 'GET'
                 ? await probeLocalBackendReachability(currentConfig.backends.local.baseUrl, {
@@ -1356,7 +1427,9 @@ export async function startGatewayServer(initialConfig, options = {}) {
             const secretStoreMode = currentConfig.secretStoreMode ?? 'file-0600-fallback';
             const totalMs = Math.round(performance.now() - requestStartMs);
             sendJson(res, 200, {
-                status: 'ok',
+                status: aiPolicy.enabled ? 'ok' : 'disabled',
+                aiEnabled: aiPolicy.enabled,
+                aiPolicy,
                 version: PKG_VERSION,
                 bind: `${currentConfig.host}:${actualPort}`,
                 socketActivated,
@@ -1499,6 +1572,9 @@ export async function startGatewayServer(initialConfig, options = {}) {
                 return;
             }
             ensureFreshConfig();
+            if (rejectIfAiDisabled(res, pathname, method, requestId, requestStartMs)) {
+                return;
+            }
             const nowSec = Math.floor(Date.now() / 1000);
             const primary = currentConfig.backends[currentConfig.primaryBackend];
             const localProbe = method === 'GET' && currentConfig.backends.local.configured
@@ -1720,6 +1796,9 @@ export async function startGatewayServer(initialConfig, options = {}) {
                 return;
             }
             ensureFreshConfig();
+            if (rejectIfAiDisabled(res, pathname, method, requestId, requestStartMs)) {
+                return;
+            }
             const wantStream = reqData.stream === true;
             const { candidates, allowFailover } = selectBackendsForRequest(reqData, currentConfig);
             let lastResult = null;

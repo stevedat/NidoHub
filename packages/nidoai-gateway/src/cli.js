@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { ensureClientTokenBootstrapped, loadConfig, loadManagedPolicy, maskSecret } from './config.js';
+import { ensureClientTokenBootstrapped, evaluateAiPolicyState, loadConfig, maskSecret } from './config.js';
 import { runDoctor } from './doctor/doctor.js';
 import { startGatewayServer } from './gateway/server.js';
 import { getRuntimeDiscoveryPath, readRuntimeDiscovery, resolveNidoAiStateDir, } from './runtime-discovery.js';
@@ -60,62 +60,6 @@ process.on('unhandledRejection', (reason) => {
 function resolveConfigCwd() {
     return process.env.NIDOAI_HOME?.trim() ? resolveNidoAiStateDir() : process.cwd();
 }
-function isOffFlag(val) {
-    const norm = String(val ?? '').trim().toLowerCase();
-    return norm === '0' || norm === 'false' || norm === 'off' || norm === 'no';
-}
-function isAiDisabledByPolicy(stateDir) {
-    if (fs.existsSync('/etc/ubuntu-nido/ai-disabled')) {
-        return true;
-    }
-    const managedPolicy = loadManagedPolicy(process.env);
-    if (managedPolicy.managed) {
-        if (managedPolicy.examModeActive) {
-            return true;
-        }
-        if (managedPolicy.aiMode === 'disabled') {
-            return true;
-        }
-        if (managedPolicy.aiMode === 'managed-proxy') {
-            return false;
-        }
-    }
-    if (isOffFlag(process.env.NIDOAI_ENABLED))
-        return true;
-    const xdgConfig = (process.env.XDG_CONFIG_HOME ?? '').trim() || path.join(os.homedir(), '.config');
-    const policyPath = path.join(xdgConfig, 'ubuntu-nido', 'ai-policy.json');
-    if (fs.existsSync(policyPath)) {
-        try {
-            const parsed = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
-            if (parsed && typeof parsed.aiEnabled === 'boolean' && parsed.aiEnabled === false) {
-                return true;
-            }
-        }
-        catch {
-            // ignore malformed ai-policy.json
-        }
-    }
-    const envPath = path.join(stateDir, '.env.local');
-    if (fs.existsSync(envPath)) {
-        try {
-            for (const raw of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-                const line = raw.trim();
-                if (!line || line.startsWith('#'))
-                    continue;
-                const eq = line.indexOf('=');
-                if (eq > 0 && line.slice(0, eq).trim() === 'NIDOAI_ENABLED') {
-                    if (isOffFlag(line.slice(eq + 1).trim().replace(/^["']|["']$/g, ''))) {
-                        return true;
-                    }
-                }
-            }
-        }
-        catch {
-            // ignore unreadable .env.local
-        }
-    }
-    return false;
-}
 function consumeSystemdListenFds() {
     const rawFds = Number.parseInt(process.env.LISTEN_FDS ?? '', 10);
     const rawPid = Number.parseInt(process.env.LISTEN_PID ?? '', 10);
@@ -153,6 +97,11 @@ function removeStaleRuntimeDiscovery() {
 }
 async function main() {
     const cmd = process.argv[2] ?? 'doctor';
+    if (cmd === 'policy-state') {
+        const stateDir = resolveConfigCwd();
+        console.log(JSON.stringify(evaluateAiPolicyState({ stateDir, env: process.env })));
+        return;
+    }
     if (cmd === 'doctor') {
         const config = loadConfig({
             cwd: resolveConfigCwd(),
@@ -170,11 +119,16 @@ async function main() {
         const stateDir = resolveConfigCwd();
         const listenFds = consumeSystemdListenFds();
         const socketActivated = listenFds.length > 0;
-        if (isAiDisabledByPolicy(stateDir)) {
+        const policyState = evaluateAiPolicyState({ stateDir, env: process.env });
+        if (!policyState.enabled) {
             removeStaleRuntimeDiscovery();
             console.log(JSON.stringify({
                 event: 'gateway_disabled',
-                reason: 'AI is disabled by NidoOS policy',
+                reason: policyState.reason,
+                mode: policyState.mode,
+                source: policyState.source,
+                locked: policyState.locked,
+                remediation: policyState.remediation,
             }));
             return;
         }

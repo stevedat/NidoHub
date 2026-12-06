@@ -33,6 +33,9 @@ SYSTEM_MANAGED_POLICY_PATH = Path("/etc/ubuntu-nido/managed-policy.json")
 AI_DISABLED_MARKER = Path("/etc/ubuntu-nido/ai-disabled")
 DEFAULT_SESSION_TOKEN_PATH = Path("/run/ubuntu-nido/ai-session.token")
 ENV_TEST_MANAGED_POLICY = "NIDO_TEST_MANAGED_POLICY"
+ENV_TEST_AI_DISABLED_MARKER = "NIDO_TEST_AI_DISABLED_MARKER"
+VALID_MANAGED_AI_MODES = frozenset({"user-managed", "disabled", "managed-proxy"})
+OFF_FLAG_VALUES = frozenset({"0", "false", "off", "no"})
 
 DEFAULT_POLICY_SCHEMA: dict[str, Any] = {
     "schemaVersion": 1,
@@ -89,16 +92,72 @@ DEFAULT_POLICY_SCHEMA: dict[str, Any] = {
 }
 
 
-def resolve_managed_policy_path(explicit: Path | str | None = None) -> Path:
+def _path_exists_or_inaccessible(path: Path) -> bool:
+    """Return True if path exists (even if unreadable/broken/dir) so checks fail closed."""
+    try:
+        os.lstat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
+def resolve_managed_policy_path(
+    explicit: Path | str | None = None,
+    proc_env: dict[str, str] | None = None,
+) -> Path:
     """Resolve the managed policy path obeying the fail-closed override rule."""
     if explicit is not None:
         return Path(explicit)
-    if SYSTEM_MANAGED_POLICY_PATH.exists():
+    if _path_exists_or_inaccessible(SYSTEM_MANAGED_POLICY_PATH):
         return SYSTEM_MANAGED_POLICY_PATH
-    env_override = (os.environ.get(ENV_TEST_MANAGED_POLICY) or "").strip()
+    env_map = proc_env if proc_env is not None else os.environ
+    env_override = (env_map.get(ENV_TEST_MANAGED_POLICY) or "").strip()
     if env_override:
         return Path(env_override)
     return SYSTEM_MANAGED_POLICY_PATH
+
+
+def resolve_ai_disabled_marker_path(
+    explicit: Path | str | None = None,
+    proc_env: dict[str, str] | None = None,
+) -> Path:
+    """Resolve the AI disabled marker path obeying the fail-closed override rule."""
+    if explicit is not None:
+        return Path(explicit)
+    if _path_exists_or_inaccessible(AI_DISABLED_MARKER):
+        return AI_DISABLED_MARKER
+    env_map = proc_env if proc_env is not None else os.environ
+    env_override = (env_map.get(ENV_TEST_AI_DISABLED_MARKER) or "").strip()
+    if env_override:
+        return Path(env_override)
+    return AI_DISABLED_MARKER
+
+
+def _validate_managed_policy_raw(raw: Any) -> str:
+    """Return empty string if raw managed-policy payload satisfies schema, else error code."""
+    if not isinstance(raw, dict):
+        return "invalid_managed_policy_schema"
+    if "schemaVersion" in raw:
+        sv = raw["schemaVersion"]
+        if isinstance(sv, bool) or not isinstance(sv, int) or sv != 1:
+            return "invalid_managed_policy_schema"
+    if "managed" in raw and not isinstance(raw["managed"], bool):
+        return "invalid_managed_policy_schema"
+    if "examMode" in raw and raw["examMode"] is not None:
+        if not isinstance(raw["examMode"], dict):
+            return "invalid_managed_policy_schema"
+        if "active" in raw["examMode"] and not isinstance(raw["examMode"]["active"], bool):
+            return "invalid_managed_policy_schema"
+    if "ai" in raw and raw["ai"] is not None:
+        if not isinstance(raw["ai"], dict):
+            return "invalid_managed_policy_schema"
+        if "mode" in raw["ai"] and raw["ai"]["mode"] is not None:
+            mode_val = raw["ai"]["mode"]
+            if not isinstance(mode_val, str) or mode_val.strip().lower() not in VALID_MANAGED_AI_MODES:
+                return "invalid_managed_policy_schema"
+    return ""
 
 
 def _deep_merge_defaults(raw: dict[str, Any]) -> dict[str, Any]:
@@ -192,31 +251,65 @@ def _deep_merge_defaults(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _build_fail_closed_policy(
+    path: Path,
+    error_code: str,
+    marker_disabled: bool,
+) -> dict[str, Any]:
+    pol = _deep_merge_defaults({})
+    pol["managed"] = True
+    pol["ai"]["mode"] = "disabled"
+    pol["hubLocks"]["lockAiSettings"] = True
+    pol["_sourcePath"] = str(path)
+    pol["_markerAiDisabled"] = bool(marker_disabled)
+    pol["_policyError"] = error_code
+    return pol
+
+
 def load_managed_policy(
     explicit: Path | str | None = None,
-    ai_disabled_marker: Path | None = None,
+    ai_disabled_marker: Path | str | None = None,
+    proc_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Load and normalize the root-managed policy.
+    """Load and normalize the root-managed policy (fail-closed if unreadable/malformed/invalid).
 
-    Returns defaults with `managed=False` on personal/unmanaged installs.
+    Returns defaults with `managed=False` only when no policy file or marker exists.
     """
-    path = resolve_managed_policy_path(explicit)
-    marker = ai_disabled_marker or AI_DISABLED_MARKER
-    if path.is_file():
+    path = resolve_managed_policy_path(explicit, proc_env=proc_env)
+    marker = resolve_ai_disabled_marker_path(ai_disabled_marker, proc_env=proc_env)
+    marker_exists = _path_exists_or_inaccessible(marker)
+    policy_exists = _path_exists_or_inaccessible(path)
+
+    if policy_exists:
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                pol = _deep_merge_defaults(raw)
-                pol["_sourcePath"] = str(path)
-                pol["_markerAiDisabled"] = marker.exists()
-                return pol
-        except (OSError, ValueError):
-            pass
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return _build_fail_closed_policy(path, "unreadable_managed_policy", marker_exists)
+
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            return _build_fail_closed_policy(path, "malformed_managed_policy", marker_exists)
+
+        schema_err = _validate_managed_policy_raw(raw)
+        if schema_err:
+            return _build_fail_closed_policy(path, schema_err, marker_exists)
+
+        pol = _deep_merge_defaults(raw)
+        pol["_sourcePath"] = str(path)
+        pol["_markerAiDisabled"] = marker_exists
+        pol["_policyError"] = ""
+        if marker_exists:
+            pol["managed"] = True
+            pol["ai"]["mode"] = "disabled"
+            pol["hubLocks"]["lockAiSettings"] = True
+        return pol
 
     pol = _deep_merge_defaults({})
     pol["_sourcePath"] = ""
-    pol["_markerAiDisabled"] = marker.exists()
-    if pol["_markerAiDisabled"]:
+    pol["_markerAiDisabled"] = marker_exists
+    pol["_policyError"] = ""
+    if marker_exists:
         pol["managed"] = True
         pol["ai"]["mode"] = "disabled"
         pol["hubLocks"]["lockAiSettings"] = True
@@ -234,7 +327,7 @@ def effective_ai_state(policy: dict[str, Any]) -> tuple[bool | None, str, dict[s
 
     Returns:
         forced_enabled:
-            - `False` when AI is locked OFF by Exam Mode, ai-disabled marker, or policy.
+            - `False` when AI is locked OFF by marker, fail-closed policy error, Exam Mode, or policy.
             - `True` when `managed` is True and `ai.mode == "managed-proxy"`.
             - `None` when user-managed (fall back to user `~/.config/ubuntu-nido/ai-policy.json`).
         mode: `"disabled" | "managed-proxy" | "user-managed"`
@@ -242,6 +335,8 @@ def effective_ai_state(policy: dict[str, Any]) -> tuple[bool | None, str, dict[s
     """
     ai_cfg = dict(policy.get("ai") or {})
     if policy.get("_markerAiDisabled"):
+        return False, "disabled", ai_cfg
+    if policy.get("_policyError"):
         return False, "disabled", ai_cfg
     if is_exam_mode_active(policy):
         return False, "disabled", ai_cfg
@@ -253,6 +348,203 @@ def effective_ai_state(policy: dict[str, Any]) -> tuple[bool | None, str, dict[s
     if mode == "managed-proxy":
         return True, "managed-proxy", ai_cfg
     return None, "user-managed", ai_cfg
+
+
+def _read_env_local_ai_flag(env_file: Path) -> str | None:
+    if not env_file.is_file():
+        return None
+    try:
+        for raw in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "NIDOAI_ENABLED":
+                return v.strip().strip('"').strip("'").lower()
+    except OSError:
+        return None
+    return None
+
+
+def _remediation_for_reason(reason: str) -> str:
+    table = {
+        "ai_disabled_marker": "Xoa marker /etc/ubuntu-nido/ai-disabled bang quyen quan tri (sudo rm -f /etc/ubuntu-nido/ai-disabled) de khoi phuc.",
+        "unreadable_managed_policy": "Kiem tra quyen doc /etc/ubuntu-nido/managed-policy.json (chown root:root, chmod 0644) va chay sudo nido-doctor.",
+        "malformed_managed_policy": "Sua cu phap JSON hop le trong /etc/ubuntu-nido/managed-policy.json (hoac xoa tren may ca nhan) va chay nido-doctor.",
+        "invalid_managed_policy_schema": "Sua schema /etc/ubuntu-nido/managed-policy.json (schemaVersion=1, ai.mode hop le) va chay nido-doctor.",
+        "exam_mode": "Che do Thi (Exam Mode) dang bat boi quan tri vien. Tat examMode.active de su dung lai AI.",
+        "org_policy_disabled": "Chinh sach to chuc/truong hoc dang tat AI (ai.mode=disabled).",
+        "user_policy_disabled": "Mo NidoHub -> Cai dat AI va bat lai che do AI.",
+        "env_disabled": "Go NIDOAI_ENABLED=0 hoac dat NIDOAI_ENABLED=1 trong ~/.nidoai/.env.local.",
+    }
+    return table.get(reason, "")
+
+
+def evaluate_ai_policy_state(
+    *,
+    managed_policy_path: Path | str | None = None,
+    ai_disabled_marker: Path | str | None = None,
+    user_policy_path: Path | str | None = None,
+    env_file_path: Path | str | None = None,
+    proc_env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Evaluate the canonical NidoOS AI Policy decision object (Contract v1)."""
+    env_map = proc_env if proc_env is not None else os.environ
+    mpol = load_managed_policy(
+        explicit=managed_policy_path,
+        ai_disabled_marker=ai_disabled_marker,
+        proc_env=env_map,
+    )
+    policy_err = str(mpol.get("_policyError") or "")
+    managed_flag = bool(mpol.get("managed", False))
+
+    if mpol.get("_markerAiDisabled"):
+        reason = "ai_disabled_marker"
+        return {
+            "enabled": False,
+            "mode": "disabled",
+            "reason": reason,
+            "source": "system_marker",
+            "locked": True,
+            "managed": True,
+            "policyError": "",
+            "remediation": _remediation_for_reason(reason),
+        }
+
+    if policy_err:
+        return {
+            "enabled": False,
+            "mode": "disabled",
+            "reason": policy_err,
+            "source": "managed_policy",
+            "locked": True,
+            "managed": True,
+            "policyError": policy_err,
+            "remediation": _remediation_for_reason(policy_err),
+        }
+
+    if is_exam_mode_active(mpol):
+        reason = "exam_mode"
+        return {
+            "enabled": False,
+            "mode": "disabled",
+            "reason": reason,
+            "source": "managed_policy",
+            "locked": True,
+            "managed": True,
+            "policyError": "",
+            "remediation": _remediation_for_reason(reason),
+        }
+
+    if managed_flag:
+        ai_mode = str((mpol.get("ai") or {}).get("mode") or "user-managed").strip().lower()
+        if ai_mode == "disabled":
+            reason = "org_policy_disabled"
+            return {
+                "enabled": False,
+                "mode": "disabled",
+                "reason": reason,
+                "source": "managed_policy",
+                "locked": True,
+                "managed": True,
+                "policyError": "",
+                "remediation": _remediation_for_reason(reason),
+            }
+        if ai_mode == "managed-proxy":
+            return {
+                "enabled": True,
+                "mode": "managed-proxy",
+                "reason": "managed_proxy",
+                "source": "managed_policy",
+                "locked": True,
+                "managed": True,
+                "policyError": "",
+                "remediation": "",
+            }
+
+    proc_flag = (env_map.get("NIDOAI_ENABLED") or "").strip().lower()
+    if proc_flag in OFF_FLAG_VALUES:
+        reason = "env_disabled"
+        return {
+            "enabled": False,
+            "mode": "user-managed",
+            "reason": reason,
+            "source": "process_env",
+            "locked": False,
+            "managed": managed_flag,
+            "policyError": "",
+            "remediation": _remediation_for_reason(reason),
+        }
+
+    home_raw = (env_map.get("HOME") or str(Path.home())).strip()
+    home = Path(os.path.expanduser(home_raw))
+    if user_policy_path is not None:
+        upol_path = Path(user_policy_path)
+    else:
+        raw_up = (env_map.get("NIDO_AI_POLICY_PATH") or env_map.get("NIDO_HOST_AI_POLICY_FILE") or "").strip()
+        if raw_up:
+            upol_path = Path(os.path.expanduser(raw_up))
+        else:
+            xdg_cfg = (env_map.get("XDG_CONFIG_HOME") or "").strip()
+            cfg_base = Path(os.path.expanduser(xdg_cfg)) if xdg_cfg else (home / ".config")
+            upol_path = cfg_base / "ubuntu-nido" / "ai-policy.json"
+
+    user_explicit_true = False
+    if upol_path.is_file():
+        try:
+            u_raw = json.loads(upol_path.read_text(encoding="utf-8"))
+            if isinstance(u_raw, dict):
+                if u_raw.get("aiEnabled") is False:
+                    reason = "user_policy_disabled"
+                    return {
+                        "enabled": False,
+                        "mode": "user-managed",
+                        "reason": reason,
+                        "source": "user_policy",
+                        "locked": False,
+                        "managed": managed_flag,
+                        "policyError": "",
+                        "remediation": _remediation_for_reason(reason),
+                    }
+                if u_raw.get("aiEnabled") is True:
+                    user_explicit_true = True
+        except (OSError, ValueError):
+            pass
+
+    if env_file_path is not None:
+        ef_path = Path(env_file_path)
+    else:
+        nidoai_home = (env_map.get("NIDOAI_HOME") or "").strip()
+        if nidoai_home:
+            ef_path = Path(os.path.expanduser(nidoai_home)) / ".env.local"
+        else:
+            raw_ef = (env_map.get("NIDO_HOST_AI_ENV_FILE") or "").strip()
+            ef_path = Path(os.path.expanduser(raw_ef)) if raw_ef else (home / ".nidoai" / ".env.local")
+
+    env_flag = _read_env_local_ai_flag(ef_path)
+    if env_flag is not None and env_flag in OFF_FLAG_VALUES:
+        reason = "env_disabled"
+        return {
+            "enabled": False,
+            "mode": "user-managed",
+            "reason": reason,
+            "source": "env_file",
+            "locked": False,
+            "managed": managed_flag,
+            "policyError": "",
+            "remediation": _remediation_for_reason(reason),
+        }
+
+    return {
+        "enabled": True,
+        "mode": "user-managed",
+        "reason": "user_enabled",
+        "source": "user_policy" if user_explicit_true else "default",
+        "locked": False,
+        "managed": managed_flag,
+        "policyError": "",
+        "remediation": "",
+    }
 
 
 def effective_hub_locks(policy: dict[str, Any]) -> dict[str, bool]:

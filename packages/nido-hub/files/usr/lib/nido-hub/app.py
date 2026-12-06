@@ -153,6 +153,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     # managed_policy
     "effective_ai_state": ("managed_policy", "effective_ai_state"),
     "effective_hub_locks": ("managed_policy", "effective_hub_locks"),
+    "evaluate_ai_policy_state": ("managed_policy", "evaluate_ai_policy_state"),
     "format_fleet_timestamp": ("managed_policy", "format_fleet_timestamp"),
     "is_exam_mode_active": ("managed_policy", "is_exam_mode_active"),
     "is_telemetry_locked_off": ("managed_policy", "is_telemetry_locked_off"),
@@ -818,7 +819,11 @@ class NidoHubBackend:
 
     def load_ai_policy(self) -> dict[str, Any]:
         mpol = self.load_managed_policy()
-        forced_ai, ai_mode, _ = _lazy_attr("effective_ai_state")(mpol)
+        state = _lazy_attr("evaluate_ai_policy_state")(
+            managed_policy_path=self._managed_policy_path,
+            user_policy_path=self.ai_policy_file,
+            env_file_path=self.env_file,
+        )
         exam_active = _lazy_attr("is_exam_mode_active")(mpol)
 
         base: dict[str, Any]
@@ -829,7 +834,7 @@ class NidoHubBackend:
                     base = {
                         "schemaVersion": 1,
                         "setupCompleted": bool(raw.get("setupCompleted", False)),
-                        "aiEnabled": bool(raw.get("aiEnabled", True)),
+                        "aiEnabled": bool(state["enabled"]),
                         "signedInProviders": list(raw.get("signedInProviders") or []),
                         "updatedAt": str(raw.get("updatedAt") or ""),
                     }
@@ -841,27 +846,26 @@ class NidoHubBackend:
             base = {}
 
         if not base:
-            env = self.load_env_file_only()
-            flag = env.get("NIDOAI_ENABLED", "").strip().lower()
-            ai_enabled = flag not in {"0", "false", "off", "no"}
             base = {
                 "schemaVersion": 1,
                 "setupCompleted": self.welcome_done_file.is_file(),
-                "aiEnabled": ai_enabled,
+                "aiEnabled": bool(state["enabled"]),
                 "signedInProviders": [],
                 "updatedAt": "",
             }
 
-        if mpol.get("managed"):
-            if mpol.get("skipOnboarding"):
+        base["policyReason"] = state["reason"]
+        base["policySource"] = state["source"]
+        base["policyError"] = state["policyError"]
+        base["policyRemediation"] = state["remediation"]
+
+        if mpol.get("managed") or state.get("managed"):
+            if mpol.get("skipOnboarding") and not state.get("policyError"):
                 base["setupCompleted"] = True
-            if forced_ai is not None:
-                base["aiEnabled"] = bool(forced_ai)
-            if exam_active:
-                base["aiEnabled"] = False
+            base["aiEnabled"] = bool(state["enabled"])
             base["managed"] = True
-            base["managedLocked"] = forced_ai is not None or exam_active
-            base["managedAiMode"] = ai_mode
+            base["managedLocked"] = bool(state["locked"])
+            base["managedAiMode"] = str(state["mode"])
             base["examModeActive"] = exam_active
             base["orgName"] = str(mpol.get("orgName") or "")
             base["fleetGroup"] = str(mpol.get("fleetGroup") or "")
@@ -1008,6 +1012,8 @@ class NidoHubBackend:
     ) -> str:
         mpol = self.load_managed_policy()
         forced_ai, _ai_mode, _ = _lazy_attr("effective_ai_state")(mpol)
+        if mpol.get("_policyError") and enabled:
+            return tr("Tệp chính sách quản trị bị lỗi hoặc không đọc được — AI bị khóa tắt an toàn (chạy nido-doctor để kiểm tra).")
         if _lazy_attr("is_exam_mode_active")(mpol) and enabled:
             return tr("Chế độ Thi đang bật — quản trị viên đã khóa Trợ lý AI.")
         if forced_ai is False and enabled:

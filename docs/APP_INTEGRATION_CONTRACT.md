@@ -91,6 +91,7 @@ Emitted idempotently by:
 2. **Loopback-only host gateway discovery:** URLs read from `NIDO_HOST_AI_RUNTIME_FILE` or `NIDOAI_HOME/runtime.json` MUST resolve to strict loopback (`127.0.0.1`, `localhost`, `::1`, or `[::1]`) before sending any `clientToken` bearer header.
 3. **Explicit `OPENAI_BASE_URL` transport guard:** User-supplied `OPENAI_BASE_URL` MAY target either strict loopback (`http://` / `https://`) or a remote `https://` endpoint (never plain-text `http://` over untrusted networks).
 4. **Input sanitization in bridge helpers:** Optional `{app}` arguments passed to `nido-host-bridge open-updates` are strictly validated against `^[a-z0-9][a-z0-9-]{0,31}$`.
+5. **Unified AI Policy Precedence:** AI ON/OFF evaluation, fail-closed managed policy handling, and live gateway policy enforcement are specified in [`docs/AI_POLICY_CONTRACT.md`](./AI_POLICY_CONTRACT.md) and enforced identically by `nido-host-bridge`, `nido-hub`, and `nidoai-gateway`.
 
 ---
 

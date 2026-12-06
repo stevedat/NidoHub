@@ -188,21 +188,43 @@ def _load_managed_policy_for_doctor(root: Path = Path("/")) -> dict[str, Any]:
     sys_pol = root / "etc/ubuntu-nido/managed-policy.json"
     marker = root / "etc/ubuntu-nido/ai-disabled"
     pol_path: Path | None = None
-    if sys_pol.exists():
+    try:
+        os.lstat(sys_pol)
         pol_path = sys_pol
-    elif root == Path("/"):
-        env_p = (os.environ.get("NIDO_TEST_MANAGED_POLICY") or "").strip()
-        if env_p:
-            pol_path = Path(env_p)
+    except (FileNotFoundError, NotADirectoryError):
+        if root == Path("/"):
+            env_p = (os.environ.get("NIDO_TEST_MANAGED_POLICY") or "").strip()
+            if env_p:
+                pol_path = Path(env_p)
+    except OSError:
+        pol_path = sys_pol
     out: dict[str, Any] = {
         "managed": False,
         "markerAiDisabled": marker.exists(),
         "path": str(pol_path) if pol_path else "",
     }
-    if pol_path and pol_path.is_file():
+    pol_exists = False
+    if pol_path is not None:
+        try:
+            os.lstat(pol_path)
+            pol_exists = True
+        except (FileNotFoundError, NotADirectoryError):
+            pol_exists = False
+        except OSError:
+            pol_exists = True
+    if pol_path and pol_exists:
         try:
             raw = json.loads(pol_path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
+            if not isinstance(raw, dict):
+                out["parseError"] = True
+            elif (
+                ("schemaVersion" in raw and (isinstance(raw["schemaVersion"], bool) or raw["schemaVersion"] != 1))
+                or ("managed" in raw and not isinstance(raw["managed"], bool))
+                or ("examMode" in raw and raw["examMode"] is not None and (not isinstance(raw["examMode"], dict) or ("active" in raw["examMode"] and not isinstance(raw["examMode"]["active"], bool))))
+                or ("ai" in raw and raw["ai"] is not None and (not isinstance(raw["ai"], dict) or ("mode" in raw["ai"] and raw["ai"]["mode"] is not None and (not isinstance(raw["ai"]["mode"], str) or raw["ai"]["mode"].strip().lower() not in {"user-managed", "disabled", "managed-proxy"}))))
+            ):
+                out["parseError"] = True
+            else:
                 out.update(raw)
         except (OSError, ValueError):
             out["parseError"] = True

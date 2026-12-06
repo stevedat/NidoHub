@@ -175,9 +175,19 @@ function parseEnvFile(filePath, preserveComments) {
     }
     return preserveComments ? { vars, commentLines } : vars;
 }
+function pathExistsOrInaccessible(filePath) {
+    try {
+        fs.lstatSync(filePath);
+        return true;
+    }
+    catch (err) {
+        const code = err && typeof err === 'object' ? err.code : '';
+        return code !== 'ENOENT' && code !== 'ENOTDIR';
+    }
+}
 export function resolveManagedPolicyPath(procEnv = process.env) {
     const sysPath = '/etc/ubuntu-nido/managed-policy.json';
-    if (fs.existsSync(sysPath)) {
+    if (pathExistsOrInaccessible(sysPath)) {
         return sysPath;
     }
     const testPath = String(procEnv.NIDO_TEST_MANAGED_POLICY ?? '').trim();
@@ -186,47 +196,293 @@ export function resolveManagedPolicyPath(procEnv = process.env) {
     }
     return sysPath;
 }
+export function resolveAiDisabledMarkerPath(procEnv = process.env) {
+    const sysPath = '/etc/ubuntu-nido/ai-disabled';
+    if (pathExistsOrInaccessible(sysPath)) {
+        return sysPath;
+    }
+    const testPath = String(procEnv.NIDO_TEST_AI_DISABLED_MARKER ?? '').trim();
+    if (testPath) {
+        return testPath;
+    }
+    return sysPath;
+}
+const VALID_MANAGED_AI_MODES = new Set(['user-managed', 'disabled', 'managed-proxy']);
+const OFF_FLAG_VALUES = new Set(['0', 'false', 'off', 'no']);
+function validateManagedPolicyRaw(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return 'invalid_managed_policy_schema';
+    }
+    if ('schemaVersion' in raw) {
+        const sv = raw.schemaVersion;
+        if (typeof sv !== 'number' || !Number.isInteger(sv) || sv !== 1) {
+            return 'invalid_managed_policy_schema';
+        }
+    }
+    if ('managed' in raw && typeof raw.managed !== 'boolean') {
+        return 'invalid_managed_policy_schema';
+    }
+    if ('examMode' in raw && raw.examMode !== null) {
+        if (typeof raw.examMode !== 'object' || Array.isArray(raw.examMode)) {
+            return 'invalid_managed_policy_schema';
+        }
+        if ('active' in raw.examMode && typeof raw.examMode.active !== 'boolean') {
+            return 'invalid_managed_policy_schema';
+        }
+    }
+    if ('ai' in raw && raw.ai !== null) {
+        if (typeof raw.ai !== 'object' || Array.isArray(raw.ai)) {
+            return 'invalid_managed_policy_schema';
+        }
+        if ('mode' in raw.ai && raw.ai.mode !== null) {
+            if (typeof raw.ai.mode !== 'string' || !VALID_MANAGED_AI_MODES.has(raw.ai.mode.trim().toLowerCase())) {
+                return 'invalid_managed_policy_schema';
+            }
+        }
+    }
+    return '';
+}
 export function loadManagedPolicy(procEnv = process.env) {
-    const markerDisabled = fs.existsSync('/etc/ubuntu-nido/ai-disabled');
+    const markerPath = resolveAiDisabledMarkerPath(procEnv);
+    const markerDisabled = pathExistsOrInaccessible(markerPath);
     const policyPath = resolveManagedPolicyPath(procEnv);
     const out = {
         managed: markerDisabled,
+        markerDisabled,
+        policyError: '',
         orgName: '',
         fleetGroup: '',
         examModeActive: false,
         aiMode: markerDisabled ? 'disabled' : 'user-managed',
         proxyUrl: '',
+        brokerUrl: '',
         tokenFile: '/run/ubuntu-nido/fleet/ai-session.token',
         defaultModel: '',
         sourcePath: '',
     };
-    if (!fs.existsSync(policyPath)) {
+    if (!pathExistsOrInaccessible(policyPath)) {
         return out;
     }
+    out.sourcePath = policyPath;
+    let rawText = '';
     try {
-        const parsed = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
-        if (!parsed || typeof parsed !== 'object') {
-            return out;
-        }
-        out.managed = Boolean(parsed.managed) || markerDisabled;
-        out.orgName = String(parsed.orgName ?? '').trim();
-        out.fleetGroup = String(parsed.fleetGroup ?? '').trim();
-        out.examModeActive = Boolean(parsed.examMode && typeof parsed.examMode === 'object' && parsed.examMode.active);
-        const aiObj = parsed.ai && typeof parsed.ai === 'object' ? parsed.ai : {};
-        const rawMode = String(aiObj.mode ?? 'user-managed').trim().toLowerCase();
-        out.aiMode = (out.examModeActive || markerDisabled)
-            ? 'disabled'
-            : (rawMode === 'disabled' || rawMode === 'managed-proxy' ? rawMode : 'user-managed');
-        out.proxyUrl = String(aiObj.proxyUrl ?? '').trim().replace(/\/+$/, '');
-        out.brokerUrl = String(aiObj.brokerUrl ?? '').trim().replace(/\/+$/, '');
-        out.tokenFile = String(aiObj.tokenFile ?? '/run/ubuntu-nido/fleet/ai-session.token').trim() || '/run/ubuntu-nido/fleet/ai-session.token';
-        out.defaultModel = String(aiObj.defaultModel ?? '').trim();
-        out.sourcePath = policyPath;
+        rawText = fs.readFileSync(policyPath, 'utf8');
     }
     catch {
-        // ignore malformed managed-policy.json
+        out.managed = true;
+        out.aiMode = 'disabled';
+        out.policyError = 'unreadable_managed_policy';
+        return out;
     }
+    let parsed;
+    try {
+        parsed = JSON.parse(rawText);
+    }
+    catch {
+        out.managed = true;
+        out.aiMode = 'disabled';
+        out.policyError = 'malformed_managed_policy';
+        return out;
+    }
+    const schemaErr = validateManagedPolicyRaw(parsed);
+    if (schemaErr) {
+        out.managed = true;
+        out.aiMode = 'disabled';
+        out.policyError = schemaErr;
+        return out;
+    }
+    out.managed = Boolean(parsed.managed) || markerDisabled;
+    out.orgName = String(parsed.orgName ?? '').trim();
+    out.fleetGroup = String(parsed.fleetGroup ?? '').trim();
+    out.examModeActive = Boolean(parsed.examMode && typeof parsed.examMode === 'object' && parsed.examMode.active);
+    const aiObj = parsed.ai && typeof parsed.ai === 'object' ? parsed.ai : {};
+    const rawMode = String(aiObj.mode ?? 'user-managed').trim().toLowerCase();
+    out.aiMode = (out.examModeActive || markerDisabled)
+        ? 'disabled'
+        : (rawMode === 'disabled' || rawMode === 'managed-proxy' ? rawMode : 'user-managed');
+    out.proxyUrl = String(aiObj.proxyUrl ?? '').trim().replace(/\/+$/, '');
+    out.brokerUrl = String(aiObj.brokerUrl ?? '').trim().replace(/\/+$/, '');
+    out.tokenFile = String(aiObj.tokenFile ?? '/run/ubuntu-nido/fleet/ai-session.token').trim() || '/run/ubuntu-nido/fleet/ai-session.token';
+    out.defaultModel = String(aiObj.defaultModel ?? '').trim();
     return out;
+}
+function remediationForReason(reason) {
+    switch (reason) {
+        case 'ai_disabled_marker':
+            return 'Xoa marker /etc/ubuntu-nido/ai-disabled bang quyen quan tri (sudo rm -f /etc/ubuntu-nido/ai-disabled) de khoi phuc.';
+        case 'unreadable_managed_policy':
+            return 'Kiem tra quyen doc /etc/ubuntu-nido/managed-policy.json (chown root:root, chmod 0644) va chay sudo nido-doctor.';
+        case 'malformed_managed_policy':
+            return 'Sua cu phap JSON hop le trong /etc/ubuntu-nido/managed-policy.json (hoac xoa tren may ca nhan) va chay nido-doctor.';
+        case 'invalid_managed_policy_schema':
+            return 'Sua schema /etc/ubuntu-nido/managed-policy.json (schemaVersion=1, ai.mode hop le) va chay nido-doctor.';
+        case 'exam_mode':
+            return 'Che do Thi (Exam Mode) dang bat boi quan tri vien. Tat examMode.active de su dung lai AI.';
+        case 'org_policy_disabled':
+            return 'Chinh sach to chuc/truong hoc dang tat AI (ai.mode=disabled).';
+        case 'user_policy_disabled':
+            return 'Mo NidoHub -> Cai dat AI va bat lai che do AI.';
+        case 'env_disabled':
+            return 'Go NIDOAI_ENABLED=0 hoac dat NIDOAI_ENABLED=1 trong ~/.nidoai/.env.local.';
+        default:
+            return '';
+    }
+}
+export function evaluateAiPolicyState(options = {}) {
+    const procEnv = options.env ?? process.env;
+    const managedPolicy = loadManagedPolicy(procEnv);
+    const managedFlag = Boolean(managedPolicy.managed);
+    if (managedPolicy.markerDisabled) {
+        const reason = 'ai_disabled_marker';
+        return {
+            enabled: false,
+            mode: 'disabled',
+            reason,
+            source: 'system_marker',
+            locked: true,
+            managed: true,
+            policyError: '',
+            remediation: remediationForReason(reason),
+        };
+    }
+    if (managedPolicy.policyError) {
+        const reason = managedPolicy.policyError;
+        return {
+            enabled: false,
+            mode: 'disabled',
+            reason,
+            source: 'managed_policy',
+            locked: true,
+            managed: true,
+            policyError: reason,
+            remediation: remediationForReason(reason),
+        };
+    }
+    if (managedPolicy.examModeActive) {
+        const reason = 'exam_mode';
+        return {
+            enabled: false,
+            mode: 'disabled',
+            reason,
+            source: 'managed_policy',
+            locked: true,
+            managed: true,
+            policyError: '',
+            remediation: remediationForReason(reason),
+        };
+    }
+    if (managedFlag) {
+        if (managedPolicy.aiMode === 'disabled') {
+            const reason = 'org_policy_disabled';
+            return {
+                enabled: false,
+                mode: 'disabled',
+                reason,
+                source: 'managed_policy',
+                locked: true,
+                managed: true,
+                policyError: '',
+                remediation: remediationForReason(reason),
+            };
+        }
+        if (managedPolicy.aiMode === 'managed-proxy') {
+            return {
+                enabled: true,
+                mode: 'managed-proxy',
+                reason: 'managed_proxy',
+                source: 'managed_policy',
+                locked: true,
+                managed: true,
+                policyError: '',
+                remediation: '',
+            };
+        }
+    }
+    const procFlag = String(procEnv.NIDOAI_ENABLED ?? '').trim().toLowerCase();
+    if (OFF_FLAG_VALUES.has(procFlag)) {
+        const reason = 'env_disabled';
+        return {
+            enabled: false,
+            mode: 'user-managed',
+            reason,
+            source: 'process_env',
+            locked: false,
+            managed: managedFlag,
+            policyError: '',
+            remediation: remediationForReason(reason),
+        };
+    }
+    const homeDir = String(procEnv.HOME ?? os.homedir()).trim() || os.homedir();
+    const xdgConfig = String(procEnv.XDG_CONFIG_HOME ?? '').trim() || path.join(homeDir, '.config');
+    const explicitUserPol = String(procEnv.NIDO_AI_POLICY_PATH ?? procEnv.NIDO_HOST_AI_POLICY_FILE ?? '').trim();
+    const userPolicyPath = options.userPolicyPath ||
+        explicitUserPol ||
+        path.join(options.configDir || path.join(xdgConfig, 'ubuntu-nido'), 'ai-policy.json');
+    let userExplicitTrue = false;
+    if (fs.existsSync(userPolicyPath)) {
+        try {
+            const parsed = JSON.parse(fs.readFileSync(userPolicyPath, 'utf8'));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                if (parsed.aiEnabled === false) {
+                    const reason = 'user_policy_disabled';
+                    return {
+                        enabled: false,
+                        mode: 'user-managed',
+                        reason,
+                        source: 'user_policy',
+                        locked: false,
+                        managed: managedFlag,
+                        policyError: '',
+                        remediation: remediationForReason(reason),
+                    };
+                }
+                if (parsed.aiEnabled === true) {
+                    userExplicitTrue = true;
+                }
+            }
+        }
+        catch {
+            // ignore malformed user ai-policy.json
+        }
+    }
+    const stateDir = options.stateDir || resolveNidoAiStateDir(homeDir, procEnv);
+    const explicitEnvFile = String(procEnv.NIDO_HOST_AI_ENV_FILE ?? '').trim();
+    const envFilePath = options.envFilePath ||
+        (procEnv.NIDOAI_HOME ? path.join(String(procEnv.NIDOAI_HOME).trim(), '.env.local') : '') ||
+        explicitEnvFile ||
+        path.join(stateDir, '.env.local');
+    if (fs.existsSync(envFilePath)) {
+        try {
+            const envVars = parseEnvFile(envFilePath, false);
+            const flag = String(envVars.NIDOAI_ENABLED ?? '').trim().toLowerCase();
+            if (OFF_FLAG_VALUES.has(flag)) {
+                const reason = 'env_disabled';
+                return {
+                    enabled: false,
+                    mode: 'user-managed',
+                    reason,
+                    source: 'env_file',
+                    locked: false,
+                    managed: managedFlag,
+                    policyError: '',
+                    remediation: remediationForReason(reason),
+                };
+            }
+        }
+        catch {
+            // ignore unreadable .env.local
+        }
+    }
+    return {
+        enabled: true,
+        mode: 'user-managed',
+        reason: 'user_enabled',
+        source: userExplicitTrue ? 'user_policy' : 'default',
+        locked: false,
+        managed: managedFlag,
+        policyError: '',
+        remediation: '',
+    };
 }
 function readSessionTokenFile(tokenPath) {
     try {
@@ -375,7 +631,7 @@ export function loadConfig(options = {}) {
     };
     const managedPolicy = loadManagedPolicy(procEnv);
     let effectivePrimaryBackend = primaryBackend;
-    if (managedPolicy.managed && !managedPolicy.examModeActive && managedPolicy.aiMode === 'managed-proxy') {
+    if (managedPolicy.managed && !managedPolicy.markerDisabled && !managedPolicy.policyError && !managedPolicy.examModeActive && managedPolicy.aiMode === 'managed-proxy') {
         const brokerTok = resolveUserBrokerToken(procEnv);
         const directTok = readSessionTokenFile(managedPolicy.tokenFile);
         const useBroker = Boolean(managedPolicy.brokerUrl && isAllowedUpstreamUrl(managedPolicy.brokerUrl) && brokerTok);

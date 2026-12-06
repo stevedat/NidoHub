@@ -165,6 +165,7 @@ from managed_policy import (  # noqa: E402
     effective_hub_locks,
     effective_network_profile,
     effective_usb_storage,
+    evaluate_ai_policy_state,
     format_fleet_timestamp,
     is_exam_mode_active,
     is_telemetry_locked_off,
@@ -2386,6 +2387,46 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         assert effective_hub_locks(pol_exam)["lockAppStore"] is True
         assert m_backend.is_ai_enabled() is False
         assert is_telemetry_locked_off(load_managed_policy(root / "missing-policy.json", ai_disabled_marker=root / "no-marker")) is False
+
+        # Fail-closed guard for malformed JSON, invalid schema, and unreadable policy directory
+        bad_json_pol = root / "bad-managed-policy.json"
+        bad_json_pol.write_text("{broken-json", encoding="utf-8")
+        bad_backend = NidoHubBackend(
+            home_dir=root / "managed-bad",
+            catalog_path=cat_file,
+            managed_policy_path=bad_json_pol,
+        )
+        assert bad_backend.is_ai_enabled() is False, "Malformed managed policy must fail closed"
+        assert effective_ai_state(load_managed_policy(bad_json_pol, ai_disabled_marker=root / "no-marker"))[0] is False
+        bad_state = evaluate_ai_policy_state(
+            managed_policy_path=bad_json_pol,
+            ai_disabled_marker=root / "no-marker",
+            user_policy_path=root / "no-user-pol.json",
+            env_file_path=root / "no-env",
+        )
+        assert bad_state["enabled"] is False and bad_state["reason"] == "malformed_managed_policy"
+        msg_bad = bad_backend.set_ai_enabled(True, restart_service=False)
+        assert "khóa" in msg_bad.lower() or "tắt" in msg_bad.lower()
+
+        bad_schema_pol = root / "bad-schema-policy.json"
+        bad_schema_pol.write_text(json.dumps({"schemaVersion": 1, "managed": True, "ai": {"mode": "invalid-mode"}}), encoding="utf-8")
+        st_schema = evaluate_ai_policy_state(
+            managed_policy_path=bad_schema_pol,
+            ai_disabled_marker=root / "no-marker",
+            user_policy_path=root / "no-user-pol.json",
+            env_file_path=root / "no-env",
+        )
+        assert st_schema["enabled"] is False and st_schema["reason"] == "invalid_managed_policy_schema"
+
+        unreadable_dir_pol = root / "unreadable-dir-policy.json"
+        unreadable_dir_pol.mkdir()
+        st_unread = evaluate_ai_policy_state(
+            managed_policy_path=unreadable_dir_pol,
+            ai_disabled_marker=root / "no-marker",
+            user_policy_path=root / "no-user-pol.json",
+            env_file_path=root / "no-env",
+        )
+        assert st_unread["enabled"] is False and st_unread["reason"] == "unreadable_managed_policy"
 
         # 21. Fleet UI status summary & enrollment validation
         pub_st_file = root / "fleet-public-status.json"

@@ -53,55 +53,285 @@ print(json.dumps({
 PY
 }
 
-cmd_wake_ai() {
-  python3 - <<'PY'
+_run_ai_policy_python() {
+  local action="$1"
+  NIDO_BRIDGE_ACTION="$action" python3 - <<'PY'
 import json
 import os
 import shutil
 import subprocess
-import sys
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-home = Path.home()
-policy_raw = (os.environ.get("NIDO_AI_POLICY_PATH") or os.environ.get("NIDO_HOST_AI_POLICY_FILE") or "").strip()
-policy_path = Path(os.path.expanduser(policy_raw)) if policy_raw else (home / ".config" / "ubuntu-nido" / "ai-policy.json")
-if policy_path.is_file():
-    try:
-        pol = json.loads(policy_path.read_text(encoding="utf-8"))
-        if isinstance(pol, dict) and pol.get("aiEnabled") is False:
-            print(json.dumps({"ok": False, "reason": "policy_disabled"}))
-            raise SystemExit(1)
-    except SystemExit:
-        raise
-    except Exception:
-        pass
+ACTION = os.environ.get("NIDO_BRIDGE_ACTION", "ai-state")
+SYS_MANAGED_POLICY = Path("/etc/ubuntu-nido/managed-policy.json")
+SYS_DISABLED_MARKER = Path("/etc/ubuntu-nido/ai-disabled")
+VALID_AI_MODES = frozenset({"user-managed", "disabled", "managed-proxy"})
+OFF_FLAGS = frozenset({"0", "false", "off", "no"})
 
+
+def _exists_or_inaccessible(path: Path) -> bool:
+    try:
+        os.lstat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
+def _resolve_sys_or_test(sys_path: Path, env_key: str) -> Path:
+    if _exists_or_inaccessible(sys_path):
+        return sys_path
+    override = (os.environ.get(env_key) or "").strip()
+    return Path(os.path.expanduser(override)) if override else sys_path
+
+
+def _validate_managed_raw(raw: object) -> str:
+    if not isinstance(raw, dict):
+        return "invalid_managed_policy_schema"
+    if "schemaVersion" in raw:
+        sv = raw["schemaVersion"]
+        if isinstance(sv, bool) or not isinstance(sv, int) or sv != 1:
+            return "invalid_managed_policy_schema"
+    if "managed" in raw and not isinstance(raw["managed"], bool):
+        return "invalid_managed_policy_schema"
+    if "examMode" in raw and raw["examMode"] is not None:
+        if not isinstance(raw["examMode"], dict):
+            return "invalid_managed_policy_schema"
+        if "active" in raw["examMode"] and not isinstance(raw["examMode"]["active"], bool):
+            return "invalid_managed_policy_schema"
+    if "ai" in raw and raw["ai"] is not None:
+        if not isinstance(raw["ai"], dict):
+            return "invalid_managed_policy_schema"
+        if "mode" in raw["ai"] and raw["ai"]["mode"] is not None:
+            mv = raw["ai"]["mode"]
+            if not isinstance(mv, str) or mv.strip().lower() not in VALID_AI_MODES:
+                return "invalid_managed_policy_schema"
+    return ""
+
+
+def _remediation(reason: str) -> str:
+    return {
+        "ai_disabled_marker": "Xoa marker /etc/ubuntu-nido/ai-disabled bang quyen quan tri (sudo rm -f /etc/ubuntu-nido/ai-disabled) de khoi phuc.",
+        "unreadable_managed_policy": "Kiem tra quyen doc /etc/ubuntu-nido/managed-policy.json (chown root:root, chmod 0644) va chay sudo nido-doctor.",
+        "malformed_managed_policy": "Sua cu phap JSON hop le trong /etc/ubuntu-nido/managed-policy.json (hoac xoa tren may ca nhan) va chay nido-doctor.",
+        "invalid_managed_policy_schema": "Sua schema /etc/ubuntu-nido/managed-policy.json (schemaVersion=1, ai.mode hop le) va chay nido-doctor.",
+        "exam_mode": "Che do Thi (Exam Mode) dang bat boi quan tri vien. Tat examMode.active de su dung lai AI.",
+        "org_policy_disabled": "Chinh sach to chuc/truong hoc dang tat AI (ai.mode=disabled).",
+        "user_policy_disabled": "Mo NidoHub -> Cai dat AI va bat lai che do AI.",
+        "env_disabled": "Go NIDOAI_ENABLED=0 hoac dat NIDOAI_ENABLED=1 trong ~/.nidoai/.env.local.",
+    }.get(reason, "")
+
+
+def evaluate_ai_policy() -> dict[str, object]:
+    marker_path = _resolve_sys_or_test(SYS_DISABLED_MARKER, "NIDO_TEST_AI_DISABLED_MARKER")
+    if _exists_or_inaccessible(marker_path):
+        r = "ai_disabled_marker"
+        return {
+            "enabled": False,
+            "mode": "disabled",
+            "reason": r,
+            "source": "system_marker",
+            "locked": True,
+            "managed": True,
+            "policyError": "",
+            "remediation": _remediation(r),
+        }
+
+    managed_flag = False
+    mpol_path = _resolve_sys_or_test(SYS_MANAGED_POLICY, "NIDO_TEST_MANAGED_POLICY")
+    if _exists_or_inaccessible(mpol_path):
+        try:
+            text = mpol_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            r = "unreadable_managed_policy"
+            return {
+                "enabled": False,
+                "mode": "disabled",
+                "reason": r,
+                "source": "managed_policy",
+                "locked": True,
+                "managed": True,
+                "policyError": r,
+                "remediation": _remediation(r),
+            }
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            r = "malformed_managed_policy"
+            return {
+                "enabled": False,
+                "mode": "disabled",
+                "reason": r,
+                "source": "managed_policy",
+                "locked": True,
+                "managed": True,
+                "policyError": r,
+                "remediation": _remediation(r),
+            }
+        schema_err = _validate_managed_raw(raw)
+        if schema_err:
+            return {
+                "enabled": False,
+                "mode": "disabled",
+                "reason": schema_err,
+                "source": "managed_policy",
+                "locked": True,
+                "managed": True,
+                "policyError": schema_err,
+                "remediation": _remediation(schema_err),
+            }
+        assert isinstance(raw, dict)
+        managed_flag = bool(raw.get("managed", False))
+        exam_obj = raw.get("examMode") if isinstance(raw.get("examMode"), dict) else {}
+        if bool(exam_obj.get("active", False)):
+            r = "exam_mode"
+            return {
+                "enabled": False,
+                "mode": "disabled",
+                "reason": r,
+                "source": "managed_policy",
+                "locked": True,
+                "managed": True,
+                "policyError": "",
+                "remediation": _remediation(r),
+            }
+        ai_obj = raw.get("ai") if isinstance(raw.get("ai"), dict) else {}
+        ai_mode = str(ai_obj.get("mode") or "user-managed").strip().lower()
+        if managed_flag:
+            if ai_mode == "disabled":
+                r = "org_policy_disabled"
+                return {
+                    "enabled": False,
+                    "mode": "disabled",
+                    "reason": r,
+                    "source": "managed_policy",
+                    "locked": True,
+                    "managed": True,
+                    "policyError": "",
+                    "remediation": _remediation(r),
+                }
+            if ai_mode == "managed-proxy":
+                return {
+                    "enabled": True,
+                    "mode": "managed-proxy",
+                    "reason": "managed_proxy",
+                    "source": "managed_policy",
+                    "locked": True,
+                    "managed": True,
+                    "policyError": "",
+                    "remediation": "",
+                }
+
+    if (os.environ.get("NIDOAI_ENABLED") or "").strip().lower() in OFF_FLAGS:
+        r = "env_disabled"
+        return {
+            "enabled": False,
+            "mode": "user-managed",
+            "reason": r,
+            "source": "process_env",
+            "locked": False,
+            "managed": managed_flag,
+            "policyError": "",
+            "remediation": _remediation(r),
+        }
+
+    home = Path(os.path.expanduser((os.environ.get("HOME") or str(Path.home())).strip()))
+    policy_raw = (os.environ.get("NIDO_AI_POLICY_PATH") or os.environ.get("NIDO_HOST_AI_POLICY_FILE") or "").strip()
+    if policy_raw:
+        policy_path = Path(os.path.expanduser(policy_raw))
+    else:
+        xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+        cfg_base = Path(os.path.expanduser(xdg_cfg)) if xdg_cfg else (home / ".config")
+        policy_path = cfg_base / "ubuntu-nido" / "ai-policy.json"
+
+    user_explicit_true = False
+    if policy_path.is_file():
+        try:
+            pol = json.loads(policy_path.read_text(encoding="utf-8"))
+            if isinstance(pol, dict):
+                if pol.get("aiEnabled") is False:
+                    r = "user_policy_disabled"
+                    return {
+                        "enabled": False,
+                        "mode": "user-managed",
+                        "reason": r,
+                        "source": "user_policy",
+                        "locked": False,
+                        "managed": managed_flag,
+                        "policyError": "",
+                        "remediation": _remediation(r),
+                    }
+                if pol.get("aiEnabled") is True:
+                    user_explicit_true = True
+        except Exception:
+            pass
+
+    nidoai_home = (os.environ.get("NIDOAI_HOME") or "").strip()
+    if nidoai_home:
+        env_path = Path(os.path.expanduser(nidoai_home)) / ".env.local"
+    else:
+        env_raw = (os.environ.get("NIDO_HOST_AI_ENV_FILE") or "").strip()
+        env_path = Path(os.path.expanduser(env_raw)) if env_raw else (home / ".nidoai" / ".env.local")
+
+    if env_path.is_file():
+        try:
+            for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() == "NIDOAI_ENABLED":
+                    cleaned = v.strip().strip('"').strip("'").lower()
+                    if cleaned in OFF_FLAGS:
+                        r = "env_disabled"
+                        return {
+                            "enabled": False,
+                            "mode": "user-managed",
+                            "reason": r,
+                            "source": "env_file",
+                            "locked": False,
+                            "managed": managed_flag,
+                            "policyError": "",
+                            "remediation": _remediation(r),
+                        }
+        except Exception:
+            pass
+
+    return {
+        "enabled": True,
+        "mode": "user-managed",
+        "reason": "user_enabled",
+        "source": "user_policy" if user_explicit_true else "default",
+        "locked": False,
+        "managed": managed_flag,
+        "policyError": "",
+        "remediation": "",
+    }
+
+
+state = evaluate_ai_policy()
+if ACTION == "ai-state":
+    print(json.dumps(state))
+    raise SystemExit(0)
+
+if not state["enabled"]:
+    print(json.dumps({
+        "ok": False,
+        "reason": state["reason"],
+        "mode": state["mode"],
+        "source": state["source"],
+        "locked": state["locked"],
+        "remediation": state["remediation"],
+    }))
+    raise SystemExit(1)
+
+home = Path(os.path.expanduser((os.environ.get("HOME") or str(Path.home())).strip()))
 nidoai_home = (os.environ.get("NIDOAI_HOME") or "").strip()
-if nidoai_home:
-    env_path = Path(os.path.expanduser(nidoai_home)) / ".env.local"
-else:
-    env_raw = (os.environ.get("NIDO_HOST_AI_ENV_FILE") or "").strip()
-    env_path = Path(os.path.expanduser(env_raw)) if env_raw else (home / ".nidoai" / ".env.local")
 
-if env_path.is_file():
-    try:
-        for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            if k.strip() == "NIDOAI_ENABLED":
-                cleaned = v.strip().strip('"').strip("'").lower()
-                if cleaned in ("0", "false", "off", "no"):
-                    print(json.dumps({"ok": False, "reason": "env_disabled"}))
-                    raise SystemExit(1)
-    except SystemExit:
-        raise
-    except Exception:
-        pass
 
 def is_loopback(url: str) -> bool:
     try:
@@ -110,6 +340,7 @@ def is_loopback(url: str) -> bool:
         return parsed.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1")
     except Exception:
         return False
+
 
 def read_runtime() -> tuple[str, str]:
     cands: list[Path] = []
@@ -136,6 +367,7 @@ def read_runtime() -> tuple[str, str]:
             continue
     return base_url, token
 
+
 if os.environ.get("NIDOAI_NO_SYSTEMD_WAKE") != "1":
     systemctl_bin = shutil.which("systemctl")
     if systemctl_bin:
@@ -157,7 +389,22 @@ while time.monotonic() < deadline:
         try:
             with _no_proxy_opener.open(f"{base_url}/healthz", timeout=0.6) as resp:
                 if resp.status == 200:
-                    print(json.dumps({"ok": True, "baseUrl": base_url}))
+                    try:
+                        hdata = json.loads(resp.read().decode("utf-8"))
+                    except Exception:
+                        hdata = {}
+                    if isinstance(hdata, dict) and hdata.get("aiEnabled") is False:
+                        hpol = hdata.get("aiPolicy") if isinstance(hdata.get("aiPolicy"), dict) else {}
+                        print(json.dumps({
+                            "ok": False,
+                            "reason": str(hpol.get("reason") or "org_policy_disabled"),
+                            "mode": str(hpol.get("mode") or "disabled"),
+                            "source": str(hpol.get("source") or "managed_policy"),
+                            "locked": bool(hpol.get("locked", True)),
+                            "remediation": str(hpol.get("remediation") or ""),
+                        }))
+                        raise SystemExit(1)
+                    print(json.dumps({"ok": True, "baseUrl": base_url, "mode": state["mode"]}))
                     raise SystemExit(0)
         except SystemExit:
             raise
@@ -168,6 +415,14 @@ while time.monotonic() < deadline:
 print(json.dumps({"ok": False, "reason": "unreachable"}))
 raise SystemExit(1)
 PY
+}
+
+cmd_ai_state() {
+  _run_ai_policy_python "ai-state"
+}
+
+cmd_wake_ai() {
+  _run_ai_policy_python "wake-ai"
 }
 
 cmd_open_ai_settings() {
@@ -216,17 +471,33 @@ run_self_test() {
   st_json="$(NIDO_HOST_CONTRACT_FILE="/nonexistent/host.json" bash "$0" status)"
   printf '%s\n' "$st_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["contractVersion"] == 1 and d["hostName"] == "NidoOS"'
 
-  # 2. wake-ai policy disabled guard
-  mkdir -p "$td/cfg" "$td/gw"
+  # 2. wake-ai & ai-state unified policy guards
+  mkdir -p "$td/cfg" "$td/gw" "$td/sys"
   printf '{"aiEnabled": false}\n' > "$td/cfg/ai-policy.json"
-  if NIDO_AI_POLICY_PATH="$td/cfg/ai-policy.json" NIDOAI_HOME="$td/gw" NIDOAI_NO_SYSTEMD_WAKE=1 bash "$0" wake-ai > "$td/wake_off.json"; then
+  if NIDO_TEST_MANAGED_POLICY="$td/sys/no-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
+     NIDO_AI_POLICY_PATH="$td/cfg/ai-policy.json" NIDOAI_HOME="$td/gw" NIDOAI_NO_SYSTEMD_WAKE=1 \
+     bash "$0" wake-ai > "$td/wake_off.json"; then
     echo "Expected wake-ai to fail when policy disabled" >&2
     return 1
   fi
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["reason"] == "policy_disabled"' "$td/wake_off.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["reason"] == "user_policy_disabled"' "$td/wake_off.json"
+
+  printf '{bad-json\n' > "$td/sys/bad-mpol.json"
+  if NIDO_TEST_MANAGED_POLICY="$td/sys/bad-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
+     NIDO_AI_POLICY_PATH="$td/cfg/ai-policy.json" NIDOAI_HOME="$td/gw" NIDOAI_NO_SYSTEMD_WAKE=1 \
+     bash "$0" wake-ai > "$td/wake_malformed.json"; then
+    echo "Expected wake-ai to fail closed on malformed managed-policy.json" >&2
+    return 1
+  fi
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["reason"] == "malformed_managed_policy" and d["locked"] is True' "$td/wake_malformed.json"
+
+  local ai_st_json
+  ai_st_json="$(NIDO_TEST_MANAGED_POLICY="$td/sys/bad-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" NIDO_AI_POLICY_PATH="$td/cfg/ai-policy.json" NIDOAI_HOME="$td/gw" bash "$0" ai-state)"
+  printf '%s\n' "$ai_st_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["enabled"] is False and d["reason"] == "malformed_managed_policy" and d["policyError"] == "malformed_managed_policy"'
 
   # 3. wake-ai live loopback healthz + runtime.json (verify no token leak)
   printf '{"aiEnabled": true}\n' > "$td/cfg/ai-policy.json"
+  NIDO_TEST_MANAGED_POLICY="$td/sys/no-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
   NIDO_AI_POLICY_PATH="$td/cfg/ai-policy.json" NIDOAI_HOME="$td/gw" BRIDGE_BIN="$0" python3 - <<'PY'
 import json, os, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -299,6 +570,10 @@ case "${1:-}" in
     shift
     cmd_status "$@"
     ;;
+  ai-state)
+    shift
+    cmd_ai_state "$@"
+    ;;
   wake-ai)
     shift
     cmd_wake_ai "$@"
@@ -320,7 +595,7 @@ case "${1:-}" in
     ;;
   --help|-h)
     cat <<'EOF'
-Usage: nido-host-bridge <status|wake-ai|open-ai-settings|open-updates [app]|report-crash [args...]|--self-test>
+Usage: nido-host-bridge <status|ai-state|wake-ai|open-ai-settings|open-updates [app]|report-crash [args...]|--self-test>
 EOF
     ;;
   *)

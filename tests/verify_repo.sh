@@ -68,6 +68,7 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/scripts/build_ime_bridge.sh"
   "${ROOT_DIR}/scripts/build_browser_companion.sh"
   "${ROOT_DIR}/scripts/build_installer_vi.sh"
+  "${ROOT_DIR}/scripts/nido-baseline-collect.sh"
   "${ROOT_DIR}/scripts/validate_native_first.sh"
   "${ROOT_DIR}/iso-builder/build.sh"
   "${ROOT_DIR}/iso-builder/scripts/config.sh"
@@ -90,6 +91,7 @@ SHELL_SCRIPTS=(
   "${ROOT_DIR}/iso-builder/config/hooks/live/0900-nido-plymouth.hook.chroot"
   "${ROOT_DIR}/scripts/native-build/build_gateway_sea.sh"
   "${ROOT_DIR}/scripts/native-build/build_native_debs.sh"
+  "${ROOT_DIR}/tests/test_core_protection_lifecycle.sh"
   "${ROOT_DIR}/tests/verify_repo.sh"
 )
 
@@ -3370,6 +3372,16 @@ DRY_OUT="$(bash "${ROOT_DIR}/iso-builder/scripts/local-arm64.sh" --ext-dir "$LOC
 grep -q "FAST_ISO / Comp : 1 / zstd" <<< "$DRY_OUT"
 rm -rf "$LOCAL_TEST_EXT"
 pass "FAST_ISO=1 config and local-arm64.sh dry-run verification passed"
+
+python3 "${ROOT_DIR}/scripts/validate_core_protection.py" --self-test
+python3 "${ROOT_DIR}/scripts/validate_core_protection.py" --root "${ROOT_DIR}"
+pass "Core Protection Manifest validator self-test and repo parity passed"
+
+bash "${ROOT_DIR}/scripts/nido-baseline-collect.sh" --self-test
+pass "Dual-arch baseline collector self-test passed"
+
+NO_PROXY=127.0.0.1,localhost python3 "${ROOT_DIR}/tests/test_ai_policy_parity.py"
+pass "Unified AI Policy cross-runtime parity and live transition passed"
 
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'
