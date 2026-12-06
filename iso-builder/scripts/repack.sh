@@ -204,6 +204,8 @@ repack_layered_live_overlays() {
     test -x /usr/bin/nidoai
     test -x /usr/bin/nidoagent
     test -x /usr/bin/nido-hub
+    /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix >/dev/null
+    /usr/libexec/ubuntu-nido/ensure-apt-mirrors --check >/dev/null
     test -x /usr/bin/nido-security-verify
     test -f /etc/apparmor.d/nidoai-gateway
     if [ -x /usr/libexec/nidoai/nidoai-sea ]; then

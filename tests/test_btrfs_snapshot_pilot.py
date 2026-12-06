@@ -477,6 +477,32 @@ def test_rollback_apply_recovery_and_apt_reconcile() -> None:
         saved_state = json.loads((at_root / "var/lib/nido-recovery/post-rollback-state.json").read_text(encoding="utf-8"))
         assert saved_state["aptReconciled"] is True
 
+        # 5. Per-stanza Deb822 APT mirror policy checks (compliant amd64 dual-stanza must not false-positive)
+        src_d = at_root / "etc/apt/sources.list.d"
+        u_src = src_d / "ubuntu.sources"
+        u_src.write_text(
+            "Types: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute resolute-updates\nComponents: main\n\n"
+            "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert mod.check_apt_mirror_policy(src_d, "amd64")["compliant"] is True
+        u_src.write_text(
+            "Types: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert mod.check_apt_mirror_policy(src_d, "amd64")["compliant"] is False
+        u_src.write_text(
+            "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: resolute resolute-updates\nComponents: main\n\n"
+            "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert mod.check_apt_mirror_policy(src_d, "arm64")["compliant"] is False
+        u_src.write_text(
+            "Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: resolute resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert mod.check_apt_mirror_policy(src_d, "arm64")["compliant"] is True
+
 
 def main() -> int:
     test_config_and_hook_files_present()

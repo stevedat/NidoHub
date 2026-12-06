@@ -295,6 +295,7 @@ for fname in expected:
                 "./usr/share/nido-app-contract/host.json",
                 "./usr/libexec/ubuntu-nido/bind-installer-fonts",
                 "./usr/libexec/ubuntu-nido/configure-firewall",
+                "./usr/libexec/ubuntu-nido/ensure-apt-mirrors",
                 "./usr/libexec/ubuntu-nido/ensure-vietnamese-ime",
                 "./usr/libexec/ubuntu-nido/nidobox-tray",
                 "./usr/libexec/ubuntu-nido/nido-apt-pre-snapshot",
@@ -3409,6 +3410,10 @@ PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/packages/nido-hub/files/usr/lib/n
 PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/scripts/export_nido_core_bundle.py" --self-test
 PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/tests/test_cross_platform_core.py"
 pass "Cross-platform Nido Core decoupling, air-gapped Core bundle, headless Core JSON API & 3-OS Platform Adapter suite passed"
+
+PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-apt-mirrors" --self-test
+PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/tests/test_apt_mirror_guard.py"
+pass "Dual-arch APT mirror guard, postinst/ISO hooks & nido-doctor/nido-snapshot audit parity passed"
 
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'

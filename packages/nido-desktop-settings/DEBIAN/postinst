@@ -21,6 +21,10 @@ if [ -f "$SRC_FILE" ] && [ -f /etc/os-release ]; then
   sed -i "s|^Suites: .*|Suites: ${SUITE}|" "$SRC_FILE"
 fi
 
+if [ -x /usr/libexec/ubuntu-nido/ensure-apt-mirrors ]; then
+  /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix >/dev/null 2>&1 || true
+fi
+
 if [ -f /etc/nido-release ]; then
   NIDO_VER="0.2.1"
   NIDO_CODENAME="resolute"

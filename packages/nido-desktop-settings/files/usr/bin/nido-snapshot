@@ -1306,23 +1306,102 @@ def inspect_apt_lists_valid_until(apt_lists_dir: Path, *, now_epoch: int | None 
     }
 
 
-def check_apt_mirror_policy(sources_dir: Path, arch: str) -> dict[str, Any]:
+_APT_RE_X86_ARCHIVE = re.compile(r"^https?://(?:[a-z0-9-]+\.)?archive\.ubuntu\.com/ubuntu/?$", re.IGNORECASE)
+_APT_RE_X86_SECURITY = re.compile(r"^https?://security\.ubuntu\.com/ubuntu/?$", re.IGNORECASE)
+_APT_RE_VN_MIRROR = re.compile(r"^https?://mirror\.bizflycloud\.vn/ubuntu/?$", re.IGNORECASE)
+_APT_RE_ARM64_PORTS = re.compile(r"^https?://ports\.ubuntu\.com/ubuntu-ports/?$", re.IGNORECASE)
+
+
+def _parse_deb822_stanza_fields(block: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    cur_key: str | None = None
+    for line in block.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            cur_key = None
+            continue
+        if line[0].isspace():
+            if cur_key is not None:
+                fields[cur_key] = (fields[cur_key] + " " + line.strip()).strip()
+            continue
+        if ":" in line:
+            k, v = line.split(":", 1)
+            cur_key = k.strip().lower()
+            fields[cur_key] = v.strip()
+        else:
+            cur_key = None
+    return fields
+
+
+def check_apt_mirror_policy(
+    sources_dir: Path,
+    arch: str,
+    sources_list: Path | None = None,
+) -> dict[str, Any]:
+    norm_arch = normalize_arch(arch)
     violations: list[str] = []
-    scanned = 0
+    targets: list[Path] = []
+    resolved_list = sources_list if sources_list is not None else (
+        sources_dir.parent / "sources.list" if sources_dir.name == "sources.list.d" else None
+    )
+    if resolved_list is not None and resolved_list.is_file():
+        targets.append(resolved_list)
     if sources_dir.is_dir():
         for p in sorted(sources_dir.iterdir()):
-            if not p.is_file() or p.suffix not in (".list", ".sources"):
+            if p.is_file() and p.suffix in (".list", ".sources"):
+                targets.append(p)
+
+    def _audit_pair(fname: str, uri: str, suites: list[str]) -> None:
+        u = uri.strip()
+        low_u = u.lower()
+        if not u or low_u.startswith("cdrom:") or low_u.startswith("file:/cdrom"):
+            return
+        if norm_arch == "arm64":
+            if _APT_RE_X86_ARCHIVE.match(u) or _APT_RE_X86_SECURITY.match(u) or _APT_RE_VN_MIRROR.match(u):
+                violations.append(f"{fname}:arm64_must_use_ports.ubuntu.com")
+        elif norm_arch == "amd64":
+            if _APT_RE_ARM64_PORTS.match(u):
+                violations.append(f"{fname}:amd64_must_not_use_ports.ubuntu.com")
+            elif any(s.lower().endswith("-security") for s in suites) and _APT_RE_VN_MIRROR.match(u):
+                violations.append(f"{fname}:amd64_must_not_rewrite_security.ubuntu.com")
+
+    for p in targets:
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        if p.suffix == ".sources":
+            if not txt.strip():
                 continue
-            scanned += 1
-            txt = p.read_text(encoding="utf-8", errors="ignore")
-            active = "\n".join(ln for ln in txt.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
-            if arch == "arm64":
-                if "archive.ubuntu.com/ubuntu" in active or "security.ubuntu.com/ubuntu" in active:
-                    violations.append(f"{p.name}:arm64_must_use_ports.ubuntu.com")
-            elif arch == "amd64":
-                if "mirror.bizflycloud.vn" in active and "security" in active:
-                    violations.append(f"{p.name}:amd64_must_not_rewrite_security.ubuntu.com")
-    return {"sourcesDir": str(sources_dir), "arch": arch, "scannedFiles": scanned, "compliant": not violations, "violations": violations}
+            for block in re.split(r"\n[ \t]*\n+", txt.strip("\n")):
+                fields = _parse_deb822_stanza_fields(block)
+                if not fields:
+                    continue
+                if fields.get("enabled", "yes").strip().lower() in ("no", "false", "0"):
+                    continue
+                suites = [s for s in fields.get("suites", "").split() if s]
+                for uri in fields.get("uris", "").split():
+                    _audit_pair(p.name, uri, suites)
+        else:
+            for line in txt.splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                code = stripped.partition("#")[0].split()
+                if len(code) < 3 or code[0] not in ("deb", "deb-src"):
+                    continue
+                idx = 1
+                if code[1].startswith("["):
+                    while idx < len(code) and not code[idx].endswith("]"):
+                        idx += 1
+                    idx += 1
+                if idx + 1 >= len(code):
+                    continue
+                _audit_pair(p.name, code[idx], [code[idx + 1]])
+
+    return {
+        "sourcesDir": str(sources_dir),
+        "arch": norm_arch,
+        "scannedFiles": len(targets),
+        "compliant": not violations,
+        "violations": violations,
+    }
 
 
 def cmd_post_rollback_apt_check(
@@ -1646,6 +1725,30 @@ def run_self_test() -> int:
             require_root=False,
         )
         assert rc == 2 and apt_chk["aptListsValidUntil"]["expiredCount"] == 1
+
+        # Multi-stanza Deb822 APT mirror policy checks (arm64 + amd64)
+        amd_ok_dir = root / "amd-ok-sources"
+        amd_ok_dir.mkdir(parents=True)
+        (amd_ok_dir / "ubuntu.sources").write_text(
+            "Types: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute resolute-updates\nComponents: main\n\n"
+            "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert check_apt_mirror_policy(amd_ok_dir, "amd64")["compliant"] is True
+        amd_bad_dir = root / "amd-bad-sources"
+        amd_bad_dir.mkdir(parents=True)
+        (amd_bad_dir / "ubuntu.sources").write_text(
+            "Types: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert check_apt_mirror_policy(amd_bad_dir, "amd64")["compliant"] is False
+        arm_bad_dir = root / "arm-bad-sources"
+        arm_bad_dir.mkdir(parents=True)
+        (arm_bad_dir / "ubuntu.sources").write_text(
+            "Types: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert check_apt_mirror_policy(arm_bad_dir, "arm64")["compliant"] is False
 
     print("nido-snapshot --self-test: ALL CHECKS PASSED")
     return 0

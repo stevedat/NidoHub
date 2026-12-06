@@ -13,6 +13,11 @@ fi
 # Defense-in-depth: ensure ISO cdrom.sources never lingers on an installed system
 rm -f /etc/apt/sources.list.d/cdrom.sources 2>/dev/null || true
 
+# Defense-in-depth: repair dual-arch Ubuntu APT mirrors if Subiquity/curtin emitted x86 URIs on arm64
+if [ -x /usr/libexec/ubuntu-nido/ensure-apt-mirrors ]; then
+  /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix >/dev/null 2>&1 || true
+fi
+
 # Activate security-only Ubuntu unattended-upgrades on installed systems (deferred from
 # ISO rootfs so Subiquity never stalls downloading -updates during OS installation).
 UNATT_TPL="/usr/share/ubuntu-nido/51nidoos-unattended-upgrades.conf"

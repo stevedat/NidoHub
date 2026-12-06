@@ -121,6 +121,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/DEBIAN/prerm" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/bind-installer-fonts" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-apt-mirrors" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/ensure-vietnamese-ime" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-apt-pre-snapshot" \

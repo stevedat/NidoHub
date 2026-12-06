@@ -1147,6 +1147,136 @@ def check_security_hardening(root: Path = Path("/"), home_dir: Path | None = Non
     return CheckResult("Security Hardening", "PASS", ", ".join(notes) or "baseline ok")
 
 
+_APT_RE_X86_ARCHIVE = re.compile(r"^https?://(?:[a-z0-9-]+\.)?archive\.ubuntu\.com/ubuntu/?$", re.IGNORECASE)
+_APT_RE_X86_SECURITY = re.compile(r"^https?://security\.ubuntu\.com/ubuntu/?$", re.IGNORECASE)
+_APT_RE_VN_MIRROR = re.compile(r"^https?://mirror\.bizflycloud\.vn/ubuntu/?$", re.IGNORECASE)
+_APT_RE_ARM64_PORTS = re.compile(r"^https?://ports\.ubuntu\.com/ubuntu-ports/?$", re.IGNORECASE)
+
+
+def _normalize_arch(raw: str | None) -> str:
+    val = (raw or "").strip().lower()
+    if not val:
+        val = platform.machine().strip().lower()
+    if val in ("aarch64", "arm64"):
+        return "arm64"
+    if val in ("x86_64", "amd64"):
+        return "amd64"
+    return val
+
+
+def _parse_deb822_stanza_fields(block: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    cur_key: str | None = None
+    for line in block.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            cur_key = None
+            continue
+        if line[0].isspace():
+            if cur_key is not None:
+                fields[cur_key] = (fields[cur_key] + " " + line.strip()).strip()
+            continue
+        if ":" in line:
+            k, v = line.split(":", 1)
+            cur_key = k.strip().lower()
+            fields[cur_key] = v.strip()
+        else:
+            cur_key = None
+    return fields
+
+
+def check_apt_mirror_compliance(
+    arch: str,
+    sources_dir: Path,
+    sources_list: Path | None = None,
+) -> list[str]:
+    norm_arch = _normalize_arch(arch)
+    violations: list[str] = []
+    files: list[Path] = []
+    if sources_list is not None and sources_list.is_file():
+        files.append(sources_list)
+    if sources_dir.is_dir():
+        for entry in sorted(sources_dir.iterdir()):
+            if entry.is_file() and entry.suffix in (".sources", ".list"):
+                files.append(entry)
+
+    def _audit_pair(fname: str, uri: str, suites: list[str]) -> None:
+        u = uri.strip()
+        low_u = u.lower()
+        if not u or low_u.startswith("cdrom:") or low_u.startswith("file:/cdrom"):
+            return
+        if norm_arch == "arm64":
+            if _APT_RE_X86_ARCHIVE.match(u) or _APT_RE_X86_SECURITY.match(u) or _APT_RE_VN_MIRROR.match(u):
+                violations.append(f"{fname}: arm64 must use ports.ubuntu.com/ubuntu-ports, found {u}")
+        elif norm_arch == "amd64":
+            if _APT_RE_ARM64_PORTS.match(u):
+                violations.append(f"{fname}: amd64 must not reference ports.ubuntu.com, found {u}")
+            elif any(s.lower().endswith("-security") for s in suites) and _APT_RE_VN_MIRROR.match(u):
+                violations.append(f"{fname}: -security suite must keep security.ubuntu.com, found {u}")
+
+    for path in files:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix == ".sources":
+            if not raw.strip():
+                continue
+            for block in re.split(r"\n[ \t]*\n+", raw.strip("\n")):
+                fields = _parse_deb822_stanza_fields(block)
+                if not fields:
+                    continue
+                if fields.get("enabled", "yes").strip().lower() in ("no", "false", "0"):
+                    continue
+                suites = [s for s in fields.get("suites", "").split() if s]
+                for uri in fields.get("uris", "").split():
+                    _audit_pair(path.name, uri, suites)
+        else:
+            for line in raw.splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                code = stripped.partition("#")[0].split()
+                if len(code) < 3 or code[0] not in ("deb", "deb-src"):
+                    continue
+                idx = 1
+                if code[1].startswith("["):
+                    while idx < len(code) and not code[idx].endswith("]"):
+                        idx += 1
+                    idx += 1
+                if idx + 1 >= len(code):
+                    continue
+                _audit_pair(path.name, code[idx], [code[idx + 1]])
+
+    return violations
+
+
+def check_apt_and_packagekit(
+    arch: str,
+    is_live: bool,
+    root: Path = Path("/"),
+) -> CheckResult:
+    forbidden = [
+        root / "etc/apt/apt.conf.d/20packagekit",
+        root / "etc/apt/apt.conf.d/20packagekit.nido-disabled",
+        root / "usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service",
+    ]
+    if not is_live:
+        forbidden.append(root / "etc/apt/sources.list.d/cdrom.sources")
+    lingering = ["/" + str(p.relative_to(root)) for p in forbidden if p.exists()]
+    src_dir = root / "etc/apt/sources.list.d"
+    sources_list = root / "etc/apt/sources.list"
+    sources = sorted(p.name for p in src_dir.iterdir() if p.is_file()) if src_dir.is_dir() else []
+    mirror_violations = check_apt_mirror_compliance(arch, src_dir, sources_list=sources_list)
+    issues: list[str] = []
+    if lingering:
+        issues.append(f"unexpected: {', '.join(lingering)}")
+    if mirror_violations:
+        issues.append(
+            f"mirror policy ({'; '.join(mirror_violations)}; "
+            "fix: sudo /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix)"
+        )
+    if issues:
+        return CheckResult("APT & PackageKit", "FAIL", " | ".join(issues))
+    return CheckResult("APT & PackageKit", "PASS", f"clean ({', '.join(sources)}; mirrors ok)")
+
+
 def collect_checks(
     include_apt_update: bool = False,
     check_online: bool = False,
@@ -1190,24 +1320,8 @@ def collect_checks(
         )
     )
 
-    # 3. APT & PackageKit Hygiene
-    forbidden = [
-        Path("/etc/apt/apt.conf.d/20packagekit"),
-        Path("/etc/apt/apt.conf.d/20packagekit.nido-disabled"),
-        Path("/usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service"),
-    ]
-    if not is_live:
-        forbidden.append(Path("/etc/apt/sources.list.d/cdrom.sources"))
-    lingering = [str(p) for p in forbidden if p.exists()]
-    src_dir = Path("/etc/apt/sources.list.d")
-    sources = sorted(p.name for p in src_dir.iterdir() if p.is_file()) if src_dir.is_dir() else []
-    results.append(
-        CheckResult(
-            "APT & PackageKit",
-            "PASS" if not lingering else "FAIL",
-            f"clean ({', '.join(sources)})" if not lingering else f"unexpected: {', '.join(lingering)}",
-        )
-    )
+    # 3. APT & PackageKit Hygiene + Dual-Arch Mirror Compliance
+    results.append(check_apt_and_packagekit(arch or _normalize_arch(platform.machine()), is_live))
 
     # 4. Vietnamese Typography
     _, f_sans, _ = _run(["fc-match", "-f", "%{family}", ":charset=1ec7"])
@@ -1713,6 +1827,61 @@ def run_self_test() -> int:
         assert mp_pass.status == "PASS" and "exam=ON" in mp_pass.detail and "ai=disabled" in mp_pass.detail
         gw_exam = check_gateway_and_sso(home_dir=home_on, xdg_config=home_on / ".config", nidoai_dir=home_on / ".nidoai", root=mp_root)
         assert gw_exam.status == "PASS" and "Exam Mode" in gw_exam.detail
+
+        # APT & PackageKit dual-arch mirror audit tests
+        apt_arm_ok = root / "apt-arm-ok"
+        (apt_arm_ok / "etc/apt/sources.list.d").mkdir(parents=True)
+        (apt_arm_ok / "etc/apt/sources.list.d/ubuntu.sources").write_text(
+            "Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: resolute resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        arm_pass = check_apt_and_packagekit("arm64", False, root=apt_arm_ok)
+        assert arm_pass.status == "PASS" and "mirrors ok" in arm_pass.detail, arm_pass
+
+        apt_arm_bad = root / "apt-arm-bad"
+        (apt_arm_bad / "etc/apt/sources.list.d").mkdir(parents=True)
+        (apt_arm_bad / "etc/apt/sources.list.d/ubuntu.sources").write_text(
+            "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: resolute resolute-updates\nComponents: main\n\n"
+            "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        arm_fail = check_apt_and_packagekit("arm64", False, root=apt_arm_bad)
+        assert arm_fail.status == "FAIL" and "ensure-apt-mirrors --fix" in arm_fail.detail, arm_fail
+
+        (apt_arm_ok / "etc/apt/sources.list.d/disabled.sources").write_text(
+            "Enabled: no\nTypes: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert check_apt_and_packagekit("arm64", False, root=apt_arm_ok).status == "PASS"
+
+        apt_amd_ok = root / "apt-amd-ok"
+        (apt_amd_ok / "etc/apt/sources.list.d").mkdir(parents=True)
+        (apt_amd_ok / "etc/apt/sources.list.d/ubuntu.sources").write_text(
+            "Types: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute resolute-updates\nComponents: main\n\n"
+            "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert check_apt_and_packagekit("amd64", False, root=apt_amd_ok).status == "PASS"
+
+        apt_amd_bad = root / "apt-amd-bad"
+        (apt_amd_bad / "etc/apt/sources.list.d").mkdir(parents=True)
+        (apt_amd_bad / "etc/apt/sources.list.d/ubuntu.sources").write_text(
+            "Types: deb\nURIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: resolute-security\nComponents: main\n",
+            encoding="utf-8",
+        )
+        assert check_apt_and_packagekit("amd64", False, root=apt_amd_bad).status == "FAIL"
+
+        (apt_amd_ok / "etc/apt/sources.list.d/bad-ports.list").write_text(
+            "deb http://ports.ubuntu.com/ubuntu-ports resolute main\n",
+            encoding="utf-8",
+        )
+        assert check_apt_and_packagekit("amd64", False, root=apt_amd_ok).status == "FAIL"
+
+        apt_pkgkit = root / "apt-pkgkit"
+        (apt_pkgkit / "etc/apt/apt.conf.d").mkdir(parents=True)
+        (apt_pkgkit / "etc/apt/sources.list.d").mkdir(parents=True)
+        (apt_pkgkit / "etc/apt/apt.conf.d/20packagekit").write_text("// bad\n", encoding="utf-8")
+        assert check_apt_and_packagekit("amd64", False, root=apt_pkgkit).status == "FAIL"
 
     sample = [
         CheckResult("OS Identity", "PASS", "arch=arm64"),

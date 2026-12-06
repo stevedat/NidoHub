@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""Dual-arch Ubuntu APT mirror audit & self-healing helper for NidoOS.
+
+Enforces NidoOS mirror policy on both architectures:
+- arm64: Ubuntu sources MUST use ports.ubuntu.com/ubuntu-ports (never x86
+  archive.ubuntu.com/ubuntu, security.ubuntu.com/ubuntu, or mirror.bizflycloud.vn/ubuntu).
+- amd64: Ubuntu sources MUST NOT reference ports.ubuntu.com/ubuntu-ports, and
+  -security suites MUST keep security.ubuntu.com/ubuntu (never mirror.bizflycloud.vn/ubuntu).
+
+Safe, stdlib-only, idempotent, zero disk writes when already compliant.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+RE_X86_ARCHIVE = re.compile(r"^https?://(?:[a-z0-9-]+\.)?archive\.ubuntu\.com/ubuntu/?$", re.IGNORECASE)
+RE_X86_SECURITY = re.compile(r"^https?://security\.ubuntu\.com/ubuntu/?$", re.IGNORECASE)
+RE_VN_MIRROR = re.compile(r"^https?://mirror\.bizflycloud\.vn/ubuntu/?$", re.IGNORECASE)
+RE_ARM64_PORTS = re.compile(r"^https?://ports\.ubuntu\.com/ubuntu-ports/?$", re.IGNORECASE)
+
+PORTS_DEB822_URI = "http://ports.ubuntu.com/ubuntu-ports/"
+PORTS_LIST_URI = "http://ports.ubuntu.com/ubuntu-ports"
+ARCHIVE_DEB822_URI = "http://archive.ubuntu.com/ubuntu/"
+ARCHIVE_LIST_URI = "http://archive.ubuntu.com/ubuntu"
+SECURITY_DEB822_URI = "http://security.ubuntu.com/ubuntu/"
+SECURITY_LIST_URI = "http://security.ubuntu.com/ubuntu"
+
+
+def normalize_arch(raw: str | None = None) -> str:
+    val = (raw or "").strip().lower()
+    if not val:
+        try:
+            res = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True, check=False, timeout=5.0)
+            if res.returncode == 0 and res.stdout.strip():
+                val = res.stdout.strip().lower()
+        except Exception:
+            val = ""
+    if not val:
+        val = platform.machine().strip().lower()
+    if val in ("aarch64", "arm64"):
+        return "arm64"
+    if val in ("x86_64", "amd64"):
+        return "amd64"
+    return val
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _is_cdrom_uri(uri: str) -> bool:
+    low = uri.strip().lower()
+    return low.startswith("cdrom:") or low.startswith("file:/cdrom")
+
+
+def _is_x86_ubuntu_uri(uri: str) -> bool:
+    u = uri.strip()
+    return bool(RE_X86_ARCHIVE.match(u) or RE_X86_SECURITY.match(u) or RE_VN_MIRROR.match(u))
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    try:
+        mode = path.stat().st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _parse_deb822_fields(block: str) -> dict[str, str]:
+    """Parse top-level Deb822 fields (supporting indented continuation lines)."""
+    fields: dict[str, str] = {}
+    cur_key: str | None = None
+    for line in block.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            cur_key = None
+            continue
+        if line[0].isspace():
+            if cur_key is not None:
+                fields[cur_key] = (fields[cur_key] + " " + line.strip()).strip()
+            continue
+        if ":" in line:
+            k, v = line.split(":", 1)
+            cur_key = k.strip().lower()
+            fields[cur_key] = v.strip()
+        else:
+            cur_key = None
+    return fields
+
+
+def _replace_deb822_field(block_lines: list[str], target_key: str, new_value: str) -> list[str]:
+    """Replace a top-level Deb822 field (and any indented continuation lines) in place."""
+    out: list[str] = []
+    skip_cont = False
+    replaced = False
+    low_target = target_key.lower()
+    canonical_label = "URIs" if low_target == "uris" else ("Suites" if low_target == "suites" else target_key)
+    for line in block_lines:
+        if skip_cont:
+            if line and line[0].isspace() and not line.lstrip().startswith("#"):
+                continue
+            skip_cont = False
+        if line and not line[0].isspace() and not line.lstrip().startswith("#") and ":" in line:
+            k, _ = line.split(":", 1)
+            if k.strip().lower() == low_target:
+                out.append(f"{canonical_label}: {new_value}")
+                skip_cont = True
+                replaced = True
+                continue
+        out.append(line)
+    if not replaced:
+        out.append(f"{canonical_label}: {new_value}")
+    return out
+
+
+def _transform_deb822_stanza(block: str, arch: str, file_label: str) -> tuple[list[str], list[str], list[str]]:
+    """Inspect and optionally transform a single Deb822 stanza.
+
+    Returns ``(new_blocks, violations, repairs)``.
+    """
+    fields = _parse_deb822_fields(block)
+    if not fields:
+        return [block], [], []
+
+    enabled = fields.get("enabled", "yes").strip().lower()
+    if enabled in ("no", "false", "0"):
+        return [block], [], []
+
+    uris = [u for u in fields.get("uris", "").split() if u]
+    if not uris or all(_is_cdrom_uri(u) for u in uris):
+        return [block], [], []
+
+    suites = [s for s in fields.get("suites", "").split() if s]
+    sec_suites = [s for s in suites if s.lower().endswith("-security")]
+    nonsec_suites = [s for s in suites if not s.lower().endswith("-security")]
+    lines = block.splitlines()
+
+    violations: list[str] = []
+    repairs: list[str] = []
+
+    if arch == "arm64":
+        bad_uris = [u for u in uris if _is_x86_ubuntu_uri(u)]
+        if bad_uris:
+            for u in bad_uris:
+                violations.append(f"{file_label}: arm64 must use {PORTS_DEB822_URI}, found {u}")
+            fixed_uris = _dedupe([PORTS_DEB822_URI if _is_x86_ubuntu_uri(u) else u for u in uris])
+            new_lines = _replace_deb822_field(lines, "URIs", " ".join(fixed_uris))
+            repairs.append(f"{file_label}: rewrote {', '.join(bad_uris)} -> {PORTS_DEB822_URI}")
+            return ["\n".join(new_lines)], violations, repairs
+        return [block], violations, repairs
+
+    if arch == "amd64":
+        ports_uris = [u for u in uris if RE_ARM64_PORTS.match(u)]
+        vn_uris = [u for u in uris if RE_VN_MIRROR.match(u)]
+        has_sec = len(sec_suites) > 0
+        if ports_uris:
+            for u in ports_uris:
+                violations.append(f"{file_label}: amd64 must not reference ports.ubuntu.com, found {u}")
+        if has_sec and vn_uris:
+            for u in vn_uris:
+                violations.append(f"{file_label}: -security suite must keep security.ubuntu.com, found {u}")
+
+        if not violations:
+            return [block], [], []
+
+        needs_split = bool(has_sec and nonsec_suites and (ports_uris or vn_uris))
+        if needs_split:
+            nonsec_uris = _dedupe([ARCHIVE_DEB822_URI if RE_ARM64_PORTS.match(u) else u for u in uris])
+            sec_uris = _dedupe(
+                [SECURITY_DEB822_URI if (RE_ARM64_PORTS.match(u) or RE_VN_MIRROR.match(u)) else u for u in uris]
+            )
+            b_nonsec = _replace_deb822_field(lines, "Suites", " ".join(nonsec_suites))
+            b_nonsec = _replace_deb822_field(b_nonsec, "URIs", " ".join(nonsec_uris))
+            b_sec = _replace_deb822_field(lines, "Suites", " ".join(sec_suites))
+            b_sec = _replace_deb822_field(b_sec, "URIs", " ".join(sec_uris))
+            repairs.append(f"{file_label}: split mixed suites into archive/mirror + security.ubuntu.com stanzas")
+            return ["\n".join(b_nonsec), "\n".join(b_sec)], violations, repairs
+
+        if has_sec:
+            new_uris = _dedupe(
+                [SECURITY_DEB822_URI if (RE_ARM64_PORTS.match(u) or RE_VN_MIRROR.match(u)) else u for u in uris]
+            )
+            target_desc = SECURITY_DEB822_URI
+        else:
+            new_uris = _dedupe([ARCHIVE_DEB822_URI if RE_ARM64_PORTS.match(u) else u for u in uris])
+            target_desc = ARCHIVE_DEB822_URI
+        new_lines = _replace_deb822_field(lines, "URIs", " ".join(new_uris))
+        repairs.append(f"{file_label}: updated URI -> {target_desc}")
+        return ["\n".join(new_lines)], violations, repairs
+
+    return [block], [], []
+
+
+def _process_deb822_text(raw: str, arch: str, file_label: str) -> tuple[str, list[str], list[str]]:
+    if not raw.strip():
+        return raw, [], []
+    # Split on blank lines (one or more whitespace-only lines between stanzas)
+    blocks = re.split(r"\n[ \t]*\n+", raw.strip("\n"))
+    new_blocks: list[str] = []
+    violations: list[str] = []
+    repairs: list[str] = []
+    for blk in blocks:
+        transformed, v, r = _transform_deb822_stanza(blk.strip("\n"), arch, file_label)
+        new_blocks.extend(transformed)
+        violations.extend(v)
+        repairs.extend(r)
+    if not repairs:
+        return raw, violations, []
+    trailing = "\n" if raw.endswith("\n") else ""
+    return "\n\n".join(new_blocks) + trailing, violations, repairs
+
+
+def _process_list_text(raw: str, arch: str, file_label: str) -> tuple[str, list[str], list[str]]:
+    out_lines: list[str] = []
+    violations: list[str] = []
+    repairs: list[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            out_lines.append(line)
+            continue
+        code_part, sep, comment_part = line.partition("#")
+        tokens = code_part.split()
+        if len(tokens) < 3 or tokens[0] not in ("deb", "deb-src"):
+            out_lines.append(line)
+            continue
+        uri_idx = 1
+        if tokens[1].startswith("["):
+            while uri_idx < len(tokens) and not tokens[uri_idx].endswith("]"):
+                uri_idx += 1
+            uri_idx += 1
+        if uri_idx + 1 >= len(tokens):
+            out_lines.append(line)
+            continue
+        uri = tokens[uri_idx]
+        suite = tokens[uri_idx + 1]
+        if _is_cdrom_uri(uri):
+            out_lines.append(line)
+            continue
+
+        new_uri: str | None = None
+        if arch == "arm64":
+            if _is_x86_ubuntu_uri(uri):
+                violations.append(f"{file_label}: arm64 must use {PORTS_LIST_URI}, found {uri}")
+                new_uri = PORTS_LIST_URI
+        elif arch == "amd64":
+            is_sec = suite.lower().endswith("-security")
+            if RE_ARM64_PORTS.match(uri):
+                violations.append(f"{file_label}: amd64 must not reference ports.ubuntu.com, found {uri}")
+                new_uri = SECURITY_LIST_URI if is_sec else ARCHIVE_LIST_URI
+            elif is_sec and RE_VN_MIRROR.match(uri):
+                violations.append(f"{file_label}: -security suite must keep security.ubuntu.com, found {uri}")
+                new_uri = SECURITY_LIST_URI
+
+        if new_uri is not None:
+            repairs.append(f"{file_label}: rewrote {uri} -> {new_uri}")
+            tokens[uri_idx] = new_uri
+            rebuilt = " ".join(tokens)
+            if sep:
+                rebuilt = f"{rebuilt} #{comment_part}"
+            out_lines.append(rebuilt)
+        else:
+            out_lines.append(line)
+
+    if not repairs:
+        return raw, violations, []
+    trailing = "\n" if raw.endswith("\n") else ""
+    return "\n".join(out_lines) + trailing, violations, repairs
+
+
+def audit_or_fix_apt_mirrors(
+    *,
+    apt_root: Path = Path("/etc/apt"),
+    arch: str | None = None,
+    apply_fix: bool = False,
+) -> dict[str, Any]:
+    norm_arch = normalize_arch(arch)
+    targets: list[Path] = []
+    sources_list = apt_root / "sources.list"
+    if sources_list.is_file():
+        targets.append(sources_list)
+    sources_dir = apt_root / "sources.list.d"
+    if sources_dir.is_dir():
+        for entry in sorted(sources_dir.iterdir()):
+            if entry.is_file() and entry.suffix in (".sources", ".list"):
+                targets.append(entry)
+
+    violations: list[str] = []
+    repaired: list[str] = []
+    changed_files: list[str] = []
+
+    for path in targets:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix == ".sources":
+            updated, file_violations, file_repairs = _process_deb822_text(raw, norm_arch, str(path))
+        else:
+            updated, file_violations, file_repairs = _process_list_text(raw, norm_arch, str(path))
+        violations.extend(file_violations)
+        if apply_fix and file_repairs and updated != raw:
+            _atomic_write_text(path, updated)
+            changed_files.append(str(path))
+            repaired.extend(file_repairs)
+
+    post_violations = violations
+    if apply_fix and changed_files:
+        post_violations = []
+        for path in targets:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+            if path.suffix == ".sources":
+                _, fv, _ = _process_deb822_text(raw, norm_arch, str(path))
+            else:
+                _, fv, _ = _process_list_text(raw, norm_arch, str(path))
+            post_violations.extend(fv)
+
+    return {
+        "ok": len(post_violations) == 0,
+        "arch": norm_arch,
+        "aptRoot": str(apt_root),
+        "scannedFiles": [str(p) for p in targets],
+        "changedFiles": changed_files,
+        "violations": post_violations,
+        "repaired": repaired,
+    }
+
+
+def run_self_test() -> int:
+    with tempfile.TemporaryDirectory(prefix="nido-apt-mirrors-") as td:
+        root = Path(td)
+
+        # 1. Exact broken ARM64 VM ubuntu.sources -> check fails, fix heals cleanly & stays idempotent
+        arm_broken = root / "arm-broken"
+        (arm_broken / "sources.list.d").mkdir(parents=True)
+        u_src = arm_broken / "sources.list.d" / "ubuntu.sources"
+        u_src.write_text(
+            "Types: deb\n"
+            "URIs: http://archive.ubuntu.com/ubuntu/\n"
+            "Suites: resolute resolute-updates resolute-backports\n"
+            "Components: main universe restricted multiverse\n"
+            "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\n"
+            "Types: deb\n"
+            "URIs: http://security.ubuntu.com/ubuntu/\n"
+            "Suites: resolute-security\n"
+            "Components: main universe restricted multiverse\n"
+            "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n",
+            encoding="utf-8",
+        )
+        os.chmod(u_src, 0o644)
+        vendor_src = arm_broken / "sources.list.d" / "nido-vendor-mozilla.sources"
+        vendor_txt = (
+            "Types: deb\n"
+            "URIs: https://packages.mozilla.org/apt\n"
+            "Suites: mozilla\n"
+            "Components: main\n"
+            "Signed-By:\n"
+            " -----BEGIN PGP PUBLIC KEY BLOCK-----\n"
+            " dummy-key-line\n"
+            " -----END PGP PUBLIC KEY BLOCK-----\n"
+        )
+        vendor_src.write_text(vendor_txt, encoding="utf-8")
+
+        res_bad = audit_or_fix_apt_mirrors(apt_root=arm_broken, arch="arm64", apply_fix=False)
+        assert not res_bad["ok"] and len(res_bad["violations"]) == 2, res_bad
+
+        res_fix = audit_or_fix_apt_mirrors(apt_root=arm_broken, arch="arm64", apply_fix=True)
+        assert res_fix["ok"] and res_fix["changedFiles"] == [str(u_src)], res_fix
+        healed = u_src.read_text(encoding="utf-8")
+        assert "URIs: http://ports.ubuntu.com/ubuntu-ports/" in healed
+        assert "archive.ubuntu.com" not in healed and "security.ubuntu.com" not in healed
+        assert "Suites: resolute resolute-updates resolute-backports" in healed
+        assert "Suites: resolute-security" in healed
+        assert (u_src.stat().st_mode & 0o777) == 0o644
+        assert vendor_src.read_text(encoding="utf-8") == vendor_txt
+
+        # Second --fix pass must be a no-op with zero writes
+        res_noop = audit_or_fix_apt_mirrors(apt_root=arm_broken, arch="arm64", apply_fix=True)
+        assert res_noop["ok"] and res_noop["changedFiles"] == [], res_noop
+
+        # 2. arm64 mirror.bizflycloud.vn and country mirror + Disabled stanza ignored
+        (arm_broken / "sources.list.d" / "disabled.sources").write_text(
+            "Enabled: no\nTypes: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: resolute\nComponents: main\n",
+            encoding="utf-8",
+        )
+        (arm_broken / "sources.list").write_text(
+            "deb https://mirror.bizflycloud.vn/ubuntu noble main\n"
+            "deb http://vn.archive.ubuntu.com/ubuntu noble-updates universe\n",
+            encoding="utf-8",
+        )
+        res_arm_list = audit_or_fix_apt_mirrors(apt_root=arm_broken, arch="arm64", apply_fix=True)
+        assert res_arm_list["ok"] and res_arm_list["changedFiles"] == [str(arm_broken / "sources.list")], res_arm_list
+        assert (arm_broken / "sources.list").read_text(encoding="utf-8") == (
+            "deb http://ports.ubuntu.com/ubuntu-ports noble main\n"
+            "deb http://ports.ubuntu.com/ubuntu-ports noble-updates universe\n"
+        )
+
+        # 3. amd64 compliant 2-stanza file -> zero violations, zero edits
+        amd_ok = root / "amd-ok"
+        (amd_ok / "sources.list.d").mkdir(parents=True)
+        amd_ok_src = amd_ok / "sources.list.d" / "ubuntu.sources"
+        amd_ok_txt = (
+            "Types: deb\n"
+            "URIs: https://mirror.bizflycloud.vn/ubuntu/\n"
+            "Suites: resolute resolute-updates resolute-backports\n"
+            "Components: main universe\n\n"
+            "Types: deb\n"
+            "URIs: http://security.ubuntu.com/ubuntu/\n"
+            "Suites: resolute-security\n"
+            "Components: main universe\n"
+        )
+        amd_ok_src.write_text(amd_ok_txt, encoding="utf-8")
+        res_amd_ok = audit_or_fix_apt_mirrors(apt_root=amd_ok, arch="amd64", apply_fix=True)
+        assert res_amd_ok["ok"] and res_amd_ok["changedFiles"] == [] and amd_ok_src.read_text(encoding="utf-8") == amd_ok_txt
+
+        # 4. amd64 mixed stanza with mirror.bizflycloud.vn + resolute-security -> splits cleanly
+        amd_mix = root / "amd-mix"
+        (amd_mix / "sources.list.d").mkdir(parents=True)
+        amd_mix_src = amd_mix / "sources.list.d" / "ubuntu.sources"
+        amd_mix_src.write_text(
+            "Types: deb\n"
+            "URIs: https://mirror.bizflycloud.vn/ubuntu/\n"
+            "Suites: noble noble-updates noble-security\n"
+            "Components: main restricted\n",
+            encoding="utf-8",
+        )
+        res_amd_mix = audit_or_fix_apt_mirrors(apt_root=amd_mix, arch="amd64", apply_fix=True)
+        assert res_amd_mix["ok"] and res_amd_mix["changedFiles"] == [str(amd_mix_src)], res_amd_mix
+        fixed_mix = amd_mix_src.read_text(encoding="utf-8")
+        assert "URIs: https://mirror.bizflycloud.vn/ubuntu/\nSuites: noble noble-updates\n" in fixed_mix
+        assert "URIs: http://security.ubuntu.com/ubuntu/\nSuites: noble-security\n" in fixed_mix
+
+        # 5. amd64 referencing ports.ubuntu.com -> rewritten to archive + security
+        amd_ports = root / "amd-ports"
+        (amd_ports / "sources.list.d").mkdir(parents=True)
+        (amd_ports / "sources.list.d" / "ubuntu.sources").write_text(
+            "Types: deb\n"
+            "URIs: http://ports.ubuntu.com/ubuntu-ports/\n"
+            "Suites: resolute resolute-security\n"
+            "Components: main\n",
+            encoding="utf-8",
+        )
+        res_amd_ports = audit_or_fix_apt_mirrors(apt_root=amd_ports, arch="amd64", apply_fix=True)
+        assert res_amd_ports["ok"], res_amd_ports
+        ports_fixed = (amd_ports / "sources.list.d" / "ubuntu.sources").read_text(encoding="utf-8")
+        assert "http://archive.ubuntu.com/ubuntu/" in ports_fixed
+        assert "http://security.ubuntu.com/ubuntu/" in ports_fixed
+        assert "ports.ubuntu.com" not in ports_fixed
+
+    print("ensure-apt-mirrors self-test passed.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Audit or repair NidoOS dual-arch Ubuntu APT mirror configuration.")
+    parser.add_argument("--check", action="store_true", help="Check mirror compliance without modifying files (default).")
+    parser.add_argument("--fix", action="store_true", help="Atomically repair offending Ubuntu mirror URIs in place.")
+    parser.add_argument("--arch", default=None, help="Override target architecture (arm64 or amd64).")
+    parser.add_argument("--apt-root", type=Path, default=Path("/etc/apt"), help="APT configuration root (default /etc/apt).")
+    parser.add_argument("--json", action="store_true", help="Print structured JSON output.")
+    parser.add_argument("--self-test", action="store_true", help="Run offline unit self-test and exit.")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+
+    result = audit_or_fix_apt_mirrors(apt_root=args.apt_root, arch=args.arch, apply_fix=args.fix)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        status = "OK" if result["ok"] else "FAIL"
+        print(f"[{status}] ensure-apt-mirrors ({result['arch']}): {len(result['violations'])} violation(s)")
+        for rep in result["repaired"]:
+            print(f"  fixed: {rep}")
+        for vio in result["violations"]:
+            print(f"  violation: {vio}")
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

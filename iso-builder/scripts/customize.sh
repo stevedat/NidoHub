@@ -201,17 +201,23 @@ step_customize() {
 
   sanitize_chroot_apt_sources
 
-  # Rewrite archive mirror ONLY on amd64; NEVER rewrite security.ubuntu.com (keep upstream security direct)
-  # and NEVER touch ports.ubuntu.com on arm64.
+  # Enforce dual-arch APT mirror policy BEFORE running chroot apt-get update:
+  # - amd64 (with USE_VN_MIRROR=1): rewrite archive.ubuntu.com -> mirror.bizflycloud.vn (keep security.ubuntu.com untouched).
+  # - arm64: guarantee ports.ubuntu.com/ubuntu-ports (repair any accidental x86/VN mirror URIs).
   chroot "$WORK_DIR/squashfs" /bin/bash -c '
     ARCH="$(dpkg --print-architecture)"
-    if [ "$ARCH" = "amd64" ] && [ "${USE_VN_MIRROR:-1}" = "1" ]; then
-      for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
-        if [ -f "$f" ]; then
-          sed -i "s|http://archive.ubuntu.com/ubuntu|https://mirror.bizflycloud.vn/ubuntu|g" "$f"
-        fi
-      done
-    fi
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+      [ -f "$f" ] || continue
+      if [ "$ARCH" = "amd64" ] && [ "${USE_VN_MIRROR:-1}" = "1" ]; then
+        sed -i "s|http://archive.ubuntu.com/ubuntu|https://mirror.bizflycloud.vn/ubuntu|g" "$f"
+      elif [ "$ARCH" = "arm64" ]; then
+        sed -i -E \
+          -e "s|https?://([a-z0-9-]+\\.)?archive\\.ubuntu\\.com/ubuntu|http://ports.ubuntu.com/ubuntu-ports|g" \
+          -e "s|https?://security\\.ubuntu\\.com/ubuntu|http://ports.ubuntu.com/ubuntu-ports|g" \
+          -e "s|https?://mirror\\.bizflycloud\\.vn/ubuntu|http://ports.ubuntu.com/ubuntu-ports|g" \
+          "$f"
+      fi
+    done
   '
 
   chroot "$WORK_DIR/squashfs" /bin/bash -c '
@@ -472,6 +478,9 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     fi
     test -x /usr/bin/nido-doctor
     /usr/bin/nido-doctor --self-test >/dev/null
+    test -x /usr/libexec/ubuntu-nido/ensure-apt-mirrors
+    /usr/libexec/ubuntu-nido/ensure-apt-mirrors --self-test >/dev/null
+    /usr/libexec/ubuntu-nido/ensure-apt-mirrors --check >/dev/null
     test -x /usr/lib/systemd/user-environment-generators/60-nido-vm-gsk
     /usr/lib/systemd/user-environment-generators/60-nido-vm-gsk --self-test >/dev/null
     test -x /usr/bin/nidooffice
