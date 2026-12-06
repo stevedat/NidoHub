@@ -1,0 +1,382 @@
+/* NidoOS — Nido Calm Shell (Obsidian & Jade Glass)
+ * Compatible with GNOME Shell 46, 47, 48, 49, and 50.
+ * Zero Ubuntu orange; crisp 1px specular hairlines; VM-safe glass tints.
+ */
+
+/* ===== Floating 3-Island Top Bar ===== */
+#panel.nido-floating-bar {
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    height: 36px;
+    padding: 5px 10px 1px 10px;
+    font-family: "Be Vietnam Pro", sans-serif;
+    font-size: 9.5pt;
+    font-feature-settings: "tnum" 1;
+}
+
+#panel.nido-floating-bar #panelLeft,
+#panel.nido-floating-bar #panelCenter,
+#panel.nido-floating-bar #panelRight {
+    background-color: rgba(18, 27, 36, 0.80);
+    border: 1px solid rgba(215, 234, 230, 0.10);
+    border-radius: 999px;
+    padding: 0 5px;
+    spacing: 2px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+#panel.nido-floating-bar.nido-blur #panelLeft,
+#panel.nido-floating-bar.nido-blur #panelCenter,
+#panel.nido-floating-bar.nido-blur #panelRight {
+    background-color: rgba(18, 27, 36, 0.68);
+}
+
+/* Solid mode & seamless transition when any window is maximized */
+#panel.nido-solid-bar,
+#panel.nido-floating-bar.nido-maximized {
+    background-color: #0b1117;
+    border-bottom: 1px solid rgba(215, 234, 230, 0.08);
+    height: 30px;
+    padding: 0 6px;
+    font-family: "Be Vietnam Pro", sans-serif;
+    font-size: 9.5pt;
+    font-feature-settings: "tnum" 1;
+}
+
+#panel.nido-solid-bar #panelLeft,
+#panel.nido-solid-bar #panelCenter,
+#panel.nido-solid-bar #panelRight,
+#panel.nido-floating-bar.nido-maximized #panelLeft,
+#panel.nido-floating-bar.nido-maximized #panelCenter,
+#panel.nido-floating-bar.nido-maximized #panelRight {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0 2px;
+}
+
+#panel.nido-floating-bar .panel-button,
+#panel.nido-solid-bar .panel-button {
+    color: #edf3f2;
+    border-radius: 999px;
+    margin: 2px 1px;
+    padding: 0 8px;
+    transition-duration: 140ms;
+}
+
+#panel.nido-floating-bar .panel-button:hover,
+#panel.nido-solid-bar .panel-button:hover {
+    background-color: rgba(215, 234, 230, 0.10);
+}
+
+#panel.nido-floating-bar .panel-button:active,
+#panel.nido-floating-bar .panel-button:checked,
+#panel.nido-solid-bar .panel-button:active,
+#panel.nido-solid-bar .panel-button:checked {
+    background-color: rgba(20, 184, 166, 0.22);
+    color: #edf3f2;
+}
+
+/* ===== Left Island: Brand Glyph & Workspace Dots ===== */
+.nido-brand-glyph {
+    color: #14b8a6;
+}
+
+.nido-ws-btn {
+    padding: 0 6px;
+}
+
+.nido-ws-dots-box {
+    spacing: 5px;
+    padding: 0 2px;
+}
+
+.nido-ws-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: rgba(237, 243, 242, 0.28);
+    transition-duration: 160ms;
+}
+
+.nido-ws-dot:hover {
+    background-color: rgba(237, 243, 242, 0.55);
+}
+
+.nido-ws-dot-active {
+    width: 18px;
+    background-color: #14b8a6;
+}
+
+/* ===== Center Island: Quick Bar Trigger ===== */
+.nido-quickbar-trigger {
+    padding: 0 7px;
+}
+
+.nido-search-glyph {
+    color: #8fa5a3;
+}
+
+.nido-quickbar-trigger:hover .nido-search-glyph {
+    color: #edf3f2;
+}
+
+/* ===== Right Island: SenBoard & NidoBox & NidoAI Dot ===== */
+.nido-senboard-chip {
+    font-size: 8.2pt;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: #edf3f2;
+    background-color: rgba(215, 234, 230, 0.09);
+    border: 1px solid rgba(215, 234, 230, 0.10);
+    border-radius: 999px;
+    padding: 1px 7px;
+}
+
+.nido-nidobox-pill-box {
+    spacing: 4px;
+}
+
+.nido-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: #14b8a6;
+}
+
+.nido-ai-panel-dot {
+    color: #64748b;
+    padding-left: 2px;
+}
+
+.nido-ai-dot-on {
+    color: #14b8a6;
+}
+
+.nido-ai-dot-locked {
+    color: #fbbf24;
+}
+
+/* ===== Popover Menus & Compact Icon Tiles ===== */
+.popup-menu-content.nido-popover,
+.nido-popover {
+    background-color: rgba(18, 27, 36, 0.94);
+    border: 1px solid rgba(215, 234, 230, 0.11);
+    border-radius: 18px;
+    padding: 10px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
+}
+
+.nido-menu-container-item {
+    padding: 2px;
+    background-color: transparent;
+}
+
+.nido-menu-root {
+    min-width: 312px;
+    spacing: 8px;
+}
+
+.nido-box-menu-root {
+    min-width: 268px;
+}
+
+.nido-tile-row {
+    spacing: 8px;
+}
+
+.nido-tile {
+    background-color: rgba(25, 37, 49, 0.85);
+    border: 1px solid rgba(215, 234, 230, 0.08);
+    border-radius: 12px;
+    padding: 10px 12px;
+    transition-duration: 130ms;
+}
+
+.nido-tile:hover,
+.nido-tile:focus {
+    background-color: rgba(34, 51, 66, 0.95);
+    border-color: rgba(20, 184, 166, 0.42);
+}
+
+.nido-tile-accent {
+    background-color: rgba(13, 148, 136, 0.22);
+    border-color: rgba(20, 184, 166, 0.36);
+}
+
+.nido-tile-accent:hover {
+    background-color: rgba(13, 148, 136, 0.34);
+}
+
+.nido-tile-inner {
+    spacing: 8px;
+}
+
+.nido-tile-icon {
+    color: #14b8a6;
+}
+
+.nido-tile-label {
+    font-size: 9.2pt;
+    font-weight: 600;
+    color: #edf3f2;
+}
+
+.nido-chip-row {
+    spacing: 6px;
+    padding-top: 2px;
+}
+
+.nido-mini-chip {
+    background-color: rgba(25, 37, 49, 0.72);
+    border: 1px solid rgba(215, 234, 230, 0.08);
+    border-radius: 10px;
+    padding: 6px 8px;
+    font-size: 8.5pt;
+    font-weight: 600;
+    color: #edf3f2;
+}
+
+.nido-mini-chip:hover {
+    background-color: rgba(20, 184, 166, 0.20);
+    border-color: rgba(20, 184, 166, 0.40);
+}
+
+.nido-menu-footer {
+    border-top: 1px solid rgba(215, 234, 230, 0.08);
+    padding-top: 8px;
+    margin-top: 2px;
+    spacing: 4px;
+}
+
+.nido-menu-brand-tag {
+    font-size: 8.5pt;
+    font-weight: 600;
+    color: #8fa5a3;
+    padding-left: 4px;
+}
+
+.nido-footer-icon-btn {
+    border-radius: 999px;
+    padding: 6px;
+    color: #8fa5a3;
+}
+
+.nido-footer-icon-btn:hover {
+    background-color: rgba(215, 234, 230, 0.10);
+    color: #edf3f2;
+}
+
+/* ===== Quick Settings Tiles (GNOME 46–50 compatible selectors) ===== */
+.quick-toggle-has-menu.nido-ai-quick-toggle:checked,
+.quick-menu-toggle.nido-ai-quick-toggle:checked,
+.quick-toggle.nido-ai-quick-toggle:checked {
+    background-color: #0d9488;
+    color: #edf3f2;
+}
+
+.quick-toggle-has-menu.nido-ai-quick-toggle:checked:hover,
+.quick-menu-toggle.nido-ai-quick-toggle:checked:hover,
+.quick-toggle.nido-ai-quick-toggle:checked:hover {
+    background-color: #14b8a6;
+}
+
+/* ===== Nido Quick Bar (Super+K) ===== */
+.nido-quickbar-dialog {
+    background-color: rgba(18, 27, 36, 0.96);
+    border: 1px solid rgba(215, 234, 230, 0.14);
+    border-radius: 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    padding: 14px;
+}
+
+.nido-quickbar-box {
+    width: 560px;
+    spacing: 10px;
+}
+
+.nido-quickbar-input-row {
+    background-color: #0b1117;
+    border: 1px solid rgba(215, 234, 230, 0.12);
+    border-radius: 14px;
+    padding: 8px 12px;
+    spacing: 10px;
+}
+
+.nido-quickbar-lead-icon {
+    color: #14b8a6;
+}
+
+.nido-quickbar-entry {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    color: #edf3f2;
+    font-size: 11pt;
+    padding: 2px 0;
+}
+
+.nido-quickbar-kbd {
+    font-size: 8pt;
+    color: #8fa5a3;
+    background-color: rgba(215, 234, 230, 0.08);
+    border-radius: 6px;
+    padding: 2px 6px;
+}
+
+.nido-quickbar-list {
+    spacing: 4px;
+}
+
+.nido-qb-row {
+    border-radius: 12px;
+    padding: 9px 12px;
+    background-color: transparent;
+    border: 1px solid transparent;
+}
+
+.nido-qb-row:hover,
+.nido-qb-row-active {
+    background-color: rgba(20, 184, 166, 0.16);
+    border-color: rgba(20, 184, 166, 0.34);
+}
+
+.nido-qb-row-inner {
+    spacing: 10px;
+}
+
+.nido-qb-icon {
+    color: #14b8a6;
+}
+
+.nido-qb-title {
+    font-size: 9.8pt;
+    font-weight: 500;
+    color: #edf3f2;
+}
+
+.nido-qb-tag {
+    font-size: 8.2pt;
+    font-weight: 600;
+    color: #8fa5a3;
+    background-color: rgba(215, 234, 230, 0.07);
+    border-radius: 999px;
+    padding: 2px 8px;
+}
+
+/* ===== Compact Floating Bottom Dock Polish ===== */
+.nido-compact-dock #dashtodockContainer.bottom #dash .dash-background {
+    background-color: rgba(18, 27, 36, 0.78);
+    border: 1px solid rgba(215, 234, 230, 0.10);
+    border-radius: 18px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+}
+
+.nido-compact-dock #dashtodockContainer .app-well-app-running-dot {
+    background-color: #14b8a6;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+}

@@ -1,0 +1,221 @@
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {isSoftwareRenderer, isWindowMaximized, releaseNidoBoxOwnership} from './compat.js';
+import {NidoBoxIndicator, SenBoardIndicator} from './ecosystemIndicators.js';
+import {NidoMenuButton, WorkspaceDotsIndicator} from './nidoMenu.js';
+import {NidoQuickBarDialog, QuickBarTrigger} from './quickBar.js';
+import {NidoQuickSettingsIndicator} from './quickSettings.js';
+
+const PANEL_CLASSES = ['nido-floating-bar', 'nido-solid-bar', 'nido-maximized', 'nido-blur'];
+
+export default class NidoShellExtension extends Extension {
+    enable() {
+        this._settings = this.getSettings('org.nidoholdings.shell');
+        this._signals = [];
+        this._winSignals = new Map();
+        this._hiddenActivities = false;
+        this._hiddenKeyboard = false;
+        this._keybindingAdded = false;
+
+        this._nidoMenu = new NidoMenuButton(this._settings);
+        Main.panel.addToStatusArea('nido-menu', this._nidoMenu, 0, 'left');
+
+        this._wsDots = new WorkspaceDotsIndicator();
+        Main.panel.addToStatusArea('nido-workspaces', this._wsDots, 1, 'left');
+
+        this._quickBarDialog = new NidoQuickBarDialog();
+        this._quickBarTrigger = new QuickBarTrigger(() => this._toggleQuickBar());
+        Main.panel.addToStatusArea('nido-quickbar-trigger', this._quickBarTrigger, 1, 'center');
+
+        this._nidoboxIndicator = null;
+        this._senboardIndicator = null;
+
+        this._qsIndicator = new NidoQuickSettingsIndicator(this._settings);
+        const qs = Main.panel.statusArea.quickSettings;
+        if (qs && typeof qs.addExternalIndicator === 'function')
+            qs.addExternalIndicator(this._qsIndicator);
+
+        this._bindKeybinding();
+        this._connectSettings();
+        this._connectWindowTracking();
+        this._applyAllSettings();
+        this._updateMaximizedState();
+    }
+
+    _toggleQuickBar() {
+        if (!this._quickBarDialog)
+            return;
+        if (this._quickBarDialog.state === 0 || this._quickBarDialog.visible)
+            this._quickBarDialog.close();
+        else
+            this._quickBarDialog.openFresh();
+    }
+
+    _bindKeybinding() {
+        try {
+            Main.wm.addKeybinding(
+                'quickbar-shortcut',
+                this._settings,
+                Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+                () => this._toggleQuickBar()
+            );
+            this._keybindingAdded = true;
+        } catch (err) {
+            logError(err, 'nido-shell: could not register quickbar-shortcut');
+        }
+    }
+
+    _connectSettings() {
+        const sid = this._settings.connect('changed', () => this._applyAllSettings());
+        this._signals.push([this._settings, sid]);
+    }
+
+    _connectWindowTracking() {
+        const wm = global.window_manager;
+        const wsm = global.workspace_manager;
+        const disp = global.display;
+
+        this._signals.push([wm, wm.connect('size-changed', () => this._updateMaximizedState())]);
+        this._signals.push([wm, wm.connect('minimize', () => this._updateMaximizedState())]);
+        this._signals.push([wm, wm.connect('unminimize', () => this._updateMaximizedState())]);
+        this._signals.push([wm, wm.connect('map', () => this._updateMaximizedState())]);
+        this._signals.push([wm, wm.connect('destroy', () => this._updateMaximizedState())]);
+        this._signals.push([wsm, wsm.connect('active-workspace-changed', () => this._updateMaximizedState())]);
+        this._signals.push([disp, disp.connect('notify::focus-window', () => this._updateMaximizedState())]);
+        this._signals.push([Main.overview, Main.overview.connect('showing', () => this._updateMaximizedState())]);
+        this._signals.push([Main.overview, Main.overview.connect('hidden', () => this._updateMaximizedState())]);
+    }
+
+    _setStockActorHidden(areaKey, hide, flagName) {
+        const actor = Main.panel.statusArea[areaKey];
+        if (!actor)
+            return;
+        if (hide) {
+            if (actor.visible) {
+                actor.hide();
+                this[flagName] = true;
+            }
+        } else if (this[flagName]) {
+            actor.show();
+            this[flagName] = false;
+        }
+    }
+
+    _applyAllSettings() {
+        const barStyle = this._settings.get_string('bar-style');
+        const wantBlur = this._settings.get_boolean('enable-blur') && !isSoftwareRenderer();
+        const showWs = this._settings.get_boolean('show-workspace-dots');
+        const showQb = this._settings.get_boolean('show-quick-bar-button');
+        const showBox = this._settings.get_boolean('show-nidobox-pill');
+        const showSb = this._settings.get_boolean('show-senboard-chip');
+        const compactDock = this._settings.get_boolean('compact-dock');
+
+        Main.panel.remove_style_class_name('nido-floating-bar');
+        Main.panel.remove_style_class_name('nido-solid-bar');
+        Main.panel.add_style_class_name(barStyle === 'solid' ? 'nido-solid-bar' : 'nido-floating-bar');
+
+        if (wantBlur)
+            Main.panel.add_style_class_name('nido-blur');
+        else
+            Main.panel.remove_style_class_name('nido-blur');
+
+        if (compactDock)
+            Main.layoutManager.uiGroup.add_style_class_name('nido-compact-dock');
+        else
+            Main.layoutManager.uiGroup.remove_style_class_name('nido-compact-dock');
+
+        if (this._wsDots)
+            this._wsDots.visible = showWs;
+        this._setStockActorHidden('activities', showWs, '_hiddenActivities');
+
+        if (this._quickBarTrigger)
+            this._quickBarTrigger.visible = showQb;
+
+        if (showBox && !this._nidoboxIndicator) {
+            this._nidoboxIndicator = new NidoBoxIndicator();
+            Main.panel.addToStatusArea('nido-box-indicator', this._nidoboxIndicator, 0, 'right');
+        } else if (!showBox && this._nidoboxIndicator) {
+            this._nidoboxIndicator.destroy();
+            this._nidoboxIndicator = null;
+        }
+
+        if (showSb && !this._senboardIndicator) {
+            this._senboardIndicator = new SenBoardIndicator();
+            Main.panel.addToStatusArea('nido-senboard-indicator', this._senboardIndicator, 0, 'right');
+        } else if (!showSb && this._senboardIndicator) {
+            this._senboardIndicator.destroy();
+            this._senboardIndicator = null;
+        }
+        this._setStockActorHidden('keyboard', showSb, '_hiddenKeyboard');
+
+        this._nidoMenu?.syncSettings();
+        this._qsIndicator?.syncSettings();
+    }
+
+    _updateMaximizedState() {
+        if (Main.overview.visible) {
+            Main.panel.remove_style_class_name('nido-maximized');
+            return;
+        }
+        const ws = global.workspace_manager.get_active_workspace();
+        const windows = ws ? ws.list_windows() : [];
+        const hasMax = windows.some(w =>
+            w && !w.minimized && w.is_on_primary_monitor() && isWindowMaximized(w)
+        );
+        if (hasMax)
+            Main.panel.add_style_class_name('nido-maximized');
+        else
+            Main.panel.remove_style_class_name('nido-maximized');
+    }
+
+    disable() {
+        if (this._keybindingAdded) {
+            try {
+                Main.wm.removeKeybinding('quickbar-shortcut');
+            } catch {
+                // Ignore
+            }
+            this._keybindingAdded = false;
+        }
+
+        for (const [obj, sid] of this._signals) {
+            try {
+                obj.disconnect(sid);
+            } catch {
+                // Ignore
+            }
+        }
+        this._signals = [];
+        this._winSignals.clear();
+
+        this._setStockActorHidden('activities', false, '_hiddenActivities');
+        this._setStockActorHidden('keyboard', false, '_hiddenKeyboard');
+
+        for (const cls of PANEL_CLASSES)
+            Main.panel.remove_style_class_name(cls);
+        Main.layoutManager.uiGroup.remove_style_class_name('nido-compact-dock');
+
+        this._nidoMenu?.destroy();
+        this._nidoMenu = null;
+        this._wsDots?.destroy();
+        this._wsDots = null;
+        this._quickBarTrigger?.destroy();
+        this._quickBarTrigger = null;
+        this._quickBarDialog?.destroy();
+        this._quickBarDialog = null;
+        this._nidoboxIndicator?.destroy();
+        this._nidoboxIndicator = null;
+        this._senboardIndicator?.destroy();
+        this._senboardIndicator = null;
+        this._qsIndicator?.destroy();
+        this._qsIndicator = null;
+
+        releaseNidoBoxOwnership();
+        this._settings = null;
+    }
+}

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.nidoholdings.shell" path="/org/nidoholdings/shell/">
+    <key name="bar-style" type="s">
+      <choices>
+        <choice value="floating-pills"/>
+        <choice value="solid"/>
+      </choices>
+      <default>'floating-pills'</default>
+      <summary>Top bar visual layout</summary>
+      <description>Render the top bar as three floating frosted pills or a unified solid bar.</description>
+    </key>
+    <key name="enable-blur" type="b">
+      <default>false</default>
+      <summary>Enable frosted backdrop blur</summary>
+      <description>Applies subtle backdrop blur on supported hardware-accelerated GPUs; auto-skipped on software renderers.</description>
+    </key>
+    <key name="show-workspace-dots" type="b">
+      <default>true</default>
+      <summary>Show workspace dot indicator</summary>
+      <description>Replaces the default Activities text label with minimal pill/dot workspace indicators.</description>
+    </key>
+    <key name="show-quick-bar-button" type="b">
+      <default>true</default>
+      <summary>Show Quick Bar search trigger</summary>
+      <description>Displays a compact search button inside the center top-bar pill.</description>
+    </key>
+    <key name="show-quick-create" type="b">
+      <default>true</default>
+      <summary>Show NidoOffice quick-create shortcuts</summary>
+      <description>Exposes one-click Word, Excel, and Presentation actions in the Nido menu and Quick Settings.</description>
+    </key>
+    <key name="show-nidobox-pill" type="b">
+      <default>true</default>
+      <summary>Show NidoBox top-bar indicator</summary>
+      <description>Shows the compact NidoBox indicator in the right island and suppresses duplicate tray icons.</description>
+    </key>
+    <key name="show-senboard-chip" type="b">
+      <default>true</default>
+      <summary>Show SenBoard monochrome input chip</summary>
+      <description>Shows a clean VI-T / VI-V / EN indicator pill synced to system input sources.</description>
+    </key>
+    <key name="show-ai-quick-toggle" type="b">
+      <default>true</default>
+      <summary>Show NidoAI Quick Settings toggle</summary>
+      <description>Adds the fail-closed NidoAI toggle and compact status dot inside GNOME Quick Settings.</description>
+    </key>
+    <key name="compact-dock" type="b">
+      <default>true</default>
+      <summary>Compact bottom dock styling</summary>
+      <description>Applies Obsidian &amp; Jade hairline glass styling and single-dot running indicators to the bottom dock.</description>
+    </key>
+    <key name="quickbar-shortcut" type="as">
+      <default>['&lt;Super&gt;k']</default>
+      <summary>Quick Bar keyboard shortcut</summary>
+      <description>Global keybinding to toggle the floating Nido Quick Bar launcher.</description>
+    </key>
+  </schema>
+</schemalist>

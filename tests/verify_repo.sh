@@ -3415,6 +3415,9 @@ PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/packages/nido-desktop-settings/fi
 PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/tests/test_apt_mirror_guard.py"
 pass "Dual-arch APT mirror guard, postinst/ISO hooks & nido-doctor/nido-snapshot audit parity passed"
 
+PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/tests/test_nido_shell_extension.py"
+pass "Nido Calm Shell GNOME 46-50 extension, GSettings schema, CSS, tray dedup & appearance assets passed"
+
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'
 import subprocess, sys

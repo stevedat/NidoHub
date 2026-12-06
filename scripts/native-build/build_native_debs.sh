@@ -221,6 +221,8 @@ PY
     python3 "${REPO_ROOT}/branding/generate-assets.py" --grub-theme-dir "${st_extra}/usr/share/grub/themes/nidoos"
     cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper.png" \
       "${st_extra}/usr/share/backgrounds/ubuntu-nido/wallpaper.png"
+    cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png" \
+      "${st_extra}/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png"
     cp "${REPO_ROOT}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/nidoos-logo.png" \
       "${st_extra}/usr/share/pixmaps/nidoos-logo.png"
     cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/bin/nido-telemetry" "${st_extra}/usr/bin/nido-telemetry"

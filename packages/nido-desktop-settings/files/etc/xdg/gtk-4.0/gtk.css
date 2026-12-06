@@ -1,0 +1,41 @@
+/* NidoOS — Subtle GTK4 / Libadwaita hairline & Jade accent polish.
+ * Preserves native light/dark switching, contrast, and focus accessibility.
+ */
+
+@define-color accent_bg_color #0d9488;
+@define-color accent_fg_color #ffffff;
+
+window.background {
+    font-family: "Be Vietnam Pro", sans-serif;
+}
+
+list.boxed-list,
+.card {
+    border-radius: 14px;
+    border: 1px solid alpha(@window_fg_color, 0.08);
+    box-shadow: none;
+}
+
+popover.background > contents {
+    border-radius: 16px;
+    border: 1px solid alpha(@window_fg_color, 0.11);
+}
+
+button.suggested-action {
+    background-color: #0d9488;
+    color: #ffffff;
+}
+
+button.suggested-action:hover {
+    background-color: #14b8a6;
+}
+
+switch:checked {
+    background-color: #0d9488;
+}
+
+scrollbar slider {
+    min-width: 5px;
+    min-height: 5px;
+    border-radius: 999px;
+}

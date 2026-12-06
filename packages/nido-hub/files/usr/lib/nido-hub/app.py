@@ -233,6 +233,8 @@ PAGE_ALIASES: dict[str, str] = {
     "updates": "apps",
     "printers": "apps",
     "settings": "settings",
+    "appearance": "settings",
+    "theme": "settings",
     "fleet": "settings",
     "recovery": "settings",
     "welcome": "settings",
@@ -257,6 +259,11 @@ def wants_updates_focus(raw: str | None) -> bool:
 def wants_recovery_focus(raw: str | None) -> bool:
     """Return True when CLI requested focusing the Diagnostics & Recovery section."""
     return str(raw or "").strip().lower() == "recovery"
+
+
+def wants_appearance_focus(raw: str | None) -> bool:
+    """Return True when CLI requested focusing the Appearance & Top Bar section."""
+    return str(raw or "").strip().lower() in {"appearance", "theme"}
 
 
 def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
@@ -289,7 +296,96 @@ def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
         return {"page": "settings", "focus_fleet": True, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
     if target == "recovery":
         return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_recovery": True, "focus_update_app": ""}
+    if target in {"appearance", "theme"}:
+        return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_appearance": True, "focus_update_app": ""}
     return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
+
+
+NIDO_SHELL_SCHEMA = "org.nidoholdings.shell"
+_SHELL_BOOL_KEYS = (
+    "enable-blur",
+    "show-workspace-dots",
+    "show-quick-bar-button",
+    "show-quick-create",
+    "show-nidobox-pill",
+    "show-senboard-chip",
+    "show-ai-quick-toggle",
+    "compact-dock",
+)
+
+
+def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
+    """Read current Nido Shell & desktop appearance preferences safely (cross-platform defaults)."""
+    prefs: dict[str, Any] = {
+        "color_scheme": "prefer-dark",
+        "bar_style": "floating-pills",
+        "enable-blur": False,
+        "show-workspace-dots": True,
+        "show-quick-bar-button": True,
+        "show-quick-create": True,
+        "show-nidobox-pill": True,
+        "show-senboard-chip": True,
+        "show-ai-quick-toggle": True,
+        "compact-dock": True,
+        "senboard_mode": "telex",
+    }
+    gs = shutil.which("gsettings") if runner is None else "gsettings"
+    if not gs:
+        return prefs
+
+    def _get(schema: str, key: str) -> str:
+        try:
+            if runner is not None:
+                rc, out = runner([gs, "get", schema, key])
+                return str(out).strip() if rc == 0 else ""
+            res = subprocess.run([gs, "get", schema, key], capture_output=True, text=True, timeout=2.0, check=False)
+            return res.stdout.strip() if res.returncode == 0 else ""
+        except Exception:
+            return ""
+
+    cs = _get("org.gnome.desktop.interface", "color-scheme").strip("'\"")
+    if cs in {"prefer-dark", "default", "prefer-light"}:
+        prefs["color_scheme"] = cs
+    bs = _get(NIDO_SHELL_SCHEMA, "bar-style").strip("'\"")
+    if bs in {"floating-pills", "solid"}:
+        prefs["bar_style"] = bs
+    for k in _SHELL_BOOL_KEYS:
+        val = _get(NIDO_SHELL_SCHEMA, k).lower()
+        if val in {"true", "false"}:
+            prefs[k] = val == "true"
+    cur_raw = _get("org.gnome.desktop.input-sources", "current")
+    if cur_raw.endswith("1"):
+        prefs["senboard_mode"] = "vni"
+    return prefs
+
+
+def apply_shell_ui_pref(key: str, value: Any, runner: Any = None) -> bool:
+    """Persist a single Nido Shell, color-scheme, or SenBoard preference via gsettings."""
+    gs = shutil.which("gsettings") if runner is None else "gsettings"
+    if not gs:
+        return False
+    cmd: list[str]
+    if key == "color_scheme":
+        scheme = "prefer-dark" if str(value) == "prefer-dark" else "default"
+        cmd = [gs, "set", "org.gnome.desktop.interface", "color-scheme", scheme]
+    elif key == "bar-style":
+        style = "solid" if str(value) == "solid" else "floating-pills"
+        cmd = [gs, "set", NIDO_SHELL_SCHEMA, "bar-style", style]
+    elif key in _SHELL_BOOL_KEYS:
+        cmd = [gs, "set", NIDO_SHELL_SCHEMA, key, "true" if bool(value) else "false"]
+    elif key == "senboard_mode":
+        idx = "1" if str(value).lower() == "vni" else "0"
+        cmd = [gs, "set", "org.gnome.desktop.input-sources", "current", idx]
+    else:
+        return False
+    try:
+        if runner is not None:
+            rc, _ = runner(cmd)
+            return rc == 0
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
 
 
 def probe_hardware_drivers(
@@ -541,7 +637,7 @@ NIDO_HUB_CSS = """
     border-radius: 999px;
 }
 .nido-badge-ok {
-    background-color: alpha(#10B981, 0.16);
+    background-color: alpha(#14B8A6, 0.16);
     color: #34D399;
 }
 .nido-badge-warn {
@@ -665,7 +761,37 @@ NIDO_HUB_CSS = """
 }
 .nido-sidebar-row {
     padding: 8px 10px;
-    border-radius: 8px;
+    border-radius: 10px;
+}
+.nido-choice-tile {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.09);
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-weight: 600;
+}
+.nido-choice-tile:hover {
+    border-color: alpha(#14B8A6, 0.35);
+}
+.nido-choice-tile-active {
+    background-color: alpha(#0D9488, 0.20);
+    border: 1px solid alpha(#14B8A6, 0.55);
+    color: #2DD4BF;
+}
+.nido-eco-tile {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.09);
+    border-radius: 14px;
+    padding: 12px 14px;
+}
+.nido-eco-tile:hover {
+    border-color: alpha(#14B8A6, 0.42);
+}
+.nido-quick-pick-bar {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.09);
+    border-radius: 14px;
+    padding: 10px 14px;
 }
 """
 
@@ -2216,7 +2342,7 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="NidoHub Desktop")
     parser.add_argument(
         "--page",
-        choices=("assistant", "apps", "updates", "settings", "recovery", "fleet", "agent", "welcome", "printers"),
+        choices=("assistant", "apps", "updates", "settings", "appearance", "recovery", "fleet", "agent", "welcome", "printers"),
         default="assistant",
         help="Initial NidoHub tab to open (legacy aliases agent/welcome/printers still supported)",
     )
@@ -2494,6 +2620,7 @@ def run_gtk_app(
     focus_browser: bool = False,
     focus_updates: bool = False,
     focus_recovery: bool = False,
+    focus_appearance: bool = False,
 ) -> int:
     import gi  # type: ignore
 
@@ -2601,6 +2728,7 @@ def run_gtk_app(
                 focus_browser,
                 focus_updates,
                 focus_recovery,
+                focus_appearance,
             )
 
         def do_command_line(self, command_line: Any) -> int:
@@ -2623,6 +2751,7 @@ def run_gtk_app(
                     req_focus_browser = bool(uri_req["focus_browser"])
                     req_focus_updates = bool(uri_req.get("focus_updates"))
                     req_focus_recovery = bool(uri_req.get("focus_recovery"))
+                    req_focus_appearance = bool(uri_req.get("focus_appearance"))
                 else:
                     pkg = _resolve_opened_package_path(parsed.package_file, base_dir=caller_cwd)
                     req_page = "apps" if pkg is not None else resolve_page_name(parsed.page)
@@ -2633,7 +2762,8 @@ def run_gtk_app(
                     req_focus_browser = False
                     req_focus_updates = bool(pkg is None and wants_updates_focus(parsed.page))
                     req_focus_recovery = bool(pkg is None and wants_recovery_focus(parsed.page))
-                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet, req_focus_browser, req_focus_updates, req_focus_recovery)
+                    req_focus_appearance = bool(pkg is None and wants_appearance_focus(parsed.page))
+                self._reopen_handler(req_page, pkg, req_ob, req_focus_fleet, req_focus_browser, req_focus_updates, req_focus_recovery, req_focus_appearance)
                 self._win.present()
                 return 0
             self.do_activate()
@@ -2643,7 +2773,7 @@ def run_gtk_app(
             if self._win is not None:
                 self._win.present()
                 return
-            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet, req_focus_browser, req_focus_updates, req_focus_recovery = self._initial_req
+            req_init_page, req_pkg_file, req_ob_mode, req_first_login, req_focus_fleet, req_focus_browser, req_focus_updates, req_focus_recovery, req_focus_appearance = self._initial_req
             _install_css()
             Gtk.Window.set_default_icon_name("com.nidoholdings.NidoHub")
             win = Adw.ApplicationWindow(application=self)
@@ -6090,6 +6220,132 @@ def run_gtk_app(
 
                 ui_hooks["focus_recovery"] = focus_recovery_section
 
+                # Appearance & Top Bar settings pane (Nido Calm Shell)
+                app_ui_scroll, app_ui_box = _make_scrolled_canvas(max_width=760)
+                _shell_prefs_syncing = [False]
+
+                def _spawn_tool_detached(argv: list[str]) -> None:
+                    try:
+                        subprocess.Popen(
+                            argv,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            start_new_session=True,
+                        )
+                    except OSError:
+                        pass
+
+                style_grp = _make_group(title="Giao diện & Thanh menu")
+                theme_row = _make_plain_row(Adw.ActionRow(), "Chế độ màu")
+                theme_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+                btn_theme_dark = Gtk.Button(label=tr("Tối"))
+                btn_theme_light = Gtk.Button(label=tr("Sáng"))
+                for b_t in (btn_theme_dark, btn_theme_light):
+                    b_t.add_css_class("nido-choice-tile")
+                    theme_btn_box.append(b_t)
+                theme_row.add_suffix(theme_btn_box)
+                style_grp.add(theme_row)
+
+                bar_row = _make_plain_row(Adw.ActionRow(), "Kiểu thanh menu")
+                bar_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+                btn_bar_pills = Gtk.Button(label=tr("Nổi 3 cụm"))
+                btn_bar_solid = Gtk.Button(label=tr("Liền mạch"))
+                for b_m in (btn_bar_pills, btn_bar_solid):
+                    b_m.add_css_class("nido-choice-tile")
+                    bar_btn_box.append(b_m)
+                bar_row.add_suffix(bar_btn_box)
+                style_grp.add(bar_row)
+                app_ui_box.append(style_grp)
+
+                bar_items_grp = _make_group(title="Thành phần thanh menu")
+                shell_switches: dict[str, Any] = {}
+                for sk, stitle in (
+                    ("enable-blur", "Mờ nền kính"),
+                    ("show-workspace-dots", "Chấm không gian"),
+                    ("show-quick-bar-button", "Nút tìm nhanh (Super+K)"),
+                    ("show-quick-create", "Tạo nhanh NidoOffice"),
+                    ("show-nidobox-pill", "NidoBox trên thanh menu"),
+                    ("show-senboard-chip", "Chỉ báo SenBoard"),
+                    ("show-ai-quick-toggle", "Nút NidoAI trong menu nhanh"),
+                    ("compact-dock", "Dock gọn nổi"),
+                ):
+                    sw_r = _make_plain_row(Adw.SwitchRow(), stitle)
+
+                    def _on_sw_notify(widget: Any, _pspec: Any, pref_key: str = sk) -> None:
+                        if _shell_prefs_syncing[0]:
+                            return
+                        apply_shell_ui_pref(pref_key, widget.get_active())
+
+                    sw_r.connect("notify::active", _on_sw_notify)
+                    bar_items_grp.add(sw_r)
+                    shell_switches[sk] = sw_r
+                app_ui_box.append(bar_items_grp)
+
+                eco_grp = _make_group(title="Hệ sinh thái Nido")
+                eco_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
+                for eco_title, eco_ico, eco_cb in (
+                    ("NidoOffice", "x-office-document-symbolic", lambda: _spawn_tool_detached(["nidooffice-desktop"])),
+                    ("NidoBox", "applets-screenshooter-symbolic", lambda: _spawn_tool_detached(["nidobox"])),
+                    ("SenBoard", "input-keyboard-symbolic", lambda: _spawn_tool_detached(["nido-vielotus-settings"])),
+                    (tr("Khôi phục"), "document-revert-symbolic", lambda: settings_section_cb[0]("recovery") if settings_section_cb[0] else None),
+                ):
+                    ebtn = Gtk.Button()
+                    ebtn.add_css_class("nido-eco-tile")
+                    ebox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.CENTER)
+                    eico = Gtk.Image.new_from_icon_name(eco_ico)
+                    eico.set_pixel_size(20)
+                    elbl = Gtk.Label(label=eco_title)
+                    elbl.add_css_class("nido-status-title")
+                    ebox.append(eico)
+                    ebox.append(elbl)
+                    ebtn.set_child(ebox)
+                    ebtn.connect("clicked", lambda _b, fn=eco_cb: fn())
+                    eco_strip.append(ebtn)
+                eco_grp.add(eco_strip)
+                app_ui_box.append(eco_grp)
+
+                def _refresh_appearance_panel() -> None:
+                    _shell_prefs_syncing[0] = True
+                    try:
+                        cur = read_shell_ui_prefs()
+                        is_dark = cur["color_scheme"] == "prefer-dark"
+                        is_pills = cur["bar_style"] != "solid"
+                        for btn_w, active in (
+                            (btn_theme_dark, is_dark),
+                            (btn_theme_light, not is_dark),
+                            (btn_bar_pills, is_pills),
+                            (btn_bar_solid, not is_pills),
+                        ):
+                            if active:
+                                btn_w.add_css_class("nido-choice-tile-active")
+                            else:
+                                btn_w.remove_css_class("nido-choice-tile-active")
+                        for sk, sw_w in shell_switches.items():
+                            sw_w.set_active(bool(cur.get(sk, False)))
+                    finally:
+                        _shell_prefs_syncing[0] = False
+
+                def _set_theme(val: str) -> None:
+                    apply_shell_ui_pref("color_scheme", val)
+                    _refresh_appearance_panel()
+
+                def _set_bar(val: str) -> None:
+                    apply_shell_ui_pref("bar-style", val)
+                    _refresh_appearance_panel()
+
+                btn_theme_dark.connect("clicked", lambda _b: _set_theme("prefer-dark"))
+                btn_theme_light.connect("clicked", lambda _b: _set_theme("default"))
+                btn_bar_pills.connect("clicked", lambda _b: _set_bar("floating-pills"))
+                btn_bar_solid.connect("clicked", lambda _b: _set_bar("solid"))
+                _refresh_appearance_panel()
+
+                def focus_appearance_section() -> None:
+                    if settings_section_cb[0] is not None:
+                        settings_section_cb[0]("appearance")
+                    _refresh_appearance_panel()
+
+                ui_hooks["focus_appearance"] = focus_appearance_section
+
                 settings_detail_stack = Gtk.Stack()
                 settings_detail_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
                 if hasattr(settings_detail_stack, "set_hhomogeneous"):
@@ -6099,6 +6355,7 @@ def run_gtk_app(
                 settings_detail_stack.set_vexpand(True)
                 settings_detail_stack.set_hexpand(True)
                 settings_detail_stack.add_named(ai_scroll, "ai")
+                settings_detail_stack.add_named(app_ui_scroll, "appearance")
                 settings_detail_stack.add_named(conn_scroll, "connected")
                 settings_detail_stack.add_named(mem_set_scroll, "memory")
                 settings_detail_stack.add_named(priv_scroll, "privacy")
@@ -6118,6 +6375,7 @@ def run_gtk_app(
 
                 sidebar_items: list[tuple[str, str, str, Any]] = [
                     ("ai", tr("Trợ lý AI & Tài khoản"), "user-available-symbolic", None),
+                    ("appearance", tr("Giao diện"), "preferences-desktop-appearance-symbolic", None),
                     ("connected", tr("Ứng dụng AI"), "network-workgroup-symbolic", conn_sidebar_badge),
                     ("memory", tr("Trí nhớ cá nhân"), "bookmark-new-symbolic", None),
                     ("privacy", tr("Quyền riêng tư"), "security-high-symbolic", None),
@@ -6215,6 +6473,8 @@ def run_gtk_app(
                         _refresh_settings_mem()
                     elif key == "recovery":
                         _refresh_recovery_panel()
+                    elif key == "appearance":
+                        _refresh_appearance_panel()
                     if split_view_ref[0] is not None and split_view_ref[0].get_collapsed():
                         split_view_ref[0].set_show_content(True)
 
@@ -9442,18 +9702,74 @@ def run_gtk_app(
                     ob_steps_box.append(st_w)
                 ob_page.append(ob_steps_box)
 
+                # Compact visual First-Boot desktop preferences strip (Theme, Bar, SenBoard)
+                ob_quick_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, homogeneous=True)
+                ob_quick_bar.add_css_class("nido-quick-pick-bar")
+                _ob_init_prefs = read_shell_ui_prefs()
+
+                def _make_ob_pair(title_s: str, left_lbl: str, right_lbl: str, initial_left: bool, on_pick: Any) -> Gtk.Box:
+                    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                    lbl_t = Gtk.Label(label=tr(title_s), xalign=0.0)
+                    lbl_t.add_css_class("dim-label")
+                    pair = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, homogeneous=True)
+                    b_l = Gtk.Button(label=tr(left_lbl))
+                    b_r = Gtk.Button(label=tr(right_lbl))
+                    for bw in (b_l, b_r):
+                        bw.add_css_class("nido-cat-pill")
+                    if initial_left:
+                        b_l.add_css_class("nido-cat-pill-active")
+                    else:
+                        b_r.add_css_class("nido-cat-pill-active")
+
+                    def _choose(use_left: bool) -> None:
+                        if use_left:
+                            b_l.add_css_class("nido-cat-pill-active")
+                            b_r.remove_css_class("nido-cat-pill-active")
+                        else:
+                            b_r.add_css_class("nido-cat-pill-active")
+                            b_l.remove_css_class("nido-cat-pill-active")
+                        on_pick(use_left)
+
+                    b_l.connect("clicked", lambda _b: _choose(True))
+                    b_r.connect("clicked", lambda _b: _choose(False))
+                    pair.append(b_l)
+                    pair.append(b_r)
+                    col.append(lbl_t)
+                    col.append(pair)
+                    return col
+
+                ob_quick_bar.append(
+                    _make_ob_pair(
+                        "Giao diện", "Tối", "Sáng",
+                        _ob_init_prefs["color_scheme"] == "prefer-dark",
+                        lambda is_dark: apply_shell_ui_pref("color_scheme", "prefer-dark" if is_dark else "default"),
+                    )
+                )
+                ob_quick_bar.append(
+                    _make_ob_pair(
+                        "Thanh menu", "Nổi", "Liền",
+                        _ob_init_prefs["bar_style"] != "solid",
+                        lambda is_pills: apply_shell_ui_pref("bar-style", "floating-pills" if is_pills else "solid"),
+                    )
+                )
+                ob_quick_bar.append(
+                    _make_ob_pair(
+                        "SenBoard", "Telex", "VNI",
+                        _ob_init_prefs["senboard_mode"] != "vni",
+                        lambda is_telex: apply_shell_ui_pref("senboard_mode", "telex" if is_telex else "vni"),
+                    )
+                )
+                ob_page.append(ob_quick_bar)
+
                 # Onboarding Group 0: AI ON / OFF switch
                 ob_toggle_group = _make_group(
-                    title="Trợ lý AI trên NidoOS",
-                    description=(
-                        "Bật AI để dùng trợ lý và soạn thảo thông minh, hoặc tắt để giữ máy gọn nhẹ "
-                        "như máy tính truyền thống."
-                    ),
+                    title="Trợ lý AI",
+                    description="Bật để dùng trợ lý, hoặc tắt để dùng ngoại tuyến.",
                 )
                 ob_ai_switch = _make_plain_row(
                     Adw.SwitchRow(),
                     "Bật Trợ lý AI",
-                    "Khi bật, cần đăng nhập ít nhất 1 tài khoản AI bên dưới",
+                    "Yêu cầu đăng nhập 1 tài khoản khi bật",
                 )
                 ob_ai_switch.set_active(True if backend.is_onboarding_required() else backend.is_ai_enabled())
                 ob_toggle_group.add(ob_ai_switch)
@@ -10130,6 +10446,7 @@ def run_gtk_app(
                 req_focus_browser_flag: bool = False,
                 req_focus_updates_flag: bool = False,
                 req_focus_recovery_flag: bool = False,
+                req_focus_appearance_flag: bool = False,
             ) -> None:
                 if req_ob:
                     _enter_onboarding_view()
@@ -10150,6 +10467,8 @@ def run_gtk_app(
                     ui_hooks["focus_updates"]()
                 elif req_focus_recovery_flag and ui_hooks.get("focus_recovery") is not None:
                     ui_hooks["focus_recovery"]()
+                elif req_focus_appearance_flag and ui_hooks.get("focus_appearance") is not None:
+                    ui_hooks["focus_appearance"]()
 
             self._reopen_handler = _handle_reopen
             win.connect("close-request", on_window_close_request)
@@ -10173,6 +10492,8 @@ def run_gtk_app(
                         ui_hooks["focus_updates"]()
                     elif req_focus_recovery and ui_hooks.get("focus_recovery") is not None:
                         ui_hooks["focus_recovery"]()
+                    elif req_focus_appearance and ui_hooks.get("focus_appearance") is not None:
+                        ui_hooks["focus_appearance"]()
                 return False
 
             GLib.idle_add(_populate_initial_view)
@@ -10336,6 +10657,7 @@ def main() -> int:
         focus_browser = bool(uri_req["focus_browser"])
         focus_updates = bool(uri_req.get("focus_updates"))
         focus_recovery = bool(uri_req.get("focus_recovery"))
+        focus_appearance = bool(uri_req.get("focus_appearance"))
         open_onboarding = bool(uri_req["onboarding"])
     else:
         opened_pkg = _resolve_opened_package_path(args.package_file)
@@ -10344,6 +10666,7 @@ def main() -> int:
         focus_browser = False
         focus_updates = bool(opened_pkg is None and wants_updates_focus(args.page))
         focus_recovery = bool(opened_pkg is None and wants_recovery_focus(args.page))
+        focus_appearance = bool(opened_pkg is None and wants_appearance_focus(args.page))
         open_onboarding = bool(
             opened_pkg is None and (args.onboarding or (args.first_login and backend.is_onboarding_required()))
         )
@@ -10358,6 +10681,7 @@ def main() -> int:
         focus_browser=focus_browser,
         focus_updates=focus_updates,
         focus_recovery=focus_recovery,
+        focus_appearance=focus_appearance,
     )
 
 

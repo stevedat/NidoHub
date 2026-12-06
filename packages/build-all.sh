@@ -47,6 +47,8 @@ python3 "${ROOT_DIR}/branding/generate-assets.py" --desktop-icon-dir "${SETTINGS
 python3 "${ROOT_DIR}/branding/generate-assets.py" --fleet-icon-dir "${FLEET_STAGE_DIR}/usr/share/icons/hicolor"
 cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper.png" \
   "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper.png"
+cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png" \
+  "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png"
 cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/nidoos-logo.png" \
   "${SETTINGS_STAGE_DIR}/usr/share/pixmaps/nidoos-logo.png"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --grub-theme-dir "${SETTINGS_STAGE_DIR}/usr/share/grub/themes/nidoos"

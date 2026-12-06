@@ -34,16 +34,20 @@ Design for breathing room, scannability, and balanced aspect ratios — avoid na
 
 ---
 
-## 2. NidoOS Teal-Slate Visual Tokens (GTK4 / Libadwaita)
+## 2. NidoOS Calm Shell — Obsidian & Jade Visual Tokens (GTK4 / Libadwaita)
 
-Stay native to GNOME Libadwaita (`Yaru-prussiangreen-dark` / `prefer-dark`, `Be Vietnam Pro`) rather than fighting the platform theme with heavy custom chrome.
+Canonical specification lives in `docs/DESIGN_SYSTEM.md`. Stay native to GNOME Libadwaita (`Yaru-prussiangreen-dark` / `prefer-dark`, `Be Vietnam Pro`) with calm slate-obsidian surfaces rather than flat black or glowing neon chrome.
 
 - **Palette & Surfaces:**
-  - Rely on native `@window_bg_color`, `@card_bg_color`, `@window_fg_color`.
-  - Brand Teal Accent: `#0D9488` (light) / `#10B981` (dark).
-  - Borders & Separators: crisp `1px solid alpha(@window_fg_color, 0.08)` hairlines (especially around status tiles, output frames, and pinned footer bars). Avoid heavy drop shadows or glowing gradients.
+  - Dark Canvas / Surface / Raised: `#0B1117` / `#121B24` / `#192531` (pair with native `@window_bg_color`, `@card_bg_color`, `@window_fg_color` so Light mode `#EFF4F3` / `#FFFFFF` / `#E3ECEA` stays crisp automatically).
+  - Brand Jade Accent: `#14B8A6` (dark focus/active tint) / `#0D9488` (light & primary button fill). Never use Ubuntu orange (`#E95420`) or acid neon green.
+  - Borders & Separators: crisp `1px solid rgba(215, 234, 230, 0.09)` (dark) / `alpha(@window_fg_color, 0.08)` hairlines around pills, tiles, output frames, and pinned footers. Avoid heavy drop shadows.
+  - Radii: `999px` bar & status pills, `14–16px` modal/chat cards, `12px` compact tiles and choice cards.
+- **Low-Text Rule:**
+  - Menu items & quick-action tiles: **1–3 words** (`Tài liệu`, `Chụp OCR`, `Gửi LAN`, `Khôi phục`).
+  - Omit subtitles whenever the title + control (e.g. a switch or choice pill) is already self-explanatory.
 - **Semantic Status Badges (`.nido-status-badge`):**
-  - **Ready / Active (`.nido-badge-ok`):** background `alpha(#10B981, 0.16)`, text `#34D399` (or `@success_fg_color`).
+  - **Ready / Active (`.nido-badge-ok`):** background `alpha(#14B8A6, 0.16)`, text `#34D399` (or `@success_fg_color`).
   - **Needs Attention / Setup (`.nido-badge-warn`):** background `alpha(#F59E0B, 0.16)`, text `#FBBF24`.
   - **Inactive / Muted (`.nido-badge-muted`):** background `alpha(@window_fg_color, 0.08)`, text `alpha(@window_fg_color, 0.72)`.
 - **Hierarchy Restraint:**

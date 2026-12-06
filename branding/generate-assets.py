@@ -76,6 +76,31 @@ NIDOBOX_SYMBOLIC_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1
 </svg>
 """
 
+NIDOAI_SYMBOLIC_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path d="M8 1.5 L9.7 6.3 L14.5 8 L9.7 9.7 L8 14.5 L6.3 9.7 L1.5 8 L6.3 6.3 Z" fill="#bebebe" />
+</svg>
+"""
+
+NIDOOFFICE_SYMBOLIC_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+  <rect x="2.5" y="1.8" width="11" height="12.4" rx="2.2" stroke="#bebebe" stroke-width="1.45" />
+  <line x1="5.2" y1="5.6" x2="10.8" y2="5.6" stroke="#bebebe" stroke-width="1.35" stroke-linecap="round" />
+  <line x1="5.2" y1="8.3" x2="10.8" y2="8.3" stroke="#bebebe" stroke-width="1.35" stroke-linecap="round" />
+  <line x1="5.2" y1="11.0" x2="8.6" y2="11.0" stroke="#bebebe" stroke-width="1.35" stroke-linecap="round" />
+</svg>
+"""
+
+SENBOARD_SYMBOLIC_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+  <rect x="1.6" y="3.5" width="12.8" height="9" rx="2" stroke="#bebebe" stroke-width="1.4" />
+  <path d="M4.2 6.5 H5.4 M7.4 6.5 H8.6 M10.6 6.5 H11.8 M4.8 9.6 H11.2" stroke="#bebebe" stroke-width="1.45" stroke-linecap="round" />
+</svg>
+"""
+
+NIDO_SEARCH_SYMBOLIC_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+  <circle cx="7.1" cy="7.1" r="4.6" stroke="#bebebe" stroke-width="1.55" />
+  <line x1="10.6" y1="10.6" x2="14.0" y2="14.0" stroke="#bebebe" stroke-width="1.6" stroke-linecap="round" />
+</svg>
+"""
+
 NIDOFLEET_LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <defs>
     <linearGradient id="fleetBg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -548,6 +573,137 @@ def render_nidofleet_badge_rgba(size: int) -> bytearray:
     return _apply_squircle_badge_rgba(rgb, size)
 
 
+def render_calm_silk_wallpaper(width: int, height: int, *, dark: bool = True) -> bytearray:
+    """Render an anti-banded architectural layered silk-wave wallpaper (Obsidian & Jade / Mist Slate)."""
+    gw, gh = 240, 135
+    grid_r = [0.0] * (gw * gh)
+    grid_g = [0.0] * (gw * gh)
+    grid_b = [0.0] * (gw * gh)
+
+    sin = math.sin
+    cos = math.cos
+    exp = math.exp
+
+    for gy in range(gh):
+        v = gy / (gh - 1)
+        row_off = gy * gw
+        for gx in range(gw):
+            u = gx / (gw - 1)
+
+            # Diagonal deep canvas gradient (quiet top edge for floating pills)
+            t = 0.58 * v + 0.42 * u
+            if dark:
+                r = 8.5 + 8.5 * t
+                g = 14.0 + 14.5 * t
+                b = 20.5 + 16.5 * t
+            else:
+                r = 241.0 - 21.0 * t
+                g = 246.0 - 15.0 * t
+                b = 245.0 - 14.0 * t
+
+            # Soft atmospheric jade horizon bloom (off-center right, keeping top bar & center quiet)
+            dx1 = (u - 0.72) * 1.05
+            dy1 = (v - 0.56) * 1.25
+            bloom1 = exp(-(dx1 * dx1 + dy1 * dy1) * 2.6)
+
+            # Secondary cool slate-teal counterbalance bloom (lower-left)
+            dx2 = (u - 0.22) * 1.05
+            dy2 = (v - 0.80) * 1.30
+            bloom2 = exp(-(dx2 * dx2 + dy2 * dy2) * 2.8)
+
+            # Three overlapping architectural silk strata (calm layered waves matching Stitch spec)
+            c1 = 0.48 - 0.11 * sin(u * 2.45 + 0.30) + 0.03 * cos(u * 4.4)
+            d1 = v - c1
+            fold1 = 1.0 / (1.0 + exp(-d1 * 28.0))
+            rim1 = exp(-(d1 * d1) * 900.0)
+            glow1 = exp(-(d1 * d1) * 28.0)
+
+            c2 = 0.67 - 0.12 * sin(u * 2.15 - 0.75) - 0.025 * sin(u * 4.8 + 0.9)
+            d2 = v - c2
+            fold2 = 1.0 / (1.0 + exp(-d2 * 26.0))
+            rim2 = exp(-(d2 * d2) * 820.0)
+            glow2 = exp(-(d2 * d2) * 24.0)
+
+            c3 = 0.84 - 0.08 * cos(u * 2.35 + 0.55) + 0.018 * sin(u * 4.1)
+            d3 = v - c3
+            fold3 = 1.0 / (1.0 + exp(-d3 * 24.0))
+            rim3 = exp(-(d3 * d3) * 760.0)
+
+            if dark:
+                r += 4.5 * bloom1 + 2.5 * bloom2 + 2.0 * glow1 + 2.5 * glow2
+                g += 22.0 * bloom1 + 14.0 * bloom2 + 9.0 * glow1 + 11.0 * glow2
+                b += 22.0 * bloom1 + 17.0 * bloom2 + 10.0 * glow1 + 12.0 * glow2
+
+                # Layered deep jade strata + whisper-thin specular ridge (zero bright glare behind UI)
+                r += 3.0 * fold1 - 2.0 * fold2 + 4.0 * fold3 + 4.0 * rim1 + 4.5 * rim2 + 3.5 * rim3
+                g += 13.0 * fold1 + 10.0 * fold2 + 11.0 * fold3 + 15.0 * rim1 + 16.0 * rim2 + 13.0 * rim3
+                b += 14.0 * fold1 + 11.0 * fold2 + 11.0 * fold3 + 14.0 * rim1 + 15.0 * rim2 + 12.0 * rim3
+
+                # Subtle calm vignette keeping top pills & dock ultra-legible
+                vx = (u - 0.5) * 2.0
+                vy = (v - 0.5) * 2.0
+                vig = 1.0 - 0.24 * (vx * vx * 0.55 + vy * vy * 0.80)
+                r *= vig
+                g *= vig
+                b *= vig
+            else:
+                r += -16.0 * bloom1 - 10.0 * bloom2 - 4.0 * glow1
+                g += -3.0 * bloom1 - 2.5 * bloom2 + 1.5 * glow1
+                b += -4.0 * bloom1 - 2.0 * bloom2 + 1.0 * glow1
+
+                r += -15.0 * fold1 - 12.0 * fold2 - 9.0 * fold3 + 10.0 * rim1 + 9.0 * rim2 + 8.0 * rim3
+                g += -5.5 * fold1 - 5.0 * fold2 - 4.5 * fold3 + 12.0 * rim1 + 11.0 * rim2 + 9.0 * rim3
+                b += -6.5 * fold1 - 6.0 * fold2 - 5.0 * fold3 + 11.0 * rim1 + 10.0 * rim2 + 9.0 * rim3
+
+            idx = row_off + gx
+            grid_r[idx] = r
+            grid_g[idx] = g
+            grid_b[idx] = b
+
+    # Fast bilinear upscale with 4x4 Bayer ordered dithering (eliminates 8-bit banding)
+    bayer = (
+        (-0.46875, 0.03125, -0.34375, 0.15625),
+        (0.28125, -0.21875, 0.40625, -0.09375),
+        (-0.28125, 0.21875, -0.40625, 0.09375),
+        (0.46875, -0.03125, 0.34375, -0.15625),
+    )
+    sx_map = []
+    for x in range(width):
+        fx = x * (gw - 1) / (width - 1)
+        x0 = int(fx)
+        x1 = x0 + 1 if x0 + 1 < gw else x0
+        sx_map.append((x0, x1, fx - x0, 1.0 - (fx - x0)))
+
+    out = bytearray(width * height * 3)
+    for y in range(height):
+        fy = y * (gh - 1) / (height - 1)
+        y0 = int(fy)
+        y1 = y0 + 1 if y0 + 1 < gh else y0
+        wy1 = fy - y0
+        wy0 = 1.0 - wy1
+        o0 = y0 * gw
+        o1 = y1 * gw
+
+        # Pre-interpolate row in grid space (240 points instead of 1920)
+        rr = [grid_r[o0 + k] * wy0 + grid_r[o1 + k] * wy1 for k in range(gw)]
+        gg = [grid_g[o0 + k] * wy0 + grid_g[o1 + k] * wy1 for k in range(gw)]
+        bb = [grid_b[o0 + k] * wy0 + grid_b[o1 + k] * wy1 for k in range(gw)]
+        brow = bayer[y & 3]
+        base = y * width * 3
+
+        for x, (x0, x1, wx1, wx0) in enumerate(sx_map):
+            d = brow[x & 3] * 1.15
+            rv = int(rr[x0] * wx0 + rr[x1] * wx1 + d + 0.5)
+            gv = int(gg[x0] * wx0 + gg[x1] * wx1 + d + 0.5)
+            bv = int(bb[x0] * wx0 + bb[x1] * wx1 + d + 0.5)
+            p = base + x * 3
+            out[p] = 0 if rv < 0 else (255 if rv > 255 else rv)
+            out[p + 1] = 0 if gv < 0 else (255 if gv > 255 else gv)
+            out[p + 2] = 0 if bv < 0 else (255 if bv > 255 else bv)
+
+    return out
+
+
 def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     generated: list[Path] = []
@@ -562,35 +718,29 @@ def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
 
     # 2. GRUB/ISOLINUX splash.png (640x480 required for vesamenu.c32 & GRUB fallback)
     w, h = 640, 480
-    sp = make_gradient_canvas(w, h, (9, 17, 29), (15, 23, 42))
+    sp = make_gradient_canvas(w, h, (11, 17, 23), (18, 27, 36))
     draw_rounded_box(
         sp, w, h, w / 2.0, h * 0.36, 120.0, 120.0, 32.0,
-        stroke_color=(16, 185, 129), stroke_width=2.2, stroke_opacity=0.30,
+        stroke_color=(20, 184, 166), stroke_width=2.0, stroke_opacity=0.28,
     )
     draw_rounded_box(
         sp, w, h, w / 2.0, h * 0.36, 156.0, 156.0, 42.0,
-        stroke_color=(13, 148, 136), stroke_width=1.4, stroke_opacity=0.16,
+        stroke_color=(13, 148, 136), stroke_width=1.4, stroke_opacity=0.14,
     )
     draw_nido_emblem(sp, w, h, w / 2.0, h * 0.36, 0.96, with_badge=True)
     p_sp = out_dir / "splash.png"
     write_rgb_png(p_sp, w, h, sp)
     generated.append(p_sp)
 
-    # 3. GNOME desktop wallpaper.png (1920x1080) with Teal/Emerald NidoOS glow
+    # 3. GNOME desktop wallpapers (1920x1080) — Calm Obsidian & Jade (dark) + Mist Slate (light)
     w, h = 1920, 1080
-    wp = make_gradient_canvas(w, h, (9, 17, 29), (15, 23, 42))
-    draw_rounded_box(
-        wp, w, h, w / 2.0, h / 2.0, 260.0, 260.0, 72.0,
-        stroke_color=(16, 185, 129), stroke_width=2.5, stroke_opacity=0.22,
-    )
-    draw_rounded_box(
-        wp, w, h, w / 2.0, h / 2.0, 380.0, 380.0, 102.0,
-        stroke_color=(13, 148, 136), stroke_width=1.8, stroke_opacity=0.14,
-    )
-    draw_nido_emblem(wp, w, h, w / 2.0, h / 2.0, 1.65, with_badge=True)
     p_wp = out_dir / "wallpaper.png"
-    write_rgb_png(p_wp, w, h, wp)
+    write_rgb_png(p_wp, w, h, render_calm_silk_wallpaper(w, h, dark=True))
     generated.append(p_wp)
+
+    p_wp_light = out_dir / "wallpaper-light.png"
+    write_rgb_png(p_wp_light, w, h, render_calm_silk_wallpaper(w, h, dark=False))
+    generated.append(p_wp_light)
 
     # 4. Transparent RGBA32 NidoOS logo (160x160) for initrd Plymouth overlay, GDM & About
     p_logo = out_dir / "nidoos-logo.png"
@@ -887,11 +1037,19 @@ def generate_hub_icons(hicolor_dir: Path) -> list[Path]:
 def generate_desktop_icons(hicolor_dir: Path) -> list[Path]:
     """Generate monochrome desktop top-bar symbolic icons into hicolor icon theme."""
     generated: list[Path] = []
+    symbolic_map = {
+        "nidobox-symbolic.svg": NIDOBOX_SYMBOLIC_SVG,
+        "nidoai-symbolic.svg": NIDOAI_SYMBOLIC_SVG,
+        "nidooffice-symbolic.svg": NIDOOFFICE_SYMBOLIC_SVG,
+        "senboard-symbolic.svg": SENBOARD_SYMBOLIC_SVG,
+        "nido-search-symbolic.svg": NIDO_SEARCH_SYMBOLIC_SVG,
+    }
     for subdir in ("status", "apps"):
-        icon_path = hicolor_dir / "scalable" / subdir / "nidobox-symbolic.svg"
-        icon_path.parent.mkdir(parents=True, exist_ok=True)
-        icon_path.write_text(NIDOBOX_SYMBOLIC_SVG, encoding="utf-8")
-        generated.append(icon_path)
+        for fname, svg_body in symbolic_map.items():
+            icon_path = hicolor_dir / "scalable" / subdir / fname
+            icon_path.parent.mkdir(parents=True, exist_ok=True)
+            icon_path.write_text(svg_body, encoding="utf-8")
+            generated.append(icon_path)
     return generated
 
 

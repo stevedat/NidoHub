@@ -1,9 +1,21 @@
 [org/gnome/login-screen]
 logo='/usr/share/pixmaps/nidoos-logo.png'
+banner-message-enable=false
 
 [org/gnome/desktop/interface]
 color-scheme='prefer-dark'
 accent-color='teal'
 gtk-theme='Yaru-prussiangreen-dark'
 icon-theme='Yaru-prussiangreen-dark'
+cursor-theme='Bibata-Modern-Classic'
+clock-format='24h'
 font-name='Be Vietnam Pro 10'
+
+[org/gnome/desktop/background]
+picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
+picture-uri-dark='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
+picture-options='zoom'
+
+[org/gnome/desktop/screensaver]
+picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
+picture-options='zoom'

@@ -1517,10 +1517,31 @@ def run_self_test() -> int:
     return 0
 
 
+def _is_owned_by_nido_shell(runtime_dir: Path | str | None = None) -> bool:
+    """Return True when the first-party nido-shell GNOME extension owns the top-bar NidoBox indicator."""
+    rt_raw = str(runtime_dir) if runtime_dir is not None else (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    if not rt_raw:
+        return False
+    owner_file = Path(rt_raw) / "nido-shell-nidobox-owned"
+    if not owner_file.is_file():
+        return False
+    try:
+        pid_text = owner_file.read_text(encoding="utf-8", errors="ignore").strip()
+        pid = int(pid_text)
+        if pid <= 0:
+            return False
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if "--self-test" in args:
         return run_self_test()
+    if "--force" not in args and _is_owned_by_nido_shell():
+        return 0
     return run_tray()
 
 
