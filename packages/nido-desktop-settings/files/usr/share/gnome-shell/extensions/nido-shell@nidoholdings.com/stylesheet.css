@@ -9,7 +9,7 @@
     border-color: transparent;
     box-shadow: none;
     height: 36px;
-    padding: 5px 10px 1px 10px;
+    padding: 5px 0 1px 0;
     font-family: "Be Vietnam Pro", sans-serif;
     font-size: 9.5pt;
     font-feature-settings: "tnum" 1;
@@ -21,9 +21,17 @@
     background-color: rgba(18, 27, 36, 0.80);
     border: 1px solid rgba(215, 234, 230, 0.10);
     border-radius: 999px;
-    padding: 0 5px;
+    padding: 0 6px;
     spacing: 2px;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+#panel.nido-floating-bar #panelLeft {
+    margin-left: 10px;
+}
+
+#panel.nido-floating-bar #panelRight {
+    margin-right: 10px;
 }
 
 #panel.nido-floating-bar.nido-blur #panelLeft,
@@ -54,6 +62,7 @@
     border: none;
     border-radius: 0;
     box-shadow: none;
+    margin: 0;
     padding: 0 2px;
 }
 

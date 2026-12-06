@@ -5,5 +5,5 @@
   "shell-version": ["46", "48", "49", "50"],
   "settings-schema": "org.nidoholdings.shell",
   "url": "https://nido-holdings.com",
-  "version": 3
+  "version": 4
 }

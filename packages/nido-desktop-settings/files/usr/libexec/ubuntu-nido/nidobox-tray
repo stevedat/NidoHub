@@ -927,6 +927,7 @@ def run_tray(*, force: bool = False) -> int:
         "menu_reg_id": 0,
         "watcher_watch_id": 0,
         "owner_id": 0,
+        "private_conn": False,
         "sni_advertised": False,
         "releasing_name": False,
     }
@@ -1216,7 +1217,7 @@ def run_tray(*, force: bool = False) -> int:
         if prop == "Title":
             return GLib.Variant("s", "NidoBox")
         if prop == "Status":
-            return GLib.Variant("s", "Active")
+            return GLib.Variant("s", "Active" if state["sni_advertised"] else "Passive")
         if prop == "WindowId":
             return GLib.Variant("i", 0)
         if prop == "IconThemePath":
@@ -1362,47 +1363,81 @@ def run_tray(*, force: bool = False) -> int:
             None,
         )
 
-    def _on_bus_acquired(conn: Any, _name: str) -> None:
+    def _on_name_acquired(conn: Any, _name: str) -> None:
+        if state["releasing_name"] or not state["sni_advertised"]:
+            return
         state["conn"] = conn
-        state["sni_reg_id"] = conn.register_object(
-            SNI_PATH,
-            sni_info.interfaces[0],
-            _sni_method_call,
-            _sni_get_property,
-            None,
-        )
-        state["menu_reg_id"] = conn.register_object(
-            MENU_PATH,
-            menu_info.interfaces[0],
-            _menu_method_call,
-            _menu_get_property,
-            None,
-        )
-        state["watcher_watch_id"] = Gio.bus_watch_name_on_connection(
-            conn,
-            WATCHER_BUS,
-            Gio.BusNameWatcherFlags.NONE,
-            lambda c, _wname, _owner: _register_with_watcher(c),
-            None,
-        )
+        if not state["sni_reg_id"]:
+            state["sni_reg_id"] = conn.register_object(
+                SNI_PATH,
+                sni_info.interfaces[0],
+                _sni_method_call,
+                _sni_get_property,
+                None,
+            )
+        if not state["menu_reg_id"]:
+            state["menu_reg_id"] = conn.register_object(
+                MENU_PATH,
+                menu_info.interfaces[0],
+                _menu_method_call,
+                _menu_get_property,
+                None,
+            )
+        if not state["watcher_watch_id"]:
+            state["watcher_watch_id"] = Gio.bus_watch_name_on_connection(
+                conn,
+                WATCHER_BUS,
+                Gio.BusNameWatcherFlags.NONE,
+                lambda c, _wname, _owner: _register_with_watcher(c),
+                None,
+            )
 
     def _on_name_lost(_conn: Any, _name: str) -> None:
         if not state["releasing_name"]:
-            state["sni_advertised"] = False
+            _unadvertise_sni()
 
     def _advertise_sni() -> None:
-        if state["owner_id"]:
+        if state["owner_id"] or state["conn"] is not None:
             return
         state["releasing_name"] = False
         state["sni_advertised"] = True
-        state["owner_id"] = Gio.bus_own_name(
-            Gio.BusType.SESSION,
-            BUS_NAME,
-            Gio.BusNameOwnerFlags.NONE,
-            _on_bus_acquired,
-            None,
-            _on_name_lost,
-        )
+        # Open a dedicated session D-Bus connection so _unadvertise_sni() can close it
+        # and immediately disconnect our unique bus name (:1.xx). ubuntu-appindicators
+        # keys StatusNotifierItems by unique bus name and only removes them on disconnect.
+        priv_conn = None
+        try:
+            addr = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+            priv_conn = Gio.DBusConnection.new_for_address_sync(
+                addr,
+                Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+                | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+                None,
+                None,
+            )
+            priv_conn.set_exit_on_close(False)
+        except Exception:
+            priv_conn = None
+
+        if priv_conn is not None:
+            state["conn"] = priv_conn
+            state["private_conn"] = True
+            state["owner_id"] = Gio.bus_own_name_on_connection(
+                priv_conn,
+                BUS_NAME,
+                Gio.BusNameOwnerFlags.NONE,
+                _on_name_acquired,
+                _on_name_lost,
+            )
+        else:
+            state["private_conn"] = False
+            state["owner_id"] = Gio.bus_own_name(
+                Gio.BusType.SESSION,
+                BUS_NAME,
+                Gio.BusNameOwnerFlags.NONE,
+                None,
+                _on_name_acquired,
+                _on_name_lost,
+            )
 
     def _unadvertise_sni() -> None:
         state["sni_advertised"] = False
@@ -1414,7 +1449,20 @@ def run_tray(*, force: bool = False) -> int:
                 pass
             state["watcher_watch_id"] = 0
         conn = state["conn"]
+        is_private = bool(state["private_conn"])
         if conn is not None:
+            if state["sni_reg_id"]:
+                try:
+                    conn.emit_signal(
+                        None,
+                        SNI_PATH,
+                        "org.kde.StatusNotifierItem",
+                        "NewStatus",
+                        GLib.Variant("(s)", ("Passive",)),
+                    )
+                    conn.flush_sync(None)
+                except Exception:
+                    pass
             for reg_key in ("sni_reg_id", "menu_reg_id"):
                 if state[reg_key]:
                     try:
@@ -1428,7 +1476,14 @@ def run_tray(*, force: bool = False) -> int:
             except Exception:
                 pass
             state["owner_id"] = 0
+        if is_private and conn is not None:
+            try:
+                if not conn.is_closed():
+                    conn.close_sync(None)
+            except Exception:
+                pass
         state["conn"] = None
+        state["private_conn"] = False
 
     def _reconcile_ownership() -> bool:
         want = _should_advertise_sni(_is_owned_by_nido_shell(), force=force)
@@ -1452,9 +1507,15 @@ def run_tray(*, force: bool = False) -> int:
         except Exception:
             owner_monitor = None
 
-    if hasattr(GLib, "unix_signal_add"):
+    sig_add = None
+    try:
+        from gi.repository import GLibUnix  # type: ignore[attr-defined]
+        sig_add = GLibUnix.signal_add
+    except Exception:
+        sig_add = getattr(GLib, "unix_signal_add", None)
+    if callable(sig_add):
         for sig in (signal.SIGINT, signal.SIGTERM):
-            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda _s=None: (loop.quit(), False)[1])
+            sig_add(GLib.PRIORITY_DEFAULT, sig, lambda _s=None: (loop.quit(), False)[1])
 
     try:
         loop.run()

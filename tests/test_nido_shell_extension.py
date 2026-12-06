@@ -314,6 +314,9 @@ def test_stylesheets() -> None:
     assert ":focus" in shell_css, "Missing keyboard :focus styling"
     assert "max-width" in shell_css, "Missing small-screen max-width safeguard"
     assert ".nido-ai-dot-managed" in shell_css
+    assert "margin-left:" in shell_css and "margin-right:" in shell_css, (
+        "Floating outer pills (#panelLeft/#panelRight) must use explicit horizontal margin"
+    )
     cleaned_shell_css = _strip_css_comments(shell_css)
     pct_matches = re.findall(r"[^;{}\n]*:\s*[^;{}\n]*\d+(?:\.\d+)?%", cleaned_shell_css)
     assert not pct_matches, (
@@ -326,6 +329,10 @@ def test_nidobox_tray_contract_and_recovery() -> None:
     assert NIDOBOX_TRAY.is_file(), f"Missing {NIDOBOX_TRAY}"
     src = NIDOBOX_TRAY.read_text(encoding="utf-8")
     assert "--force" in src and "--status-json" in src and "--action" in src
+    for req_tok in ("new_for_address_sync", "set_exit_on_close(False)", "close_sync(", "NewStatus", "Passive"):
+        assert req_tok in src, (
+            f"nidobox-tray must disconnect its dedicated D-Bus connection cleanly ({req_tok}) so ubuntu-appindicators drops ghost icons"
+        )
 
     tree = ast.parse(src, filename=str(NIDOBOX_TRAY))
     want_fns = {"_is_owned_by_nido_shell", "_should_advertise_sni"}
