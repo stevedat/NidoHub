@@ -9,7 +9,6 @@ Suite app availability, Host Contract descriptors, and settings panel plans.
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import os
 import re
@@ -23,6 +22,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 from agent_accounts import NidoSecretStore  # noqa: E402
+from core_engine import NidoCoreEngine  # noqa: E402
 from platform_adapter import (  # noqa: E402
     build_host_contract_descriptor,
     create_platform_adapter,
@@ -32,6 +32,7 @@ CORE_API_VERSION = 1
 CORE_API_COMMANDS = (
     "capabilities",
     "host-contract",
+    "host-contract-export",
     "ai-status",
     "ai-set",
     "account-status",
@@ -79,17 +80,35 @@ def _build_backend(
     platform_name: str | None = None,
     home_dir: Path | None = None,
     managed_policy_path: Path | None = None,
-) -> Any:
-    app_mod = importlib.import_module("app")
+) -> NidoCoreEngine:
     adapter = create_platform_adapter(
         platform_name=platform_name or "linux",
         home_dir=home_dir,
         managed_policy_path=managed_policy_path,
     )
-    return app_mod.NidoHubBackend(
+    return NidoCoreEngine(
         managed_policy_path=managed_policy_path,
         platform_adapter=adapter,
     )
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any], mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def _format_paths_dict(paths: Any) -> dict[str, str]:
@@ -116,6 +135,7 @@ def dispatch_core_command(
     mark_completed: bool = False,
     panel: str | None = None,
     app_ids: list[str] | None = None,
+    out_path: Path | None = None,
     restart_service: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     """Execute one versioned headless Nido Core command and return (exit_code, redacted_payload)."""
@@ -158,6 +178,20 @@ def dispatch_core_command(
         )
     elif command == "host-contract":
         payload["descriptor"] = build_host_contract_descriptor(adapter)
+    elif command == "host-contract-export":
+        if out_path is None or not str(out_path).strip():
+            return 2, {
+                "apiVersion": CORE_API_VERSION,
+                "ok": False,
+                "command": command,
+                "error": "missing_out_path",
+                "message": "Pass --out <path> for host-contract-export.",
+            }
+        resolved_out = Path(out_path).expanduser().resolve()
+        descriptor = build_host_contract_descriptor(adapter)
+        _atomic_write_json(resolved_out, descriptor, mode=0o644)
+        payload["writtenTo"] = str(resolved_out)
+        payload["descriptor"] = descriptor
     elif command == "ai-status":
         payload.update(
             {
@@ -268,6 +302,7 @@ def build_core_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mark-completed", action="store_true")
     parser.add_argument("--panel", default=None)
     parser.add_argument("--apps", default=None, help="Comma-separated app IDs")
+    parser.add_argument("--out", type=Path, default=None, help="Output file path for host-contract-export")
     parser.add_argument("--self-test", action="store_true")
     return parser
 
@@ -291,6 +326,7 @@ def run_core_cli(argv: list[str] | None = None, *, backend: Any | None = None) -
         mark_completed=bool(args.mark_completed),
         panel=args.panel,
         app_ids=apps,
+        out_path=args.out,
         restart_service=False,
     )
     print(json.dumps(data, ensure_ascii=False, indent=2))
@@ -334,8 +370,7 @@ def run_self_test() -> int:
                 service_adapter=noop_svc,
                 package_adapter=pkg_adapter,
             )
-            app_mod = importlib.import_module("app")
-            be = app_mod.NidoHubBackend(
+            be = NidoCoreEngine(
                 secret_store=NidoSecretStore(platform=pid, env={"NIDOAI_SECRET_STORE": "file"}),
                 platform_adapter=adapter,
             )
@@ -346,6 +381,11 @@ def run_self_test() -> int:
 
             rc, hc = dispatch_core_command("host-contract", backend=be)
             assert rc == 0 and hc["descriptor"]["contractVersion"] == 1
+
+            exported_path = root / f"host_{pid}.json"
+            rc, ex = dispatch_core_command("host-contract-export", backend=be, out_path=exported_path)
+            assert rc == 0 and exported_path.is_file()
+            assert json.loads(exported_path.read_text(encoding="utf-8"))["platform"] == pid
 
             rc, on_res = dispatch_core_command("ai-set", backend=be, enabled=True, mark_completed=True)
             assert rc == 0 and on_res["aiEnabled"] is True
@@ -383,6 +423,8 @@ def run_self_test() -> int:
         rc, locked_res = dispatch_core_command("ai-set", backend=locked_be, enabled=True)
         assert rc == 2 and locked_res["ok"] is False and locked_res["error"] == "ai_policy_locked"
 
+    if __name__ == "__main__":
+        assert "app" not in sys.modules and "gi" not in sys.modules, "core_api must never import app or gi"
     print("core_api --self-test: ALL CHECKS PASSED")
     return 0
 

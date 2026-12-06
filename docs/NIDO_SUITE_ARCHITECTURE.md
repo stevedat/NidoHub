@@ -9,7 +9,7 @@
 | Lớp | Vai trò trên NidoOS (Linux) | Vai trò trên Windows / macOS (`Nido Suite`) | Mô-đun đại diện trong repo |
 | --- | --- | --- | --- |
 | **1. Nền hệ điều hành** | Kernel Linux, driver, khởi động, bảo mật, `APT/dpkg`, `systemd --user`, GNOME Wayland | Hệ điều hành bản địa (`macOS` / `Windows`), quyền OS, installer `.dmg` / `.exe` | Ubuntu LTS, [`nido-desktop-settings`](../packages/nido-desktop-settings/) |
-| **2. Nido Core** | Hợp đồng AI Policy (`fail-closed`), Nido Account SSO/Quota, NidoAI Gateway HTTP/SSE, `Host Contract v1`, KB trợ lý, và giao diện kết nối nền tảng (`PlatformAdapter`) | Dùng chung **nguyên vẹn** logic AI Policy, Nido Account, AI Gateway client/routing và Secret Store qua [`platform_adapter.py`](../packages/nido-hub/files/usr/lib/nido-hub/platform_adapter.py) | [`platform_adapter.py`](../packages/nido-hub/files/usr/lib/nido-hub/platform_adapter.py), [`managed_policy.py`](../packages/nido-hub/files/usr/lib/nido-hub/managed_policy.py), [`nido_account.py`](../packages/nido-hub/files/usr/lib/nido-hub/nido_account.py), [`agent_accounts.py`](../packages/nido-hub/files/usr/lib/nido-hub/agent_accounts.py) |
+| **2. Nido Core** | Hợp đồng AI Policy (`fail-closed`), Nido Account SSO/Quota, NidoAI Gateway HTTP/SSE, `Host Contract v1`, KB trợ lý, lõi thuần [`NidoCoreEngine`](../packages/nido-hub/files/usr/lib/nido-hub/core_engine.py), và giao diện kết nối nền tảng (`PlatformAdapter`) | Dùng chung **nguyên vẹn** bundle 7 mô-đun độc lập (không chứa `app.py` hay GTK4) cho AI Policy, Nido Account, AI Gateway client/routing và Secret Store qua [`export_nido_core_bundle.py`](../scripts/export_nido_core_bundle.py) | [`core_engine.py`](../packages/nido-hub/files/usr/lib/nido-hub/core_engine.py), [`platform_adapter.py`](../packages/nido-hub/files/usr/lib/nido-hub/platform_adapter.py), [`managed_policy.py`](../packages/nido-hub/files/usr/lib/nido-hub/managed_policy.py), [`nido_account.py`](../packages/nido-hub/files/usr/lib/nido-hub/nido_account.py), [`agent_accounts.py`](../packages/nido-hub/files/usr/lib/nido-hub/agent_accounts.py) |
 | **3. NidoHub & Ứng dụng** | Giao diện GTK4 / Libadwaita điều khiển hệ thống, kho ứng dụng, driver, in ấn, cứu hộ | Cài độc lập `NidoOffice`, `NidoBox`, `NidoCut`, `NidoAgent`, `SenBoard` với shell giao diện bản địa *(đang chuẩn bị, chưa đóng gói `.dmg`/`.exe`)* | [`app.py`](../packages/nido-hub/files/usr/lib/nido-hub/app.py), [`APP_INTEGRATION_CONTRACT.md`](./APP_INTEGRATION_CONTRACT.md) |
 
 ---
@@ -39,7 +39,7 @@ Tệp kiểm thử [`tests/test_cross_platform_core.py`](../tests/test_cross_pla
 | Lệnh (`command`) | Mục đích | Đầu ra chính & bảo đảm bảo mật |
 | --- | --- | --- |
 | `capabilities` | Truy vấn nền tảng, edition (`nidoos-distro` / `nido-suite-standalone`), đường dẫn `PlatformPaths`, `secretStoreMode` | Khóa bí mật không bao giờ xuất hiện; phân tách tính năng Linux-only |
-| `host-contract` | Trả về descriptor tương thích `Host Contract v1` theo từng OS | Đồng bộ đường dẫn `ai-policy.json`, `.env.local`, `runtime.json`, `managed-policy.json` |
+| `host-contract` / `host-contract-export` | Trả về hoặc ghi nguyên tử descriptor `Host Contract v1` ra tệp `--out` | Đồng bộ đường dẫn `ai-policy.json`, `.env.local`, `runtime.json`, `managed-policy.json` |
 | `ai-status` / `ai-set` | Đọc trạng thái AI + onboarding hoặc bật/tắt AI có kiểm tra chính sách tổ chức | Từ chối `ai-set --enabled true` (mã thoát `2`, `ai_policy_locked`) khi tổ chức hoặc marker `ai-disabled` khóa AI |
 | `account-status` | Đọc hồ sơ tài khoản Nido Account & quota | Qua bộ lọc đệ quy `redact_secrets` (ẩn mọi token / secret) |
 | `apps-status` | Kiểm tra cài đặt các app Nido Suite (`dpkg-query` trên Linux, `.app` trên macOS, thư mục `NidoSuite` trên Windows) | Không phụ thuộc `APT` trên macOS/Windows |
@@ -48,13 +48,17 @@ Tệp kiểm thử [`tests/test_cross_platform_core.py`](../tests/test_cross_pla
 
 Mọi `managed_policy.py` mặc định đồng bộ 3 OS (`default_managed_policy_path`, `default_ai_disabled_marker_path`) nhưng vẫn giữ `linux` làm mặc định khi không chỉ định nền tảng để tương thích ngược tuyệt đối với `NidoOS`.
 
+### Đóng gói Nido Core độc lập (`scripts/export_nido_core_bundle.py`)
+
+Tệp [`export_nido_core_bundle.py`](../scripts/export_nido_core_bundle.py) xuất riêng **đúng 7 mô-đun lõi** (`i18n.py`, `managed_policy.py`, `platform_adapter.py`, `agent_accounts.py`, `nido_account.py`, `core_engine.py`, `core_api.py`), kèm launcher `nido-core` và `manifest.json` kiểm tra SHA-256 — loại bỏ hoàn toàn `app.py`, `gi`/GTK4, `app_store.py`, `recovery_manager.py`, và đã được xác minh chạy trong chế độ cô lập `python3 -I` bên ngoài thư mục repo.
+
 ---
 
 ## 4. Ma trận hiện trạng trung thực (Giai đoạn 4)
 
 | Hạng mục | Trạng thái hiện tại | Bằng chứng / Ghi chú |
 | --- | --- | --- |
-| Tách logic lõi `NidoHubBackend` khỏi `systemd` / `APT` / `GNOME` / `xdg-open` | **Verified (Repo CI & gói `.deb` Stage-1); Linux Container `arm64`/`amd64` Pending** | AST guard toàn tệp `app.py` + headless tests với `darwin` & `win32` adapters trong [`test_cross_platform_core.py`](../tests/test_cross_platform_core.py); chưa chạy container vì daemon Docker/Kiri đang tắt |
+| Tách lõi thuần `NidoCoreEngine` (`core_engine.py`) khỏi `app.py` / GTK4 / `systemd` / `APT` / `xdg-open` | **Verified (Repo CI, `python3 -I` air-gap & `.deb` Stage-1); Linux Container `arm64`/`amd64` Pending** | AST guard trên `app.py`, `core_engine.py`, `core_api.py` + `export_nido_core_bundle.py --self-test`; chưa chạy container vì daemon Docker/Kiri đang tắt |
 | Giao thức `core_api.py` (`apiVersion: 1`) & `managed_policy.py` 3 OS | **Verified (Repo CI & gói `.deb` Stage-1)** | Kiểm chứng đủ 8 lệnh JSON không cần GTK4, lọc `redact_secrets`, và khóa fail-closed theo `ai-disabled` trên 3 OS |
 | Hợp đồng `PlatformPaths`, `DesktopIntegrationAdapter`, `Host Contract` 3 OS | **Verified (Mocked & Headless)** | Kiểm chứng đường dẫn XDG/macOS/Windows, `ALLOWED_SETTINGS_PANELS` và `NoopServiceAdapter` |
 | `NidoSecretStore` 3 hệ điều hành (`libsecret`, `Keychain`, `DPAPI`) | **Verified (Mock runner parity)** | Kiểm chứng giao thức truyền bí mật qua `stdin` cho cả 3 backend |

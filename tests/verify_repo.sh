@@ -369,6 +369,7 @@ for fname in expected:
                 "./usr/lib/nido-hub/printer_probe.py",
                 "./usr/lib/nido-hub/recovery_manager.py",
                 "./usr/lib/nido-hub/platform_adapter.py",
+                "./usr/lib/nido-hub/core_engine.py",
                 "./usr/lib/nido-hub/core_api.py",
                 "./usr/lib/nido-hub/self_test.py",
                 "./usr/libexec/nido-hub/nido-pkg-helper",
@@ -3405,8 +3406,9 @@ python3 "${ROOT_DIR}/tests/test_btrfs_snapshot_pilot.py"
 pass "Btrfs snapshot pilot CLI, APT hook safety & post-rollback reconciliation passed"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/packages/nido-hub/files/usr/lib/nido-hub/core_api.py" --self-test
+PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/scripts/export_nido_core_bundle.py" --self-test
 PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/tests/test_cross_platform_core.py"
-pass "Cross-platform Nido Core decoupling, headless Core JSON API & 3-OS Platform Adapter suite passed"
+pass "Cross-platform Nido Core decoupling, air-gapped Core bundle, headless Core JSON API & 3-OS Platform Adapter suite passed"
 
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'

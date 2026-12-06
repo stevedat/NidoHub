@@ -32,6 +32,7 @@ _THIS_DIR = str(Path(__file__).resolve().parent)
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+from core_engine import NidoCoreEngine  # noqa: E402
 from i18n import get_lang, get_lang_preference, is_en, set_lang_preference, tr, tx  # noqa: E402
 
 # Lazy-load the 6 core helper modules on first use so cold start, `--first-login`,
@@ -177,7 +178,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "build_host_contract_descriptor": ("platform_adapter", "build_host_contract_descriptor"),
     "create_platform_adapter": ("platform_adapter", "create_platform_adapter"),
     "resolve_platform_paths": ("platform_adapter", "resolve_platform_paths"),
-    # core_api
+    # core_engine / core_api
+    "NidoCoreEngine": ("core_engine", "NidoCoreEngine"),
     "dispatch_core_command": ("core_api", "dispatch_core_command"),
     "redact_secrets": ("core_api", "redact_secrets"),
     "run_core_cli": ("core_api", "run_core_cli"),
@@ -755,8 +757,8 @@ def escape_markup(text: str) -> str:
     return html.escape(text, quote=False)
 
 
-class NidoHubBackend:
-    """Headless-testable state and process backend for NidoHub."""
+class NidoHubBackend(NidoCoreEngine):
+    """Headless-testable state and process backend for NidoHub extending NidoCoreEngine."""
 
     def __init__(
         self,
@@ -766,52 +768,14 @@ class NidoHubBackend:
         managed_policy_path: Path | None = None,
         platform_adapter: Any = None,
     ) -> None:
-        self._is_custom_home = home_dir is not None
-        if platform_adapter is not None:
-            self._platform_adapter = platform_adapter
-        else:
-            platform_hint = (os.environ.get("NIDO_HUB_PLATFORM") or "linux").strip() or "linux"
-            self._platform_adapter = _lazy_attr("create_platform_adapter")(
-                platform_name=platform_hint,
-                home_dir=home_dir,
-                catalog_path=catalog_path,
-                managed_policy_path=managed_policy_path,
-            )
-        paths = self._platform_adapter.paths
-        self.home_dir = paths.home_dir
-        self.nidoai_dir = paths.nidoai_dir
-        self.config_dir = paths.config_dir
-        self.catalog_path = catalog_path or paths.catalog_path
-        self._managed_policy_path = managed_policy_path if managed_policy_path is not None else (
-            paths.managed_policy_path if self._platform_adapter.platform_id != "linux" else None
+        super().__init__(
+            home_dir=home_dir,
+            catalog_path=catalog_path,
+            secret_store=secret_store,
+            managed_policy_path=managed_policy_path,
+            platform_adapter=platform_adapter,
         )
-        self._ai_disabled_marker_path: Path | None = (
-            (paths.ai_disabled_marker_path if self._platform_adapter.platform_id != "linux" else None)
-        )
-        self._secret_store = secret_store
         self._app_store: Any = None
-        self._nido_account: Any = None
-
-    @property
-    def platform_adapter(self) -> Any:
-        return self._platform_adapter
-
-    def get_platform_capabilities(self) -> dict[str, Any]:
-        return dict(getattr(self._platform_adapter, "capabilities", {}))
-
-    @property
-    def secret_store(self) -> Any:
-        if self._secret_store is None:
-            store_cls = _lazy_attr("NidoSecretStore")
-            if self._is_custom_home:
-                self._secret_store = store_cls(env={"NIDOAI_SECRET_STORE": "file"})
-            else:
-                self._secret_store = store_cls(platform=getattr(self._platform_adapter, "platform_id", None))
-        return self._secret_store
-
-    @secret_store.setter
-    def secret_store(self, value: Any) -> None:
-        self._secret_store = value
 
     @property
     def app_store(self) -> Any:
@@ -826,204 +790,23 @@ class NidoHubBackend:
     def app_store(self, value: Any) -> None:
         self._app_store = value
 
-    @property
-    def nido_account(self) -> Any:
-        if self._nido_account is None:
-            self._nido_account = _lazy_attr("NidoAccountManager")(
-                home_dir=self.home_dir,
-                nidoai_dir=self.nidoai_dir,
-                config_dir=self.config_dir,
-                secret_store=self.secret_store,
-            )
-        return self._nido_account
-
-    @nido_account.setter
-    def nido_account(self, value: Any) -> None:
-        self._nido_account = value
-
-    @property
-    def env_file(self) -> Path:
-        return self.nidoai_dir / ".env.local"
-
-    @property
-    def welcome_done_file(self) -> Path:
-        return self.config_dir / "welcome-done"
-
-    @property
-    def ai_policy_file(self) -> Path:
-        return self.config_dir / "ai-policy.json"
-
-    def load_managed_policy(self) -> dict[str, Any]:
-        return _lazy_attr("load_managed_policy")(
-            self._managed_policy_path,
-            ai_disabled_marker=self._ai_disabled_marker_path,
-            platform_name=getattr(self._platform_adapter, "platform_id", None),
-        )
-
-    def get_hub_locks(self) -> dict[str, bool]:
-        return _lazy_attr("effective_hub_locks")(self.load_managed_policy())
-
-    def load_ai_policy(self) -> dict[str, Any]:
-        mpol = self.load_managed_policy()
-        state = _lazy_attr("evaluate_ai_policy_state")(
-            managed_policy_path=self._managed_policy_path,
-            ai_disabled_marker=self._ai_disabled_marker_path,
-            user_policy_path=self.ai_policy_file,
-            env_file_path=self.env_file,
-            platform_name=getattr(self._platform_adapter, "platform_id", None),
-        )
-        exam_active = _lazy_attr("is_exam_mode_active")(mpol)
-
-        base: dict[str, Any]
-        if self.ai_policy_file.is_file():
+    def _on_gateway_activated(self, restart_service: bool) -> None:
+        if restart_service:
             try:
-                raw = json.loads(self.ai_policy_file.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    base = {
-                        "schemaVersion": 1,
-                        "setupCompleted": bool(raw.get("setupCompleted", False)),
-                        "aiEnabled": bool(state["enabled"]),
-                        "signedInProviders": list(raw.get("signedInProviders") or []),
-                        "updatedAt": str(raw.get("updatedAt") or ""),
-                    }
-                else:
-                    base = {}
-            except (OSError, ValueError):
-                base = {}
-        else:
-            base = {}
+                _lazy_attr("resume_enabled_automations")(self.home_dir)
+            except Exception:
+                pass
 
-        if not base:
-            base = {
-                "schemaVersion": 1,
-                "setupCompleted": self.welcome_done_file.is_file(),
-                "aiEnabled": bool(state["enabled"]),
-                "signedInProviders": [],
-                "updatedAt": "",
-            }
-
-        base["policyReason"] = state["reason"]
-        base["policySource"] = state["source"]
-        base["policyError"] = state["policyError"]
-        base["policyRemediation"] = state["remediation"]
-
-        if mpol.get("managed") or state.get("managed"):
-            if mpol.get("skipOnboarding") and not state.get("policyError"):
-                base["setupCompleted"] = True
-            base["aiEnabled"] = bool(state["enabled"])
-            base["managed"] = True
-            base["managedLocked"] = bool(state["locked"])
-            base["managedAiMode"] = str(state["mode"])
-            base["examModeActive"] = exam_active
-            base["orgName"] = str(mpol.get("orgName") or "")
-            base["fleetGroup"] = str(mpol.get("fleetGroup") or "")
-        return base
-
-    def is_ai_enabled(self) -> bool:
-        return bool(self.load_ai_policy().get("aiEnabled", True))
-
-    def is_onboarding_required(self) -> bool:
-        pol = self.load_ai_policy()
-        if pol.get("managed") and self.load_managed_policy().get("skipOnboarding"):
-            return False
-        return not bool(pol.get("setupCompleted", False))
-
-    def _write_ai_policy(
-        self,
-        setup_completed: bool,
-        ai_enabled: bool,
-        signed_in_providers: list[str] | None = None,
-    ) -> dict[str, Any]:
-        self.config_dir.mkdir(parents=True, exist_ok=True)
-        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        payload = {
-            "schemaVersion": 1,
-            "setupCompleted": bool(setup_completed),
-            "aiEnabled": bool(ai_enabled),
-            "signedInProviders": list(signed_in_providers or []),
-            "updatedAt": now_iso,
-        }
-        fd, tmp_name = tempfile.mkstemp(dir=str(self.config_dir), prefix=".ai-policy.")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-            os.chmod(tmp_name, 0o600)
-            os.replace(tmp_name, self.ai_policy_file)
-            os.chmod(self.ai_policy_file, 0o600)
-        finally:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
-        return payload
-
-    def _apply_gateway_service_state(self, active: bool, restart_service: bool = True) -> None:
-        if not active:
-            runtime_file = self.nidoai_dir / "runtime.json"
-            if runtime_file.exists():
-                try:
-                    runtime_file.unlink()
-                except OSError:
-                    pass
-        if active:
-            self._platform_adapter.services.apply_gateway_state(active=True, restart_service=restart_service)
-            if restart_service:
-                try:
-                    _lazy_attr("resume_enabled_automations")(self.home_dir)
-                except Exception:
-                    pass
-        else:
-            if restart_service:
-                try:
-                    _lazy_attr("pause_all_automations")(self.home_dir)
-                except Exception:
-                    pass
-                try:
-                    _lazy_attr("unload_ollama_models")()
-                except Exception:
-                    pass
-            self._platform_adapter.services.apply_gateway_state(active=False, restart_service=restart_service)
-
-    def set_ai_enabled(
-        self,
-        enabled: bool,
-        restart_service: bool = True,
-        mark_completed: bool = False,
-        signed_in_providers: list[str] | None = None,
-    ) -> str:
-        mpol = self.load_managed_policy()
-        forced_ai, _ai_mode, _ = _lazy_attr("effective_ai_state")(mpol)
-        if mpol.get("_policyError") and enabled:
-            return tr("Tệp chính sách quản trị bị lỗi hoặc không đọc được — AI bị khóa tắt an toàn (chạy nido-doctor để kiểm tra).")
-        if _lazy_attr("is_exam_mode_active")(mpol) and enabled:
-            return tr("Chế độ Thi đang bật — quản trị viên đã khóa Trợ lý AI.")
-        if forced_ai is False and enabled:
-            return tr("Chính sách tổ chức/trường học đang tắt Trợ lý AI trên máy này.")
-        if self.get_hub_locks().get("lockAiSettings") and forced_ai is not None and bool(enabled) != bool(forced_ai):
-            return tr("Cấu hình Trợ lý AI đang được quản trị bởi tổ chức.")
-        cur = self.load_ai_policy()
-        env = self.load_env_file_only()
-        if enabled and len(env.get("NIDOAI_CLIENT_TOKEN", "")) < 16:
-            env["NIDOAI_CLIENT_TOKEN"] = f"nidoai_{secrets.token_hex(24)}"
-        env["NIDOAI_ENABLED"] = "1" if enabled else "0"
-        self._write_env_file(env)
-
-        completed = bool(mark_completed or cur.get("setupCompleted", False))
-        providers = (
-            list(signed_in_providers)
-            if signed_in_providers is not None
-            else list(cur.get("signedInProviders") or [])
-        )
-        self._write_ai_policy(completed, enabled, providers)
-        if completed:
-            self.welcome_done_file.write_text(
-                datetime.datetime.now(datetime.timezone.utc).isoformat() + "\n",
-                encoding="utf-8",
-            )
-
-        self._apply_gateway_service_state(enabled, restart_service=restart_service)
-
-        if enabled:
-            return tr("Đã BẬT chế độ AI trên NidoOS.")
-        return tr("Đã TẮT chế độ AI trên NidoOS (có thể bật lại bất cứ lúc nào trong NidoHub).")
+    def _on_gateway_deactivated(self, restart_service: bool) -> None:
+        if restart_service:
+            try:
+                _lazy_attr("pause_all_automations")(self.home_dir)
+            except Exception:
+                pass
+            try:
+                _lazy_attr("unload_ollama_models")()
+            except Exception:
+                pass
 
     def complete_ai_onboarding(
         self,
@@ -1079,68 +862,6 @@ class NidoHubBackend:
         if has_any_api_key:
             return True, tx(f"Hoàn tất thiết lập AI ({joined}). {save_msg}", f"AI setup complete ({joined}). {save_msg}")
         return True, tx(f"Hoàn tất thiết lập AI với {joined}!", f"AI setup complete with {joined}!")
-
-    def load_env_file_only(self) -> dict[str, str]:
-        if not self.env_file.is_file():
-            return {}
-        data: dict[str, str] = {}
-        for raw in self.env_file.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            data[k.strip()] = v.strip().strip("'\"")
-        return data
-
-    def load_env(self) -> dict[str, str]:
-        data = self.load_env_file_only()
-        if self.secret_store.is_keyring_active:
-            for secret_key in _lazy_attr("PROVIDER_API_SECRET_KEYS"):
-                val = self.secret_store.get_secret(secret_key)
-                if val:
-                    data[secret_key] = val
-        return data
-
-    def _write_env_file(self, env: dict[str, str]) -> None:
-        self.nidoai_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.nidoai_dir, 0o700)
-        lines = [f"{k}={v}" for k, v in sorted(env.items())]
-        fd, tmp_name = tempfile.mkstemp(dir=str(self.nidoai_dir), prefix=".env.")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write("\n".join(lines) + "\n")
-            os.chmod(tmp_name, 0o600)
-            os.replace(tmp_name, self.env_file)
-            os.chmod(self.env_file, 0o600)
-        finally:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
-
-    def ensure_gateway_ready(self, start_service: bool = True) -> None:
-        if not self.is_ai_enabled():
-            return
-        env = self.load_env_file_only()
-        if len(env.get("NIDOAI_CLIENT_TOKEN", "")) < 16:
-            env["NIDOAI_CLIENT_TOKEN"] = f"nidoai_{secrets.token_hex(24)}"
-            self._write_env_file(env)
-
-        if not start_service:
-            return
-
-        port = os.environ.get("NIDOAI_PORT") or env.get("NIDOAI_PORT") or "18090"
-        url = f"http://127.0.0.1:{port}/healthz"
-        import urllib.request
-
-        def _probe_health() -> bool:
-            try:
-                with urllib.request.urlopen(url, timeout=1.5):
-                    return True
-            except Exception:
-                return False
-
-        if _probe_health():
-            return
-        self._platform_adapter.services.wake_gateway(port=str(port), health_probe_fn=_probe_health)
 
     def save_ai_settings(
         self,
@@ -1287,9 +1008,6 @@ class NidoHubBackend:
             "local": tx("AI ngoại tuyến", "Offline AI"),
         }.get(kind, kind)
         return True, tx(f"Trợ lý AI đang hoạt động ({kind_lbl} — {state_txt})", f"AI Assistant active ({kind_lbl} — {state_txt})")
-
-    def get_nido_account_status(self, refresh_quota: bool = False) -> dict[str, Any]:
-        return self.nido_account.get_status(refresh_quota=refresh_quota)
 
     def _activate_nido_account_gateway_env(self, set_as_primary: bool = True) -> None:
         env = self.load_env_file_only()
@@ -1566,15 +1284,6 @@ class NidoHubBackend:
 
     def disconnect_agent(self, provider_id: str) -> tuple[bool, str]:
         return _lazy_attr("disconnect_agent_provider")(provider_id, self.home_dir, self.nidoai_dir)
-
-    def open_external_url(self, url: str) -> bool:
-        return bool(self._platform_adapter.desktop.open_external_url(url, spawn_fn=_spawn_detached))
-
-    def open_local_path(self, path_str: str) -> bool:
-        return bool(self._platform_adapter.desktop.open_local_path(path_str, spawn_fn=_spawn_detached))
-
-    def is_package_installed(self, pkg_name: str) -> bool:
-        return bool(self._platform_adapter.packages.is_package_installed(pkg_name))
 
     def load_catalog_items(
         self,
@@ -2562,6 +2271,11 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
         "--core-apps",
         default=None,
         help="Comma-separated app IDs for `--core-json apps-status|suite-health`",
+    )
+    parser.add_argument(
+        "--core-out",
+        default=None,
+        help="Output file path for `--core-json host-contract-export`",
     )
     parser.add_argument(
         "--run-automation",
@@ -10562,6 +10276,8 @@ def main() -> int:
             core_argv.extend(["--panel", args.core_panel])
         if args.core_apps:
             core_argv.extend(["--apps", args.core_apps])
+        if args.core_out:
+            core_argv.extend(["--out", args.core_out])
         return int(_lazy_attr("run_core_cli")(core_argv))
 
     if args.fire_reminder:

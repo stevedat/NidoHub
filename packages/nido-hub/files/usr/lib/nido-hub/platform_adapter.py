@@ -16,7 +16,6 @@ import subprocess
 import sys
 import time
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -287,6 +286,8 @@ class LinuxSystemdServiceAdapter(ServiceManagerAdapter):
                 time.sleep(0.25)
             return False
         url = f"http://127.0.0.1:{port}/healthz"
+        import urllib.request
+
         for _ in range(6):
             try:
                 with urllib.request.urlopen(url, timeout=0.4):

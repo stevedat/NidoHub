@@ -14,6 +14,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import unicodedata
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from i18n import is_en, tx
+from platform_adapter import create_platform_adapter
 
 MAX_CHAT_SESSIONS = 20
 MAX_MESSAGES_PER_SESSION = 30
@@ -824,14 +826,15 @@ def search_notes(home_dir: Path | None, query: str, limit: int = 10) -> list[dic
 
 
 def open_in_nidooffice(file_path: str | Path) -> bool:
-    """Open a document in NidoOffice Desktop (falling back to xdg-open)."""
+    """Open a document in NidoOffice Desktop (falling back to platform desktop handler)."""
     if os.environ.get("NIDO_HUB_SELF_TEST") == "1" or os.environ.get("NIDO_TEST_NO_GUI_OPEN") == "1":
         return False
     p = str(file_path)
-    app_bin = shutil.which("nidooffice-desktop") or shutil.which("xdg-open") or shutil.which("open")
-    if not app_bin:
-        return False
-    return _spawn_detached([app_bin, p])
+    app_bin = shutil.which("nidooffice-desktop")
+    if app_bin:
+        return _spawn_detached([app_bin, p])
+    adapter = create_platform_adapter(os.environ.get("NIDO_HUB_PLATFORM") or sys.platform)
+    return bool(adapter.desktop.open_local_path(p, spawn_fn=_spawn_detached))
 
 
 def open_path_in_files(path: str | Path) -> bool:
@@ -839,10 +842,8 @@ def open_path_in_files(path: str | Path) -> bool:
         return False
     p = Path(path)
     target = str(p.parent if p.is_file() else p)
-    opener = shutil.which("xdg-open") or shutil.which("open")
-    if not opener:
-        return False
-    return _spawn_detached([opener, target])
+    adapter = create_platform_adapter(os.environ.get("NIDO_HUB_PLATFORM") or sys.platform)
+    return bool(adapter.desktop.open_local_path(target, spawn_fn=_spawn_detached))
 
 
 def open_web_url(url: str) -> tuple[bool, str]:
@@ -852,10 +853,8 @@ def open_web_url(url: str) -> tuple[bool, str]:
     parsed = urllib.parse.urlparse(clean)
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
         return False, tx("Chỉ hỗ trợ mở địa chỉ http:// hoặc https:// hợp lệ.", "Only valid http:// or https:// URLs are supported.")
-    opener = shutil.which("xdg-open") or shutil.which("open")
-    if not opener:
-        return False, tx("Không tìm thấy trình mở liên kết mặc định.", "No default URL handler was found.")
-    ok = _spawn_detached([opener, clean])
+    adapter = create_platform_adapter(os.environ.get("NIDO_HUB_PLATFORM") or sys.platform)
+    ok = bool(adapter.desktop.open_external_url(clean, spawn_fn=_spawn_detached))
     return ok, (
         tx(f"Đã mở {clean} trong trình duyệt.", f"Opened {clean} in browser.")
         if ok

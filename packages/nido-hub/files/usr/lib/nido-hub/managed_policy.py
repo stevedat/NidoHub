@@ -22,9 +22,7 @@ import ssl
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -826,6 +824,9 @@ def probe_fleet_server(
     timeout: float = 6.0,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Probe Fleet Server HTTPS + CA trust + /healthz endpoint before admin enrollment."""
+    import urllib.error
+    import urllib.request
+
     srv = str(server_url or "").strip().rstrip("/")
     parsed = urllib.parse.urlparse(srv)
     if not srv.startswith("https://") or not parsed.netloc or any(c.isspace() for c in srv):

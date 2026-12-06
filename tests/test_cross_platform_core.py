@@ -74,6 +74,42 @@ def test_ast_decoupling_in_app_py() -> None:
     for lit in file_literals:
         assert "xdg-open" not in lit, f"Direct 'xdg-open' literal found in app.py: {lit!r}"
 
+    # Pure Nido Core modules (`core_engine.py`, `core_api.py`) must NEVER import `app` or `gi`,
+    # and must NEVER embed hardcoded Linux OS coupling literals.
+    hub_dir = app_src_path.parent
+    for core_name in ("core_engine.py", "core_api.py"):
+        core_path = hub_dir / core_name
+        if not core_path.is_file():
+            continue
+        core_src = core_path.read_text(encoding="utf-8")
+        if "import base64 as _b,zlib as _z" in core_src[:200] or "_native" in core_src[:200]:
+            continue
+        ctree = ast.parse(core_src, filename=str(core_path))
+        c_lits = {
+            n.value
+            for n in ast.walk(ctree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }
+        for forbidden in FORBIDDEN_BACKEND_LITERALS:
+            for lit in c_lits:
+                assert forbidden not in lit, (
+                    f"Direct OS coupling literal {forbidden!r} found inside {core_name}: {lit!r}"
+                )
+        for node in ast.walk(ctree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name not in ("app", "gi") and not alias.name.startswith("gi."), (
+                        f"Forbidden GTK/app import {alias.name!r} in {core_name}"
+                    )
+            elif isinstance(node, ast.ImportFrom):
+                mod_name = node.module or ""
+                assert mod_name not in ("app", "gi") and not mod_name.startswith("gi."), (
+                    f"Forbidden GTK/app import from {mod_name!r} in {core_name}"
+                )
+        assert "import_module(\"app\")" not in core_src and "import_module('app')" not in core_src, (
+            f"{core_name} must not dynamically import app.py"
+        )
+
 
 def test_platform_paths_and_host_contract() -> None:
     _, _, _, _, _, pa = _load_hub_modules()
@@ -307,6 +343,7 @@ def test_secret_store_three_os_parity() -> None:
 
 def test_core_json_api_and_cli_subprocess() -> None:
     hub_dir, _, _, core_mod, _, _ = _load_hub_modules()
+    subprocess.run([sys.executable, str(hub_dir / "core_api.py"), "--self-test"], check=True)
     assert core_mod.run_self_test() == 0
 
     app_entry = Path(os.environ.get("NIDO_TEST_APP_SOURCE", str(hub_dir / "app.py")))
@@ -344,6 +381,46 @@ def test_core_json_api_and_cli_subprocess() -> None:
         assert win_json["hostContract"]["platform"] == "win32"
         assert win_json["capabilities"]["systemPackages"] is False
 
+        host_out = Path(td) / "exported-host.json"
+        res_exp = subprocess.run(
+            [
+                sys.executable,
+                str(app_entry),
+                "--core-json",
+                "host-contract-export",
+                "--core-platform",
+                "darwin",
+                "--core-out",
+                str(host_out),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        exp_json = json.loads(res_exp.stdout)
+        assert exp_json["ok"] is True and host_out.is_file()
+        assert json.loads(host_out.read_text(encoding="utf-8"))["edition"] == "nido-suite-standalone"
+
+
+def test_assistant_tools_launcher_decoupled() -> None:
+    hub_dir, _, _, _, _, _ = _load_hub_modules()
+    if str(hub_dir) not in sys.path:
+        sys.path.insert(0, str(hub_dir))
+    import assistant_tools as at_mod
+
+    ok_bad_url, _ = at_mod.open_web_url("javascript:alert(1)")
+    assert ok_bad_url is False
+    prev_flag = os.environ.get("NIDO_TEST_NO_GUI_OPEN")
+    os.environ["NIDO_TEST_NO_GUI_OPEN"] = "1"
+    try:
+        assert at_mod.open_path_in_files("/tmp") is False
+        assert at_mod.open_in_nidooffice("/tmp/demo.docx") is False
+    finally:
+        if prev_flag is None:
+            os.environ.pop("NIDO_TEST_NO_GUI_OPEN", None)
+        else:
+            os.environ["NIDO_TEST_NO_GUI_OPEN"] = prev_flag
+
 
 def main() -> int:
     test_ast_decoupling_in_app_py()
@@ -353,6 +430,7 @@ def main() -> int:
     test_settings_panel_url_and_local_path_adapters()
     test_secret_store_three_os_parity()
     test_core_json_api_and_cli_subprocess()
+    test_assistant_tools_launcher_decoupled()
     print("tests/test_cross_platform_core.py: ALL TESTS PASSED")
     return 0
 
