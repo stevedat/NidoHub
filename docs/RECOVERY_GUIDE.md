@@ -12,7 +12,10 @@ Tài liệu này mô tả đầy đủ 3 đường khôi phục hệ thống Nid
 Mở **NidoHub → Cài đặt → Kiểm tra & khôi phục** (hoặc chạy `nidohub --page recovery` / mở `nidohub://recovery`):
 - **Kiểm tra máy:** tách riêng **Đạt**, **Cảnh báo**, **Lỗi**, và **Chưa kiểm tra** (ví dụ các bước cần quyền root hoặc kết nối mạng sẽ không bị gộp nhầm là Đạt).
 - **Sửa cài đặt ứng dụng:** chạy **Xem kế hoạch** trước (chỉ đọc), sau đó bấm **Sửa cài đặt** để xác nhận quản trị viên. Hệ thống tự động hủy nếu kế hoạch sửa làm gỡ bỏ bất kỳ gói cốt lõi nào trong [`CORE_PROTECTION_MANIFEST.md`](./CORE_PROTECTION_MANIFEST.md).
-- **Tạo bản sao lưu & Thử khôi phục:** sao lưu chọn lọc `Documents`, `Desktop`, cấu hình NidoOS an toàn và danh sách ứng dụng ra ổ ngoài hoặc thư mục tùy chọn. Dữ liệu nhạy cảm (`.nidoai/.env.local`, `account-profile.json`) chỉ được đóng gói khi bạn chủ động bật tùy chọn kèm mật khẩu mã hóa riêng (`AES-256-CBC + HMAC-SHA256`).
+- **Tạo bản sao lưu & Thử khôi phục:** đọc, băm và nén theo luồng (`stream 256 KiB`, RAM hữu hạn cho tệp lớn hơn RAM). Phạm vi bảo mật được tách bạch rõ ngay trên giao diện:
+  - **Mặc định (nén gia tăng):** chỉ nén dữ liệu thành phần đã chọn với quyền riêng tư `0700`/`0600` (không phải bản sao lưu mã hóa toàn bộ).
+  - **Mã hóa toàn bộ (`--encrypt-all`):** mã hóa **mọi** tệp tài liệu, cấu hình và danh sách ứng dụng bằng `AES-256-CBC + HMAC-SHA256` trước khi ghi xuống đĩa — **bắt buộc khuyến nghị** khi lưu ra USB/ổ ngoài (`exFAT`/`FAT32`) nơi hệ điều hành không áp dụng quyền `0700`/`0600` Unix.
+  - **Kèm dữ liệu nhạy cảm (`--include-sensitive`):** đóng gói riêng `.nidoai/.env.local` và `account-profile.json` vào phần mã hóa mật khẩu (`sensitive.vault.enc`).
 
 ---
 
@@ -41,21 +44,27 @@ nido-recovery history --limit 10
 
 ### Sao lưu & khôi phục dữ liệu người dùng từ dòng lệnh
 ```bash
-# Sao lưu chuẩn (tự động loại trừ khóa cá nhân, token, .env, .ssh, .gnupg):
+# 1. Sao lưu chuẩn theo luồng (chỉ nén với quyền 0700/0600; tự động loại trừ khóa cá nhân, token, .env, .ssh, .gnupg):
 nido-recovery backup --dest /mnt/usb-backup --categories documents,nido_config,app_list --json
 
-# Sao lưu kèm dữ liệu nhạy cảm có mã hóa (dùng file chứa mật khẩu 0600, không truyền mật khẩu trên tham số dòng lệnh):
+# 2. Sao lưu MÃ HÓA TOÀN BỘ tài liệu & cấu hình (khuyến nghị khi lưu ra USB / exFAT / FAT32):
 nido-recovery backup --dest /mnt/usb-backup --categories documents,nido_config,app_list \
-  --include-sensitive --passphrase-file /run/user/$(id -u)/bak.pass --json
+  --encrypt-all --include-sensitive --passphrase-file /run/user/$(id -u)/bak.pass --json
 
-# Kiểm tra tính toàn vẹn của bản sao lưu:
-nido-recovery backup-verify --backup-dir /mnt/usb-backup/nido-backup --snapshot latest --json
+# 3. Kiểm tra tính toàn vẹn của từng blob theo luồng (truyền --passphrase-file nếu dùng --encrypt-all hoặc vault):
+nido-recovery backup-verify --backup-dir /mnt/usb-backup/nido-backup --snapshot latest \
+  --passphrase-file /run/user/$(id -u)/bak.pass --json
 
-# Thử khôi phục vào thư mục tạm có kiểm tra SHA-256 trước khi khôi phục thật:
-nido-recovery restore --backup-dir /mnt/usb-backup/nido-backup --target-home /tmp/test-restore --verify --json
+# 4. Khôi phục an toàn (mặc định tạo thư mục mới ~/NidoOS-Restored-<id>, kiểm tra toàn bộ blob & dung lượng trước khi ghi):
+nido-recovery restore --backup-dir /mnt/usb-backup/nido-backup --snapshot latest \
+  --passphrase-file /run/user/$(id -u)/bak.pass --verify --json
 
-# Khôi phục vào thư mục $HOME thật:
-nido-recovery restore --backup-dir /mnt/usb-backup/nido-backup --target-home "$HOME" --verify --json
+# 5. Khôi phục vào $HOME: mặc định TỪ CHỐI nếu có tệp trùng (--conflict-mode error);
+# dùng --conflict-mode new-dir để tách ra thư mục con an toàn, hoặc --overwrite để ghi đè rõ ràng sau bước pre-flight:
+nido-recovery restore --backup-dir /mnt/usb-backup/nido-backup --target-home "$HOME" \
+  --conflict-mode new-dir --verify --json
+nido-recovery restore --backup-dir /mnt/usb-backup/nido-backup --target-home "$HOME" \
+  --overwrite --verify --json
 ```
 
 ---

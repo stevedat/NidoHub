@@ -248,7 +248,174 @@ def main() -> int:
         hist = rm.load_recovery_history(limit=20, log_file=log_file, recovery_bin=RECOVERY_BIN)
         assert len(hist) >= 5
 
-    print("Nido Recovery E2E passed (diagnose 4-bucket, protected repair block, incremental dedup, OpenSSL vault+HMAC, tamper check, path-traversal guard, org-policy protection & Hub bridge).")
+        # 8. Streaming large binary (~12 MiB), --encrypt-all, pre-flight zero-overwrite, stale tmp cleanup & conflict modes
+        big_home = root / "big_home"
+        (big_home / "Documents").mkdir(parents=True)
+        # 12 MiB pseudo-random mixed data + explicit canary string
+        big_payload = (b"ConfidentialContract2026|" * 1024) + os.urandom(12 * 1024 * 1024)
+        (big_home / "Documents" / "large_archive.bin").write_bytes(big_payload)
+        (big_home / "Documents" / "zzz_last_file.txt").write_text("LAST_FILE_CONTENT", encoding="utf-8")
+
+        enc_dest = root / "enc_stream_bak"
+        stale_dir = enc_dest / "nido-backup" / "objects-enc" / "00"
+        stale_dir.mkdir(parents=True)
+        (stale_dir / ".tmp-aborted-upload").write_bytes(b"stale-partial-blob")
+
+        enc_pass = "FullStreamEncrypt#2026"
+        rc_eb, res_eb = _run_cli(
+            [
+                "backup",
+                "--dest",
+                str(enc_dest),
+                "--categories",
+                "documents",
+                "--home",
+                str(big_home),
+                "--encrypt-all",
+                "--log-file",
+                str(log_file),
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_eb == 0 and res_eb["ok"] is True and res_eb["encryptionScope"] == "full", res_eb
+        assert not (stale_dir / ".tmp-aborted-upload").exists(), "Stale interrupted .tmp-* blob was not cleaned up"
+        assert res_eb["permissionsEnforced"] is True
+        assert (enc_dest / "nido-backup").stat().st_mode & 0o077 == 0
+        for obj in (enc_dest / "nido-backup" / "objects-enc").rglob("*"):
+            if obj.is_file():
+                assert (obj.stat().st_mode & 0o077) == 0
+                assert b"ConfidentialContract2026" not in obj.read_bytes()
+
+        enc_snap = res_eb["snapshotId"]
+        # Re-run incremental encrypted backup without changes -> reuses blobs cleanly
+        rc_eb2, res_eb2 = _run_cli(
+            [
+                "backup",
+                "--dest",
+                str(enc_dest),
+                "--categories",
+                "documents",
+                "--home",
+                str(big_home),
+                "--encrypt-all",
+                "--log-file",
+                str(log_file),
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_eb2 == 0 and res_eb2["reusedBlobs"] >= 2 and res_eb2["newBlobs"] == 0, res_eb2
+
+        # Verify requires passphrase & detects tamper
+        rc_vnp, res_vnp = _run_cli(["backup-verify", "--backup-dir", str(enc_dest / "nido-backup"), "--snapshot", enc_snap, "--json"])
+        assert rc_vnp == 2 and res_vnp["error"] == "passphrase_required"
+        rc_vok, res_vok = _run_cli(["backup-verify", "--backup-dir", str(enc_dest / "nido-backup"), "--snapshot", enc_snap, "--json"], passphrase=enc_pass)
+        assert rc_vok == 0 and res_vok["ok"] is True and res_vok["encryptionScope"] == "full"
+
+        # Pre-flight abort zero-overwrite test: corrupt the LAST blob, run restore --overwrite on populated target_home
+        corrupt_enc_bak = root / "corrupt_enc_bak" / "nido-backup"
+        shutil.copytree(enc_dest / "nido-backup", corrupt_enc_bak)
+        enc_mf = json.loads((corrupt_enc_bak / "snapshots" / enc_snap / "manifest.json").read_text(encoding="utf-8"))
+        last_item = [f for f in enc_mf["files"] if f["relPath"].endswith("zzz_last_file.txt")][0]
+        last_blob_id = last_item["blobId"]
+        (corrupt_enc_bak / "objects-enc" / last_blob_id[:2] / last_blob_id).write_bytes(b"corrupted-encrypted-payload")
+
+        seeded_home = root / "seeded_home"
+        (seeded_home / "Documents").mkdir(parents=True)
+        (seeded_home / "Documents" / "large_archive.bin").write_bytes(b"ORIGINAL_LARGE_USER_FILE_MUST_SURVIVE")
+        (seeded_home / "Documents" / "zzz_last_file.txt").write_text("ORIGINAL_LAST_FILE_MUST_SURVIVE", encoding="utf-8")
+
+        rc_pf, res_pf = _run_cli(
+            [
+                "restore",
+                "--backup-dir",
+                str(corrupt_enc_bak),
+                "--snapshot",
+                enc_snap,
+                "--target-home",
+                str(seeded_home),
+                "--overwrite",
+                "--verify",
+                "--managed-policy-path",
+                str(root / "no-mpol"),
+                "--ai-disabled-marker",
+                str(root / "no-marker"),
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_pf == 1 and res_pf["preflightFailed"] is True and res_pf["writtenFiles"] == 0, res_pf
+        assert (seeded_home / "Documents" / "large_archive.bin").read_bytes() == b"ORIGINAL_LARGE_USER_FILE_MUST_SURVIVE"
+        assert (seeded_home / "Documents" / "zzz_last_file.txt").read_text(encoding="utf-8") == "ORIGINAL_LAST_FILE_MUST_SURVIVE"
+
+        # Restore disk-full guard aborts before touching target
+        rc_df, res_df = _run_cli(
+            [
+                "restore",
+                "--backup-dir",
+                str(enc_dest / "nido-backup"),
+                "--snapshot",
+                enc_snap,
+                "--target-home",
+                str(seeded_home),
+                "--overwrite",
+                "--max-free-bytes-override",
+                "64",
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_df == 1 and res_df["error"] == "insufficient_space" and res_df["writtenFiles"] == 0
+        assert (seeded_home / "Documents" / "large_archive.bin").read_bytes() == b"ORIGINAL_LARGE_USER_FILE_MUST_SURVIVE"
+
+        # Default conflict refusal -> --conflict-mode new-dir -> safe restore byte-for-byte + --overwrite
+        rc_cf, res_cf = _run_cli(
+            [
+                "restore",
+                "--backup-dir",
+                str(enc_dest / "nido-backup"),
+                "--snapshot",
+                enc_snap,
+                "--target-home",
+                str(seeded_home),
+                "--verify",
+                "--managed-policy-path",
+                str(root / "no-mpol"),
+                "--ai-disabled-marker",
+                str(root / "no-marker"),
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_cf == 2 and res_cf["error"] == "conflicts_detected" and res_cf["writtenFiles"] == 0
+
+        rc_nd, res_nd = _run_cli(
+            [
+                "restore",
+                "--backup-dir",
+                str(enc_dest / "nido-backup"),
+                "--snapshot",
+                enc_snap,
+                "--target-home",
+                str(seeded_home),
+                "--conflict-mode",
+                "new-dir",
+                "--verify",
+                "--managed-policy-path",
+                str(root / "no-mpol"),
+                "--ai-disabled-marker",
+                str(root / "no-marker"),
+                "--json",
+            ],
+            passphrase=enc_pass,
+        )
+        assert rc_nd == 0 and res_nd["verifyOk"] is True
+        restored_new_dir = Path(res_nd["resolvedTargetHome"])
+        assert (seeded_home / "Documents" / "large_archive.bin").read_bytes() == b"ORIGINAL_LARGE_USER_FILE_MUST_SURVIVE"
+        assert (restored_new_dir / "Documents" / "large_archive.bin").read_bytes() == big_payload
+
+    print("Nido Recovery E2E passed (streaming 12 MiB, --encrypt-all, pre-flight zero-overwrite, conflict modes & Hub bridge).")
     return 0
 
 

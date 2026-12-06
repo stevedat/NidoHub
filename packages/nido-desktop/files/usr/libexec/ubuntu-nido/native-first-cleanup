@@ -15,7 +15,10 @@ rm -f /etc/apt/sources.list.d/cdrom.sources 2>/dev/null || true
 
 # Defense-in-depth: repair dual-arch Ubuntu APT mirrors if Subiquity/curtin emitted x86 URIs on arm64
 if [ -x /usr/libexec/ubuntu-nido/ensure-apt-mirrors ]; then
-  /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix >/dev/null 2>&1 || true
+  mkdir -p /var/lib/ubuntu-nido 2>/dev/null || true
+  if ! /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix --status-file /var/lib/ubuntu-nido/apt-mirror-fix-status.json >/dev/null; then
+    echo "WARNING: NidoOS first-boot APT mirror check/repair failed; run 'sudo /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix' or 'nido-doctor'." >&2
+  fi
 fi
 
 # Activate security-only Ubuntu unattended-upgrades on installed systems (deferred from

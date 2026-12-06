@@ -13,6 +13,7 @@ Safe, stdlib-only, idempotent, zero disk writes when already compliant.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import platform
@@ -299,6 +300,7 @@ def audit_or_fix_apt_mirrors(
     apt_root: Path = Path("/etc/apt"),
     arch: str | None = None,
     apply_fix: bool = False,
+    status_file: Path | None = None,
 ) -> dict[str, Any]:
     norm_arch = normalize_arch(arch)
     targets: list[Path] = []
@@ -314,39 +316,62 @@ def audit_or_fix_apt_mirrors(
     violations: list[str] = []
     repaired: list[str] = []
     changed_files: list[str] = []
+    errors: list[str] = []
 
     for path in targets:
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            errors.append(f"{path}: read failed: {exc}")
+            continue
         if path.suffix == ".sources":
             updated, file_violations, file_repairs = _process_deb822_text(raw, norm_arch, str(path))
         else:
             updated, file_violations, file_repairs = _process_list_text(raw, norm_arch, str(path))
         violations.extend(file_violations)
         if apply_fix and file_repairs and updated != raw:
-            _atomic_write_text(path, updated)
-            changed_files.append(str(path))
-            repaired.extend(file_repairs)
+            try:
+                _atomic_write_text(path, updated)
+                changed_files.append(str(path))
+                repaired.extend(file_repairs)
+            except OSError as exc:
+                errors.append(f"{path}: write failed: {exc}")
 
-    post_violations = violations
-    if apply_fix and changed_files:
-        post_violations = []
-        for path in targets:
+    post_violations: list[str] = []
+    for path in targets:
+        try:
             raw = path.read_text(encoding="utf-8", errors="replace")
-            if path.suffix == ".sources":
-                _, fv, _ = _process_deb822_text(raw, norm_arch, str(path))
-            else:
-                _, fv, _ = _process_list_text(raw, norm_arch, str(path))
-            post_violations.extend(fv)
+        except OSError as exc:
+            if not any(str(path) in e for e in errors):
+                errors.append(f"{path}: post-check read failed: {exc}")
+            continue
+        if path.suffix == ".sources":
+            _, fv, _ = _process_deb822_text(raw, norm_arch, str(path))
+        else:
+            _, fv, _ = _process_list_text(raw, norm_arch, str(path))
+        post_violations.extend(fv)
 
-    return {
-        "ok": len(post_violations) == 0,
+    ok = len(post_violations) == 0 and len(errors) == 0
+    result = {
+        "schemaVersion": 1,
+        "checkedAtUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "ok": ok,
         "arch": norm_arch,
         "aptRoot": str(apt_root),
         "scannedFiles": [str(p) for p in targets],
         "changedFiles": changed_files,
         "violations": post_violations,
         "repaired": repaired,
+        "errors": errors,
     }
+    if status_file is not None:
+        try:
+            status_file.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_text(status_file, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+            os.chmod(status_file, 0o644)
+        except OSError as exc:
+            print(f"WARNING: failed to write mirror status file {status_file}: {exc}", file=sys.stderr)
+    return result
 
 
 def run_self_test() -> int:
@@ -470,6 +495,25 @@ def run_self_test() -> int:
         assert "http://security.ubuntu.com/ubuntu/" in ports_fixed
         assert "ports.ubuntu.com" not in ports_fixed
 
+        # 6. Read-only directory write failure is caught, recorded to --status-file, and returns non-zero cleanly
+        if os.geteuid() != 0:
+            ro_apt = root / "ro-apt"
+            (ro_apt / "sources.list.d").mkdir(parents=True)
+            ro_src = ro_apt / "sources.list.d/ubuntu.sources"
+            ro_src.write_text(
+                "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: resolute\nComponents: main\n",
+                encoding="utf-8",
+            )
+            status_p = root / "status/apt-mirror-fix-status.json"
+            os.chmod(ro_apt / "sources.list.d", 0o555)
+            try:
+                res_ro = audit_or_fix_apt_mirrors(apt_root=ro_apt, arch="arm64", apply_fix=True, status_file=status_p)
+                assert res_ro["ok"] is False and res_ro["errors"] and res_ro["violations"], res_ro
+                st_data = json.loads(status_p.read_text(encoding="utf-8"))
+                assert st_data["ok"] is False and st_data["errors"], st_data
+            finally:
+                os.chmod(ro_apt / "sources.list.d", 0o755)
+
     print("ensure-apt-mirrors self-test passed.")
     return 0
 
@@ -480,6 +524,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fix", action="store_true", help="Atomically repair offending Ubuntu mirror URIs in place.")
     parser.add_argument("--arch", default=None, help="Override target architecture (arm64 or amd64).")
     parser.add_argument("--apt-root", type=Path, default=Path("/etc/apt"), help="APT configuration root (default /etc/apt).")
+    parser.add_argument("--status-file", type=Path, default=None, help="Optional path to record JSON audit/repair status.")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output.")
     parser.add_argument("--self-test", action="store_true", help="Run offline unit self-test and exit.")
     args = parser.parse_args(argv)
@@ -487,16 +532,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return run_self_test()
 
-    result = audit_or_fix_apt_mirrors(apt_root=args.apt_root, arch=args.arch, apply_fix=args.fix)
+    result = audit_or_fix_apt_mirrors(
+        apt_root=args.apt_root,
+        arch=args.arch,
+        apply_fix=args.fix,
+        status_file=args.status_file,
+    )
     if args.json:
         print(json.dumps(result, indent=2))
     else:
         status = "OK" if result["ok"] else "FAIL"
-        print(f"[{status}] ensure-apt-mirrors ({result['arch']}): {len(result['violations'])} violation(s)")
+        print(f"[{status}] ensure-apt-mirrors ({result['arch']}): {len(result['violations'])} violation(s), {len(result['errors'])} error(s)")
         for rep in result["repaired"]:
             print(f"  fixed: {rep}")
         for vio in result["violations"]:
             print(f"  violation: {vio}")
+    for err in result["errors"]:
+        print(f"ERROR: ensure-apt-mirrors: {err}", file=sys.stderr)
     return 0 if result["ok"] else 1
 
 

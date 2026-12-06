@@ -235,6 +235,147 @@ def _decode_mount_field(val: str) -> str:
     )
 
 
+def _extract_subvolid(options: str) -> int | None:
+    for opt in options.split(","):
+        if opt.startswith("subvolid="):
+            raw = opt.split("=", 1)[1].strip()
+            if raw.isdigit():
+                return int(raw)
+    return None
+
+
+def _probe_btrfs_fs_uuid(path: Path, btrfs_bin: str | None) -> str:
+    if btrfs_bin:
+        res = subprocess.run(
+            [btrfs_bin, "filesystem", "show", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10.0,
+        )
+        txt = (res.stdout or "") + "\n" + (res.stderr or "")
+        m = re.search(r"\buuid:\s*([0-9a-fA-F-]{8,})\b", txt)
+        if m:
+            return m.group(1).lower()
+    if shutil.which("findmnt"):
+        r2 = subprocess.run(
+            ["findmnt", "-no", "UUID", "-T", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5.0,
+        )
+        if r2.returncode == 0 and (r2.stdout or "").strip():
+            return r2.stdout.strip().splitlines()[0].strip().lower()
+    return ""
+
+
+def _is_btrfs_subvolume(btrfs_bin: str, path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    res = subprocess.run(
+        [btrfs_bin, "subvolume", "show", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10.0,
+    )
+    return res.returncode == 0
+
+
+def _cleanup_failed_clone_target(btrfs_bin: str, target: Path, top: Path) -> dict[str, Any]:
+    info: dict[str, Any] = {"usedSubvolumeDelete": False, "movedAside": ""}
+    if not target.exists() and not target.is_symlink():
+        return info
+    if _is_btrfs_subvolume(btrfs_bin, target):
+        info["usedSubvolumeDelete"] = True
+        subprocess.run(
+            [btrfs_bin, "subvolume", "delete", str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30.0,
+        )
+    if target.exists() or target.is_symlink():
+        try:
+            if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
+                target.rmdir()
+                return info
+        except OSError:
+            pass
+        aside_name = f"@_failed_clone_{_utc_compact()}"
+        aside_path = top / aside_name
+        seq = 1
+        while aside_path.exists():
+            aside_path = top / f"{aside_name}_{seq}"
+            seq += 1
+        os.rename(target, aside_path)
+        info["movedAside"] = str(aside_path)
+    return info
+
+
+def verify_rollback_top_level_mount(
+    *,
+    top: Path,
+    mounts_file: Path,
+    btrfs_bin: str,
+    snap_subvol: Path,
+    expected_fs_uuid: str = "",
+) -> tuple[bool, str, dict[str, Any]]:
+    if not mounts_file.is_file():
+        return False, "mounts_file_missing", {"mountsFile": str(mounts_file)}
+    entries = parse_mounts_text(mounts_file.read_text(encoding="utf-8", errors="replace"))
+    by_target = {m["target"]: m for m in entries}
+    top_entry = by_target.get(str(top))
+    if not top_entry or top_entry["fstype"] != "btrfs":
+        return (
+            False,
+            "top_level_mount_not_mounted_btrfs",
+            {"topLevelMount": str(top), "mountEntry": top_entry},
+        )
+    subvolid = _extract_subvolid(top_entry["options"])
+    top_subvol = top_entry["subvol"]
+    if subvolid != 5 and top_subvol != "":
+        return (
+            False,
+            "top_level_mount_not_subvolid5",
+            {"topLevelMount": str(top), "options": top_entry["options"], "subvol": top_subvol, "subvolid": subvolid},
+        )
+
+    actual_uuid = _probe_btrfs_fs_uuid(top, btrfs_bin)
+    exp_uuid = (expected_fs_uuid or "").strip().lower()
+    if exp_uuid and actual_uuid and exp_uuid != actual_uuid:
+        return (
+            False,
+            "fs_uuid_mismatch",
+            {"expectedFsUuid": exp_uuid, "actualFsUuid": actual_uuid},
+        )
+
+    root_entry = by_target.get("/")
+    if root_entry and root_entry["fstype"] == "btrfs":
+        root_sv = root_entry.get("subvol")
+        same_source = root_entry.get("source") == top_entry.get("source")
+        root_uuid = _probe_btrfs_fs_uuid(Path("/"), btrfs_bin) if (not same_source and mounts_file == DEFAULT_MOUNTS_PATH) else ""
+        same_uuid = bool(root_uuid and actual_uuid and root_uuid == actual_uuid)
+        if (same_source or same_uuid) and root_sv in ("@", "", None):
+            return (
+                False,
+                "live_root_active_use_rescue_environment",
+                {"rootSource": root_entry.get("source"), "topSource": top_entry.get("source"), "rootSubvol": root_sv},
+            )
+
+    for req_sub in (top / "@", top / "@home", top / "@snapshots", snap_subvol):
+        if not _is_btrfs_subvolume(btrfs_bin, req_sub):
+            return False, "invalid_btrfs_subvolume", {"path": str(req_sub)}
+
+    return True, "", {
+        "topLevelMount": str(top),
+        "source": top_entry["source"],
+        "subvolid": subvolid,
+        "fsUuid": actual_uuid,
+    }
+
+
 def _extract_subvol(options: str) -> str | None:
     for opt in options.split(","):
         if opt.startswith("subvol="):
@@ -950,6 +1091,7 @@ def cmd_create(
         "dpkgStatusSha256": _dpkg_status_sha256(dpkg_status_path),
         "nidoPackages": _probe_nido_package_versions(),
         "rootSubvol": topo["rootSubvol"],
+        "fsUuid": _probe_btrfs_fs_uuid(root_mount, resolved_btrfs),
         "homeExcluded": True,
         "varLogExcluded": topo["varLogSeparateSubvol"],
         "varCacheExcluded": topo["varCacheSeparateSubvol"],
@@ -1110,6 +1252,7 @@ def cmd_rollback_apply(
     *,
     snapshot_id: str,
     top_level_mount: Path,
+    mounts_file: Path = DEFAULT_MOUNTS_PATH,
     btrfs_bin: str | None,
     yes: bool,
     dry_run: bool,
@@ -1157,6 +1300,21 @@ def cmd_rollback_apply(
     if not resolved_btrfs:
         return 2, {"ok": False, "error": "btrfs_progs_missing", "message": "btrfs CLI is required for rollback."}
 
+    mount_ok, mount_err, mount_info = verify_rollback_top_level_mount(
+        top=top,
+        mounts_file=mounts_file,
+        btrfs_bin=resolved_btrfs,
+        snap_subvol=snap_subvol,
+        expected_fs_uuid=str(meta.get("fsUuid") or ""),
+    )
+    if not mount_ok:
+        return 2, {
+            "ok": False,
+            "error": mount_err,
+            "mountCheck": mount_info,
+            "message": f"Refusing rollback-apply ({mount_err}): verify subvolid=5 rescue mount, UUID match, and that live / is not active.",
+        }
+
     broken_name = f"@_broken_{_utc_compact()}"
     broken_dir = top / broken_name
     while broken_dir.exists():
@@ -1169,6 +1327,7 @@ def cmd_rollback_apply(
             "dryRun": True,
             "snapshotId": sid,
             "topLevelMount": str(top),
+            "mountCheck": mount_info,
             "brokenSubvolBackup": str(broken_dir),
             "homeSubvolUntouched": str(home_dir),
             "plannedCommand": [resolved_btrfs, "subvolume", "snapshot", str(snap_subvol), str(at_dir)],
@@ -1181,7 +1340,7 @@ def cmd_rollback_apply(
     if require_root and hasattr(os, "geteuid") and os.geteuid() != 0:
         return 1, {"ok": False, "error": "root_required", "message": "Root privileges required to swap @ subvolume."}
 
-    # Swap @ -> @_broken_<ts>, clone target snapshot into writable @, recover @ if clone fails.
+    # Swap @ -> @_broken_<ts>, clone target snapshot into writable @, recover @ safely if clone fails.
     os.rename(at_dir, broken_dir)
     try:
         res = subprocess.run(
@@ -1193,24 +1352,24 @@ def cmd_rollback_apply(
         )
         if res.returncode != 0 or not at_dir.is_dir():
             err_detail = (res.stderr or res.stdout or f"btrfs exited {res.returncode}").strip()
-            if at_dir.exists():
-                shutil.rmtree(at_dir, ignore_errors=True)
+            cleanup_info = _cleanup_failed_clone_target(resolved_btrfs, at_dir, top)
             os.rename(broken_dir, at_dir)
             return 1, {
                 "ok": False,
                 "error": "rollback_snapshot_clone_failed_reverted",
                 "revertedOriginalRoot": True,
+                "cleanupInfo": cleanup_info,
                 "message": err_detail,
             }
     except Exception as exc:
-        if at_dir.exists():
-            shutil.rmtree(at_dir, ignore_errors=True)
+        cleanup_info = _cleanup_failed_clone_target(resolved_btrfs, at_dir, top)
         if broken_dir.exists() and not at_dir.exists():
             os.rename(broken_dir, at_dir)
         return 1, {
             "ok": False,
             "error": "rollback_exception_reverted",
             "revertedOriginalRoot": True,
+            "cleanupInfo": cleanup_info,
             "message": str(exc),
         }
 
@@ -1517,37 +1676,56 @@ def cmd_post_rollback_apt_check(
     }
 
 
-def _make_mock_btrfs_script(script_path: Path, *, mode: str = "success") -> None:
-    if mode == "fail_snapshot":
-        body = (
-            "#!/usr/bin/env python3\n"
-            "import sys\n"
-            "args = sys.argv[1:]\n"
-            "if args[:2] == ['subvolume', 'snapshot']:\n"
-            "    sys.stderr.write('ERROR: simulated Btrfs snapshot failure\\n')\n"
-            "    sys.exit(1)\n"
-            "sys.exit(0)\n"
-        )
-    else:
-        body = (
-            "#!/usr/bin/env python3\n"
-            "import shutil, sys\n"
-            "from pathlib import Path\n"
-            "args = sys.argv[1:]\n"
-            "if args[:2] == ['subvolume', 'snapshot']:\n"
-            "    rest = [a for a in args[2:] if a != '-r']\n"
-            "    src, dst = Path(rest[0]), Path(rest[1])\n"
-            "    if dst.exists():\n"
-            "        sys.exit(1)\n"
-            "    shutil.copytree(src, dst, symlinks=True)\n"
-            "    sys.exit(0)\n"
-            "if args[:2] == ['subvolume', 'delete']:\n"
-            "    target = Path(args[2])\n"
-            "    if target.exists():\n"
-            "        shutil.rmtree(target)\n"
-            "    sys.exit(0)\n"
-            "sys.exit(0)\n"
-        )
+def _make_mock_btrfs_script(
+    script_path: Path,
+    *,
+    mode: str = "success",
+    fs_uuid: str = "11111111-2222-3333-4444-555555555555",
+) -> None:
+    body = (
+        "#!/usr/bin/env python3\n"
+        "import shutil, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        f"MODE = {repr(mode)}\n"
+        f"UUID = {repr(fs_uuid)}\n"
+        "if args[:2] == ['filesystem', 'show']:\n"
+        "    print(f\"Label: 'nidoos'  uuid: {UUID}\")\n"
+        "    sys.exit(0)\n"
+        "if args[:2] == ['subvolume', 'show']:\n"
+        "    target = Path(args[2])\n"
+        "    if not target.is_dir() or (target / '.not-subvol').exists():\n"
+        "        sys.stderr.write('ERROR: Not a Btrfs subvolume\\n')\n"
+        "        sys.exit(1)\n"
+        "    print(f'Name: {target.name}\\nUUID: {UUID}')\n"
+        "    sys.exit(0)\n"
+        "if args[:2] == ['subvolume', 'snapshot']:\n"
+        "    if MODE == 'fail_snapshot':\n"
+        "        sys.stderr.write('ERROR: simulated Btrfs snapshot failure\\n')\n"
+        "        sys.exit(1)\n"
+        "    if MODE == 'fail_clone_partial':\n"
+        "        rest = [a for a in args[2:] if a != '-r']\n"
+        "        dst = Path(rest[1])\n"
+        "        dst.mkdir(parents=True, exist_ok=True)\n"
+        "        (dst / 'partial-clone.marker').write_text('partial\\n', encoding='utf-8')\n"
+        "        sys.stderr.write('ERROR: simulated mid-clone Btrfs failure\\n')\n"
+        "        sys.exit(1)\n"
+        "    rest = [a for a in args[2:] if a != '-r']\n"
+        "    src, dst = Path(rest[0]), Path(rest[1])\n"
+        "    if dst.exists():\n"
+        "        sys.exit(1)\n"
+        "    shutil.copytree(src, dst, symlinks=True)\n"
+        "    sys.exit(0)\n"
+        "if args[:2] == ['subvolume', 'delete']:\n"
+        "    if MODE == 'fail_delete':\n"
+        "        sys.stderr.write('ERROR: simulated subvolume delete failure\\n')\n"
+        "        sys.exit(1)\n"
+        "    target = Path(args[2])\n"
+        "    if target.exists():\n"
+        "        shutil.rmtree(target)\n"
+        "    sys.exit(0)\n"
+        "sys.exit(0)\n"
+    )
     script_path.write_text(body, encoding="utf-8")
     os.chmod(script_path, 0o755)
 
@@ -1686,9 +1864,47 @@ def run_self_test() -> int:
             current_kernel="6.14.0-2-generic",
         )
         assert rc == 0 and rb_plan["safeToProceed"] and rb_plan["kernelDelta"]
+        rescue_mounts = root / "rescue.mounts"
+        rescue_mounts.write_text(
+            "overlay / overlay rw 0 0\n"
+            f"/dev/vda2 {top.resolve()} btrfs rw,subvolid=5,subvol=/ 0 0\n",
+            encoding="utf-8",
+        )
+        # Safety refusals: live root active, non-subvolid=5 mount, UUID mismatch
+        rc_live, res_live = cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            mounts_file=btrfs_mounts,
+            btrfs_bin=str(mock_btrfs),
+            yes=True,
+            dry_run=False,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc_live == 2 and res_live["error"] in ("top_level_mount_not_mounted_btrfs", "live_root_active_use_rescue_environment"), res_live
+
+        live_same_mounts = root / "live-same.mounts"
+        live_same_mounts.write_text(
+            "/dev/vda2 / btrfs rw,subvol=/@ 0 0\n"
+            f"/dev/vda2 {top.resolve()} btrfs rw,subvolid=5,subvol=/ 0 0\n",
+            encoding="utf-8",
+        )
+        rc_lr, res_lr = cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            mounts_file=live_same_mounts,
+            btrfs_bin=str(mock_btrfs),
+            yes=True,
+            dry_run=False,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc_lr == 2 and res_lr["error"] == "live_root_active_use_rescue_environment", res_lr
+
         rc, rb_ok = cmd_rollback_apply(
             snapshot_id=snap_id,
             top_level_mount=top,
+            mounts_file=rescue_mounts,
             btrfs_bin=str(mock_btrfs),
             yes=True,
             dry_run=False,
@@ -1923,6 +2139,7 @@ def main(argv: list[str] | None = None) -> int:
         rc, data = cmd_rollback_apply(
             snapshot_id=args.id,
             top_level_mount=args.top_level_mount,
+            mounts_file=args.mounts_file,
             btrfs_bin=args.btrfs_bin,
             yes=bool(args.yes),
             dry_run=bool(args.dry_run),

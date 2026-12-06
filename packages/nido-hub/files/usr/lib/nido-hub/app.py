@@ -5617,10 +5617,16 @@ def run_gtk_app(
                     tr("Ghi nhận danh mục ứng dụng để tiện cài lại trên máy mới."),
                 )
                 bak_apps_sw.set_active(True)
+                bak_encrypt_all_sw = _make_plain_row(
+                    Adw.SwitchRow(),
+                    tr("Mã hóa toàn bộ bản sao lưu"),
+                    tr("Mã hóa tất cả tài liệu và cấu hình bằng AES-256 + HMAC (khuyến nghị khi lưu ra USB hoặc ổ ngoài)."),
+                )
+                bak_encrypt_all_sw.set_active(False)
                 bak_sens_sw = _make_plain_row(
                     Adw.SwitchRow(),
                     tr("Kèm dữ liệu nhạy cảm có mã hóa"),
-                    tr("Bắt buộc đặt mật khẩu riêng để mã hóa khóa và thông tin tài khoản."),
+                    tr("Nếu không bật Mã hóa toàn bộ, tài liệu thường chỉ được nén; riêng khóa và tài khoản luôn được mã hóa bằng mật khẩu."),
                 )
                 bak_sens_sw.set_active(False)
 
@@ -5631,18 +5637,20 @@ def run_gtk_app(
                 bak_pass_confirm_row.set_title(tr("Nhập lại mật khẩu mã hóa"))
                 bak_pass_confirm_row.set_visible(False)
 
-                def _on_bak_sens_toggled(_sw: Any, _param: Any) -> None:
-                    on = bool(bak_sens_sw.get_active())
+                def _on_bak_enc_toggled(_sw: Any, _param: Any) -> None:
+                    on = bool(bak_encrypt_all_sw.get_active() or bak_sens_sw.get_active())
                     bak_pass_row.set_visible(on)
                     bak_pass_confirm_row.set_visible(on)
 
-                bak_sens_sw.connect("notify::active", _on_bak_sens_toggled)
+                bak_encrypt_all_sw.connect("notify::active", _on_bak_enc_toggled)
+                bak_sens_sw.connect("notify::active", _on_bak_enc_toggled)
 
                 for bw in (
                     bak_doc_sw,
                     bak_desk_sw,
                     bak_cfg_sw,
                     bak_apps_sw,
+                    bak_encrypt_all_sw,
                     bak_sens_sw,
                     bak_pass_row,
                     bak_pass_confirm_row,
@@ -5933,10 +5941,11 @@ def run_gtk_app(
                     if not cats:
                         _add_toast(toast_overlay, tr("Hãy chọn ít nhất một nhóm nội dung để sao lưu."))
                         return
+                    enc_all = bool(bak_encrypt_all_sw.get_active())
                     inc_sens = bool(bak_sens_sw.get_active())
                     pp1 = bak_pass_row.get_text() if hasattr(bak_pass_row, "get_text") else ""
                     pp2 = bak_pass_confirm_row.get_text() if hasattr(bak_pass_confirm_row, "get_text") else ""
-                    if inc_sens:
+                    if enc_all or inc_sens:
                         if len(pp1) < 8:
                             _add_toast(toast_overlay, tr("Mật khẩu mã hóa phải dài ít nhất 8 ký tự."))
                             return
@@ -5951,6 +5960,7 @@ def run_gtk_app(
                             dest=dest_p,
                             categories=cats,
                             include_sensitive=inc_sens,
+                            encrypt_all=enc_all,
                             passphrase=pp1,
                             home_dir=backend.home_dir,
                         )
@@ -5960,12 +5970,26 @@ def run_gtk_app(
                             ok_b = bool(res_b.get("ok"))
                             if ok_b:
                                 n_files = int(res_b.get("totalFiles") or 0)
-                                msg_b = tx(
-                                    f"Đã sao lưu {n_files} tệp vào {res_b.get('snapshotId')}.",
-                                    f"Backed up {n_files} files in {res_b.get('snapshotId')}.",
+                                scope = str(res_b.get("encryptionScope") or "none")
+                                perm_ok = bool(res_b.get("permissionsEnforced", True))
+                                scope_vi = (
+                                    "toàn bộ đã mã hóa"
+                                    if scope == "full"
+                                    else ("chỉ mã hóa phần nhạy cảm; tài liệu thường chỉ nén" if scope == "sensitive-only" else "chỉ nén, chưa mã hóa")
                                 )
+                                scope_en = (
+                                    "fully encrypted"
+                                    if scope == "full"
+                                    else ("sensitive vault encrypted only; documents compressed" if scope == "sensitive-only" else "compressed only, unencrypted")
+                                )
+                                msg_b = tx(
+                                    f"Đã sao lưu {n_files} tệp ({scope_vi}) vào {res_b.get('snapshotId')}.",
+                                    f"Backed up {n_files} files ({scope_en}) in {res_b.get('snapshotId')}.",
+                                )
+                                if not perm_ok and scope != "full":
+                                    msg_b += " " + tr("Lưu ý: ổ đích không hỗ trợ phân quyền Unix 0600, nên bật Mã hóa toàn bộ.")
                                 _set_badge_state(recovery_tiles["backup"][0], "Đã sao lưu", True)
-                                recovery_tiles["backup"][1].set_text(msg_b)
+                                recovery_tiles["backup"][1].set_text(msg_b[:120])
                                 bak_pass_row.set_text("")
                                 bak_pass_confirm_row.set_text("")
                             else:
@@ -5984,7 +6008,11 @@ def run_gtk_app(
 
                 def _on_verify_backup_clicked(_b: Gtk.Button) -> None:
                     dest_p = Path(backup_dest_row.get_text().strip() or default_backup_dir).expanduser()
-                    pp1 = bak_pass_row.get_text() if (bak_sens_sw.get_active() and hasattr(bak_pass_row, "get_text")) else ""
+                    pp1 = (
+                        bak_pass_row.get_text()
+                        if ((bak_encrypt_all_sw.get_active() or bak_sens_sw.get_active()) and hasattr(bak_pass_row, "get_text"))
+                        else ""
+                    )
                     bak_verify_btn.set_sensitive(False)
 
                     def _wk() -> None:
@@ -6010,10 +6038,11 @@ def run_gtk_app(
 
                 def _on_restore_test_clicked(_b: Gtk.Button) -> None:
                     dest_p = Path(backup_dest_row.get_text().strip() or default_backup_dir).expanduser()
+                    enc_all = bool(bak_encrypt_all_sw.get_active())
                     inc_sens = bool(bak_sens_sw.get_active())
-                    pp1 = bak_pass_row.get_text() if (inc_sens and hasattr(bak_pass_row, "get_text")) else ""
-                    if inc_sens and len(pp1) < 8:
-                        _add_toast(toast_overlay, tr("Nhập mật khẩu mã hóa để thử khôi phục dữ liệu nhạy cảm."))
+                    pp1 = bak_pass_row.get_text() if ((enc_all or inc_sens) and hasattr(bak_pass_row, "get_text")) else ""
+                    if (enc_all or inc_sens) and len(pp1) < 8:
+                        _add_toast(toast_overlay, tr("Nhập mật khẩu mã hóa để thử khôi phục bản sao lưu."))
                         return
                     bak_restore_test_btn.set_sensitive(False)
 

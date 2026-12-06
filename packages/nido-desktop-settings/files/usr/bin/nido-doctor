@@ -1272,8 +1272,27 @@ def check_apt_and_packagekit(
             f"mirror policy ({'; '.join(mirror_violations)}; "
             "fix: sudo /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix)"
         )
+    status_file = root / "var/lib/ubuntu-nido/apt-mirror-fix-status.json"
+    hook_status_note = ""
+    if status_file.is_file():
+        try:
+            st_obj = json.loads(status_file.read_text(encoding="utf-8"))
+            if not isinstance(st_obj, dict) or st_obj.get("ok") is False:
+                errs = list((st_obj or {}).get("errors") or []) if isinstance(st_obj, dict) else ["invalid status schema"]
+                hook_status_note = "; ".join(str(x) for x in errs[:2]) or "last automated mirror repair reported failure"
+        except (OSError, ValueError) as exc:
+            hook_status_note = f"unreadable mirror status file ({exc})"
     if issues:
+        if hook_status_note:
+            issues.append(f"last fix hook: {hook_status_note}")
         return CheckResult("APT & PackageKit", "FAIL", " | ".join(issues))
+    if hook_status_note:
+        return CheckResult(
+            "APT & PackageKit",
+            "WARN",
+            f"mirrors ok now, but previous automated repair logged error ({hook_status_note}); "
+            "run `sudo /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix --status-file /var/lib/ubuntu-nido/apt-mirror-fix-status.json` to clear",
+        )
     return CheckResult("APT & PackageKit", "PASS", f"clean ({', '.join(sources)}; mirrors ok)")
 
 
@@ -1882,6 +1901,23 @@ def run_self_test() -> int:
         (apt_pkgkit / "etc/apt/sources.list.d").mkdir(parents=True)
         (apt_pkgkit / "etc/apt/apt.conf.d/20packagekit").write_text("// bad\n", encoding="utf-8")
         assert check_apt_and_packagekit("amd64", False, root=apt_pkgkit).status == "FAIL"
+
+        # Auditable mirror fix failure status surfaced in nido-doctor
+        (apt_arm_bad / "var/lib/ubuntu-nido").mkdir(parents=True)
+        (apt_arm_bad / "var/lib/ubuntu-nido/apt-mirror-fix-status.json").write_text(
+            json.dumps({"ok": False, "errors": ["Permission denied writing ubuntu.sources"]}),
+            encoding="utf-8",
+        )
+        arm_fail_st = check_apt_and_packagekit("arm64", False, root=apt_arm_bad)
+        assert arm_fail_st.status == "FAIL" and "Permission denied" in arm_fail_st.detail, arm_fail_st
+
+        (apt_arm_ok / "var/lib/ubuntu-nido").mkdir(parents=True)
+        (apt_arm_ok / "var/lib/ubuntu-nido/apt-mirror-fix-status.json").write_text(
+            json.dumps({"ok": False, "errors": ["previous write error"]}),
+            encoding="utf-8",
+        )
+        arm_warn_st = check_apt_and_packagekit("arm64", False, root=apt_arm_ok)
+        assert arm_warn_st.status == "WARN" and "previous write error" in arm_warn_st.detail, arm_warn_st
 
     sample = [
         CheckResult("OS Identity", "PASS", "arch=arm64"),

@@ -77,10 +77,11 @@ sudo nido-snapshot rollback-apply --id <SNAPSHOT_ID> --top-level-mount /mnt/btrf
 ```
 
 Cơ chế nguyên tử trong `rollback-apply`:
+- **Xác minh tiền điều kiện (`verify_rollback_top_level_mount`) trước cả `--dry-run`:** xác nhận `--top-level-mount` thật sự được gắn `btrfs` ở `subvolid=5` (`subvol=/`), từ chối nếu `/` đang chạy từ cùng Btrfs `@` (yêu cầu môi trường cứu hộ Live USB), đối chiếu `fsUuid` của filesystem nếu đã lưu trong snapshot, và xác nhận `@`, `@home`, `@snapshots`, lẫn snapshot đích đều là Btrfs subvolume hợp lệ.
 - Kiểm tra chéo kiến trúc (`snapshotArch == hostArch`), từ chối path traversal hoặc thao tác nhầm `--top-level-mount /`.
 - Đổi tên `/mnt/btrfs-top/@` hiện tại thành `@_broken_<YYYYMMDDTHHMMSSZ>` để giữ làm bằng chứng khẩn cấp.
 - Chạy `btrfs subvolume snapshot /mnt/btrfs-top/@snapshots/<ID>/snapshot /mnt/btrfs-top/@` (tạo bản ghi được mới cho `@`).
-- **Tự hồi phục khi lỗi:** Nếu lệnh `btrfs subvolume snapshot` thất bại, công cụ **tự động đổi tên `@_broken_<ts>` quay lại thành `@`** để máy không bao giờ bị mất thư mục gốc.
+- **Tự hồi phục khi lỗi:** Nếu lệnh `btrfs subvolume snapshot` thất bại (kể cả lỗi giữa chừng đã tạo `@` dở), công cụ dọn `@` dở bằng `btrfs subvolume delete` (không bao giờ dùng xóa cây đệ quy thô trên subvolume; nếu xóa không được sẽ đổi tên sang `@_failed_clone_<ts>`) rồi **tự động đổi tên `@_broken_<ts>` quay lại thành `@`** để máy không bao giờ bị mất thư mục gốc.
 - Ghi dấu `/var/lib/nido-recovery/post-rollback-state.json` (`aptReconciled: false`) bên trong `@` mới phục vụ đối soát sau khi khởi động lại.
 - Nếu `rollback-plan` báo lệch phiên bản kernel hoặc có `/boot` tách riêng, mount `@` mới + `/boot` + `/boot/efi`, vào `chroot` chạy `update-initramfs -u && update-grub` trước khi `umount` và `reboot`.
 

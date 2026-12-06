@@ -231,24 +231,66 @@ def test_amd64_dual_stanza_mixed_and_ports_repair() -> None:
         assert validate_apt_mirrors("amd64", apt_root)["policyCompliant"] is True
 
 
-def test_integration_hooks_wired() -> None:
+def test_integration_hooks_wired_and_auditable() -> None:
+    doctor = _load_mod("nido_doctor_status_test", DOCTOR_BIN)
     postinst_txt = (ROOT_DIR / "packages/nido-desktop-settings/DEBIAN/postinst").read_text(encoding="utf-8")
     cleanup_txt = (ROOT_DIR / "packages/nido-desktop/files/usr/libexec/ubuntu-nido/native-first-cleanup").read_text(encoding="utf-8")
     customize_txt = (ROOT_DIR / "iso-builder/scripts/customize.sh").read_text(encoding="utf-8")
     repack_txt = (ROOT_DIR / "iso-builder/scripts/repack.sh").read_text(encoding="utf-8")
 
-    assert "/usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix" in postinst_txt
-    assert "/usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix" in cleanup_txt
+    assert "/usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix --status-file /var/lib/ubuntu-nido/apt-mirror-fix-status.json" in postinst_txt
+    assert ">/dev/null 2>&1 || true" not in postinst_txt.split("ensure-apt-mirrors", 1)[1][:180]
+    assert "/usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix --status-file /var/lib/ubuntu-nido/apt-mirror-fix-status.json" in cleanup_txt
     assert "ports.ubuntu.com/ubuntu-ports" in customize_txt
     assert "/usr/libexec/ubuntu-nido/ensure-apt-mirrors --check" in customize_txt
     assert "/usr/libexec/ubuntu-nido/ensure-apt-mirrors --check" in repack_txt
+
+    # Read-only directory write failure is logged to status file & surfaced in nido-doctor (not silent)
+    if os.geteuid() != 0:
+        with tempfile.TemporaryDirectory(prefix="nido-mirror-ro-") as td:
+            root = Path(td)
+            apt_root = root / "etc/apt"
+            src_d = apt_root / "sources.list.d"
+            src_d.mkdir(parents=True)
+            (src_d / "ubuntu.sources").write_text(
+                "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: resolute\nComponents: main\n",
+                encoding="utf-8",
+            )
+            status_f = root / "var/lib/ubuntu-nido/apt-mirror-fix-status.json"
+            os.chmod(src_d, 0o555)
+            try:
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ENSURE_BIN),
+                        "--fix",
+                        "--arch",
+                        "arm64",
+                        "--apt-root",
+                        str(apt_root),
+                        "--status-file",
+                        str(status_f),
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert proc.returncode == 1
+                payload = json.loads(proc.stdout)
+                assert payload["ok"] is False and payload["errors"]
+                assert status_f.is_file()
+                doc_fail = doctor.check_apt_and_packagekit("arm64", False, root=root)
+                assert doc_fail.status == "FAIL" and "last fix hook" in doc_fail.detail, doc_fail
+            finally:
+                os.chmod(src_d, 0o755)
 
 
 def main() -> int:
     subprocess.run([sys.executable, str(ENSURE_BIN), "--self-test"], check=True)
     test_live_arm64_vm_regression_and_self_heal()
     test_amd64_dual_stanza_mixed_and_ports_repair()
-    test_integration_hooks_wired()
+    test_integration_hooks_wired_and_auditable()
     print("tests/test_apt_mirror_guard.py: ALL TESTS PASSED")
     return 0
 

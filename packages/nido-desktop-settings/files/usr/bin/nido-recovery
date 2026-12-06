@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import zlib
 from pathlib import Path
 from typing import Any
@@ -77,7 +78,10 @@ CONF_RE = re.compile(r"^Conf\s+([^\s\[]+)")
 VALID_BACKUP_CATEGORIES = ("documents", "desktop", "nido_config", "app_list")
 DEFAULT_BACKUP_CATEGORIES = ("documents", "nido_config", "app_list")
 VAULT_MAGIC = b"NIDOVAULT1\n"
+ENC_BLOB_MAGIC = b"NIDOBLOB1\n"
 MIN_PASSPHRASE_LEN = 8
+STREAM_CHUNK_BYTES = 256 * 1024
+PBKDF2_ITERATIONS = 200_000
 
 SENSITIVE_DIR_NAMES = frozenset(
     {
@@ -741,15 +745,66 @@ def _decrypt_sensitive_vault(vault_path: Path, passphrase: str) -> dict[str, byt
     return recovered
 
 
-def _atomic_write_bytes(dest: Path, data: bytes, mode: int | None = None) -> None:
+def _ensure_private_dir(path: Path) -> bool:
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)
+        return (path.stat().st_mode & 0o077) == 0
+    except OSError:
+        return False
+
+
+def _set_private_mode(path: Path, mode: int = 0o600) -> bool:
+    try:
+        os.chmod(path, mode)
+        if mode == 0o600:
+            return (path.stat().st_mode & 0o077) == 0
+        return True
+    except OSError:
+        return False
+
+
+def _stream_hash_file(path: Path, chunk_size: int = STREAM_CHUNK_BYTES) -> tuple[str, int]:
+    h = hashlib.sha256()
+    total = 0
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+            total += len(chunk)
+    return h.hexdigest(), total
+
+
+def _cleanup_stale_tmp_files(root_dir: Path) -> int:
+    removed = 0
+    if not root_dir.is_dir():
+        return 0
+    for cur_root, _dirs, filenames in os.walk(root_dir):
+        for fname in filenames:
+            if fname.startswith(".tmp-"):
+                try:
+                    os.unlink(Path(cur_root) / fname)
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
+def _atomic_write_bytes(dest: Path, data: bytes, mode: int | None = 0o600) -> bool:
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(dest.parent))
+    perm_ok = True
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
         if mode is not None:
-            os.chmod(tmp_name, mode)
+            perm_ok = _set_private_mode(Path(tmp_name), mode)
         os.replace(tmp_name, dest)
+        return perm_ok
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -758,12 +813,365 @@ def _atomic_write_bytes(dest: Path, data: bytes, mode: int | None = None) -> Non
         raise
 
 
+def _load_or_create_backup_salt(backup_root: Path) -> tuple[bytes, bool]:
+    meta_path = backup_root / "vault-meta.json"
+    if meta_path.is_file():
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+        salt_hex = str(data.get("saltHex") or "")
+        if len(salt_hex) >= 32:
+            return bytes.fromhex(salt_hex), _set_private_mode(meta_path, 0o600)
+    salt = os.urandom(16)
+    payload = {"schemaVersion": 1, "kdf": "pbkdf2-hmac-sha256", "iterations": PBKDF2_ITERATIONS, "saltHex": salt.hex()}
+    perm_ok = _atomic_write_bytes(meta_path, (json.dumps(payload, indent=2) + "\n").encode("utf-8"), mode=0o600)
+    return salt, perm_ok
+
+
+def _derive_master_keys(passphrase: str, salt: bytes) -> tuple[bytes, bytes]:
+    master = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, PBKDF2_ITERATIONS, 64)
+    return master[:32], master[32:]
+
+
+def _encrypted_blob_id(mac_master_key: bytes, plain_sha256_hex: str) -> str:
+    return hmac.new(mac_master_key, b"id:" + bytes.fromhex(plain_sha256_hex), hashlib.sha256).hexdigest()
+
+
+def _stream_write_plain_blob(src: Path | bytes, blob_path: Path, chunk_size: int = STREAM_CHUNK_BYTES) -> tuple[int, bool]:
+    blob_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(blob_path.parent))
+    tmp_path = Path(tmp_name)
+    comp = zlib.compressobj(6)
+    written = 0
+    perm_ok = True
+    try:
+        with os.fdopen(fd, "wb") as out_fh:
+            if isinstance(src, bytes):
+                for off in range(0, len(src), chunk_size):
+                    c = comp.compress(src[off : off + chunk_size])
+                    if c:
+                        out_fh.write(c)
+                        written += len(c)
+            else:
+                with src.open("rb") as in_fh:
+                    while True:
+                        raw = in_fh.read(chunk_size)
+                        if not raw:
+                            break
+                        c = comp.compress(raw)
+                        if c:
+                            out_fh.write(c)
+                            written += len(c)
+            tail = comp.flush()
+            if tail:
+                out_fh.write(tail)
+                written += len(tail)
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+        perm_ok = _set_private_mode(tmp_path, 0o600)
+        os.replace(tmp_path, blob_path)
+        return written, perm_ok
+    except Exception:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _stream_write_encrypted_blob(
+    src: Path | bytes,
+    blob_path: Path,
+    enc_master_key: bytes,
+    mac_master_key: bytes,
+    chunk_size: int = STREAM_CHUNK_BYTES,
+) -> tuple[int, bool]:
+    if not shutil.which("openssl"):
+        raise RuntimeError("openssl binary is required for full encrypted backup")
+    blob_path.parent.mkdir(parents=True, exist_ok=True)
+    nonce = os.urandom(16)
+    blob_enc_key = hmac.new(enc_master_key, b"enc:" + nonce, hashlib.sha256).digest()
+    blob_mac_key = hmac.new(mac_master_key, b"mac:" + nonce, hashlib.sha256).digest()
+
+    fd_out, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(blob_path.parent))
+    tmp_path = Path(tmp_name)
+    r_fd, w_fd = os.pipe()
+    os.write(w_fd, (blob_enc_key.hex() + "\n").encode("ascii"))
+    os.close(w_fd)
+
+    proc: subprocess.Popen[bytes] | None = None
+    feeder_err: list[BaseException] = []
+    try:
+        proc = subprocess.Popen(
+            ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "1", "-salt", "-pass", f"fd:{r_fd}"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            pass_fds=(r_fd,),
+        )
+    finally:
+        os.close(r_fd)
+
+    def _feed() -> None:
+        assert proc is not None and proc.stdin is not None
+        comp = zlib.compressobj(6)
+        try:
+            if isinstance(src, bytes):
+                for off in range(0, len(src), chunk_size):
+                    c = comp.compress(src[off : off + chunk_size])
+                    if c:
+                        proc.stdin.write(c)
+            else:
+                with src.open("rb") as in_fh:
+                    while True:
+                        raw = in_fh.read(chunk_size)
+                        if not raw:
+                            break
+                        c = comp.compress(raw)
+                        if c:
+                            proc.stdin.write(c)
+            tail = comp.flush()
+            if tail:
+                proc.stdin.write(tail)
+            proc.stdin.flush()
+        except BaseException as exc:
+            feeder_err.append(exc)
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    t = threading.Thread(target=_feed, daemon=True)
+    t.start()
+    perm_ok = True
+    try:
+        assert proc.stdout is not None and proc.stderr is not None
+        mac = hmac.new(blob_mac_key, b"NIDOBLOB1:" + nonce, hashlib.sha256)
+        tag_offset = len(ENC_BLOB_MAGIC) + 16
+        with os.fdopen(fd_out, "wb+") as out_fh:
+            out_fh.write(ENC_BLOB_MAGIC + nonce + (b"\x00" * 32))
+            while True:
+                ct_chunk = proc.stdout.read(chunk_size)
+                if not ct_chunk:
+                    break
+                mac.update(ct_chunk)
+                out_fh.write(ct_chunk)
+            t.join(timeout=60.0)
+            rc = proc.wait(timeout=30.0)
+            stderr_txt = proc.stderr.read().decode("utf-8", errors="replace").strip()
+            if feeder_err:
+                raise feeder_err[0]
+            if rc != 0:
+                raise RuntimeError(f"openssl encrypt failed ({rc}): {stderr_txt}")
+            out_fh.seek(tag_offset)
+            out_fh.write(mac.digest())
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+        perm_ok = _set_private_mode(tmp_path, 0o600)
+        os.replace(tmp_path, blob_path)
+        return blob_path.stat().st_size, perm_ok
+    except Exception:
+        t.join(timeout=2.0)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5.0)
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _stream_verify_or_extract_plain_blob(
+    blob_path: Path,
+    expected_sha: str,
+    dest_path: Path | None = None,
+    mode: int = 0o644,
+    chunk_size: int = STREAM_CHUNK_BYTES,
+) -> None:
+    decomp = zlib.decompressobj()
+    h = hashlib.sha256()
+    tmp_path: Path | None = None
+    out_fh = None
+    try:
+        if dest_path is not None:
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(dest_path.parent))
+            tmp_path = Path(tmp_name)
+            out_fh = os.fdopen(fd, "wb")
+        with blob_path.open("rb") as in_fh:
+            while True:
+                comp_chunk = in_fh.read(chunk_size)
+                if not comp_chunk:
+                    break
+                plain = decomp.decompress(comp_chunk)
+                if plain:
+                    h.update(plain)
+                    if out_fh is not None:
+                        out_fh.write(plain)
+        tail = decomp.flush()
+        if tail:
+            h.update(tail)
+            if out_fh is not None:
+                out_fh.write(tail)
+        if h.hexdigest() != expected_sha:
+            raise ValueError("corrupted_blob")
+        if out_fh is not None and tmp_path is not None and dest_path is not None:
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+            out_fh.close()
+            out_fh = None
+            _set_private_mode(tmp_path, mode & 0o777)
+            os.replace(tmp_path, dest_path)
+            tmp_path = None
+    finally:
+        if out_fh is not None:
+            try:
+                out_fh.close()
+            except OSError:
+                pass
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _stream_verify_or_extract_encrypted_blob(
+    blob_path: Path,
+    expected_sha: str,
+    enc_master_key: bytes,
+    mac_master_key: bytes,
+    dest_path: Path | None = None,
+    mode: int = 0o600,
+    chunk_size: int = STREAM_CHUNK_BYTES,
+) -> None:
+    if not shutil.which("openssl"):
+        raise RuntimeError("openssl binary is required for full encrypted backup")
+    hdr_len = len(ENC_BLOB_MAGIC) + 48
+    with blob_path.open("rb") as in_fh:
+        hdr = in_fh.read(hdr_len)
+        if len(hdr) < hdr_len or not hdr.startswith(ENC_BLOB_MAGIC):
+            raise ValueError("invalid_encrypted_blob_header")
+        pos = len(ENC_BLOB_MAGIC)
+        nonce = hdr[pos : pos + 16]
+        tag = hdr[pos + 16 : pos + 48]
+        blob_enc_key = hmac.new(enc_master_key, b"enc:" + nonce, hashlib.sha256).digest()
+        blob_mac_key = hmac.new(mac_master_key, b"mac:" + nonce, hashlib.sha256).digest()
+        mac = hmac.new(blob_mac_key, b"NIDOBLOB1:" + nonce, hashlib.sha256)
+        while True:
+            ct_chunk = in_fh.read(chunk_size)
+            if not ct_chunk:
+                break
+            mac.update(ct_chunk)
+        if not hmac.compare_digest(tag, mac.digest()):
+            raise ValueError("invalid_passphrase_or_tampered_blob")
+
+    r_fd, w_fd = os.pipe()
+    os.write(w_fd, (blob_enc_key.hex() + "\n").encode("ascii"))
+    os.close(w_fd)
+
+    proc: subprocess.Popen[bytes] | None = None
+    feeder_err: list[BaseException] = []
+    try:
+        proc = subprocess.Popen(
+            ["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "1", "-pass", f"fd:{r_fd}"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            pass_fds=(r_fd,),
+        )
+    finally:
+        os.close(r_fd)
+
+    def _feed() -> None:
+        assert proc is not None and proc.stdin is not None
+        try:
+            with blob_path.open("rb") as in_fh:
+                in_fh.seek(hdr_len)
+                while True:
+                    ct_chunk = in_fh.read(chunk_size)
+                    if not ct_chunk:
+                        break
+                    proc.stdin.write(ct_chunk)
+            proc.stdin.flush()
+        except BaseException as exc:
+            feeder_err.append(exc)
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    t = threading.Thread(target=_feed, daemon=True)
+    t.start()
+    decomp = zlib.decompressobj()
+    h = hashlib.sha256()
+    tmp_path: Path | None = None
+    out_fh = None
+    try:
+        assert proc.stdout is not None and proc.stderr is not None
+        if dest_path is not None:
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(dest_path.parent))
+            tmp_path = Path(tmp_name)
+            out_fh = os.fdopen(fd, "wb")
+        while True:
+            comp_chunk = proc.stdout.read(chunk_size)
+            if not comp_chunk:
+                break
+            plain = decomp.decompress(comp_chunk)
+            if plain:
+                h.update(plain)
+                if out_fh is not None:
+                    out_fh.write(plain)
+        tail = decomp.flush()
+        if tail:
+            h.update(tail)
+            if out_fh is not None:
+                out_fh.write(tail)
+        t.join(timeout=60.0)
+        rc = proc.wait(timeout=30.0)
+        stderr_txt = proc.stderr.read().decode("utf-8", errors="replace").strip()
+        if feeder_err:
+            raise feeder_err[0]
+        if rc != 0:
+            raise ValueError(f"openssl_decrypt_failed:{stderr_txt}")
+        if h.hexdigest() != expected_sha:
+            raise ValueError("corrupted_blob")
+        if out_fh is not None and tmp_path is not None and dest_path is not None:
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+            out_fh.close()
+            out_fh = None
+            _set_private_mode(tmp_path, mode & 0o777)
+            os.replace(tmp_path, dest_path)
+            tmp_path = None
+    except Exception:
+        t.join(timeout=2.0)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5.0)
+        raise
+    finally:
+        if out_fh is not None:
+            try:
+                out_fh.close()
+            except OSError:
+                pass
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def cmd_backup(
     *,
     dest_root: Path,
     categories: list[str],
     home: Path,
     include_sensitive: bool,
+    encrypt_all: bool = False,
     passphrase: str,
     dry_run: bool,
     max_free_bytes_override: int | None,
@@ -773,15 +1181,15 @@ def cmd_backup(
     if bad_cats:
         return 2, {"ok": False, "error": "invalid_category", "message": f"Unknown categories: {', '.join(bad_cats)}"}
 
-    if include_sensitive and len(passphrase) < MIN_PASSPHRASE_LEN:
+    if (include_sensitive or encrypt_all) and len(passphrase) < MIN_PASSPHRASE_LEN:
         return 2, {
             "ok": False,
             "error": "passphrase_required",
-            "message": f"Encrypted sensitive backup requires a passphrase of at least {MIN_PASSPHRASE_LEN} characters.",
+            "message": f"Encrypted backup requires a passphrase of at least {MIN_PASSPHRASE_LEN} characters.",
         }
 
     backup_root = dest_root if dest_root.name == "nido-backup" else (dest_root / "nido-backup")
-    objects_dir = backup_root / "objects"
+    objects_dir = backup_root / ("objects-enc" if encrypt_all else "objects")
     snapshots_dir = backup_root / "snapshots"
     latest_file = backup_root / "latest.json"
 
@@ -791,38 +1199,53 @@ def cmd_backup(
     if include_sensitive:
         vault_bytes, vault_members = _encrypt_sensitive_vault(home, passphrase)
 
-    manifest_files: list[dict[str, Any]] = []
-    blobs_to_write: dict[str, bytes] = {}
+    enc_master_key = b""
+    mac_master_key = b""
+    enc_salt_hex = ""
+    permissions_enforced = True
+    if encrypt_all and not dry_run:
+        permissions_enforced &= _ensure_private_dir(backup_root)
+        salt, salt_perm_ok = _load_or_create_backup_salt(backup_root)
+        permissions_enforced &= salt_perm_ok
+        enc_salt_hex = salt.hex()
+        enc_master_key, mac_master_key = _derive_master_keys(passphrase, salt)
+
+    # Pass 1 (O(1) RAM): stream-hash each file to plan dedup + estimate required disk space.
+    planned_items: list[tuple[str, str, Path | bytes, str, str, int, int]] = []
+    seen_new_ids: set[str] = set()
     logical_bytes = 0
-    stored_delta_bytes = len(vault_bytes)
+    estimated_new_bytes = len(vault_bytes)
     reused_blobs = 0
     new_blobs = 0
 
     for cat, rel_posix, src in sources:
-        raw = src if isinstance(src, bytes) else src.read_bytes()
-        sha = hashlib.sha256(raw).hexdigest()
-        logical_bytes += len(raw)
-        blob_path = objects_dir / sha[:2] / sha
-        if blob_path.is_file() or sha in blobs_to_write:
+        if isinstance(src, bytes):
+            sha = hashlib.sha256(src).hexdigest()
+            size = len(src)
+            mode = 0o600 if encrypt_all else 0o644
+        else:
+            sha, size = _stream_hash_file(src)
+            mode = src.stat().st_mode & 0o777
+        logical_bytes += size
+        if encrypt_all:
+            if dry_run:
+                # In dry-run without touching vault-meta on disk, use deterministic placeholder check
+                blob_id = sha
+            else:
+                blob_id = _encrypted_blob_id(mac_master_key, sha)
+        else:
+            blob_id = sha
+        blob_path = objects_dir / blob_id[:2] / blob_id
+        if blob_path.is_file() or blob_id in seen_new_ids:
             reused_blobs += 1
         else:
-            comp = zlib.compress(raw, level=6)
-            blobs_to_write[sha] = comp
-            stored_delta_bytes += len(comp)
+            seen_new_ids.add(blob_id)
+            estimated_new_bytes += size + (64 if encrypt_all else 0)
             new_blobs += 1
-        mode = 0o644 if isinstance(src, bytes) else (src.stat().st_mode & 0o777)
-        manifest_files.append(
-            {
-                "category": cat,
-                "relPath": rel_posix,
-                "sha256": sha,
-                "size": len(raw),
-                "mode": mode,
-            }
-        )
+        planned_items.append((cat, rel_posix, src, sha, blob_id, size, mode))
 
-    # Space check (require delta * 1.15 + 1 MiB margin)
-    required_bytes = int(stored_delta_bytes * 1.15) + (1024 * 1024)
+    # Space check BEFORE writing any blob (conservative upper bound: delta * 1.15 + 1 MiB margin)
+    required_bytes = int(estimated_new_bytes * 1.15) + (1024 * 1024)
     if max_free_bytes_override is not None:
         avail_bytes = max_free_bytes_override
     else:
@@ -850,8 +1273,64 @@ def cmd_backup(
 
     snap_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ-%f")
     snap_dir = snapshots_dir / snap_id
+    enc_scope = "full" if encrypt_all else ("sensitive-only" if include_sensitive else "none")
+
+    if dry_run:
+        return 0, {
+            "ok": True,
+            "dryRun": True,
+            "backupDir": str(backup_root),
+            "snapshotId": snap_id,
+            "totalFiles": len(planned_items),
+            "logicalBytes": logical_bytes,
+            "storedDeltaBytes": estimated_new_bytes,
+            "reusedBlobs": reused_blobs,
+            "newBlobs": new_blobs,
+            "vaultIncluded": include_sensitive,
+            "encryptAll": encrypt_all,
+            "encryptionScope": enc_scope,
+        }
+
+    for priv_dir in (backup_root, objects_dir, snapshots_dir, snap_dir):
+        permissions_enforced &= _ensure_private_dir(priv_dir)
+    _cleanup_stale_tmp_files(objects_dir)
+    _cleanup_stale_tmp_files(snap_dir)
+
+    # Pass 2 (O(1) RAM): stream new blobs atomically one by one directly to disk.
+    manifest_files: list[dict[str, Any]] = []
+    stored_delta_bytes = len(vault_bytes)
+    for cat, rel_posix, src, sha, blob_id, size, mode in planned_items:
+        blob_path = objects_dir / blob_id[:2] / blob_id
+        if not blob_path.is_file():
+            if encrypt_all:
+                written_len, bperm = _stream_write_encrypted_blob(src, blob_path, enc_master_key, mac_master_key)
+            else:
+                written_len, bperm = _stream_write_plain_blob(src, blob_path)
+            permissions_enforced &= bperm
+            stored_delta_bytes += written_len
+        entry: dict[str, Any] = {
+            "category": cat,
+            "relPath": rel_posix,
+            "sha256": sha,
+            "size": size,
+            "mode": mode,
+        }
+        if encrypt_all:
+            entry["blobId"] = blob_id
+        manifest_files.append(entry)
+
+    if include_sensitive:
+        permissions_enforced &= _atomic_write_bytes(snap_dir / "sensitive.vault.enc", vault_bytes, mode=0o600)
+
+    permissions_warning = ""
+    if not permissions_enforced and not encrypt_all:
+        permissions_warning = (
+            "Destination filesystem does not enforce Unix 0700/0600 permissions "
+            "(for example exFAT/FAT32 USB). Re-run with --encrypt-all to protect documents."
+        )
+
     manifest = {
-        "schemaVersion": 1,
+        "schemaVersion": 2 if encrypt_all else 1,
         "snapshotId": snap_id,
         "parentSnapshotId": parent_id,
         "createdAtUtc": _utc_now_iso(),
@@ -863,6 +1342,19 @@ def cmd_backup(
         "storedDeltaBytes": stored_delta_bytes,
         "reusedBlobs": reused_blobs,
         "newBlobs": new_blobs,
+        "encryptionScope": enc_scope,
+        "encryption": (
+            {
+                "mode": "full-aes256-hmac",
+                "kdf": "pbkdf2-hmac-sha256",
+                "iterations": PBKDF2_ITERATIONS,
+                "saltHex": enc_salt_hex,
+                "cipher": "aes-256-cbc+hmac-sha256",
+            }
+            if encrypt_all
+            else None
+        ),
+        "permissionsEnforced": permissions_enforced,
         "sensitiveVault": (
             {
                 "filename": "sensitive.vault.enc",
@@ -876,39 +1368,34 @@ def cmd_backup(
         "files": manifest_files,
     }
 
-    if dry_run:
-        return 0, {
-            "ok": True,
-            "dryRun": True,
-            "backupDir": str(backup_root),
-            "snapshotId": snap_id,
-            "totalFiles": len(manifest_files),
-            "logicalBytes": logical_bytes,
-            "storedDeltaBytes": stored_delta_bytes,
-            "reusedBlobs": reused_blobs,
-            "newBlobs": new_blobs,
-            "vaultIncluded": include_sensitive,
-        }
-
-    for sha, comp in blobs_to_write.items():
-        _atomic_write_bytes(objects_dir / sha[:2] / sha, comp, mode=0o644)
-
-    if include_sensitive:
-        _atomic_write_bytes(snap_dir / "sensitive.vault.enc", vault_bytes, mode=0o600)
-
-    _atomic_write_bytes(snap_dir / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode("utf-8"), mode=0o644)
-    _atomic_write_bytes(
+    permissions_enforced &= _atomic_write_bytes(
+        snap_dir / "manifest.json",
+        (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
+        mode=0o600,
+    )
+    permissions_enforced &= _atomic_write_bytes(
         latest_file,
-        (json.dumps({"snapshotId": snap_id, "createdAtUtc": manifest["createdAtUtc"], "totalFiles": len(manifest_files)}, indent=2) + "\n").encode("utf-8"),
-        mode=0o644,
+        (
+            json.dumps(
+                {
+                    "snapshotId": snap_id,
+                    "createdAtUtc": manifest["createdAtUtc"],
+                    "totalFiles": len(manifest_files),
+                    "encryptionScope": enc_scope,
+                },
+                indent=2,
+            )
+            + "\n"
+        ).encode("utf-8"),
+        mode=0o600,
     )
 
     _append_history(
         log_file,
         "backup",
         True,
-        f"Snapshot {snap_id}: {len(manifest_files)} files ({reused_blobs} reused, {new_blobs} new)",
-        {"backupDir": str(backup_root), "snapshotId": snap_id},
+        f"Snapshot {snap_id}: {len(manifest_files)} files ({reused_blobs} reused, {new_blobs} new, enc={enc_scope})",
+        {"backupDir": str(backup_root), "snapshotId": snap_id, "encryptionScope": enc_scope},
     )
     return 0, {
         "ok": True,
@@ -922,6 +1409,10 @@ def cmd_backup(
         "reusedBlobs": reused_blobs,
         "newBlobs": new_blobs,
         "vaultIncluded": include_sensitive,
+        "encryptAll": encrypt_all,
+        "encryptionScope": enc_scope,
+        "permissionsEnforced": permissions_enforced,
+        "permissionsWarning": permissions_warning,
     }
 
 
@@ -954,6 +1445,44 @@ def _is_safe_rel_path(rel_str: str) -> bool:
     return all(part not in ("", ".", "..") for part in p.parts)
 
 
+def _snapshot_encryption_keys(
+    manifest: dict[str, Any],
+    base: Path,
+    passphrase: str,
+) -> tuple[bool, bytes, bytes, str]:
+    enc_meta = manifest.get("encryption")
+    if isinstance(enc_meta, dict) and enc_meta.get("mode") == "full-aes256-hmac":
+        if not passphrase:
+            return True, b"", b"", "passphrase_required"
+        salt_hex = str(enc_meta.get("saltHex") or "")
+        if not salt_hex and (base / "vault-meta.json").is_file():
+            salt_hex = str(json.loads((base / "vault-meta.json").read_text(encoding="utf-8")).get("saltHex") or "")
+        if not salt_hex:
+            return True, b"", b"", "missing_encryption_salt"
+        enc_k, mac_k = _derive_master_keys(passphrase, bytes.fromhex(salt_hex))
+        return True, enc_k, mac_k, ""
+    return False, b"", b"", ""
+
+
+def _resolve_blob_path(
+    base: Path,
+    item: dict[str, Any],
+    *,
+    full_encrypted: bool,
+    mac_master_key: bytes,
+) -> tuple[Path, str] | tuple[None, str]:
+    sha = str(item.get("sha256") or "")
+    if not re.match(r"^[0-9a-f]{64}$", sha):
+        return None, "invalid-sha256"
+    if full_encrypted:
+        expected_id = _encrypted_blob_id(mac_master_key, sha)
+        blob_id = str(item.get("blobId") or expected_id)
+        if not re.match(r"^[0-9a-f]{64}$", blob_id) or not hmac.compare_digest(blob_id, expected_id):
+            return None, "blob-id-mismatch"
+        return base / "objects-enc" / blob_id[:2] / blob_id, sha
+    return base / "objects" / sha[:2] / sha, sha
+
+
 def cmd_backup_verify(
     *,
     backup_dir: Path,
@@ -966,51 +1495,68 @@ def cmd_backup_verify(
         return 1, {"ok": False, "error": "snapshot_not_found", "message": str(exc)}
 
     manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+    vault_info = manifest.get("sensitiveVault")
+    vault_present = isinstance(vault_info, dict)
+    full_encrypted, enc_k, mac_k, enc_err = _snapshot_encryption_keys(manifest, base, passphrase)
+    enc_scope = str(
+        manifest.get("encryptionScope")
+        or ("full" if full_encrypted else ("sensitive-only" if vault_present else "none"))
+    )
+    if enc_err:
+        return 2, {
+            "ok": False,
+            "error": enc_err,
+            "encryptionScope": enc_scope,
+            "message": "Passphrase required to verify fully encrypted backup.",
+        }
+
     missing_blobs: list[str] = []
     corrupted_blobs: list[str] = []
     verified_files = 0
 
     for item in manifest.get("files") or []:
         rel = str(item.get("relPath") or "")
-        sha = str(item.get("sha256") or "")
-        if not _is_safe_rel_path(rel) or not re.match(r"^[0-9a-f]{64}$", sha):
+        if not _is_safe_rel_path(rel):
             corrupted_blobs.append(rel or "invalid-entry")
             continue
-        blob = base / "objects" / sha[:2] / sha
+        blob, sha = _resolve_blob_path(base, item, full_encrypted=full_encrypted, mac_master_key=mac_k)
+        if blob is None:
+            corrupted_blobs.append(rel)
+            continue
         if not blob.is_file():
             missing_blobs.append(rel)
             continue
         try:
-            raw = zlib.decompress(blob.read_bytes())
-        except zlib.error:
+            if full_encrypted:
+                _stream_verify_or_extract_encrypted_blob(blob, sha, enc_k, mac_k, dest_path=None)
+            else:
+                _stream_verify_or_extract_plain_blob(blob, sha, dest_path=None)
+            verified_files += 1
+        except (zlib.error, ValueError, RuntimeError, OSError):
             corrupted_blobs.append(rel)
-            continue
-        if hashlib.sha256(raw).hexdigest() != sha:
-            corrupted_blobs.append(rel)
-            continue
-        verified_files += 1
 
-    vault_info = manifest.get("sensitiveVault")
-    vault_present = isinstance(vault_info, dict)
     vault_verified = False
     vault_error = ""
     if vault_present:
         vpath = snap_dir / str(vault_info.get("filename") or "sensitive.vault.enc")
         if not vpath.is_file():
             vault_error = "missing_vault_file"
-        elif hashlib.sha256(vpath.read_bytes()).hexdigest() != vault_info.get("sha256"):
-            vault_error = "vault_hash_mismatch"
-        elif passphrase:
-            try:
-                _decrypt_sensitive_vault(vpath, passphrase)
-                vault_verified = True
-            except (ValueError, RuntimeError) as exc:
-                vault_error = str(exc)
+        else:
+            v_sha, _ = _stream_hash_file(vpath)
+            if v_sha != vault_info.get("sha256"):
+                vault_error = "vault_hash_mismatch"
+            elif passphrase:
+                try:
+                    _decrypt_sensitive_vault(vpath, passphrase)
+                    vault_verified = True
+                except (ValueError, RuntimeError) as exc:
+                    vault_error = str(exc)
 
     ok = not missing_blobs and not corrupted_blobs and not vault_error
     return (0 if ok else 1), {
         "ok": ok,
         "snapshotId": manifest.get("snapshotId"),
+        "encryptionScope": enc_scope,
         "verifiedFiles": verified_files,
         "missingBlobs": missing_blobs,
         "corruptedBlobs": corrupted_blobs,
@@ -1024,12 +1570,14 @@ def cmd_restore(
     *,
     backup_dir: Path,
     snapshot: str,
-    target_home: Path,
+    target_home: Path | None,
     categories: list[str] | None,
     include_sensitive: bool,
     passphrase: str,
     dry_run: bool,
     verify: bool,
+    conflict_mode: str = "error",
+    max_free_bytes_override: int | None = None,
     managed_policy_path: Path | None,
     ai_disabled_marker: Path | None,
     log_file: Path,
@@ -1037,16 +1585,32 @@ def cmd_restore(
     try:
         base, snap_dir = _resolve_snapshot_dir(backup_dir, snapshot)
     except (FileNotFoundError, OSError, ValueError) as exc:
-        return 1, {"ok": False, "error": "snapshot_not_found", "message": str(exc)}
+        return 1, {"ok": False, "error": "snapshot_not_found", "writtenFiles": 0, "message": str(exc)}
 
     manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+    snap_id = str(manifest.get("snapshotId") or snap_dir.name)
     files = manifest.get("files") or []
     wanted_cats = set(categories) if categories else None
 
     for item in files:
         rel = str(item.get("relPath") or "")
         if not _is_safe_rel_path(rel):
-            return 2, {"ok": False, "error": "unsafe_path", "path": rel, "message": f"Unsafe path in manifest: {rel}"}
+            return 2, {"ok": False, "error": "unsafe_path", "path": rel, "writtenFiles": 0, "message": f"Unsafe path in manifest: {rel}"}
+
+    vault_info = manifest.get("sensitiveVault")
+    full_encrypted, enc_k, mac_k, enc_err = _snapshot_encryption_keys(manifest, base, passphrase)
+    enc_scope = str(
+        manifest.get("encryptionScope")
+        or ("full" if full_encrypted else ("sensitive-only" if isinstance(vault_info, dict) else "none"))
+    )
+    if enc_err:
+        return 2, {
+            "ok": False,
+            "error": enc_err,
+            "encryptionScope": enc_scope,
+            "writtenFiles": 0,
+            "message": "Passphrase required to restore fully encrypted backup.",
+        }
 
     policy_locked, lock_reason = _evaluate_host_policy_lock(
         managed_policy_path=managed_policy_path,
@@ -1065,24 +1629,53 @@ def cmd_restore(
             continue
         selected.append(item)
 
-    vault_info = manifest.get("sensitiveVault")
     vault_data: dict[str, bytes] = {}
     if include_sensitive:
         if not isinstance(vault_info, dict):
-            return 2, {"ok": False, "error": "vault_not_present", "message": "Snapshot does not contain a sensitive vault."}
+            return 2, {"ok": False, "error": "vault_not_present", "writtenFiles": 0, "message": "Snapshot does not contain a sensitive vault."}
         if not passphrase:
-            return 2, {"ok": False, "error": "passphrase_required", "message": "Passphrase required to restore sensitive vault."}
+            return 2, {"ok": False, "error": "passphrase_required", "writtenFiles": 0, "message": "Passphrase required to restore sensitive vault."}
         vpath = snap_dir / str(vault_info.get("filename") or "sensitive.vault.enc")
+        if not vpath.is_file():
+            return 1, {"ok": False, "error": "missing_vault_file", "writtenFiles": 0, "message": f"Missing vault file: {vpath}"}
+        v_sha, _ = _stream_hash_file(vpath)
+        if v_sha != vault_info.get("sha256"):
+            return 1, {"ok": False, "error": "vault_hash_mismatch", "writtenFiles": 0, "message": "Encrypted vault SHA-256 mismatch."}
         try:
             vault_data = _decrypt_sensitive_vault(vpath, passphrase)
         except (ValueError, RuntimeError) as exc:
-            return 1, {"ok": False, "error": str(exc), "message": f"Vault decrypt failed: {exc}"}
+            return 1, {"ok": False, "error": str(exc), "writtenFiles": 0, "message": f"Vault decrypt failed: {exc}"}
+
+    # Resolve safe target directory & inspect conflicts BEFORE writing anything
+    if target_home is None:
+        effective_target = (Path.home() / f"NidoOS-Restored-{snap_id}").resolve()
+        conflicts: list[str] = []
+    else:
+        base_target = target_home.resolve()
+        conflicts = []
+        candidate_rels = [str(it["relPath"]) for it in selected] + [
+            k for k in vault_data if not (policy_locked and k in ORG_POLICY_PROTECTED_RELPATHS)
+        ]
+        for rel in candidate_rels:
+            cand_dst = (base_target / rel).resolve()
+            if not str(cand_dst).startswith(str(base_target) + os.sep):
+                return 2, {"ok": False, "error": "unsafe_path", "path": rel, "writtenFiles": 0}
+            if cand_dst.exists() or cand_dst.is_symlink():
+                conflicts.append(rel)
+        if conflicts and conflict_mode == "new-dir":
+            effective_target = (base_target / f"NidoOS-Restored-{snap_id}").resolve()
+        else:
+            effective_target = base_target
 
     if dry_run:
         return 0, {
             "ok": True,
             "dryRun": True,
-            "snapshotId": manifest.get("snapshotId"),
+            "snapshotId": snap_id,
+            "resolvedTargetHome": str(effective_target),
+            "encryptionScope": enc_scope,
+            "conflicts": conflicts,
+            "conflictCount": len(conflicts),
             "wouldRestoreFiles": len(selected),
             "skippedPolicyProtected": skipped_policy,
             "policyLocked": policy_locked,
@@ -1090,24 +1683,85 @@ def cmd_restore(
             "wouldRestoreVaultMembers": [k for k in vault_data if not (policy_locked and k in ORG_POLICY_PROTECTED_RELPATHS)],
         }
 
-    target_home = target_home.resolve()
-    target_home.mkdir(parents=True, exist_ok=True)
-    restored_checks: list[tuple[Path, str]] = []
+    if conflicts and conflict_mode == "error":
+        return 2, {
+            "ok": False,
+            "error": "conflicts_detected",
+            "conflicts": conflicts[:50],
+            "conflictCount": len(conflicts),
+            "writtenFiles": 0,
+            "resolvedTargetHome": str(effective_target),
+            "message": f"Refusing to overwrite {len(conflicts)} existing file(s); pass --conflict-mode new-dir or --overwrite.",
+        }
+
+    # Check destination free space BEFORE pre-flight/write
+    required_bytes = (
+        sum(int(item.get("size") or 0) for item in selected)
+        + sum(len(v) for k, v in vault_data.items() if not (policy_locked and k in ORG_POLICY_PROTECTED_RELPATHS))
+        + (1024 * 1024)
+    )
+    if max_free_bytes_override is not None:
+        avail_bytes = max_free_bytes_override
+    else:
+        probe = effective_target
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        st_fs = os.statvfs(str(probe))
+        avail_bytes = st_fs.f_bavail * st_fs.f_frsize
+    if avail_bytes < required_bytes:
+        return 1, {
+            "ok": False,
+            "error": "insufficient_space",
+            "requiredBytes": required_bytes,
+            "availableBytes": avail_bytes,
+            "writtenFiles": 0,
+            "message": f"Insufficient free space at {effective_target} ({avail_bytes} bytes free, {required_bytes} bytes required).",
+        }
+
+    # Pre-flight full streaming integrity check BEFORE writing a single file
+    missing_blobs: list[str] = []
+    corrupted_blobs: list[str] = []
+    verified_plan: list[tuple[str, Path, str, int]] = []
     for item in selected:
         rel = str(item["relPath"])
-        sha = str(item["sha256"])
-        mode = int(item.get("mode") or 0o644)
-        blob = base / "objects" / sha[:2] / sha
+        mode = int(item.get("mode") or (0o600 if full_encrypted else 0o644))
+        blob, sha = _resolve_blob_path(base, item, full_encrypted=full_encrypted, mac_master_key=mac_k)
+        if blob is None:
+            corrupted_blobs.append(rel)
+            continue
         if not blob.is_file():
-            return 1, {"ok": False, "error": "missing_blob", "path": rel}
-        raw = zlib.decompress(blob.read_bytes())
-        if hashlib.sha256(raw).hexdigest() != sha:
-            return 1, {"ok": False, "error": "corrupted_blob", "path": rel}
+            missing_blobs.append(rel)
+            continue
+        try:
+            if full_encrypted:
+                _stream_verify_or_extract_encrypted_blob(blob, sha, enc_k, mac_k, dest_path=None)
+            else:
+                _stream_verify_or_extract_plain_blob(blob, sha, dest_path=None)
+            verified_plan.append((rel, blob, sha, mode))
+        except (zlib.error, ValueError, RuntimeError, OSError):
+            corrupted_blobs.append(rel)
 
-        dst = (target_home / rel).resolve()
-        if not str(dst).startswith(str(target_home) + os.sep):
-            return 2, {"ok": False, "error": "unsafe_path", "path": rel}
-        _atomic_write_bytes(dst, raw, mode=mode & 0o777)
+    if missing_blobs or corrupted_blobs:
+        return 1, {
+            "ok": False,
+            "error": "preflight_verify_failed",
+            "preflightFailed": True,
+            "writtenFiles": 0,
+            "missingBlobs": missing_blobs,
+            "corruptedBlobs": corrupted_blobs,
+            "message": f"Pre-flight verification failed ({len(missing_blobs)} missing, {len(corrupted_blobs)} corrupted); target directory untouched.",
+        }
+
+    effective_target.mkdir(parents=True, exist_ok=True)
+    restored_checks: list[tuple[Path, str]] = []
+    for rel, blob, sha, mode in verified_plan:
+        dst = (effective_target / rel).resolve()
+        if not str(dst).startswith(str(effective_target) + os.sep):
+            return 2, {"ok": False, "error": "unsafe_path", "path": rel, "writtenFiles": len(restored_checks)}
+        if full_encrypted:
+            _stream_verify_or_extract_encrypted_blob(blob, sha, enc_k, mac_k, dest_path=dst, mode=mode)
+        else:
+            _stream_verify_or_extract_plain_blob(blob, sha, dest_path=dst, mode=mode)
         restored_checks.append((dst, sha))
 
     restored_vault: list[str] = []
@@ -1116,9 +1770,9 @@ def cmd_restore(
             if rel not in skipped_policy:
                 skipped_policy.append(rel)
             continue
-        dst = (target_home / rel).resolve()
-        if not str(dst).startswith(str(target_home) + os.sep):
-            return 2, {"ok": False, "error": "unsafe_path", "path": rel}
+        dst = (effective_target / rel).resolve()
+        if not str(dst).startswith(str(effective_target) + os.sep):
+            return 2, {"ok": False, "error": "unsafe_path", "path": rel, "writtenFiles": len(restored_checks)}
         _atomic_write_bytes(dst, raw, mode=0o600)
         restored_checks.append((dst, hashlib.sha256(raw).hexdigest()))
         restored_vault.append(rel)
@@ -1126,7 +1780,10 @@ def cmd_restore(
     verified_count = 0
     if verify:
         for dst, expected_sha in restored_checks:
-            if not dst.is_file() or hashlib.sha256(dst.read_bytes()).hexdigest() != expected_sha:
+            if not dst.is_file():
+                return 1, {"ok": False, "error": "post_restore_verify_failed", "path": str(dst)}
+            got_sha, _ = _stream_hash_file(dst)
+            if got_sha != expected_sha:
                 return 1, {"ok": False, "error": "post_restore_verify_failed", "path": str(dst)}
             verified_count += 1
 
@@ -1134,13 +1791,18 @@ def cmd_restore(
         log_file,
         "restore",
         True,
-        f"Restored {len(restored_checks)} files from {manifest.get('snapshotId')}",
-        {"targetHome": str(target_home), "skippedPolicyProtected": skipped_policy, "verified": verify},
+        f"Restored {len(restored_checks)} files from {snap_id}",
+        {"targetHome": str(effective_target), "skippedPolicyProtected": skipped_policy, "verified": verify},
     )
     return 0, {
         "ok": True,
         "dryRun": False,
-        "snapshotId": manifest.get("snapshotId"),
+        "snapshotId": snap_id,
+        "resolvedTargetHome": str(effective_target),
+        "encryptionScope": enc_scope,
+        "conflicts": conflicts,
+        "conflictCount": len(conflicts),
+        "writtenFiles": len(restored_checks),
         "restoredFiles": len(selected),
         "restoredVaultMembers": restored_vault,
         "skippedPolicyProtected": skipped_policy,
@@ -1297,6 +1959,7 @@ def run_self_test() -> int:
             passphrase=pass_secret,
             dry_run=False,
             verify=True,
+            conflict_mode="overwrite",
             managed_policy_path=mpol_exam,
             ai_disabled_marker=root / "no-marker",
             log_file=log_file,
@@ -1306,10 +1969,75 @@ def run_self_test() -> int:
         assert ".nidoai/.env.local" in res_rl["skippedPolicyProtected"]
         assert json.loads((home_locked / ".config/ubuntu-nido/ai-policy.json").read_text())["aiEnabled"] is False
 
+        # 5. Full-encrypted backup (--encrypt-all) + 0700/0600 permissions + preflight zero-overwrite + conflict modes
+        enc_dest = root / "enc_bak"
+        (home_src / "Documents/salary_matrix.txt").write_text("CONFIDENTIAL_SALARY_MATRIX_2026", encoding="utf-8")
+        rc_eb, res_eb = cmd_backup(
+            dest_root=enc_dest,
+            categories=["documents", "nido_config"],
+            home=home_src,
+            include_sensitive=True,
+            encrypt_all=True,
+            passphrase=pass_secret,
+            dry_run=False,
+            max_free_bytes_override=None,
+            log_file=log_file,
+        )
+        assert rc_eb == 0 and res_eb["encryptionScope"] == "full" and res_eb["permissionsEnforced"] is True, res_eb
+        assert (enc_dest / "nido-backup").stat().st_mode & 0o077 == 0
+        for obj in (enc_dest / "nido-backup/objects-enc").rglob("*"):
+            if obj.is_file():
+                assert (obj.stat().st_mode & 0o077) == 0
+                assert b"CONFIDENTIAL_SALARY_MATRIX_2026" not in obj.read_bytes()
+
+        assert cmd_backup_verify(backup_dir=enc_dest, snapshot=res_eb["snapshotId"], passphrase="")[0] == 2
+        assert cmd_backup_verify(backup_dir=enc_dest, snapshot=res_eb["snapshotId"], passphrase="WrongPassword!")[0] == 1
+        assert cmd_backup_verify(backup_dir=enc_dest, snapshot=res_eb["snapshotId"], passphrase=pass_secret)[0] == 0
+
+        # Pre-flight abort MUST leave conflicting target files completely untouched
+        home_conflict = root / "home_conflict"
+        (home_conflict / "Documents").mkdir(parents=True)
+        (home_conflict / "Documents/notes.txt").write_text("KEEP_EXISTING_USER_FILE", encoding="utf-8")
+        rc_conf, res_conf = cmd_restore(
+            backup_dir=enc_dest,
+            snapshot=res_eb["snapshotId"],
+            target_home=home_conflict,
+            categories=None,
+            include_sensitive=False,
+            passphrase=pass_secret,
+            dry_run=False,
+            verify=True,
+            conflict_mode="error",
+            managed_policy_path=root / "no-mpol.json",
+            ai_disabled_marker=root / "no-marker",
+            log_file=log_file,
+        )
+        assert rc_conf == 2 and res_conf["error"] == "conflicts_detected" and res_conf["writtenFiles"] == 0, res_conf
+        assert (home_conflict / "Documents/notes.txt").read_text() == "KEEP_EXISTING_USER_FILE"
+
+        # new-dir conflict mode writes cleanly without overwriting original
+        rc_nd, res_nd = cmd_restore(
+            backup_dir=enc_dest,
+            snapshot=res_eb["snapshotId"],
+            target_home=home_conflict,
+            categories=None,
+            include_sensitive=True,
+            passphrase=pass_secret,
+            dry_run=False,
+            verify=True,
+            conflict_mode="new-dir",
+            managed_policy_path=root / "no-mpol.json",
+            ai_disabled_marker=root / "no-marker",
+            log_file=log_file,
+        )
+        assert rc_nd == 0 and res_nd["verifyOk"] is True
+        assert (home_conflict / "Documents/notes.txt").read_text() == "KEEP_EXISTING_USER_FILE"
+        assert (Path(res_nd["resolvedTargetHome"]) / "Documents/salary_matrix.txt").read_text() == "CONFIDENTIAL_SALARY_MATRIX_2026"
+
         hist = cmd_history(log_file, limit=10)
         assert hist["count"] >= 3
 
-    print("nido-recovery self-test passed (diagnose, repair-plan block, incremental dedup, OpenSSL vault + HMAC, restore verify & org-policy guard).")
+    print("nido-recovery self-test passed (streaming, encrypt-all, preflight zero-overwrite, conflict modes & org-policy guard).")
     return 0
 
 
@@ -1343,6 +2071,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bak.add_argument("--categories", default=",".join(DEFAULT_BACKUP_CATEGORIES))
     p_bak.add_argument("--home", type=Path, default=Path.home())
     p_bak.add_argument("--include-sensitive", action="store_true")
+    p_bak.add_argument("--encrypt-all", action="store_true", help="Encrypt all documents and settings blobs with AES-256 + HMAC")
     p_bak.add_argument("--passphrase-fd", type=int, default=None)
     p_bak.add_argument("--passphrase-file", type=Path, default=None)
     p_bak.add_argument("--dry-run", action="store_true")
@@ -1360,13 +2089,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_res = sub.add_parser("restore", help="Restore backup into target home directory")
     p_res.add_argument("--backup-dir", type=Path, required=True)
     p_res.add_argument("--snapshot", default="latest")
-    p_res.add_argument("--target-home", type=Path, required=True)
+    p_res.add_argument("--target-home", type=Path, default=None, help="Target folder (defaults to a new ~/NidoOS-Restored-<id> folder)")
     p_res.add_argument("--categories", default="")
     p_res.add_argument("--include-sensitive", action="store_true")
     p_res.add_argument("--passphrase-fd", type=int, default=None)
     p_res.add_argument("--passphrase-file", type=Path, default=None)
     p_res.add_argument("--dry-run", action="store_true")
     p_res.add_argument("--verify", action="store_true")
+    p_res.add_argument("--conflict-mode", choices=["error", "new-dir", "overwrite"], default=None)
+    p_res.add_argument("--overwrite", action="store_true", help="Allow overwriting existing files at --target-home")
+    p_res.add_argument("--max-free-bytes-override", type=int, default=None)
     p_res.add_argument("--managed-policy-path", type=Path, default=None)
     p_res.add_argument("--ai-disabled-marker", type=Path, default=None)
     p_res.add_argument("--log-file", type=Path, default=_default_log_file())
@@ -1419,12 +2151,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "backup":
         cats = [c.strip() for c in str(args.categories).split(",") if c.strip()]
-        pp = _read_passphrase(passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file) if args.include_sensitive else ""
+        pp = (
+            _read_passphrase(passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file)
+            if (args.include_sensitive or args.encrypt_all or args.passphrase_fd is not None or args.passphrase_file is not None)
+            else ""
+        )
         rc, res = cmd_backup(
             dest_root=args.dest,
             categories=cats,
             home=args.home.expanduser(),
             include_sensitive=args.include_sensitive,
+            encrypt_all=args.encrypt_all,
             passphrase=pp,
             dry_run=args.dry_run,
             max_free_bytes_override=args.max_free_bytes_override,
@@ -1441,16 +2178,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "restore":
         cats = [c.strip() for c in str(args.categories).split(",") if c.strip()] or None
-        pp = _read_passphrase(passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file) if args.include_sensitive else ""
+        pp = _read_passphrase(passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file)
+        cmode = "overwrite" if args.overwrite else (args.conflict_mode or ("new-dir" if args.target_home is None else "error"))
         rc, res = cmd_restore(
             backup_dir=args.backup_dir,
             snapshot=args.snapshot,
-            target_home=args.target_home.expanduser(),
+            target_home=args.target_home.expanduser() if args.target_home is not None else None,
             categories=cats,
             include_sensitive=args.include_sensitive,
             passphrase=pp,
             dry_run=args.dry_run,
             verify=args.verify,
+            conflict_mode=cmode,
+            max_free_bytes_override=args.max_free_bytes_override,
             managed_policy_path=args.managed_policy_path,
             ai_disabled_marker=args.ai_disabled_marker,
             log_file=args.log_file,

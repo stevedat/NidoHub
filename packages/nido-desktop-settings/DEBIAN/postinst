@@ -22,7 +22,10 @@ if [ -f "$SRC_FILE" ] && [ -f /etc/os-release ]; then
 fi
 
 if [ -x /usr/libexec/ubuntu-nido/ensure-apt-mirrors ]; then
-  /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix >/dev/null 2>&1 || true
+  mkdir -p /var/lib/ubuntu-nido 2>/dev/null || true
+  if ! /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix --status-file /var/lib/ubuntu-nido/apt-mirror-fix-status.json >/dev/null; then
+    echo "WARNING: NidoOS APT mirror repair failed during package configuration; run 'sudo /usr/libexec/ubuntu-nido/ensure-apt-mirrors --fix' or 'nido-doctor'." >&2
+  fi
 fi
 
 if [ -f /etc/nido-release ]; then

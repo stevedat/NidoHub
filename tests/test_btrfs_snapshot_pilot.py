@@ -396,10 +396,81 @@ def test_rollback_apply_recovery_and_apt_reconcile() -> None:
         assert rc == 2 and not xarch["safeToProceed"]
         assert any("cross_arch_mismatch" in b for b in xarch["blockers"])
 
-        # 2. Failure recovery: if btrfs clone fails during rollback-apply, @_broken is swapped back to @
+        # 2. Strict mount, UUID, live-root & partial-clone failure recovery checks
+        rescue_mounts = root / "rescue.mounts"
+        rescue_mounts.write_text(
+            "overlay / overlay rw 0 0\n"
+            f"/dev/vda2 {top.resolve()} btrfs rw,subvolid=5,subvol=/ 0 0\n",
+            encoding="utf-8",
+        )
+        not_subvolid5_mounts = root / "bad-sv.mounts"
+        not_subvolid5_mounts.write_text(
+            f"/dev/vda2 {top.resolve()} btrfs rw,subvol=/@ 0 0\n",
+            encoding="utf-8",
+        )
+        live_root_mounts = root / "live-root.mounts"
+        live_root_mounts.write_text(
+            "/dev/vda2 / btrfs rw,subvol=/@ 0 0\n"
+            f"/dev/vda2 {top.resolve()} btrfs rw,subvolid=5,subvol=/ 0 0\n",
+            encoding="utf-8",
+        )
+
+        # 2a. Refuses unmounted / non-subvolid5 / live-root / fsUuid mismatch
+        rc_u, res_u = mod.cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            mounts_file=root / "missing.mounts",
+            btrfs_bin=str(ok_btrfs),
+            yes=True,
+            dry_run=True,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc_u == 2 and res_u["error"] == "mounts_file_missing", res_u
+
+        rc_sv, res_sv = mod.cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            mounts_file=not_subvolid5_mounts,
+            btrfs_bin=str(ok_btrfs),
+            yes=True,
+            dry_run=True,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc_sv == 2 and res_sv["error"] == "top_level_mount_not_subvolid5", res_sv
+
+        rc_lr, res_lr = mod.cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            mounts_file=live_root_mounts,
+            btrfs_bin=str(ok_btrfs),
+            yes=True,
+            dry_run=True,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc_lr == 2 and res_lr["error"] == "live_root_active_use_rescue_environment", res_lr
+
+        wrong_uuid_btrfs = root / "wrong-uuid-btrfs"
+        mod._make_mock_btrfs_script(wrong_uuid_btrfs, mode="success", fs_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        rc_id, res_id = mod.cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            mounts_file=rescue_mounts,
+            btrfs_bin=str(wrong_uuid_btrfs),
+            yes=True,
+            dry_run=True,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc_id == 2 and res_id["error"] == "fs_uuid_mismatch", res_id
+
+        # 2b. If clone fails, @_broken is swapped back cleanly
         rc, fail_rb = mod.cmd_rollback_apply(
             snapshot_id=snap_id,
             top_level_mount=top,
+            mounts_file=rescue_mounts,
             btrfs_bin=str(fail_btrfs),
             yes=True,
             dry_run=False,
@@ -409,10 +480,28 @@ def test_rollback_apply_recovery_and_apt_reconcile() -> None:
         assert rc == 1 and fail_rb["revertedOriginalRoot"] is True
         assert (at_root / "etc/ubuntu-nido/system-state").read_text(encoding="utf-8") == "broken-after-upgrade\n"
 
-        # 3. Clean rollback-apply via CLI (--top-level-mount) when root or via module
+        # 2c. Partial clone cleanup uses `btrfs subvolume delete` cleanly
+        partial_btrfs = root / "partial-btrfs"
+        mod._make_mock_btrfs_script(partial_btrfs, mode="fail_clone_partial")
+        rc_p, fail_part = mod.cmd_rollback_apply(
+            snapshot_id=snap_id,
+            top_level_mount=top,
+            mounts_file=rescue_mounts,
+            btrfs_bin=str(partial_btrfs),
+            yes=True,
+            dry_run=False,
+            current_arch="arm64",
+            require_root=False,
+        )
+        assert rc_p == 1 and fail_part["revertedOriginalRoot"] is True
+        assert fail_part["cleanupInfo"]["usedSubvolumeDelete"] is True, fail_part
+        assert (at_root / "etc/ubuntu-nido/system-state").read_text(encoding="utf-8") == "broken-after-upgrade\n"
+
+        # 3. Clean rollback-apply via rescue subvolid=5 mount
         rc, ok_rb = mod.cmd_rollback_apply(
             snapshot_id=snap_id,
             top_level_mount=top,
+            mounts_file=rescue_mounts,
             btrfs_bin=str(ok_btrfs),
             yes=True,
             dry_run=False,

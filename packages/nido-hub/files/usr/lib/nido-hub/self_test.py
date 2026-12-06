@@ -2562,6 +2562,28 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
             recovery_bin=rec_bin,
         )
         assert rest_r["ok"] is True and rest_r["verifyOk"] is True, rest_r
+        enc_dest = root / "rec-enc-bak"
+        bak_full = rm_mod.run_user_backup(
+            dest=enc_dest,
+            categories=["documents", "nido_config"],
+            include_sensitive=False,
+            encrypt_all=True,
+            passphrase="FullEncPass9!",
+            home_dir=rec_home,
+            log_file=rec_log,
+            recovery_bin=rec_bin,
+        )
+        assert bak_full["ok"] is True and bak_full["encryptionScope"] == "full", bak_full
+        assert rm_mod.verify_user_backup(backup_dir=enc_dest, passphrase="FullEncPass9!", recovery_bin=rec_bin)["ok"] is True
+        rest_full = rm_mod.test_restore_backup(
+            backup_dir=enc_dest,
+            include_sensitive=False,
+            passphrase="FullEncPass9!",
+            verify=True,
+            log_file=rec_log,
+            recovery_bin=rec_bin,
+        )
+        assert rest_full["ok"] is True and rest_full["verifyOk"] is True and rest_full["encryptionScope"] == "full", rest_full
         assert len(rm_mod.load_recovery_history(limit=5, log_file=rec_log, recovery_bin=rec_bin)) >= 2
         assert app_mod.wants_fleet_focus("fleet") is True
         assert app_mod.wants_fleet_focus("settings") is False

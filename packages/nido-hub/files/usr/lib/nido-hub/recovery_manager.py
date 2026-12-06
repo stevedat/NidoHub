@@ -176,6 +176,7 @@ def run_user_backup(
     dest: Path,
     categories: list[str],
     include_sensitive: bool = False,
+    encrypt_all: bool = False,
     passphrase: str = "",
     dry_run: bool = False,
     home_dir: Path | None = None,
@@ -197,13 +198,15 @@ def run_user_backup(
     ]
     if include_sensitive:
         args.append("--include-sensitive")
+    if encrypt_all:
+        args.append("--encrypt-all")
     if dry_run:
         args.append("--dry-run")
     _rc, data = _run_recovery_cmd(
         args,
-        passphrase=passphrase if include_sensitive else "",
+        passphrase=passphrase if (include_sensitive or encrypt_all or passphrase) else "",
         recovery_bin=recovery_bin,
-        timeout=180.0,
+        timeout=300.0,
     )
     return data
 
@@ -226,6 +229,8 @@ def test_restore_backup(
     passphrase: str = "",
     dry_run: bool = False,
     verify: bool = True,
+    conflict_mode: str = "error",
+    overwrite: bool = False,
     target_home: Path | None = None,
     managed_policy_path: Path | None = None,
     ai_disabled_marker: Path | None = None,
@@ -241,6 +246,8 @@ def test_restore_backup(
             "latest",
             "--target-home",
             str(dst),
+            "--conflict-mode",
+            "overwrite" if overwrite else conflict_mode,
             "--log-file",
             str(log_file or _default_user_log_file()),
             "--json",
@@ -257,9 +264,9 @@ def test_restore_backup(
             args.extend(["--ai-disabled-marker", str(ai_disabled_marker)])
         _rc, data = _run_recovery_cmd(
             args,
-            passphrase=passphrase if include_sensitive else "",
+            passphrase=passphrase,
             recovery_bin=recovery_bin,
-            timeout=180.0,
+            timeout=300.0,
         )
         return data
 
