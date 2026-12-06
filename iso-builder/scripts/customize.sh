@@ -261,6 +261,15 @@ step_customize() {
     if [ -f "$deb" ]; then
       local base pkg_name native_match=""
       base="$(basename "$deb")"
+      case "$base" in
+        nidoagent-desktop_*.deb|nido-fleet-agent_*.deb|nido-fleet-server_*.deb)
+          # Optional APT-only packages (never preinstalled in the minimal Desktop ISO;
+          # nido-fleet-server generates initial-admin.txt on install, and
+          # nidoagent-desktop is an optional IDE wrapper with no arm64 release asset).
+          info "  → Skipping optional APT-only package from ISO preinstall: $base"
+          continue
+          ;;
+      esac
       pkg_name="${base%%_*}"
       if [ "$UBUNTU_CODENAME" = "resolute" ] && [ -d "$pkg_native" ]; then
         for cand in "$pkg_native/${pkg_name}_"*"_${TARGET_ARCH}.deb"; do
@@ -299,6 +308,9 @@ step_customize() {
           nido-ime-bridge_*.deb)
             # Installed by hook 0150 right after upstream `vielotus` is present
             cp "$deb" "$WORK_DIR/squashfs/tmp/nido-ime-debs/"
+            ;;
+          nidocut_*.deb)
+            info "  → Skipping optional vendor package from ISO preinstall: $(basename "$deb")"
             ;;
           *)
             cp "$deb" "$WORK_DIR/squashfs/tmp/nido-debs/"
