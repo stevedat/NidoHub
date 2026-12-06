@@ -107,6 +107,7 @@ class PlatformPaths:
     nidoai_dir: Path
     cache_dir: Path
     managed_policy_path: Path
+    ai_disabled_marker_path: Path
     catalog_path: Path
 
 
@@ -169,13 +170,15 @@ def resolve_platform_paths(
         default_mpol = Path("/etc/ubuntu-nido/managed-policy.json")
         default_cat = Path(environ.get("NIDOHUB_CATALOG") or "/etc/nido-hub/catalog.json")
 
+    resolved_mpol = managed_policy_path or default_mpol
     return PlatformPaths(
         platform_id=pid,
         home_dir=resolved_home,
         config_dir=cfg_dir,
         nidoai_dir=nidoai_dir,
         cache_dir=cache_dir,
-        managed_policy_path=managed_policy_path or default_mpol,
+        managed_policy_path=resolved_mpol,
+        ai_disabled_marker_path=resolved_mpol.parent / "ai-disabled",
         catalog_path=catalog_path or default_cat,
     )
 
@@ -499,6 +502,9 @@ class DesktopIntegrationAdapter:
     def open_external_url(self, url: str, *, spawn_fn: Callable[[list[str]], bool] | None = None) -> bool:
         return False
 
+    def open_local_path(self, path_str: str, *, spawn_fn: Callable[[list[str]], bool] | None = None) -> bool:
+        return False
+
     def build_settings_panel_argv(self, panel: str) -> list[str]:
         raise NotImplementedError
 
@@ -531,6 +537,16 @@ class LinuxGnomeDesktopAdapter(DesktopIntegrationAdapter):
             return False
         return launcher([opener, url])
 
+    def open_local_path(self, path_str: str, *, spawn_fn: Callable[[list[str]], bool] | None = None) -> bool:
+        cleaned = (path_str or "").strip()
+        if not cleaned:
+            return False
+        launcher = spawn_fn or _default_spawn
+        opener = self._which("xdg-open") or self._which("open")
+        if not opener:
+            return False
+        return launcher([opener, cleaned])
+
     def build_settings_panel_argv(self, panel: str) -> list[str]:
         if panel not in ALLOWED_SETTINGS_PANELS:
             raise ValueError(f"Unsupported settings panel: {panel!r}")
@@ -550,6 +566,14 @@ class MacOSDesktopAdapter(DesktopIntegrationAdapter):
         launcher = spawn_fn or _default_spawn
         opener = self._which("open") or "/usr/bin/open"
         return launcher([opener, url])
+
+    def open_local_path(self, path_str: str, *, spawn_fn: Callable[[list[str]], bool] | None = None) -> bool:
+        cleaned = (path_str or "").strip()
+        if not cleaned:
+            return False
+        launcher = spawn_fn or _default_spawn
+        opener = self._which("open") or "/usr/bin/open"
+        return launcher([opener, cleaned])
 
     def build_settings_panel_argv(self, panel: str) -> list[str]:
         if panel not in ALLOWED_SETTINGS_PANELS:
@@ -575,6 +599,15 @@ class WindowsDesktopAdapter(DesktopIntegrationAdapter):
             return False
         launcher = spawn_fn or _default_spawn
         return launcher(["cmd", "/c", "start", "", url])
+
+    def open_local_path(self, path_str: str, *, spawn_fn: Callable[[list[str]], bool] | None = None) -> bool:
+        cleaned = (path_str or "").strip()
+        if not cleaned or cleaned.lower().startswith(("javascript:", "vbscript:")):
+            return False
+        if any(ch in cleaned for ch in ("&", "|", ";", "\n", "\r")):
+            return False
+        launcher = spawn_fn or _default_spawn
+        return launcher(["cmd", "/c", "start", "", cleaned])
 
     def build_settings_panel_argv(self, panel: str) -> list[str]:
         if panel not in ALLOWED_SETTINGS_PANELS:

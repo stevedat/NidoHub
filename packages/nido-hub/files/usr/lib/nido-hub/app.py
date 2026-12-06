@@ -177,6 +177,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "build_host_contract_descriptor": ("platform_adapter", "build_host_contract_descriptor"),
     "create_platform_adapter": ("platform_adapter", "create_platform_adapter"),
     "resolve_platform_paths": ("platform_adapter", "resolve_platform_paths"),
+    # core_api
+    "dispatch_core_command": ("core_api", "dispatch_core_command"),
+    "redact_secrets": ("core_api", "redact_secrets"),
+    "run_core_cli": ("core_api", "run_core_cli"),
 }
 
 
@@ -781,6 +785,9 @@ class NidoHubBackend:
         self._managed_policy_path = managed_policy_path if managed_policy_path is not None else (
             paths.managed_policy_path if self._platform_adapter.platform_id != "linux" else None
         )
+        self._ai_disabled_marker_path: Path | None = (
+            (paths.ai_disabled_marker_path if self._platform_adapter.platform_id != "linux" else None)
+        )
         self._secret_store = secret_store
         self._app_store: Any = None
         self._nido_account: Any = None
@@ -847,7 +854,11 @@ class NidoHubBackend:
         return self.config_dir / "ai-policy.json"
 
     def load_managed_policy(self) -> dict[str, Any]:
-        return _lazy_attr("load_managed_policy")(self._managed_policy_path)
+        return _lazy_attr("load_managed_policy")(
+            self._managed_policy_path,
+            ai_disabled_marker=self._ai_disabled_marker_path,
+            platform_name=getattr(self._platform_adapter, "platform_id", None),
+        )
 
     def get_hub_locks(self) -> dict[str, bool]:
         return _lazy_attr("effective_hub_locks")(self.load_managed_policy())
@@ -856,8 +867,10 @@ class NidoHubBackend:
         mpol = self.load_managed_policy()
         state = _lazy_attr("evaluate_ai_policy_state")(
             managed_policy_path=self._managed_policy_path,
+            ai_disabled_marker=self._ai_disabled_marker_path,
             user_policy_path=self.ai_policy_file,
             env_file_path=self.env_file,
+            platform_name=getattr(self._platform_adapter, "platform_id", None),
         )
         exam_active = _lazy_attr("is_exam_mode_active")(mpol)
 
@@ -1556,6 +1569,9 @@ class NidoHubBackend:
 
     def open_external_url(self, url: str) -> bool:
         return bool(self._platform_adapter.desktop.open_external_url(url, spawn_fn=_spawn_detached))
+
+    def open_local_path(self, path_str: str) -> bool:
+        return bool(self._platform_adapter.desktop.open_local_path(path_str, spawn_fn=_spawn_detached))
 
     def is_package_installed(self, pkg_name: str) -> bool:
         return bool(self._platform_adapter.packages.is_package_installed(pkg_name))
@@ -2491,7 +2507,7 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="NidoHub Desktop")
     parser.add_argument(
         "--page",
-        choices=("assistant", "apps", "updates", "settings", "fleet", "agent", "welcome", "printers"),
+        choices=("assistant", "apps", "updates", "settings", "recovery", "fleet", "agent", "welcome", "printers"),
         default="assistant",
         help="Initial NidoHub tab to open (legacy aliases agent/welcome/printers still supported)",
     )
@@ -2509,6 +2525,43 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
         "--self-test",
         action="store_true",
         help="Run headless backend self-tests and exit",
+    )
+    parser.add_argument(
+        "--core-json",
+        default=None,
+        help="Execute headless Nido Core JSON API command (apiVersion 1) and exit without GTK",
+    )
+    parser.add_argument(
+        "--core-platform",
+        choices=("linux", "darwin", "win32"),
+        default=None,
+        help="Target platform override for --core-json",
+    )
+    parser.add_argument(
+        "--core-home",
+        default=None,
+        help="Optional home directory override for --core-json",
+    )
+    parser.add_argument(
+        "--core-enabled",
+        choices=("true", "false"),
+        default=None,
+        help="Enabled value for `--core-json ai-set`",
+    )
+    parser.add_argument(
+        "--core-mark-completed",
+        action="store_true",
+        help="Mark onboarding completed when running `--core-json ai-set`",
+    )
+    parser.add_argument(
+        "--core-panel",
+        default=None,
+        help="Panel ID for `--core-json settings-panel-plan`",
+    )
+    parser.add_argument(
+        "--core-apps",
+        default=None,
+        help="Comma-separated app IDs for `--core-json apps-status|suite-health`",
     )
     parser.add_argument(
         "--run-automation",
@@ -8417,15 +8470,13 @@ def run_gtk_app(
                         if path_str.endswith((".docx", ".xlsx", ".pptx", ".pdf")):
                             _lazy_attr("open_in_nidooffice")(path_str)
                         else:
-                            opener = shutil.which("xdg-open") or shutil.which("open")
-                            if not (opener and _spawn_detached([opener, path_str])):
+                            if not backend.open_local_path(path_str):
                                 _add_toast(
                                     toast_overlay,
                                     tx(f"Đường dẫn: {path_str}", f"Path: {path_str}"),
                                 )
                     elif kind == "open_note" and path_str:
-                        opener = shutil.which("xdg-open") or shutil.which("open")
-                        if not (opener and _spawn_detached([opener, path_str])):
+                        if not backend.open_local_path(path_str):
                             _add_toast(
                                 toast_overlay,
                                 tx(f"Đã lưu ghi chú tại {path_str}", f"Saved note to {path_str}"),
@@ -10495,6 +10546,23 @@ def main() -> int:
     if args.self_test:
         enable_process_anti_dump(allow_portal=False)
         return run_self_test()
+
+    if args.core_json:
+        enable_process_anti_dump(allow_portal=False)
+        core_argv: list[str] = [args.core_json]
+        if args.core_platform:
+            core_argv.extend(["--platform", args.core_platform])
+        if args.core_home:
+            core_argv.extend(["--home", args.core_home])
+        if args.core_enabled:
+            core_argv.extend(["--enabled", args.core_enabled])
+        if args.core_mark_completed:
+            core_argv.append("--mark-completed")
+        if args.core_panel:
+            core_argv.extend(["--panel", args.core_panel])
+        if args.core_apps:
+            core_argv.extend(["--apps", args.core_apps])
+        return int(_lazy_attr("run_core_cli")(core_argv))
 
     if args.fire_reminder:
         enable_process_anti_dump(allow_portal=False)

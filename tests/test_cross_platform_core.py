@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Cross-platform Nido Core decoupling & 3-OS Platform Adapter verification."""
+"""Cross-platform Nido Core decoupling, headless Core JSON API & 3-OS Platform Adapter verification."""
 
 from __future__ import annotations
 
 import ast
-import importlib
+import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -30,9 +31,11 @@ def _load_hub_modules():
         sys.path.insert(0, str(hub_dir))
     import app as app_mod
     import agent_accounts as acct_mod
+    import core_api as core_mod
+    import managed_policy as mpol_mod
     import platform_adapter as pa_mod
 
-    return hub_dir, app_mod, acct_mod, pa_mod
+    return hub_dir, app_mod, acct_mod, core_mod, mpol_mod, pa_mod
 
 
 def test_ast_decoupling_in_app_py() -> None:
@@ -62,9 +65,18 @@ def test_ast_decoupling_in_app_py() -> None:
                 f"Direct OS coupling literal {forbidden!r} found inside NidoHubBackend: {lit!r}"
             )
 
+    # Whole-file AST check: zero direct "xdg-open" literals anywhere in app.py (including GTK UI action cards)
+    file_literals = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    for lit in file_literals:
+        assert "xdg-open" not in lit, f"Direct 'xdg-open' literal found in app.py: {lit!r}"
+
 
 def test_platform_paths_and_host_contract() -> None:
-    _, _, _, pa = _load_hub_modules()
+    _, _, _, _, _, pa = _load_hub_modules()
 
     with tempfile.TemporaryDirectory(prefix="nido-suite-paths-") as td:
         home = Path(td) / "home"
@@ -75,6 +87,7 @@ def test_platform_paths_and_host_contract() -> None:
         assert lx.platform_id == "linux" and lx.edition == "nidoos-distro"
         assert lx.paths.config_dir == home / ".config/ubuntu-nido"
         assert lx.paths.nidoai_dir == home / ".nidoai"
+        assert lx.paths.ai_disabled_marker_path == Path("/etc/ubuntu-nido/ai-disabled")
         assert lx.capabilities["systemPackages"] is True
         assert lx.capabilities["nativeGui"] == "gtk4-libadwaita"
 
@@ -82,6 +95,7 @@ def test_platform_paths_and_host_contract() -> None:
         assert mac.paths.config_dir == home / "Library/Application Support/NidoSuite"
         assert mac.paths.nidoai_dir == home / "Library/Application Support/NidoAI"
         assert mac.paths.cache_dir == home / "Library/Caches/NidoSuite"
+        assert mac.paths.ai_disabled_marker_path == Path("/Library/Application Support/NidoSuite/ai-disabled")
         assert mac.capabilities["systemPackages"] is False
         assert mac.capabilities["aiGateway"] is True
         assert mac.capabilities["nativeGui"] == "pending-macos-shell"
@@ -89,6 +103,7 @@ def test_platform_paths_and_host_contract() -> None:
         assert win.platform_id == "win32" and win.edition == "nido-suite-standalone"
         assert win.paths.config_dir == home / "AppData/Roaming/NidoSuite"
         assert win.paths.nidoai_dir == home / "AppData/Local/NidoAI"
+        assert win.paths.ai_disabled_marker_path.name == "ai-disabled"
         assert win.capabilities["systemPackages"] is False
         assert win.capabilities["aiGateway"] is True
         assert win.capabilities["nativeGui"] == "pending-windows-shell"
@@ -100,8 +115,46 @@ def test_platform_paths_and_host_contract() -> None:
         assert mac_desc["ai"]["policyFile"] == str(mac.paths.config_dir / "ai-policy.json")
 
 
+def test_managed_policy_three_os_and_sibling_marker() -> None:
+    _, app_mod, _, _, mpol, pa = _load_hub_modules()
+
+    assert mpol.default_managed_policy_path("linux") == Path("/etc/ubuntu-nido/managed-policy.json")
+    assert mpol.default_managed_policy_path("darwin") == Path(
+        "/Library/Application Support/NidoSuite/managed-policy.json"
+    )
+    assert mpol.default_managed_policy_path("win32", proc_env={"PROGRAMDATA": "D:/ProgramData"}) == Path(
+        "D:/ProgramData/NidoSuite/managed-policy.json"
+    )
+    assert mpol.default_ai_disabled_marker_path("darwin") == Path(
+        "/Library/Application Support/NidoSuite/ai-disabled"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="nido-suite-mpol-") as td:
+        root = Path(td)
+        home = root / "mac_home"
+        org_dir = root / "org"
+        org_dir.mkdir(parents=True)
+        mpol_file = org_dir / "managed-policy.json"
+        marker_file = org_dir / "ai-disabled"
+        marker_file.write_text("locked-by-it\n", encoding="utf-8")
+
+        mac_adapter = pa.create_platform_adapter(
+            "darwin",
+            home_dir=home,
+            managed_policy_path=mpol_file,
+            service_adapter=pa.NoopServiceAdapter(),
+        )
+        assert mac_adapter.paths.ai_disabled_marker_path == marker_file
+        be = app_mod.NidoHubBackend(
+            managed_policy_path=mpol_file,
+            platform_adapter=mac_adapter,
+        )
+        pol = be.load_ai_policy()
+        assert pol["aiEnabled"] is False and pol["policyReason"] == "ai_disabled_marker" and pol["managedLocked"] is True
+
+
 def test_headless_backend_across_macos_and_windows() -> None:
-    _, app_mod, _, pa = _load_hub_modules()
+    _, app_mod, _, _, _, pa = _load_hub_modules()
 
     with tempfile.TemporaryDirectory(prefix="nido-suite-backend-") as td:
         root = Path(td)
@@ -167,8 +220,8 @@ def test_headless_backend_across_macos_and_windows() -> None:
         assert any(call[0] == "apply_gateway_state" and call[1]["active"] is False for call in win_noop.calls)
 
 
-def test_settings_panel_and_url_adapters() -> None:
-    _, app_mod, _, pa = _load_hub_modules()
+def test_settings_panel_url_and_local_path_adapters() -> None:
+    _, app_mod, _, _, _, pa = _load_hub_modules()
 
     mac_desk = pa.MacOSDesktopAdapter(which_fn=lambda name: "/usr/bin/open" if name == "open" else None)
     win_desk = pa.WindowsDesktopAdapter()
@@ -193,6 +246,14 @@ def test_settings_panel_and_url_adapters() -> None:
     assert win_desk.open_external_url("https://nido-holdings.com", spawn_fn=lambda argv: captured.append(argv) or True)
     assert captured == [["cmd", "/c", "start", "", "https://nido-holdings.com"]]
 
+    # open_local_path parity & Windows injection guard
+    captured_paths: list[list[str]] = []
+    assert win_desk.open_local_path("C:\\Users\\Alice\\note.txt&calc") is False
+    assert win_desk.open_local_path("C:\\Users\\Alice\\note.txt", spawn_fn=lambda argv: captured_paths.append(argv) or True)
+    assert captured_paths == [["cmd", "/c", "start", "", "C:\\Users\\Alice\\note.txt"]]
+    assert mac_desk.open_local_path("/tmp/demo.txt", spawn_fn=lambda argv: captured_paths.append(argv) or True)
+    assert captured_paths[-1] == ["/usr/bin/open", "/tmp/demo.txt"]
+
     # Verify app.py build_settings_panel_argv delegates cleanly for all 3 OSes
     assert app_mod.build_settings_panel_argv("printers", platform_name="win32") == [
         "cmd",
@@ -204,12 +265,11 @@ def test_settings_panel_and_url_adapters() -> None:
 
 
 def test_secret_store_three_os_parity() -> None:
-    _, _, acct_mod, _ = _load_hub_modules()
+    _, _, acct_mod, _, _, _ = _load_hub_modules()
 
     with tempfile.TemporaryDirectory(prefix="nido-suite-sec-") as td:
         root = Path(td)
         recorded: list[tuple[list[str], str | None]] = []
-        blobs: dict[str, bytes] = {}
         dpapi_dir = root / "LocalAppData/NidoAI/secrets"
 
         def win_runner(argv: list[str], stdin_text: str | None, timeout: float):
@@ -221,8 +281,7 @@ def test_secret_store_three_os_parity() -> None:
             if "ProtectedData]::Protect" in script:
                 assert stdin_text == "sk-test-secret\n"
                 blob_file.parent.mkdir(parents=True, exist_ok=True)
-                blobs[str(blob_file)] = b"dpapi:" + stdin_text.strip().encode("utf-8")
-                blob_file.write_bytes(blobs[str(blob_file)])
+                blob_file.write_bytes(b"dpapi:" + stdin_text.strip().encode("utf-8"))
                 return acct_mod.CommandResult(0, "", "")
             if "ProtectedData]::Unprotect" in script:
                 if blob_file.is_file():
@@ -246,12 +305,54 @@ def test_secret_store_three_os_parity() -> None:
         assert win_store.get_secret("OPENAI_API_KEY") is None
 
 
+def test_core_json_api_and_cli_subprocess() -> None:
+    hub_dir, _, _, core_mod, _, _ = _load_hub_modules()
+    assert core_mod.run_self_test() == 0
+
+    app_entry = Path(os.environ.get("NIDO_TEST_APP_SOURCE", str(hub_dir / "app.py")))
+    with tempfile.TemporaryDirectory(prefix="nido-core-cli-") as td:
+        win_home = Path(td) / "win_home"
+        res_mac = subprocess.run(
+            [sys.executable, str(app_entry), "--core-json", "capabilities", "--core-platform", "darwin"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        mac_json = json.loads(res_mac.stdout)
+        assert mac_json["apiVersion"] == 1
+        assert mac_json["platform"] == "darwin"
+        assert mac_json["edition"] == "nido-suite-standalone"
+        assert mac_json["secretStoreMode"] != "[REDACTED]"
+
+        res_win = subprocess.run(
+            [
+                sys.executable,
+                str(app_entry),
+                "--core-json",
+                "suite-health",
+                "--core-platform",
+                "win32",
+                "--core-home",
+                str(win_home),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        win_json = json.loads(res_win.stdout)
+        assert win_json["apiVersion"] == 1
+        assert win_json["hostContract"]["platform"] == "win32"
+        assert win_json["capabilities"]["systemPackages"] is False
+
+
 def main() -> int:
     test_ast_decoupling_in_app_py()
     test_platform_paths_and_host_contract()
+    test_managed_policy_three_os_and_sibling_marker()
     test_headless_backend_across_macos_and_windows()
-    test_settings_panel_and_url_adapters()
+    test_settings_panel_url_and_local_path_adapters()
     test_secret_store_three_os_parity()
+    test_core_json_api_and_cli_subprocess()
     print("tests/test_cross_platform_core.py: ALL TESTS PASSED")
     return 0
 

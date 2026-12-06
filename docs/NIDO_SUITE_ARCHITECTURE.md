@@ -32,11 +32,30 @@ Tệp kiểm thử [`tests/test_cross_platform_core.py`](../tests/test_cross_pla
 
 ---
 
-## 3. Ma trận hiện trạng trung thực (Giai đoạn 4)
+## 3. Giao thức Nido Core Headless JSON API (`core_api.py`, `apiVersion: 1`)
+
+Để shell giao diện bản địa trên macOS / Windows (hoặc công cụ kiểm thử tự động) gọi trực tiếp vào **Nido Core** mà **không phải import GTK4 / Libadwaita**, mô-đun [`core_api.py`](../packages/nido-hub/files/usr/lib/nido-hub/core_api.py) cung cấp tập lệnh JSON có phiên bản hóa (`apiVersion: 1`), có thể gọi qua `python3 app.py --core-json <command>` hoặc trực tiếp qua `dispatch_core_command(...)`:
+
+| Lệnh (`command`) | Mục đích | Đầu ra chính & bảo đảm bảo mật |
+| --- | --- | --- |
+| `capabilities` | Truy vấn nền tảng, edition (`nidoos-distro` / `nido-suite-standalone`), đường dẫn `PlatformPaths`, `secretStoreMode` | Khóa bí mật không bao giờ xuất hiện; phân tách tính năng Linux-only |
+| `host-contract` | Trả về descriptor tương thích `Host Contract v1` theo từng OS | Đồng bộ đường dẫn `ai-policy.json`, `.env.local`, `runtime.json`, `managed-policy.json` |
+| `ai-status` / `ai-set` | Đọc trạng thái AI + onboarding hoặc bật/tắt AI có kiểm tra chính sách tổ chức | Từ chối `ai-set --enabled true` (mã thoát `2`, `ai_policy_locked`) khi tổ chức hoặc marker `ai-disabled` khóa AI |
+| `account-status` | Đọc hồ sơ tài khoản Nido Account & quota | Qua bộ lọc đệ quy `redact_secrets` (ẩn mọi token / secret) |
+| `apps-status` | Kiểm tra cài đặt các app Nido Suite (`dpkg-query` trên Linux, `.app` trên macOS, thư mục `NidoSuite` trên Windows) | Không phụ thuộc `APT` trên macOS/Windows |
+| `settings-panel-plan` | Lập lệnh mở bảng cài đặt hệ thống theo allowlist `ALLOWED_SETTINGS_PANELS` | Chặn path traversal / panel lạ trên cả 3 OS |
+| `suite-health` | Tổng hợp nhanh `capabilities`, `ai`, `apps` và `hostContract` | Dùng một lời gọi chuẩn khi khởi động shell ngoài |
+
+Mọi `managed_policy.py` mặc định đồng bộ 3 OS (`default_managed_policy_path`, `default_ai_disabled_marker_path`) nhưng vẫn giữ `linux` làm mặc định khi không chỉ định nền tảng để tương thích ngược tuyệt đối với `NidoOS`.
+
+---
+
+## 4. Ma trận hiện trạng trung thực (Giai đoạn 4)
 
 | Hạng mục | Trạng thái hiện tại | Bằng chứng / Ghi chú |
 | --- | --- | --- |
-| Tách logic lõi `NidoHubBackend` khỏi `systemd` / `APT` / `GNOME` | **Verified (Repo CI & gói `.deb` Stage-1); Linux Container `arm64`/`amd64` Pending** | AST guard + headless tests với `darwin` & `win32` adapters trong [`test_cross_platform_core.py`](../tests/test_cross_platform_core.py); kiểm chứng trên gói `.deb` Stage-1 thành công, chưa chạy container vì daemon Docker/Kiri đang tắt |
+| Tách logic lõi `NidoHubBackend` khỏi `systemd` / `APT` / `GNOME` / `xdg-open` | **Verified (Repo CI & gói `.deb` Stage-1); Linux Container `arm64`/`amd64` Pending** | AST guard toàn tệp `app.py` + headless tests với `darwin` & `win32` adapters trong [`test_cross_platform_core.py`](../tests/test_cross_platform_core.py); chưa chạy container vì daemon Docker/Kiri đang tắt |
+| Giao thức `core_api.py` (`apiVersion: 1`) & `managed_policy.py` 3 OS | **Verified (Repo CI & gói `.deb` Stage-1)** | Kiểm chứng đủ 8 lệnh JSON không cần GTK4, lọc `redact_secrets`, và khóa fail-closed theo `ai-disabled` trên 3 OS |
 | Hợp đồng `PlatformPaths`, `DesktopIntegrationAdapter`, `Host Contract` 3 OS | **Verified (Mocked & Headless)** | Kiểm chứng đường dẫn XDG/macOS/Windows, `ALLOWED_SETTINGS_PANELS` và `NoopServiceAdapter` |
 | `NidoSecretStore` 3 hệ điều hành (`libsecret`, `Keychain`, `DPAPI`) | **Verified (Mock runner parity)** | Kiểm chứng giao thức truyền bí mật qua `stdin` cho cả 3 backend |
 | Shell giao diện bản địa macOS/Windows (không GTK4) & bộ cài `.dmg`/`.exe` | **Pending** | UI hiện tại của NidoHub (`run_gtk_app`) vẫn dùng GTK4/Libadwaita trên Linux; chưa build hay thử nghiệm thực tế trên Windows hoặc dịch vụ `launchd`/DPAPI sống |

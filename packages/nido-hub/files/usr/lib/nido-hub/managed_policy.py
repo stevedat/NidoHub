@@ -20,6 +20,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -103,36 +104,68 @@ def _path_exists_or_inaccessible(path: Path) -> bool:
         return True
 
 
+def default_managed_policy_path(
+    platform_name: str | None = None,
+    proc_env: dict[str, str] | None = None,
+) -> Path:
+    pid = (platform_name or "linux").strip().lower()
+    if pid in ("darwin", "macos", "osx"):
+        return Path("/Library/Application Support/NidoSuite/managed-policy.json")
+    if pid.startswith("win"):
+        env_map = proc_env if proc_env is not None else os.environ
+        progdata = (env_map.get("PROGRAMDATA") or "C:/ProgramData").strip()
+        return Path(progdata) / "NidoSuite" / "managed-policy.json"
+    return SYSTEM_MANAGED_POLICY_PATH
+
+
+def default_ai_disabled_marker_path(
+    platform_name: str | None = None,
+    proc_env: dict[str, str] | None = None,
+) -> Path:
+    pid = (platform_name or "linux").strip().lower()
+    if pid in ("darwin", "macos", "osx"):
+        return Path("/Library/Application Support/NidoSuite/ai-disabled")
+    if pid.startswith("win"):
+        env_map = proc_env if proc_env is not None else os.environ
+        progdata = (env_map.get("PROGRAMDATA") or "C:/ProgramData").strip()
+        return Path(progdata) / "NidoSuite" / "ai-disabled"
+    return AI_DISABLED_MARKER
+
+
 def resolve_managed_policy_path(
     explicit: Path | str | None = None,
     proc_env: dict[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> Path:
     """Resolve the managed policy path obeying the fail-closed override rule."""
     if explicit is not None:
         return Path(explicit)
-    if _path_exists_or_inaccessible(SYSTEM_MANAGED_POLICY_PATH):
-        return SYSTEM_MANAGED_POLICY_PATH
+    sys_default = default_managed_policy_path(platform_name, proc_env=proc_env)
+    if _path_exists_or_inaccessible(sys_default):
+        return sys_default
     env_map = proc_env if proc_env is not None else os.environ
     env_override = (env_map.get(ENV_TEST_MANAGED_POLICY) or "").strip()
     if env_override:
         return Path(env_override)
-    return SYSTEM_MANAGED_POLICY_PATH
+    return sys_default
 
 
 def resolve_ai_disabled_marker_path(
     explicit: Path | str | None = None,
     proc_env: dict[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> Path:
     """Resolve the AI disabled marker path obeying the fail-closed override rule."""
     if explicit is not None:
         return Path(explicit)
-    if _path_exists_or_inaccessible(AI_DISABLED_MARKER):
-        return AI_DISABLED_MARKER
+    sys_default = default_ai_disabled_marker_path(platform_name, proc_env=proc_env)
+    if _path_exists_or_inaccessible(sys_default):
+        return sys_default
     env_map = proc_env if proc_env is not None else os.environ
     env_override = (env_map.get(ENV_TEST_AI_DISABLED_MARKER) or "").strip()
     if env_override:
         return Path(env_override)
-    return AI_DISABLED_MARKER
+    return sys_default
 
 
 def _validate_managed_policy_raw(raw: Any) -> str:
@@ -270,13 +303,14 @@ def load_managed_policy(
     explicit: Path | str | None = None,
     ai_disabled_marker: Path | str | None = None,
     proc_env: dict[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> dict[str, Any]:
     """Load and normalize the root-managed policy (fail-closed if unreadable/malformed/invalid).
 
     Returns defaults with `managed=False` only when no policy file or marker exists.
     """
-    path = resolve_managed_policy_path(explicit, proc_env=proc_env)
-    marker = resolve_ai_disabled_marker_path(ai_disabled_marker, proc_env=proc_env)
+    path = resolve_managed_policy_path(explicit, proc_env=proc_env, platform_name=platform_name)
+    marker = resolve_ai_disabled_marker_path(ai_disabled_marker, proc_env=proc_env, platform_name=platform_name)
     marker_exists = _path_exists_or_inaccessible(marker)
     policy_exists = _path_exists_or_inaccessible(path)
 
@@ -387,6 +421,7 @@ def evaluate_ai_policy_state(
     user_policy_path: Path | str | None = None,
     env_file_path: Path | str | None = None,
     proc_env: dict[str, str] | None = None,
+    platform_name: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate the canonical NidoOS AI Policy decision object (Contract v1)."""
     env_map = proc_env if proc_env is not None else os.environ
@@ -394,6 +429,7 @@ def evaluate_ai_policy_state(
         explicit=managed_policy_path,
         ai_disabled_marker=ai_disabled_marker,
         proc_env=env_map,
+        platform_name=platform_name,
     )
     policy_err = str(mpol.get("_policyError") or "")
     managed_flag = bool(mpol.get("managed", False))
@@ -623,7 +659,13 @@ def load_fleet_ui_status(
     usb_mode = effective_usb_storage(pol)
 
     service_active = False
-    if check_services and installed and shutil.which("systemctl") and Path("/run/systemd/system").is_dir():
+    if (
+        check_services
+        and installed
+        and sys.platform.startswith("linux")
+        and shutil.which("systemctl")
+        and Path("/run/systemd/system").is_dir()
+    ):
         try:
             proc = subprocess.run(
                 ["systemctl", "is-active", "--quiet", "nido-fleet-agent.service"],
