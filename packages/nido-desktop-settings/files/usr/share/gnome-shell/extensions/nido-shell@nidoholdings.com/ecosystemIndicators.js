@@ -6,39 +6,44 @@ import St from 'gi://St';
 
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as Keyboard from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
 import {
     claimNidoBoxOwnership,
     createSymbolicIcon,
-    launchNidoBoxAction,
     openNidoHub,
-    readJsonFile,
+    queryNidoBoxStatusAsync,
     releaseNidoBoxOwnership,
+    runNidoBoxTrayAction,
     spawnDetached,
     tr,
     vBoxProps,
 } from './compat.js';
 
-function _chipLabelForSource(type, id) {
-    const lid = String(id || '').toLowerCase();
+function _chipLabelForInputSource(src) {
+    if (!src)
+        return 'EN';
+    const lid = String(src.id || '').toLowerCase();
     if (lid.includes('vielotus-vni'))
         return 'VI·V';
     if (lid.includes('vielotus'))
         return 'VI·T';
-    if (type === 'xkb' && lid)
+    if (src.shortName)
+        return String(src.shortName).toUpperCase().slice(0, 4);
+    if (src.type === 'xkb' && lid)
         return lid.split('+')[0].slice(0, 2).toUpperCase();
     return 'EN';
 }
 
-function _friendlySourceName(type, id) {
-    const lid = String(id || '').toLowerCase();
+function _friendlyInputSourceName(src) {
+    if (!src)
+        return tr('Bộ gõ', 'Input');
+    const lid = String(src.id || '').toLowerCase();
     if (lid.includes('vielotus-vni'))
         return 'SenBoard VNI';
     if (lid.includes('vielotus'))
         return 'SenBoard Telex';
-    if (lid === 'us')
-        return tr('Tiếng Anh (US)', 'English (US)');
-    return id || type;
+    return String(src.displayName || src.id || src.type || 'Input');
 }
 
 export const SenBoardIndicator = GObject.registerClass(
@@ -55,60 +60,54 @@ class SenBoardIndicator extends PanelMenu.Button {
         });
         this.add_child(this._label);
 
-        this._inputSettings = null;
+        this._mgr = null;
         this._sigIds = [];
         try {
-            this._inputSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.input-sources'});
-            this._sigIds.push(this._inputSettings.connect('changed::current', () => this._sync()));
-            this._sigIds.push(this._inputSettings.connect('changed::sources', () => this._sync()));
-            this._sigIds.push(this._inputSettings.connect('changed::mru-sources', () => this._sync()));
+            this._mgr = typeof Keyboard.getInputSourceManager === 'function'
+                ? Keyboard.getInputSourceManager()
+                : null;
         } catch {
-            this._inputSettings = null;
+            this._mgr = null;
         }
-        this._sync();
-    }
 
-    _getSources() {
-        if (!this._inputSettings)
-            return [];
-        try {
-            return this._inputSettings.get_value('sources').deep_unpack();
-        } catch {
-            return [];
+        if (this._mgr) {
+            this._sigIds.push(this._mgr.connect('current-source-changed', () => this._sync()));
+            this._sigIds.push(this._mgr.connect('sources-changed', () => this._sync()));
+            this._sync();
+        } else {
+            this.visible = false;
         }
     }
 
     _sync() {
-        const sources = this._getSources();
-        let activeIdx = 0;
-        if (this._inputSettings) {
-            try {
-                activeIdx = this._inputSettings.get_uint('current');
-            } catch {
-                activeIdx = 0;
-            }
+        if (!this._mgr) {
+            this.visible = false;
+            return;
         }
-        if (activeIdx >= sources.length)
-            activeIdx = 0;
-
-        if (sources.length > 0) {
-            const [type, id] = sources[activeIdx];
-            this._label.set_text(_chipLabelForSource(type, id));
-        } else {
-            this._label.set_text('VI·T');
-        }
+        const cur = this._mgr.currentSource || null;
+        const chip = _chipLabelForInputSource(cur);
+        this._label.set_text(chip);
+        this.accessible_name = `SenBoard (${chip}): ${_friendlyInputSourceName(cur)}`;
 
         this.menu.removeAll();
-        sources.forEach(([type, id], idx) => {
-            const mi = new PopupMenu.PopupMenuItem(_friendlySourceName(type, id));
-            mi.setOrnament(idx === activeIdx ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+        const rawMap = this._mgr.inputSources || {};
+        const indices = Object.keys(rawMap)
+            .map(k => Number(k))
+            .filter(n => !Number.isNaN(n))
+            .sort((a, b) => a - b);
+
+        indices.forEach(idx => {
+            const src = rawMap[idx];
+            if (!src)
+                return;
+            const mi = new PopupMenu.PopupMenuItem(_friendlyInputSourceName(src));
+            mi.setOrnament(src === cur ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
             mi.connect('activate', () => {
-                if (this._inputSettings) {
-                    try {
-                        this._inputSettings.set_uint('current', idx);
-                    } catch {
-                        // Ignore readonly key
-                    }
+                try {
+                    if (typeof src.activate === 'function')
+                        src.activate(true);
+                } catch (err) {
+                    logError(err, 'nido-shell: failed activating input source');
                 }
             });
             this.menu.addMenuItem(mi);
@@ -121,16 +120,16 @@ class SenBoardIndicator extends PanelMenu.Button {
     }
 
     destroy() {
-        if (this._inputSettings) {
+        if (this._mgr) {
             for (const sid of this._sigIds) {
                 try {
-                    this._inputSettings.disconnect(sid);
+                    this._mgr.disconnect(sid);
                 } catch {
                     // Ignore
                 }
             }
             this._sigIds = [];
-            this._inputSettings = null;
+            this._mgr = null;
         }
         super.destroy();
     }
@@ -141,6 +140,7 @@ class NidoBoxIndicator extends PanelMenu.Button {
     _init() {
         super._init(0.5, 'NidoBox Indicator', false);
         this.add_style_class_name('nido-nidobox-btn');
+        this.accessible_name = 'NidoBox';
         this.menu.box.add_style_class_name('nido-popover');
 
         const box = new St.BoxLayout({
@@ -157,40 +157,44 @@ class NidoBoxIndicator extends PanelMenu.Button {
         box.add_child(this._liveDot);
         this.add_child(box);
 
-        this._monitor = null;
-        this._monitorSig = 0;
-        this._statusFile = GLib.build_filenamev([
-            GLib.get_user_runtime_dir() || '/tmp',
-            'nidobox',
-            'session.json',
-        ]);
+        this._cancellable = new Gio.Cancellable();
+        this._destroyed = false;
+        this._status = {ok: false, active: false, drop: {running: false}, kvm: {running: false}};
 
-        claimNidoBoxOwnership();
-        this._watchSession();
         this._buildMenu();
-        this._syncLiveState();
+        claimNidoBoxOwnership();
+        this._refreshStatus();
+
+        this._openSig = this.menu.connect('open-state-changed', (_m, isOpen) => {
+            if (isOpen)
+                this._refreshStatus();
+        });
+        this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
+            this._refreshStatus();
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
-    _watchSession() {
-        try {
-            const f = Gio.File.new_for_path(this._statusFile);
-            this._monitor = f.monitor_file(Gio.FileMonitorFlags.NONE, null);
-            this._monitorSig = this._monitor.connect('changed', () => this._syncLiveState());
-        } catch {
-            this._monitor = null;
-        }
-    }
-
-    _syncLiveState() {
-        const res = readJsonFile(this._statusFile);
-        const active = Boolean(
-            res.ok && res.data && (res.data.casting || res.data.sharing || res.data.recording || res.data.active)
-        );
-        this._liveDot.visible = active;
-        if (active)
-            this.add_style_class_name('nido-nidobox-active');
-        else
-            this.remove_style_class_name('nido-nidobox-active');
+    _refreshStatus() {
+        if (this._destroyed)
+            return;
+        queryNidoBoxStatusAsync(st => {
+            if (this._destroyed)
+                return;
+            this._status = st || {ok: false, active: false};
+            const active = Boolean(this._status.active);
+            this._liveDot.visible = active;
+            if (active)
+                this.add_style_class_name('nido-nidobox-active');
+            else
+                this.remove_style_class_name('nido-nidobox-active');
+            this.accessible_name = active
+                ? tr('NidoBox (đang hoạt động)', 'NidoBox (active)')
+                : 'NidoBox';
+            this._buildMenu();
+        }, this._cancellable);
     }
 
     _makeActionTile(iconName, fallback, label, onClick) {
@@ -198,15 +202,20 @@ class NidoBoxIndicator extends PanelMenu.Button {
             style_class: 'nido-tile',
             can_focus: true,
             x_expand: true,
+            accessible_name: label,
         });
-        const inner = new St.BoxLayout(vBoxProps({style_class: 'nido-tile-inner'}));
-        const ico = createSymbolicIcon(iconName, fallback, 17, 'nido-tile-icon');
-        ico.set_x_align(Clutter.ActorAlign.START);
+        const inner = new St.BoxLayout({
+            style_class: 'nido-tile-inner',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const ico = createSymbolicIcon(iconName, fallback, 16, 'nido-tile-icon');
+        ico.set_y_align(Clutter.ActorAlign.CENTER);
         inner.add_child(ico);
         inner.add_child(new St.Label({
             text: label,
             style_class: 'nido-tile-label',
             x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
         }));
         btn.set_child(inner);
         btn.connect('clicked', () => {
@@ -214,6 +223,14 @@ class NidoBoxIndicator extends PanelMenu.Button {
             onClick();
         });
         return btn;
+    }
+
+    _addDynamicActionRow(label, iconName, actionName) {
+        const item = new PopupMenu.PopupImageMenuItem(label, iconName);
+        item.connect('activate', () => {
+            runNidoBoxTrayAction(actionName, () => this._refreshStatus(), this._cancellable);
+        });
+        this.menu.addMenuItem(item);
     }
 
     _buildMenu() {
@@ -226,47 +243,80 @@ class NidoBoxIndicator extends PanelMenu.Button {
         const root = new St.BoxLayout(vBoxProps({style_class: 'nido-menu-root nido-box-menu-root'}));
 
         const r1 = new St.BoxLayout({style_class: 'nido-tile-row'});
-        r1.add_child(this._makeActionTile('applets-screenshooter-symbolic', 'camera-photo-symbolic', tr('Chụp OCR', 'Capture OCR'), () => launchNidoBoxAction('--capture')));
-        r1.add_child(this._makeActionTile('media-record-symbolic', 'camera-video-symbolic', tr('Quay hình', 'Record'), () => launchNidoBoxAction('--record')));
+        r1.add_child(this._makeActionTile(
+            'applets-screenshooter-symbolic',
+            'camera-photo-symbolic',
+            tr('Chụp & OCR', 'Capture & OCR'),
+            () => runNidoBoxTrayAction('capture', null, this._cancellable)
+        ));
+        r1.add_child(this._makeActionTile(
+            'nidobox-symbolic',
+            'applications-utilities-symbolic',
+            tr('Mở NidoBox', 'Open NidoBox'),
+            () => runNidoBoxTrayAction('open_nidobox', null, this._cancellable)
+        ));
         root.add_child(r1);
 
-        const r2 = new St.BoxLayout({style_class: 'nido-tile-row'});
-        r2.add_child(this._makeActionTile('folder-publicshare-symbolic', 'network-workgroup-symbolic', tr('Gửi LAN', 'LAN Share'), () => launchNidoBoxAction('--share')));
-        r2.add_child(this._makeActionTile('video-display-symbolic', 'preferences-desktop-display-symbolic', tr('Màn hình phụ', 'Display'), () => launchNidoBoxAction('--cast')));
-        root.add_child(r2);
-
         const foot = new St.BoxLayout({style_class: 'nido-chip-row'});
-        const openBtn = new St.Button({label: 'NidoBox', style_class: 'nido-mini-chip', can_focus: true, x_expand: true});
-        openBtn.connect('clicked', () => {
-            this.menu.close();
-            launchNidoBoxAction('');
+        const hubBtn = new St.Button({
+            label: tr('Mở NidoHub', 'Open NidoHub'),
+            style_class: 'nido-mini-chip',
+            can_focus: true,
+            x_expand: true,
+            accessible_name: tr('Mở NidoHub', 'Open NidoHub'),
         });
-        const hubBtn = new St.Button({label: 'NidoHub', style_class: 'nido-mini-chip', can_focus: true, x_expand: true});
         hubBtn.connect('clicked', () => {
             this.menu.close();
-            openNidoHub('assistant');
+            openNidoHub('settings');
         });
-        foot.add_child(openBtn);
         foot.add_child(hubBtn);
         root.add_child(foot);
 
         container.add_child(root);
         this.menu.addMenuItem(container);
+
+        const drop = this._status.drop || {};
+        const kvm = this._status.kvm || {};
+        if (drop.running || kvm.running)
+            this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        if (drop.running) {
+            if (drop.castUrl)
+                this._addDynamicActionRow(tr('Chép liên kết màn hình', 'Copy Display Link'), 'edit-copy-symbolic', 'copy_cast_url');
+            if (drop.liveMode === 'cast' || drop.liveMode === 'image')
+                this._addDynamicActionRow(tr('Dừng chiếu màn hình', 'Stop Screen Cast'), 'video-display-symbolic', 'stop_live');
+            if (drop.baseUrl)
+                this._addDynamicActionRow(tr('Chép liên kết LAN', 'Copy LAN Link'), 'edit-copy-symbolic', 'copy_drop_url');
+            this._addDynamicActionRow(tr('Dừng chia sẻ LAN', 'Stop LAN Sharing'), 'process-stop-symbolic', 'stop_drop');
+        }
+        if (kvm.running)
+            this._addDynamicActionRow(tr('Dừng NidoKVM', 'Stop NidoKVM'), 'input-mouse-symbolic', 'stop_kvm');
     }
 
     destroy() {
-        releaseNidoBoxOwnership();
-        if (this._monitor) {
+        this._destroyed = true;
+        if (this._pollId) {
             try {
-                if (this._monitorSig)
-                    this._monitor.disconnect(this._monitorSig);
-                this._monitor.cancel();
+                GLib.source_remove(this._pollId);
             } catch {
                 // Ignore
             }
-            this._monitor = null;
-            this._monitorSig = 0;
+            this._pollId = 0;
         }
+        if (this._openSig && this.menu) {
+            try {
+                this.menu.disconnect(this._openSig);
+            } catch {
+                // Ignore
+            }
+            this._openSig = 0;
+        }
+        try {
+            this._cancellable.cancel();
+        } catch {
+            // Ignore
+        }
+        releaseNidoBoxOwnership();
         super.destroy();
     }
 });

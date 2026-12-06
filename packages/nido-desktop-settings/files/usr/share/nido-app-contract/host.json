@@ -8,6 +8,14 @@
     "envFile": "~/.nidoai/.env.local",
     "runtimeFile": "~/.nidoai/runtime.json",
     "defaultPort": 18090,
+    "stateCommand": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "ai-state"
+    ],
+    "setCommand": [
+      "/usr/libexec/ubuntu-nido/nido-host-bridge",
+      "ai-set"
+    ],
     "wakeCommand": [
       "/usr/libexec/ubuntu-nido/nido-host-bridge",
       "wake-ai"
@@ -35,6 +43,15 @@
     "nidobox": {
       "trayBin": "/usr/libexec/ubuntu-nido/nidobox-tray",
       "trayDbusName": "com.nidoholdings.NidoBoxTray",
+      "statusCommand": [
+        "/usr/libexec/ubuntu-nido/nidobox-tray",
+        "--status-json"
+      ],
+      "actionCommand": [
+        "/usr/libexec/ubuntu-nido/nidobox-tray",
+        "--action",
+        "{action}"
+      ],
       "uriHandler": "/usr/libexec/ubuntu-nido/nido-box-uri-open"
     }
   }

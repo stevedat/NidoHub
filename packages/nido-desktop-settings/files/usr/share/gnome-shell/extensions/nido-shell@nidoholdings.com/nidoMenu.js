@@ -7,9 +7,9 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
     createSymbolicIcon,
-    launchNidoBoxAction,
-    launchNidoOfficeCreate,
+    launchNidoOffice,
     openNidoHub,
+    runNidoBoxTrayAction,
     spawnDetached,
     tr,
     vBoxProps,
@@ -21,12 +21,12 @@ class NidoMenuButton extends PanelMenu.Button {
         super._init(0.0, 'NidoOS Menu', false);
         this._settings = settings;
         this.add_style_class_name('nido-menu-btn');
+        this.accessible_name = tr('Menu NidoOS', 'NidoOS Menu');
         this.menu.box.add_style_class_name('nido-popover');
 
         const glyph = createSymbolicIcon('nidoos-symbolic', 'start-here-symbolic', 16, 'nido-brand-glyph');
         this.add_child(glyph);
 
-        this._quickCreateBox = null;
         this._buildMenu();
     }
 
@@ -35,6 +35,7 @@ class NidoMenuButton extends PanelMenu.Button {
             style_class: accent ? 'nido-tile nido-tile-accent' : 'nido-tile',
             can_focus: true,
             x_expand: true,
+            accessible_name: label,
         });
         const box = new St.BoxLayout({
             style_class: 'nido-tile-inner',
@@ -51,20 +52,6 @@ class NidoMenuButton extends PanelMenu.Button {
         box.add_child(ico);
         box.add_child(lbl);
         btn.set_child(box);
-        btn.connect('clicked', () => {
-            this.menu.close();
-            onClick();
-        });
-        return btn;
-    }
-
-    _makeChip(label, onClick) {
-        const btn = new St.Button({
-            label,
-            style_class: 'nido-mini-chip',
-            can_focus: true,
-            x_expand: true,
-        });
         btn.connect('clicked', () => {
             this.menu.close();
             onClick();
@@ -97,14 +84,14 @@ class NidoMenuButton extends PanelMenu.Button {
 
         const root = new St.BoxLayout(vBoxProps({style_class: 'nido-menu-root'}));
 
-        // 2-column compact icon tile grid (low text: 1–2 words per tile)
+        // Nido Menu owns apps & frequent workspace destinations (canonical names shared with Hub/Quick Bar)
         const tiles = [
             ['nidoos-symbolic', 'preferences-desktop-apps-symbolic', 'NidoHub', () => openNidoHub('assistant'), true],
-            ['nidooffice-symbolic', 'x-office-document-symbolic', 'NidoOffice', () => launchNidoOfficeCreate(''), false],
-            ['nidobox-symbolic', 'applets-screenshooter-symbolic', 'NidoBox', () => launchNidoBoxAction(''), false],
+            ['nidooffice-symbolic', 'x-office-document-symbolic', 'NidoOffice', () => launchNidoOffice(), false],
+            ['nidobox-symbolic', 'applets-screenshooter-symbolic', 'NidoBox', () => runNidoBoxTrayAction('open_nidobox'), false],
             ['preferences-desktop-appearance-symbolic', 'preferences-desktop-theme-symbolic', tr('Giao diện', 'Appearance'), () => openNidoHub('nidohub://appearance'), false],
-            ['document-revert-symbolic', 'edit-undo-symbolic', tr('Khôi phục', 'Recovery'), () => openNidoHub('nidohub://recovery'), false],
-            ['preferences-system-symbolic', 'emblem-system-symbolic', tr('Cài đặt', 'Settings'), () => spawnDetached(['gnome-control-center']), false],
+            ['document-revert-symbolic', 'edit-undo-symbolic', tr('Kiểm tra & khôi phục', 'Recovery'), () => openNidoHub('nidohub://recovery'), false],
+            ['preferences-system-symbolic', 'emblem-system-symbolic', tr('Cài đặt hệ thống', 'System Settings'), () => spawnDetached(['gnome-control-center']), false],
         ];
 
         for (let i = 0; i < tiles.length; i += 2) {
@@ -115,15 +102,6 @@ class NidoMenuButton extends PanelMenu.Button {
             root.add_child(row);
         }
 
-        // Compact NidoOffice quick-create strip
-        this._quickCreateBox = new St.BoxLayout({style_class: 'nido-chip-row'});
-        this._quickCreateBox.add_child(this._makeChip(tr('Tài liệu', 'Doc'), () => launchNidoOfficeCreate('docx')));
-        this._quickCreateBox.add_child(this._makeChip(tr('Bảng tính', 'Sheet'), () => launchNidoOfficeCreate('xlsx')));
-        this._quickCreateBox.add_child(this._makeChip(tr('Trình chiếu', 'Slide'), () => launchNidoOfficeCreate('pptx')));
-        this._quickCreateBox.visible = this._settings.get_boolean('show-quick-create');
-        root.add_child(this._quickCreateBox);
-
-        // Quiet footer bar: OS name + Lock / Sign Out / Power glyphs
         const footer = new St.BoxLayout({style_class: 'nido-menu-footer'});
         const brand = new St.Label({
             text: 'NidoOS',
@@ -132,7 +110,7 @@ class NidoMenuButton extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
         footer.add_child(brand);
-        footer.add_child(this._makeFooterIcon('system-lock-screen-symbolic', tr('Khóa màn hình', 'Lock'), () => spawnDetached(['loginctl', 'lock-session'])));
+        footer.add_child(this._makeFooterIcon('system-lock-screen-symbolic', tr('Khóa màn hình', 'Lock screen'), () => spawnDetached(['loginctl', 'lock-session'])));
         footer.add_child(this._makeFooterIcon('system-log-out-symbolic', tr('Đăng xuất', 'Log out'), () => spawnDetached(['gnome-session-quit', '--logout'])));
         footer.add_child(this._makeFooterIcon('system-shutdown-symbolic', tr('Tắt máy', 'Power off'), () => spawnDetached(['gnome-session-quit', '--power-off'])));
         root.add_child(footer);
@@ -142,8 +120,7 @@ class NidoMenuButton extends PanelMenu.Button {
     }
 
     syncSettings() {
-        if (this._quickCreateBox)
-            this._quickCreateBox.visible = this._settings.get_boolean('show-quick-create');
+        // Reserved for future verified quick-action toggles
     }
 });
 
@@ -152,6 +129,7 @@ class WorkspaceDotsIndicator extends PanelMenu.Button {
     _init() {
         super._init(0.0, 'Nido Workspaces', true);
         this.add_style_class_name('nido-ws-btn');
+        this.accessible_name = tr('Không gian làm việc', 'Workspaces');
         this._box = new St.BoxLayout({
             style_class: 'nido-ws-dots-box',
             y_align: Clutter.ActorAlign.CENTER,
@@ -174,12 +152,12 @@ class WorkspaceDotsIndicator extends PanelMenu.Button {
         for (let i = 0; i < count; i++) {
             const dot = new St.Button({
                 style_class: i === active ? 'nido-ws-dot nido-ws-dot-active' : 'nido-ws-dot',
-                can_focus: false,
+                can_focus: true,
                 y_align: Clutter.ActorAlign.CENTER,
+                accessible_name: `${tr('Không gian làm việc', 'Workspace')} ${i + 1}`,
             });
-            const idx = i;
             dot.connect('clicked', () => {
-                const ws = wm.get_workspace_by_index(idx);
+                const ws = wm.get_workspace_by_index(i);
                 if (ws)
                     ws.activate(global.get_current_time());
             });
@@ -188,11 +166,12 @@ class WorkspaceDotsIndicator extends PanelMenu.Button {
     }
 
     destroy() {
-        for (const [obj, id] of this._signals) {
+        const wm = global.workspace_manager;
+        for (const [obj, sid] of this._signals) {
             try {
-                obj.disconnect(id);
+                (obj || wm).disconnect(sid);
             } catch {
-                // Already disposed
+                // Ignore
             }
         }
         this._signals = [];

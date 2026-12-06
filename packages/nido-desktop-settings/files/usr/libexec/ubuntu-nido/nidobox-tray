@@ -775,7 +775,118 @@ def _find_binary(name: str, fixed_paths: tuple[str, ...]) -> str | None:
     return shutil.which(name)
 
 
-def run_tray() -> int:
+def collect_nidobox_status(
+    runtime_dir: Path | None = None,
+    uid: int | None = None,
+    timeout: float = 0.15,
+    lang: str | None = None,
+) -> dict[str, Any]:
+    """Return canonical NidoBox LAN/Live/KVM state and menu items for Shell/Hub consumers."""
+    running, url, cast_url, live_mode, live_virtual, live_title = probe_nidodrop_live_meta(
+        runtime_dir=runtime_dir,
+        uid=uid,
+        timeout=timeout,
+    )
+    kvm_running, kvm_role, kvm_peer = probe_nidokvm_state(
+        runtime_dir=runtime_dir,
+        uid=uid,
+        timeout=timeout,
+    )
+    items = build_menu_items(
+        running,
+        url,
+        kvm_running,
+        kvm_role,
+        kvm_peer,
+        live_mode,
+        live_virtual,
+        live_title,
+        cast_url,
+        lang=lang,
+    )
+    return {
+        "ok": True,
+        "active": bool(running or kvm_running),
+        "drop": {
+            "running": bool(running),
+            "baseUrl": url,
+            "castUrl": cast_url,
+            "liveMode": live_mode,
+            "liveVirtual": bool(live_virtual),
+            "liveTitle": live_title,
+        },
+        "kvm": {
+            "running": bool(kvm_running),
+            "role": kvm_role,
+            "peer": kvm_peer,
+        },
+        "items": items,
+    }
+
+
+def run_nidobox_action(
+    action: str,
+    runtime_dir: Path | None = None,
+    uid: int | None = None,
+) -> tuple[bool, str]:
+    """Execute one canonical NidoBox tray action cleanly without duplicating probes."""
+    import subprocess
+    import threading
+
+    def _spawn(argv: list[str]) -> bool:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            threading.Thread(target=proc.wait, daemon=True).start()
+            return True
+        except OSError:
+            return False
+
+    act = (action or "").strip()
+    if act == "capture":
+        nb = _find_binary("nidobox", ("/usr/bin/nidobox", "/usr/local/bin/nidobox"))
+        return (bool(nb and _spawn([nb, "--capture"])), act)
+    if act == "open_nidobox":
+        nb = _find_binary("nidobox", ("/usr/bin/nidobox", "/usr/local/bin/nidobox"))
+        return (bool(nb and _spawn([nb])), act)
+    if act == "open_nidohub":
+        nh = _find_binary("nido-hub", ("/usr/bin/nido-hub", "/usr/local/bin/nido-hub"))
+        return (bool(nh and _spawn([nh, "--page", "settings"])), act)
+    if act == "stop_drop":
+        nb = _find_binary("nidobox", ("/usr/bin/nidobox", "/usr/local/bin/nidobox"))
+        if not nb:
+            return (False, "nidobox_not_found")
+        res = subprocess.run(
+            [nb, "drop", "stop", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=6.0,
+            check=False,
+        )
+        return (res.returncode == 0, act)
+    if act == "stop_live":
+        return (bool(stop_nidodrop_live(runtime_dir=runtime_dir, uid=uid)), act)
+    if act == "stop_kvm":
+        return (bool(stop_nidokvm(runtime_dir=runtime_dir, uid=uid)), act)
+    if act in ("copy_drop_url", "copy_cast_url"):
+        running, drop_url, cast_url, _mode, _virt, _title = probe_nidodrop_live_meta(
+            runtime_dir=runtime_dir,
+            uid=uid,
+            timeout=0.5,
+        )
+        if not running:
+            return (False, "not_running")
+        target = cast_url if act == "copy_cast_url" else drop_url
+        return (bool(target and _copy_text_to_clipboard(target)), act)
+    return (False, f"unknown_action:{act}")
+
+
+def run_tray(*, force: bool = False) -> int:
     """Start GLib D-Bus main loop and keep NidoBox resident on GNOME Top Bar."""
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         return 0
@@ -816,6 +927,8 @@ def run_tray() -> int:
         "menu_reg_id": 0,
         "watcher_watch_id": 0,
         "owner_id": 0,
+        "sni_advertised": False,
+        "releasing_name": False,
     }
 
     def _to_variant(val: Any) -> Any:
@@ -1274,26 +1387,32 @@ def run_tray() -> int:
         )
 
     def _on_name_lost(_conn: Any, _name: str) -> None:
-        loop.quit()
+        if not state["releasing_name"]:
+            state["sni_advertised"] = False
 
-    state["owner_id"] = Gio.bus_own_name(
-        Gio.BusType.SESSION,
-        BUS_NAME,
-        Gio.BusNameOwnerFlags.NONE,
-        _on_bus_acquired,
-        None,
-        _on_name_lost,
-    )
+    def _advertise_sni() -> None:
+        if state["owner_id"]:
+            return
+        state["releasing_name"] = False
+        state["sni_advertised"] = True
+        state["owner_id"] = Gio.bus_own_name(
+            Gio.BusType.SESSION,
+            BUS_NAME,
+            Gio.BusNameOwnerFlags.NONE,
+            _on_bus_acquired,
+            None,
+            _on_name_lost,
+        )
 
-    if hasattr(GLib, "unix_signal_add"):
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda _s=None: (loop.quit(), False)[1])
-
-    try:
-        loop.run()
-    finally:
+    def _unadvertise_sni() -> None:
+        state["sni_advertised"] = False
+        state["releasing_name"] = True
         if state["watcher_watch_id"]:
-            Gio.bus_unwatch_name(state["watcher_watch_id"])
+            try:
+                Gio.bus_unwatch_name(state["watcher_watch_id"])
+            except Exception:
+                pass
+            state["watcher_watch_id"] = 0
         conn = state["conn"]
         if conn is not None:
             for reg_key in ("sni_reg_id", "menu_reg_id"):
@@ -1302,8 +1421,57 @@ def run_tray() -> int:
                         conn.unregister_object(state[reg_key])
                     except Exception:
                         pass
+                    state[reg_key] = 0
         if state["owner_id"]:
-            Gio.bus_unown_name(state["owner_id"])
+            try:
+                Gio.bus_unown_name(state["owner_id"])
+            except Exception:
+                pass
+            state["owner_id"] = 0
+        state["conn"] = None
+
+    def _reconcile_ownership() -> bool:
+        want = _should_advertise_sni(_is_owned_by_nido_shell(), force=force)
+        if want and not state["sni_advertised"]:
+            _advertise_sni()
+        elif not want and state["sni_advertised"]:
+            _unadvertise_sni()
+        return True
+
+    _reconcile_ownership()
+    poll_id = GLib.timeout_add_seconds(2, _reconcile_ownership)
+
+    owner_monitor = None
+    owner_monitor_sig = 0
+    rt_raw = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    if rt_raw:
+        try:
+            owner_file = Gio.File.new_for_path(str(Path(rt_raw) / "nido-shell-nidobox-owned"))
+            owner_monitor = owner_file.monitor_file(Gio.FileMonitorFlags.NONE, None)
+            owner_monitor_sig = owner_monitor.connect("changed", lambda *_a: _reconcile_ownership())
+        except Exception:
+            owner_monitor = None
+
+    if hasattr(GLib, "unix_signal_add"):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda _s=None: (loop.quit(), False)[1])
+
+    try:
+        loop.run()
+    finally:
+        if poll_id:
+            try:
+                GLib.source_remove(poll_id)
+            except Exception:
+                pass
+        if owner_monitor is not None:
+            try:
+                if owner_monitor_sig:
+                    owner_monitor.disconnect(owner_monitor_sig)
+                owner_monitor.cancel()
+            except Exception:
+                pass
+        _unadvertise_sni()
     return 0
 
 
@@ -1513,6 +1681,23 @@ def run_self_test() -> int:
             ct.join(timeout=2.0)
             cast_srv.close()
 
+        # Verify canonical collect_nidobox_status & dynamic SNI ownership handover
+        assert _should_advertise_sni(False, force=False) is True
+        assert _should_advertise_sni(True, force=False) is False
+        assert _should_advertise_sni(True, force=True) is True
+
+        idle_st = collect_nidobox_status(runtime_dir=rdir, uid=1000, timeout=0.2, lang="vi")
+        assert idle_st["ok"] is True and isinstance(idle_st["drop"], dict) and isinstance(idle_st["kvm"], dict)
+
+        assert _is_owned_by_nido_shell(rdir) is False
+        owner_file = rdir / "nido-shell-nidobox-owned"
+        owner_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+        assert _is_owned_by_nido_shell(rdir) is True
+        assert _should_advertise_sni(_is_owned_by_nido_shell(rdir)) is False
+        owner_file.unlink()
+        assert _is_owned_by_nido_shell(rdir) is False
+        assert _should_advertise_sni(_is_owned_by_nido_shell(rdir)) is True
+
     print("nidobox-tray self-test passed.")
     return 0
 
@@ -1536,13 +1721,35 @@ def _is_owned_by_nido_shell(runtime_dir: Path | str | None = None) -> bool:
         return False
 
 
+def _should_advertise_sni(owned_by_shell: bool, force: bool = False) -> bool:
+    """Return True when nidobox-tray should advertise its StatusNotifierItem icon."""
+    return bool(force or not owned_by_shell)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if "--self-test" in args:
         return run_self_test()
-    if "--force" not in args and _is_owned_by_nido_shell():
+    if "--status-json" in args:
+        import json
+
+        print(json.dumps(collect_nidobox_status(), ensure_ascii=False))
         return 0
-    return run_tray()
+    action_name: str | None = None
+    for idx, tok in enumerate(args):
+        if tok == "--action" and idx + 1 < len(args):
+            action_name = args[idx + 1]
+            break
+        if tok.startswith("--action="):
+            action_name = tok.split("=", 1)[1]
+            break
+    if action_name is not None:
+        import json
+
+        ok, msg = run_nidobox_action(action_name)
+        print(json.dumps({"ok": ok, "action": action_name, "message": msg}, ensure_ascii=False))
+        return 0 if ok else 1
+    return run_tray(force=("--force" in args))
 
 
 if __name__ == "__main__":

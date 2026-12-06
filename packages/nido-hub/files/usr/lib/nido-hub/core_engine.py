@@ -270,15 +270,30 @@ class NidoCoreEngine:
         mark_completed: bool = False,
         signed_in_providers: list[str] | None = None,
     ) -> str:
+        policy_state = evaluate_ai_policy_state(
+            managed_policy_path=self._managed_policy_path,
+            ai_disabled_marker=self._ai_disabled_marker_path,
+            user_policy_path=self.ai_policy_file,
+            env_file_path=self.env_file,
+            platform_name=getattr(self._platform_adapter, "platform_id", None),
+        )
         mpol = self.load_managed_policy()
-        forced_ai, _ai_mode, _ = effective_ai_state(mpol)
+        forced_ai, ai_mode, _ = effective_ai_state(mpol)
+        if policy_state.get("reason") == "ai_disabled_marker" and enabled:
+            return tr("Quản trị viên đã khóa Trợ lý AI qua hệ thống (/etc/ubuntu-nido/ai-disabled).")
         if mpol.get("_policyError") and enabled:
             return tr("Tệp chính sách quản trị bị lỗi hoặc không đọc được — AI bị khóa tắt an toàn (chạy nido-doctor để kiểm tra).")
         if is_exam_mode_active(mpol) and enabled:
             return tr("Chế độ Thi đang bật — quản trị viên đã khóa Trợ lý AI.")
         if forced_ai is False and enabled:
             return tr("Chính sách tổ chức/trường học đang tắt Trợ lý AI trên máy này.")
-        if self.get_hub_locks().get("lockAiSettings") and forced_ai is not None and bool(enabled) != bool(forced_ai):
+        if forced_ai is True and not enabled:
+            return tr("Chế độ AI đang được tổ chức quản lý (managed-proxy) — không thể tắt cục bộ.")
+        if (
+            (self.get_hub_locks().get("lockAiSettings") or policy_state.get("locked"))
+            and forced_ai is not None
+            and bool(enabled) != bool(forced_ai)
+        ):
             return tr("Cấu hình Trợ lý AI đang được quản trị bởi tổ chức.")
         cur = self.load_ai_policy()
         env = self.load_env_file_only()

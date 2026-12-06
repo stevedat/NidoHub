@@ -71,6 +71,11 @@
     background-color: rgba(215, 234, 230, 0.10);
 }
 
+#panel.nido-floating-bar .panel-button:focus,
+#panel.nido-solid-bar .panel-button:focus {
+    box-shadow: inset 0 0 0 2px #14b8a6;
+}
+
 #panel.nido-floating-bar .panel-button:active,
 #panel.nido-floating-bar .panel-button:checked,
 #panel.nido-solid-bar .panel-button:active,
@@ -151,7 +156,8 @@
     padding-left: 2px;
 }
 
-.nido-ai-dot-on {
+.nido-ai-dot-on,
+.nido-ai-dot-managed {
     color: #14b8a6;
 }
 
@@ -176,11 +182,13 @@
 
 .nido-menu-root {
     min-width: 312px;
+    max-width: 440px;
     spacing: 8px;
 }
 
 .nido-box-menu-root {
     min-width: 268px;
+    max-width: 400px;
 }
 
 .nido-tile-row {
@@ -198,7 +206,15 @@
 .nido-tile:hover,
 .nido-tile:focus {
     background-color: rgba(34, 51, 66, 0.95);
-    border-color: rgba(20, 184, 166, 0.42);
+    border-color: rgba(20, 184, 166, 0.55);
+}
+
+.nido-tile:focus,
+.nido-mini-chip:focus,
+.nido-footer-icon-btn:focus,
+.nido-ws-dot:focus,
+.nido-qb-row:focus {
+    box-shadow: inset 0 0 0 2px #14b8a6;
 }
 
 .nido-tile-accent {
@@ -293,7 +309,8 @@
 }
 
 .nido-quickbar-box {
-    width: 560px;
+    width: 540px;
+    max-width: 90%;
     spacing: 10px;
 }
 

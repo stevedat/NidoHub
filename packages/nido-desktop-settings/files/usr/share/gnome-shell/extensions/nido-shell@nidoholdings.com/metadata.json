@@ -1,9 +1,9 @@
 {
   "uuid": "nido-shell@nidoholdings.com",
   "name": "Nido Shell",
-  "description": "Minimal first-party NidoOS desktop shell: 3-island top bar, Quick Bar, Quick Settings NidoAI & ecosystem shortcuts for NidoHub, NidoOffice, NidoBox, and SenBoard.",
-  "shell-version": ["46", "47", "48", "49", "50"],
+  "description": "Opt-in first-party NidoOS desktop shell: 3-island top bar, Quick Bar search, and Quick Settings NidoAI toggle wired to Nido Core/host-bridge (targets GNOME 46/48/49/50; experimental until live VM verification).",
+  "shell-version": ["46", "48", "49", "50"],
   "settings-schema": "org.nidoholdings.shell",
   "url": "https://nido-holdings.com",
-  "version": 1
+  "version": 2
 }

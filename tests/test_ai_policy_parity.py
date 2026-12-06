@@ -30,6 +30,18 @@ FIXTURES_PATH = REPO_ROOT / "tests" / "fixtures" / "ai_policy_cases.json"
 HUB_LIB_DIR = REPO_ROOT / "packages" / "nido-hub" / "files" / "usr" / "lib" / "nido-hub"
 DEFAULT_GATEWAY_SRC = REPO_ROOT / "packages" / "nidoai-gateway" / "src"
 HOST_BRIDGE = REPO_ROOT / "packages" / "nido-desktop-settings" / "files" / "usr" / "libexec" / "ubuntu-nido" / "nido-host-bridge"
+SHELL_AI_MODEL = (
+    REPO_ROOT
+    / "packages"
+    / "nido-desktop-settings"
+    / "files"
+    / "usr"
+    / "share"
+    / "gnome-shell"
+    / "extensions"
+    / "nido-shell@nidoholdings.com"
+    / "aiStateModel.js"
+)
 
 sys.path.insert(0, str(HUB_LIB_DIR))
 import managed_policy as mp  # noqa: E402
@@ -165,6 +177,28 @@ def _run_fixture_case(case: dict[str, Any], node_bin: str, gateway_cli: Path) ->
         )
         assert br_res.returncode == 0, f"{cid}: nido-host-bridge ai-state failed: {br_res.stderr}"
         br_state = json.loads(br_res.stdout)
+
+        # 4. GNOME Shell presentation model (aiStateModel.js)
+        ui_res = subprocess.run(
+            [
+                node_bin,
+                "--input-type=module",
+                "-e",
+                (
+                    f"import {{ mapAiStateToUi }} from {json.dumps(SHELL_AI_MODEL.as_uri())};\n"
+                    "const st = JSON.parse(process.env.BRIDGE_JSON);\n"
+                    "console.log(JSON.stringify(mapAiStateToUi(st, true)));\n"
+                ),
+            ],
+            env={**proc_env, "BRIDGE_JSON": json.dumps(br_state)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        shell_ui = json.loads(ui_res.stdout)
+        assert shell_ui["checked"] is expected["enabled"], f"{cid} [shell] checked mismatch: {shell_ui}"
+        assert shell_ui["reactive"] is (not expected["locked"]), f"{cid} [shell] reactive mismatch: {shell_ui}"
+        assert str(shell_ui.get("subtitle") or "").strip(), f"{cid} [shell] empty subtitle: {shell_ui}"
 
         for field in COMPARE_FIELDS:
             exp_val = expected[field]
@@ -404,6 +438,96 @@ def _run_live_gateway_transition_test(node_bin: str, gateway_cfg_js: Path, gatew
         mock_srv.server_close()
 
 
+def _map_shell_ui(node_bin: str, state: dict[str, Any]) -> dict[str, Any]:
+    res = subprocess.run(
+        [
+            node_bin,
+            "--input-type=module",
+            "-e",
+            (
+                f"import {{ mapAiStateToUi }} from {json.dumps(SHELL_AI_MODEL.as_uri())};\n"
+                "console.log(JSON.stringify(mapAiStateToUi(JSON.parse(process.env.BRIDGE_JSON), true)));\n"
+            ),
+        ],
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "BRIDGE_JSON": json.dumps(state)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(res.stdout)
+
+
+def _run_ai_set_parity_tests(node_bin: str, gateway_cli: Path) -> None:
+    """Verify ai-set through nido-host-bridge enforces Core/Hub parity & locks."""
+    with tempfile.TemporaryDirectory(prefix="nido-ai-set-par-") as td:
+        root = Path(td)
+        home = root / "home"
+        cfg_dir = home / ".config" / "ubuntu-nido"
+        nidoai_dir = home / ".nidoai"
+        sys_dir = root / "sys"
+        home.mkdir(parents=True)
+        cfg_dir.mkdir(parents=True)
+        nidoai_dir.mkdir(parents=True)
+        sys_dir.mkdir(parents=True)
+
+        mpol_path = sys_dir / "managed-policy.json"
+        marker_path = sys_dir / "ai-disabled"
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "NIDOAI_HOME": str(nidoai_dir),
+            "NIDO_TEST_MANAGED_POLICY": str(mpol_path),
+            "NIDO_TEST_AI_DISABLED_MARKER": str(marker_path),
+            "NIDO_HOST_HUB_BIN": "none",
+            "NIDOAI_NO_SYSTEMD_WAKE": "1",
+        }
+
+        # 1. Personal mode: toggle OFF and ON through Host Bridge -> Core/Python/Node/Shell agree
+        res_off = subprocess.run(["bash", str(HOST_BRIDGE), "ai-set", "false"], env=env, capture_output=True, text=True, check=False)
+        assert res_off.returncode == 0, res_off.stderr or res_off.stdout
+        d_off = json.loads(res_off.stdout)
+        assert d_off["ok"] is True and d_off["aiEnabled"] is False and d_off["state"]["reason"] == "user_policy_disabled", d_off
+        node_off = json.loads(subprocess.run([node_bin, str(gateway_cli), "policy-state"], env=env, capture_output=True, text=True, check=True).stdout)
+        assert node_off["enabled"] is False and node_off["reason"] == "user_policy_disabled", node_off
+        assert _map_shell_ui(node_bin, d_off["state"])["checked"] is False
+
+        res_on = subprocess.run(["bash", str(HOST_BRIDGE), "ai-set", "true"], env=env, capture_output=True, text=True, check=False)
+        assert res_on.returncode == 0, res_on.stderr or res_on.stdout
+        d_on = json.loads(res_on.stdout)
+        assert d_on["ok"] is True and d_on["aiEnabled"] is True, d_on
+        node_on = json.loads(subprocess.run([node_bin, str(gateway_cli), "policy-state"], env=env, capture_output=True, text=True, check=True).stdout)
+        assert node_on["enabled"] is True, node_on
+        assert _map_shell_ui(node_bin, d_on["state"])["checked"] is True
+
+        # 2. managed-proxy WITHOUT hubLocks.lockAiSettings -> still locked ON everywhere (cannot toggle false)
+        mpol_path.write_text(
+            json.dumps({"schemaVersion": 1, "managed": True, "ai": {"mode": "managed-proxy", "proxyUrl": "https://fleet.local/v1"}}),
+            encoding="utf-8",
+        )
+        res_mp = subprocess.run(["bash", str(HOST_BRIDGE), "ai-set", "false"], env=env, capture_output=True, text=True, check=False)
+        assert res_mp.returncode == 2, (res_mp.returncode, res_mp.stdout, res_mp.stderr)
+        d_mp = json.loads(res_mp.stdout)
+        assert d_mp["ok"] is False and d_mp["error"] == "ai_policy_locked" and d_mp["aiEnabled"] is True and d_mp["state"]["locked"] is True, d_mp
+        ui_mp = _map_shell_ui(node_bin, d_mp["state"])
+        assert ui_mp["checked"] is True and ui_mp["reactive"] is False and ui_mp["dotState"] == "managed", ui_mp
+
+        # 3. Exam Mode & corrupt managed policy -> fail closed, cannot toggle true
+        mpol_path.write_text(json.dumps({"schemaVersion": 1, "managed": True, "examMode": {"active": True}}), encoding="utf-8")
+        res_ex = subprocess.run(["bash", str(HOST_BRIDGE), "ai-set", "true"], env=env, capture_output=True, text=True, check=False)
+        assert res_ex.returncode == 2
+        d_ex = json.loads(res_ex.stdout)
+        assert d_ex["ok"] is False and d_ex["error"] == "ai_policy_locked" and d_ex["aiEnabled"] is False, d_ex
+        ui_ex = _map_shell_ui(node_bin, d_ex["state"])
+        assert ui_ex["checked"] is False and ui_ex["reactive"] is False and ui_ex["subtitle"] == "Chế độ thi", ui_ex
+
+        mpol_path.write_text("{broken-json", encoding="utf-8")
+        res_bad = subprocess.run(["bash", str(HOST_BRIDGE), "ai-set", "true"], env=env, capture_output=True, text=True, check=False)
+        assert res_bad.returncode == 2
+        d_bad = json.loads(res_bad.stdout)
+        assert d_bad["ok"] is False and d_bad["aiEnabled"] is False and d_bad["state"]["locked"] is True, d_bad
+
+
 def main() -> int:
     node_bin = shutil.which("node")
     if not node_bin:
@@ -417,11 +541,12 @@ def main() -> int:
             _run_fixture_case(case, node_bin, gateway_cli)
 
         _run_chmod000_test(node_bin, gateway_cli)
+        _run_ai_set_parity_tests(node_bin, gateway_cli)
         _run_live_gateway_transition_test(node_bin, gateway_cfg_js, gateway_server_js)
 
     chmod_note = " + chmod 000" if (not hasattr(os, "geteuid") or os.geteuid() != 0) else ""
     print(
-        f"Cross-runtime AI Policy parity passed cleanly ({len(cases)} shared fixtures{chmod_note} + live-gateway 6-stage transition across Python, Node.js, and Host Bridge)."
+        f"Cross-runtime AI Policy parity passed cleanly ({len(cases)} shared fixtures{chmod_note} + ai-set + live-gateway 6-stage transition across Python, Node.js, Host Bridge, and Shell UI)."
     )
     return 0
 

@@ -23,6 +23,7 @@ if _THIS_DIR not in sys.path:
 
 from agent_accounts import NidoSecretStore  # noqa: E402
 from core_engine import NidoCoreEngine  # noqa: E402
+from managed_policy import evaluate_ai_policy_state  # noqa: E402
 from platform_adapter import (  # noqa: E402
     build_host_contract_descriptor,
     create_platform_adapter,
@@ -196,6 +197,13 @@ def dispatch_core_command(
         payload.update(
             {
                 "policy": be.load_ai_policy(),
+                "state": evaluate_ai_policy_state(
+                    managed_policy_path=be._managed_policy_path,
+                    ai_disabled_marker=be._ai_disabled_marker_path,
+                    user_policy_path=be.ai_policy_file,
+                    env_file_path=be.env_file,
+                    platform_name=adapter.platform_id,
+                ),
                 "onboardingRequired": be.is_onboarding_required(),
                 "secretStoreMode": store.detect_mode(),
             }
@@ -214,14 +222,24 @@ def dispatch_core_command(
             restart_service=bool(restart_service),
             mark_completed=bool(mark_completed),
         )
-        actual_enabled = be.is_ai_enabled()
-        locked_rejected = bool(enabled) and not actual_enabled
+        actual_state = evaluate_ai_policy_state(
+            managed_policy_path=be._managed_policy_path,
+            ai_disabled_marker=be._ai_disabled_marker_path,
+            user_policy_path=be.ai_policy_file,
+            env_file_path=be.env_file,
+            platform_name=adapter.platform_id,
+        )
+        actual_enabled = bool(actual_state.get("enabled"))
+        locked_rejected = (actual_enabled != bool(enabled)) or (
+            bool(actual_state.get("locked")) and bool(enabled) != actual_enabled
+        )
         rc = 2 if locked_rejected else 0
         payload.update(
             {
                 "ok": not locked_rejected,
                 "requestedEnabled": bool(enabled),
                 "aiEnabled": actual_enabled,
+                "state": actual_state,
                 "policy": be.load_ai_policy(),
                 "message": msg,
             }
@@ -300,6 +318,7 @@ def build_core_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--managed-policy", type=Path, default=None)
     parser.add_argument("--enabled", choices=("true", "false"), default=None)
     parser.add_argument("--mark-completed", action="store_true")
+    parser.add_argument("--restart-service", action="store_true")
     parser.add_argument("--panel", default=None)
     parser.add_argument("--apps", default=None, help="Comma-separated app IDs")
     parser.add_argument("--out", type=Path, default=None, help="Output file path for host-contract-export")
@@ -327,7 +346,7 @@ def run_core_cli(argv: list[str] | None = None, *, backend: Any | None = None) -
         panel=args.panel,
         app_ids=apps,
         out_path=args.out,
-        restart_service=False,
+        restart_service=bool(args.restart_service),
     )
     print(json.dumps(data, ensure_ascii=False, indent=2))
     return rc

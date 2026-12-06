@@ -1,5 +1,4 @@
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -9,31 +8,20 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {
     createSymbolicIcon,
-    launchNidoBoxAction,
-    launchNidoOfficeCreate,
+    launchNidoOffice,
     openNidoHub,
+    runNidoBoxTrayAction,
     spawnDetached,
     tr,
     vBoxProps,
 } from './compat.js';
-
-function _switchInputSource(targetId) {
-    try {
-        const s = new Gio.Settings({schema_id: 'org.gnome.desktop.input-sources'});
-        const sources = s.get_value('sources').deep_unpack();
-        const idx = sources.findIndex(([, id]) => id === targetId);
-        if (idx >= 0)
-            s.set_uint('current', idx);
-    } catch {
-        // Ignore if schema unavailable
-    }
-}
 
 export const QuickBarTrigger = GObject.registerClass(
 class QuickBarTrigger extends PanelMenu.Button {
     _init(onActivate) {
         super._init(0.5, 'Nido Quick Bar', true);
         this.add_style_class_name('nido-quickbar-trigger');
+        this.accessible_name = tr('Tìm nhanh (Super+K)', 'Quick search (Super+K)');
         this.add_child(createSymbolicIcon('nido-search-symbolic', 'edit-find-symbolic', 14, 'nido-search-glyph'));
         this.connect('button-press-event', () => {
             onActivate();
@@ -61,9 +49,10 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
 
         this._entry = new St.Entry({
             style_class: 'nido-quickbar-entry',
-            hint_text: tr('Tìm ứng dụng, tạo tệp hoặc hỏi NidoAI...', 'Search apps, create docs, or ask NidoAI...'),
+            hint_text: tr('Tìm ứng dụng, tác vụ Nido hoặc hỏi NidoAI...', 'Search apps, Nido actions, or ask NidoAI...'),
             can_focus: true,
             x_expand: true,
+            accessible_name: tr('Tìm nhanh NidoOS', 'NidoOS Quick Search'),
         });
         inputRow.add_child(this._entry);
 
@@ -87,16 +76,11 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
 
     _coreActions() {
         return [
-            {title: tr('Tài liệu mới', 'New document'), tag: 'NidoOffice', icon: 'nidooffice-symbolic', fallback: 'x-office-document-symbolic', keys: 'word docx doc tai lieu van ban office', run: () => launchNidoOfficeCreate('docx')},
-            {title: tr('Bảng tính mới', 'New spreadsheet'), tag: 'NidoOffice', icon: 'nidooffice-symbolic', fallback: 'x-office-spreadsheet-symbolic', keys: 'excel xlsx sheet bang tinh office', run: () => launchNidoOfficeCreate('xlsx')},
-            {title: tr('Trình chiếu mới', 'New presentation'), tag: 'NidoOffice', icon: 'nidooffice-symbolic', fallback: 'x-office-presentation-symbolic', keys: 'ppt pptx slide trinh chieu office', run: () => launchNidoOfficeCreate('pptx')},
-            {title: tr('Chụp & OCR', 'Capture & OCR'), tag: 'NidoBox', icon: 'nidobox-symbolic', fallback: 'applets-screenshooter-symbolic', keys: 'capture screenshot chup man hinh ocr nidobox', run: () => launchNidoBoxAction('--capture')},
-            {title: tr('Gửi tệp LAN', 'LAN Share'), tag: 'NidoBox', icon: 'nidobox-symbolic', fallback: 'folder-publicshare-symbolic', keys: 'lan drop share gui tep nidobox', run: () => launchNidoBoxAction('--share')},
-            {title: tr('Màn hình phụ', 'Extended Display'), tag: 'NidoBox', icon: 'nidobox-symbolic', fallback: 'video-display-symbolic', keys: 'cast display man hinh phu nidobox', run: () => launchNidoBoxAction('--cast')},
-            {title: tr('SenBoard Telex', 'SenBoard Telex'), tag: 'SenBoard', icon: 'senboard-symbolic', fallback: 'input-keyboard-symbolic', keys: 'telex go tieng viet senboard ime', run: () => _switchInputSource('nido-vielotus')},
-            {title: tr('SenBoard VNI', 'SenBoard VNI'), tag: 'SenBoard', icon: 'senboard-symbolic', fallback: 'input-keyboard-symbolic', keys: 'vni go tieng viet senboard ime', run: () => _switchInputSource('nido-vielotus-vni')},
-            {title: tr('Cài đặt bộ gõ', 'Keyboard settings'), tag: 'SenBoard', icon: 'senboard-symbolic', fallback: 'input-keyboard-symbolic', keys: 'senboard vielotus bo go settings', run: () => spawnDetached(['nido-vielotus-settings'])},
-            {title: tr('Giao diện & Thanh menu', 'Appearance & Bar'), tag: 'NidoHub', icon: 'preferences-desktop-appearance-symbolic', fallback: 'preferences-system-symbolic', keys: 'theme appearance giao dien thanh menu dock blur', run: () => openNidoHub('nidohub://appearance')},
+            {title: 'NidoOffice', tag: tr('Văn phòng', 'Office'), icon: 'nidooffice-symbolic', fallback: 'x-office-document-symbolic', keys: 'word excel ppt office van phong nidooffice', run: () => launchNidoOffice()},
+            {title: tr('Chụp & OCR', 'Capture & OCR'), tag: 'NidoBox', icon: 'nidobox-symbolic', fallback: 'applets-screenshooter-symbolic', keys: 'capture screenshot chup man hinh ocr nidobox', run: () => runNidoBoxTrayAction('capture')},
+            {title: 'NidoBox', tag: tr('Tiện ích', 'Utilities'), icon: 'nidobox-symbolic', fallback: 'applications-utilities-symbolic', keys: 'nidobox lan cast kvm ghi hinh', run: () => runNidoBoxTrayAction('open_nidobox')},
+            {title: tr('Cài đặt SenBoard', 'SenBoard settings'), tag: 'SenBoard', icon: 'senboard-symbolic', fallback: 'input-keyboard-symbolic', keys: 'senboard vielotus bo go telex vni settings', run: () => spawnDetached(['nido-vielotus-settings'])},
+            {title: tr('Giao diện', 'Appearance'), tag: 'NidoHub', icon: 'preferences-desktop-appearance-symbolic', fallback: 'preferences-system-symbolic', keys: 'theme appearance giao dien thanh menu dock blur', run: () => openNidoHub('nidohub://appearance')},
             {title: tr('Kiểm tra & khôi phục', 'Recovery'), tag: 'NidoHub', icon: 'document-revert-symbolic', fallback: 'edit-undo-symbolic', keys: 'backup restore recovery sao luu khoi phuc', run: () => openNidoHub('nidohub://recovery')},
             {title: tr('Hỏi NidoAI', 'Ask NidoAI'), tag: tr('Trợ lý', 'Assistant'), icon: 'nidoai-symbolic', fallback: 'system-search-symbolic', keys: 'ai chat assistant tro ly hoi', run: () => openNidoHub('nidohub://ai')},
         ];
@@ -109,18 +93,13 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
         const results = [];
 
         if (!q) {
-            results.push(actions[0], actions[1], actions[3], actions[4], actions[9], actions[11]);
+            results.push(actions[0], actions[1], actions[4], actions[5], actions[6]);
         } else {
-            for (const act of actions) {
-                const hay = `${act.title} ${act.tag} ${act.keys}`.toLowerCase();
-                if (hay.includes(q))
-                    results.push(act);
-            }
             try {
                 const appSys = Shell.AppSystem.get_default();
                 const ids = Shell.AppSystem.search(raw).flat();
                 for (const id of ids) {
-                    if (results.length >= 7)
+                    if (results.length >= 4)
                         break;
                     const app = appSys.lookup_app(id);
                     if (!app)
@@ -134,6 +113,11 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
                 }
             } catch {
                 // Ignore if search helper differs
+            }
+            for (const act of actions) {
+                const hay = `${act.title} ${act.tag} ${act.keys}`.toLowerCase();
+                if (hay.includes(q))
+                    results.push(act);
             }
             if (results.length === 0 || !results.some(r => r.icon === 'nidoai-symbolic')) {
                 results.push({
@@ -158,8 +142,9 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
         this._items.forEach((it, idx) => {
             const btn = new St.Button({
                 style_class: idx === this._selectedIndex ? 'nido-qb-row nido-qb-row-active' : 'nido-qb-row',
-                can_focus: false,
+                can_focus: true,
                 x_expand: true,
+                accessible_name: `${it.title} — ${it.tag}`,
             });
             const row = new St.BoxLayout({style_class: 'nido-qb-row-inner'});
             if (it.app) {

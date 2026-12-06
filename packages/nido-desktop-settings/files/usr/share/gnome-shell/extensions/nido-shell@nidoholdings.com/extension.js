@@ -18,7 +18,6 @@ export default class NidoShellExtension extends Extension {
         this._signals = [];
         this._winSignals = new Map();
         this._hiddenActivities = false;
-        this._hiddenKeyboard = false;
         this._keybindingAdded = false;
 
         this._nidoMenu = new NidoMenuButton(this._settings);
@@ -151,7 +150,8 @@ export default class NidoShellExtension extends Extension {
             this._senboardIndicator.destroy();
             this._senboardIndicator = null;
         }
-        this._setStockActorHidden('keyboard', showSb, '_hiddenKeyboard');
+        // Keep stock GNOME keyboard indicator visible until SenBoard chip switching
+        // is verified end-to-end across both Ubuntu noble (46) and resolute (50).
 
         this._nidoMenu?.syncSettings();
         this._qsIndicator?.syncSettings();
@@ -194,7 +194,6 @@ export default class NidoShellExtension extends Extension {
         this._winSignals.clear();
 
         this._setStockActorHidden('activities', false, '_hiddenActivities');
-        this._setStockActorHidden('keyboard', false, '_hiddenKeyboard');
 
         for (const cls of PANEL_CLASSES)
             Main.panel.remove_style_class_name(cls);

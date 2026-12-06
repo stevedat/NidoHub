@@ -7,8 +7,9 @@ import St from 'gi://St';
 export const SYSTEM_MANAGED_POLICY = '/etc/ubuntu-nido/managed-policy.json';
 export const SYSTEM_AI_DISABLED_MARKER = '/etc/ubuntu-nido/ai-disabled';
 export const NIDOBOX_OWNER_FILENAME = 'nido-shell-nidobox-owned';
+export const HOST_BRIDGE_BIN = '/usr/libexec/ubuntu-nido/nido-host-bridge';
+export const NIDOBOX_TRAY_BIN = '/usr/libexec/ubuntu-nido/nidobox-tray';
 
-const _decoder = new TextDecoder('utf-8');
 const _encoder = new TextEncoder();
 
 export function isViLocale() {
@@ -105,6 +106,114 @@ export function spawnDetached(argv) {
     }
 }
 
+/**
+ * Non-blocking subprocess call expecting JSON on stdout.
+ * Always passes parsed JSON (even on non-zero exit codes like policy lock rejections).
+ */
+export function runJsonCommandAsync(argv, callback, cancellable = null) {
+    if (!Array.isArray(argv) || argv.length === 0) {
+        callback({ok: false, exitCode: 2, data: null, error: 'invalid_argv'});
+        return;
+    }
+    try {
+        const proc = new Gio.Subprocess({
+            argv: argv.map(s => String(s)),
+            flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
+        });
+        proc.init(cancellable);
+        proc.communicate_utf8_async(null, cancellable, (sub, res) => {
+            try {
+                const [, stdout, stderr] = sub.communicate_utf8_finish(res);
+                const exitCode = sub.get_successful() ? 0 : sub.get_exit_status();
+                const raw = (stdout || '').trim();
+                let data = null;
+                if (raw) {
+                    try {
+                        data = JSON.parse(raw);
+                    } catch {
+                        data = null;
+                    }
+                }
+                callback({
+                    ok: exitCode === 0 && Boolean(data),
+                    exitCode,
+                    data,
+                    error: (stderr || '').trim(),
+                });
+            } catch (err) {
+                callback({ok: false, exitCode: 1, data: null, error: String(err)});
+            }
+        });
+    } catch (err) {
+        callback({ok: false, exitCode: 1, data: null, error: String(err)});
+    }
+}
+
+export function getUserPolicyPath() {
+    const cfg = GLib.get_user_config_dir();
+    return GLib.build_filenamev([cfg, 'ubuntu-nido', 'ai-policy.json']);
+}
+
+function _resolveHostBridgeBin() {
+    return hasBinary(HOST_BRIDGE_BIN) ? HOST_BRIDGE_BIN : 'nido-host-bridge';
+}
+
+/**
+ * Query unified AI policy & gateway state via nido-host-bridge (single source of truth).
+ */
+export function queryAiStateAsync(callback, cancellable = null) {
+    runJsonCommandAsync([_resolveHostBridgeBin(), 'ai-state'], res => {
+        if (res.data && typeof res.data === 'object') {
+            callback(res.data);
+            return;
+        }
+        callback({
+            bridgeError: true,
+            enabled: false,
+            locked: true,
+            reason: 'bridge_unavailable',
+            message: res.error || tr('Không thể đọc trạng thái NidoAI.', 'Could not read NidoAI state.'),
+        });
+    }, cancellable);
+}
+
+/**
+ * Toggle NidoAI via unified Core / host-bridge action (updates policy, env, gateway & automations).
+ */
+export function setAiEnabledAsync(enabled, callback, cancellable = null) {
+    runJsonCommandAsync([_resolveHostBridgeBin(), 'ai-set', enabled ? 'true' : 'false'], res => {
+        if (res.data && typeof res.data === 'object') {
+            callback(res.data);
+            return;
+        }
+        callback({
+            ok: false,
+            bridgeError: true,
+            reason: 'bridge_unavailable',
+            message: res.error || tr('Không thể thay đổi trạng thái NidoAI.', 'Could not update NidoAI state.'),
+        });
+    }, cancellable);
+}
+
+export function queryNidoBoxStatusAsync(callback, cancellable = null) {
+    const bin = hasBinary(NIDOBOX_TRAY_BIN) ? NIDOBOX_TRAY_BIN : 'nidobox-tray';
+    runJsonCommandAsync([bin, '--status-json'], res => {
+        if (res.data && typeof res.data === 'object') {
+            callback(res.data);
+            return;
+        }
+        callback({ok: false, active: false, drop: {running: false}, kvm: {running: false}});
+    }, cancellable);
+}
+
+export function runNidoBoxTrayAction(actionName, callback = null, cancellable = null) {
+    const bin = hasBinary(NIDOBOX_TRAY_BIN) ? NIDOBOX_TRAY_BIN : 'nidobox-tray';
+    runJsonCommandAsync([bin, '--action', String(actionName || 'open_nidobox')], res => {
+        if (typeof callback === 'function')
+            callback(res.data || {ok: false});
+    }, cancellable);
+}
+
 export function launchUri(uri) {
     try {
         Gio.AppInfo.launch_default_for_uri(uri, null);
@@ -120,87 +229,6 @@ export function hasBinary(pathOrName) {
     return Boolean(GLib.find_program_in_path(pathOrName));
 }
 
-export function getUserPolicyPath() {
-    const cfg = GLib.get_user_config_dir();
-    return GLib.build_filenamev([cfg, 'ubuntu-nido', 'ai-policy.json']);
-}
-
-export function readJsonFile(filePath) {
-    const file = Gio.File.new_for_path(filePath);
-    if (!file.query_exists(null))
-        return {exists: false, ok: true, data: null};
-    try {
-        const [ok, contents] = file.load_contents(null);
-        if (!ok)
-            return {exists: true, ok: false, data: null};
-        const parsed = JSON.parse(_decoder.decode(contents));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-            return {exists: true, ok: false, data: null};
-        return {exists: true, ok: true, data: parsed};
-    } catch {
-        return {exists: true, ok: false, data: null};
-    }
-}
-
-/**
- * Fail-closed NidoOS AI Policy evaluator (mirrors Contract v1).
- */
-export function evaluateAiPolicyFailClosed() {
-    if (GLib.file_test(SYSTEM_AI_DISABLED_MARKER, GLib.FileTest.EXISTS))
-        return {enabled: false, locked: true, reason: 'ai_disabled_marker'};
-
-    const sysFile = readJsonFile(SYSTEM_MANAGED_POLICY);
-    if (sysFile.exists) {
-        if (!sysFile.ok)
-            return {enabled: false, locked: true, reason: 'invalid_managed_policy'};
-        const mpol = sysFile.data;
-        if (mpol.managed) {
-            if (mpol.examMode?.active)
-                return {enabled: false, locked: true, reason: 'exam_mode'};
-            const mode = String(mpol.ai?.mode || 'user-managed').toLowerCase();
-            if (mode === 'disabled')
-                return {enabled: false, locked: true, reason: 'managed_disabled'};
-            if (mpol.hubLocks?.lockAiSettings) {
-                const userPol = readJsonFile(getUserPolicyPath());
-                const en = userPol.ok && userPol.data ? Boolean(userPol.data.aiEnabled) : mode === 'managed-proxy';
-                return {enabled: en, locked: true, reason: 'managed_locked'};
-            }
-        }
-    }
-
-    const userPol = readJsonFile(getUserPolicyPath());
-    if (userPol.exists && !userPol.ok)
-        return {enabled: false, locked: false, reason: 'malformed_user_policy'};
-    const enabled = Boolean(userPol.data?.aiEnabled);
-    return {enabled, locked: false, reason: enabled ? 'enabled' : 'user_disabled'};
-}
-
-/**
- * Atomic update of user ai-policy.json (respects fail-closed managed lock).
- */
-export function setUserAiEnabled(enabled) {
-    const current = evaluateAiPolicyFailClosed();
-    if (current.locked)
-        return false;
-    const targetPath = getUserPolicyPath();
-    const dirPath = GLib.path_get_dirname(targetPath);
-    try {
-        GLib.mkdir_with_parents(dirPath, 0o700);
-        const existing = readJsonFile(targetPath);
-        const payload = existing.ok && existing.data ? {...existing.data} : {schemaVersion: 1};
-        payload.schemaVersion = payload.schemaVersion || 1;
-        payload.aiEnabled = Boolean(enabled);
-        payload.updatedAt = new Date().toISOString();
-        const bytes = _encoder.encode(`${JSON.stringify(payload, null, 2)}\n`);
-        const file = Gio.File.new_for_path(targetPath);
-        file.replace_contents(bytes, null, false, Gio.FileCreateFlags.PRIVATE, null);
-        return true;
-    } catch (err) {
-        logError(err, 'nido-shell: failed writing ai-policy.json');
-        return false;
-    }
-}
-
 export function getNidoBoxOwnerPath() {
     const rt = GLib.get_user_runtime_dir();
     if (!rt)
@@ -211,13 +239,14 @@ export function getNidoBoxOwnerPath() {
 export function claimNidoBoxOwnership() {
     const path = getNidoBoxOwnerPath();
     if (!path)
-        return;
+        return false;
     try {
         const pid = String(GLib.get_pid ? GLib.get_pid() : new Gio.Credentials().get_unix_pid());
         const file = Gio.File.new_for_path(path);
         file.replace_contents(_encoder.encode(`${pid}\n`), null, false, Gio.FileCreateFlags.PRIVATE, null);
+        return true;
     } catch {
-        // Best-effort deduplication hint
+        return false;
     }
 }
 
@@ -234,20 +263,10 @@ export function releaseNidoBoxOwnership() {
     }
 }
 
-export function launchNidoOfficeCreate(kind) {
-    const map = {
-        docx: ['nidooffice-desktop', '--new', 'document'],
-        xlsx: ['nidooffice-desktop', '--new', 'spreadsheet'],
-        pptx: ['nidooffice-desktop', '--new', 'presentation'],
-    };
+export function launchNidoOffice() {
     if (hasBinary('/usr/bin/nidooffice-desktop'))
-        return spawnDetached(map[kind] || ['/usr/bin/nidooffice-desktop']);
+        return spawnDetached(['/usr/bin/nidooffice-desktop']);
     return spawnDetached(['nidooffice-desktop']);
-}
-
-export function launchNidoBoxAction(flag) {
-    const bin = hasBinary('/usr/bin/nidobox') ? '/usr/bin/nidobox' : 'nidobox';
-    return spawnDetached(flag ? [bin, flag] : [bin]);
 }
 
 export function openNidoHub(uriOrArg) {

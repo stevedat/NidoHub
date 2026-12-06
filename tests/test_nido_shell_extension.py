@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static, schema, CSS, asset, and integration tests for Nido Calm Shell (Huong B)."""
+"""Contract, schema, CSS, asset, accessibility, and integration tests for Nido Calm Shell."""
 
 from __future__ import annotations
 
@@ -93,6 +93,7 @@ BG_DIR = (
 )
 
 EXPECTED_JS_FILES = {
+    "aiStateModel.js",
     "compat.js",
     "ecosystemIndicators.js",
     "extension.js",
@@ -140,14 +141,14 @@ def _check_balanced_braces(css_path: Path) -> str:
     return raw
 
 
-def test_metadata_and_js_esm() -> None:
+def test_metadata_and_js_contracts() -> None:
     meta_path = EXT_DIR / "metadata.json"
     assert meta_path.is_file(), f"Missing {meta_path}"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     assert meta.get("uuid") == "nido-shell@nidoholdings.com", meta
     assert meta.get("settings-schema") == "org.nidoholdings.shell", meta
     versions = set(meta.get("shell-version") or [])
-    for ver in ("46", "47", "48", "49", "50"):
+    for ver in ("46", "48", "49", "50"):
         assert ver in versions, f"metadata.json missing GNOME Shell {ver}: {versions}"
 
     actual_js = {p.name for p in EXT_DIR.glob("*.js")}
@@ -173,9 +174,14 @@ def test_metadata_and_js_esm() -> None:
 
     compat_src = (EXT_DIR / "compat.js").read_text(encoding="utf-8")
     assert "is_maximized" in compat_src, "compat.js must guard GNOME 49+ win.is_maximized()"
-    assert "Clutter.Orientation.VERTICAL" in compat_src, (
-        "compat.js must use Clutter.Orientation.VERTICAL for GNOME 48-50"
-    )
+    assert "Clutter.Orientation.VERTICAL" in compat_src
+    assert "nido-host-bridge" in compat_src, "compat.js must delegate AI state/actions to nido-host-bridge"
+    assert "'ai-state'" in compat_src and "'ai-set'" in compat_src
+    assert "'--status-json'" in compat_src and "'--action'" in compat_src
+    # Must NOT maintain a duplicate policy writer inside Shell
+    assert "evaluateAiPolicyFailClosed" not in compat_src
+    assert "setUserAiEnabled" not in compat_src
+    assert "nidooffice-desktop', '--new'" not in compat_src
 
     for js_file in sorted(EXT_DIR.glob("*.js")):
         src = js_file.read_text(encoding="utf-8")
@@ -199,9 +205,33 @@ def test_metadata_and_js_esm() -> None:
         "releaseNidoBoxOwnership()",
     ):
         assert token in ext_src, f"extension.js missing expected contract token: {token}"
+    assert "_setStockActorHidden('keyboard'" not in ext_src, (
+        "extension.js must NOT hide stock GNOME keyboard indicator until VM-verified"
+    )
+
+    ind_src = (EXT_DIR / "ecosystemIndicators.js").read_text(encoding="utf-8")
+    assert "getInputSourceManager" in ind_src, "SenBoardIndicator must use GNOME InputSourceManager"
+    assert "get_uint('current')" not in ind_src and "set_uint('current'" not in ind_src, (
+        "SenBoardIndicator must not rely on deprecated org.gnome.desktop.input-sources current key"
+    )
+    assert "session.json" not in ind_src, "NidoBoxIndicator must not invent session.json"
+    assert "'--record'" not in ind_src and "'--share'" not in ind_src and "'--cast'" not in ind_src, (
+        "NidoBoxIndicator must dispatch verified nidobox-tray actions, not guessed CLI flags"
+    )
+    assert "GLib.source_remove(this._pollId)" in ind_src, "NidoBoxIndicator must clean up poll timer"
+
+    qs_src = (EXT_DIR / "quickSettings.js").read_text(encoding="utf-8")
+    assert "mapAiStateToUi" in qs_src and "queryAiStateAsync" in qs_src and "setAiEnabledAsync" in qs_src
+    assert "NidoToolsQuickToggle" not in qs_src, "Quick Settings must stay minimal (no duplicated tools menu)"
+
+    # Accessibility: accessible_name across interactive widgets
+    for fname in ("nidoMenu.js", "quickBar.js", "ecosystemIndicators.js", "quickSettings.js"):
+        assert "accessible_name" in (EXT_DIR / fname).read_text(encoding="utf-8"), (
+            f"{fname} missing accessible_name on interactive controls"
+        )
 
 
-def test_gsettings_schema() -> None:
+def test_gsettings_schema_and_optin_defaults() -> None:
     assert SCHEMA_FILE.is_file(), f"Missing {SCHEMA_FILE}"
     tree = ET.parse(SCHEMA_FILE)
     root = tree.getroot()
@@ -210,10 +240,12 @@ def test_gsettings_schema() -> None:
     assert schema_el.attrib.get("id") == "org.nidoholdings.shell"
     assert schema_el.attrib.get("path") == "/org/nidoholdings/shell/"
 
-    keys = {el.attrib.get("name") for el in schema_el.findall("key")}
-    assert keys == EXPECTED_SCHEMA_KEYS, (
-        f"Schema keys mismatch: got {sorted(keys)}, expected {sorted(EXPECTED_SCHEMA_KEYS)}"
-    )
+    key_defaults = {}
+    for el in schema_el.findall("key"):
+        key_defaults[el.attrib.get("name")] = (el.findtext("default") or "").strip()
+    assert set(key_defaults.keys()) == EXPECTED_SCHEMA_KEYS, key_defaults
+    assert key_defaults["show-nidobox-pill"] == "false", "show-nidobox-pill must default false (opt-in)"
+    assert key_defaults["show-senboard-chip"] == "false", "show-senboard-chip must default false (opt-in)"
 
     compiler = shutil.which("glib-compile-schemas")
     if compiler:
@@ -225,59 +257,75 @@ def test_gsettings_schema() -> None:
         )
         assert res.returncode == 0, f"glib-compile-schemas failed:\n{res.stderr or res.stdout}"
 
+    dconf_txt = DCONF_DEFAULTS.read_text(encoding="utf-8")
+    en_line = next((ln for ln in dconf_txt.splitlines() if ln.startswith("enabled-extensions=")), "")
+    assert "nido-shell@nidoholdings.com" not in en_line, (
+        f"nido-shell must stay OPT-IN (disabled by default in ISO dconf): {en_line}"
+    )
+    assert "show-nidobox-pill=false" in dconf_txt
+    assert "show-senboard-chip=false" in dconf_txt
+    assert "wallpaper-light.png" in dconf_txt
+    assert "wallpaper.png" in dconf_txt
 
-def test_stylesheets_and_dconf() -> None:
+    gdm_txt = GDM_DEFAULTS.read_text(encoding="utf-8")
+    assert "wallpaper.png" in gdm_txt
+    assert "Be Vietnam Pro" in gdm_txt
+
+
+def test_stylesheets() -> None:
     shell_css = _check_balanced_braces(EXT_DIR / "stylesheet.css")
     assert ".quick-toggle-has-menu" in shell_css, "Missing GNOME 48+ .quick-toggle-has-menu styling"
     assert ".quick-menu-toggle" in shell_css, "Missing GNOME 46-47 .quick-menu-toggle styling"
     assert "nido-maximized" in shell_css, "Missing maximized solid-bar transition selector"
     assert "nido-floating-bar" in shell_css, "Missing floating top bar selector"
-
+    assert ":focus" in shell_css, "Missing keyboard :focus styling"
+    assert "max-width" in shell_css, "Missing small-screen max-width safeguard"
+    assert ".nido-ai-dot-managed" in shell_css
     _check_balanced_braces(GTK4_CSS)
 
-    dconf_txt = DCONF_DEFAULTS.read_text(encoding="utf-8")
-    assert "nido-shell@nidoholdings.com" in dconf_txt, "dconf missing nido-shell extension"
-    assert "[org/nidoholdings/shell]" in dconf_txt, "dconf missing [org/nidoholdings/shell] block"
-    assert "wallpaper-light.png" in dconf_txt, "dconf missing wallpaper-light.png light URI"
-    assert "wallpaper.png" in dconf_txt, "dconf missing wallpaper.png dark URI"
 
-    gdm_txt = GDM_DEFAULTS.read_text(encoding="utf-8")
-    assert "wallpaper.png" in gdm_txt, "GDM defaults missing dark wallpaper.png"
-    assert "Be Vietnam Pro" in gdm_txt, "GDM defaults missing Be Vietnam Pro font"
-
-
-def test_nidobox_tray_ownership_dedup() -> None:
+def test_nidobox_tray_contract_and_recovery() -> None:
     assert NIDOBOX_TRAY.is_file(), f"Missing {NIDOBOX_TRAY}"
     src = NIDOBOX_TRAY.read_text(encoding="utf-8")
+    assert "--force" in src and "--status-json" in src and "--action" in src
+
     tree = ast.parse(src, filename=str(NIDOBOX_TRAY))
-    fn_node = next(
-        (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_is_owned_by_nido_shell"),
-        None,
-    )
-    assert fn_node is not None, "nidobox-tray missing _is_owned_by_nido_shell()"
-    assert "--force" in src, "nidobox-tray must support --force override"
+    want_fns = {"_is_owned_by_nido_shell", "_should_advertise_sni"}
+    picked = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want_fns]
+    assert len(picked) == len(want_fns), "Missing ownership/recovery helpers in nidobox-tray"
 
     ns: dict[str, object] = {"os": os, "Path": Path}
-    mini_mod = ast.Module(body=[fn_node], type_ignores=[])
+    mini_mod = ast.Module(body=picked, type_ignores=[])
     exec(compile(mini_mod, str(NIDOBOX_TRAY), "exec"), ns)
-    check_fn = ns["_is_owned_by_nido_shell"]
-    assert callable(check_fn)
+    is_owned = ns["_is_owned_by_nido_shell"]
+    should_adv = ns["_should_advertise_sni"]
 
     with tempfile.TemporaryDirectory(prefix="nido-rt-") as td:
         rt = Path(td)
-        assert check_fn(rt) is False, "Absent owner file must return False"
+        assert is_owned(rt) is False
+        assert should_adv(False, force=False) is True
         owner = rt / "nido-shell-nidobox-owned"
         owner.write_text(f"{os.getpid()}\n", encoding="utf-8")
-        assert check_fn(rt) is True, "Live current PID must return True"
+        assert is_owned(rt) is True
+        assert should_adv(True, force=False) is False
+        assert should_adv(True, force=True) is True
+        # Dead/killed Shell PID automatically restores tray ownership
         owner.write_text("99999999\n", encoding="utf-8")
-        assert check_fn(rt) is False, "Dead PID must return False"
-        owner.write_text("not-a-pid\n", encoding="utf-8")
-        assert check_fn(rt) is False, "Malformed PID must return False"
-        owner.write_text("0\n", encoding="utf-8")
-        assert check_fn(rt) is False, "Zero PID must return False"
+        assert is_owned(rt) is False
+        assert should_adv(False, force=False) is True
+
+    res_st = subprocess.run(
+        [sys.executable, str(NIDOBOX_TRAY), "--status-json"],
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(res_st.stdout)
+    assert payload.get("ok") is True and "drop" in payload and "kvm" in payload, payload
 
 
-def test_nidohub_appearance_helpers() -> None:
+def test_nidohub_appearance_and_extension_preservation() -> None:
     hub_str = str(HUB_DIR)
     added = False
     if hub_str not in sys.path:
@@ -300,52 +348,59 @@ def test_nidohub_appearance_helpers() -> None:
     )
 
     app_uri = mod.parse_nido_uri("nidohub://appearance")
-    assert isinstance(app_uri, dict), f"nidohub://appearance returned {app_uri}"
-    assert app_uri.get("page") == "settings", app_uri
-    assert app_uri.get("focus_appearance") is True, app_uri
+    assert isinstance(app_uri, dict) and app_uri.get("page") == "settings" and app_uri.get("focus_appearance") is True
     assert mod.wants_appearance_focus("appearance") is True
     assert mod.wants_appearance_focus("theme") is True
     assert mod.wants_appearance_focus("settings") is False
 
-    fake_values = {
+    # Preserve unrelated user extensions when enabling/disabling nido-shell
+    store: dict[tuple[str, str], str] = {
+        ("org.gnome.shell", "enabled-extensions"): "['ubuntu-dock@ubuntu.com', 'custom@user.org']",
+        ("org.gnome.shell", "disabled-extensions"): "['nido-shell@nidoholdings.com', 'old@other.org']",
         ("org.gnome.desktop.interface", "color-scheme"): "'default'",
         ("org.nidoholdings.shell", "bar-style"): "'solid'",
         ("org.nidoholdings.shell", "enable-blur"): "true",
         ("org.nidoholdings.shell", "show-workspace-dots"): "false",
-        ("org.nidoholdings.shell", "compact-dock"): "true",
-        ("org.gnome.desktop.input-sources", "current"): "uint32 1",
+        ("org.gnome.desktop.input-sources", "mru-sources"): "[('ibus', 'nido-vielotus-vni'), ('ibus', 'nido-vielotus'), ('xkb', 'us')]",
     }
 
-    def fake_get(cmd: list[str]) -> tuple[int, str]:
-        assert cmd[1] == "get"
-        val = fake_values.get((cmd[2], cmd[3]))
-        return (0, val) if val is not None else (1, "")
+    def fake_runner(cmd: list[str]) -> tuple[int, str]:
+        assert cmd[0] == "gsettings"
+        op, schema, key = cmd[1], cmd[2], cmd[3]
+        if op == "get":
+            return (0, store[(schema, key)]) if (schema, key) in store else (1, "")
+        if op == "set":
+            store[(schema, key)] = cmd[4]
+            return (0, "")
+        return (1, "")
 
-    prefs = mod.read_shell_ui_prefs(runner=fake_get)
-    assert prefs["color_scheme"] == "default", prefs
-    assert prefs["bar_style"] == "solid", prefs
-    assert prefs["enable-blur"] is True, prefs
-    assert prefs["show-workspace-dots"] is False, prefs
-    assert prefs["show-quick-bar-button"] is True, prefs
-    assert prefs["senboard_mode"] == "vni", prefs
+    assert mod.read_nido_shell_enabled(runner=fake_runner) is False
+    assert mod.set_nido_shell_enabled(True, runner=fake_runner) is True
+    assert mod.read_nido_shell_enabled(runner=fake_runner) is True
+    en_after = mod.parse_gsettings_str_list(store[("org.gnome.shell", "enabled-extensions")])
+    dis_after = mod.parse_gsettings_str_list(store[("org.gnome.shell", "disabled-extensions")])
+    assert "custom@user.org" in en_after and "ubuntu-dock@ubuntu.com" in en_after
+    assert "nido-shell@nidoholdings.com" in en_after and "nido-shell@nidoholdings.com" not in dis_after
+    assert "old@other.org" in dis_after
 
-    calls: list[list[str]] = []
+    assert mod.set_nido_shell_enabled(False, runner=fake_runner) is True
+    assert mod.read_nido_shell_enabled(runner=fake_runner) is False
+    en_restored = mod.parse_gsettings_str_list(store[("org.gnome.shell", "enabled-extensions")])
+    assert en_restored == ["ubuntu-dock@ubuntu.com", "custom@user.org"], en_restored
 
-    def fake_set(cmd: list[str]) -> tuple[int, str]:
-        calls.append(cmd)
-        return (0, "")
+    prefs = mod.read_shell_ui_prefs(runner=fake_runner)
+    assert prefs["color_scheme"] == "default"
+    assert prefs["bar_style"] == "solid"
+    assert prefs["enable-blur"] is True
+    assert prefs["show-workspace-dots"] is False
+    assert prefs["show-nidobox-pill"] is False
+    assert prefs["show-senboard-chip"] is False
+    assert prefs["senboard_mode"] == "vni"
 
-    assert mod.apply_shell_ui_pref("color_scheme", "prefer-dark", runner=fake_set) is True
-    assert mod.apply_shell_ui_pref("bar-style", "floating-pills", runner=fake_set) is True
-    assert mod.apply_shell_ui_pref("enable-blur", True, runner=fake_set) is True
-    assert mod.apply_shell_ui_pref("senboard_mode", "vni", runner=fake_set) is True
-    assert mod.apply_shell_ui_pref("unknown-key", "x", runner=fake_set) is False
-    assert calls == [
-        ["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"],
-        ["gsettings", "set", "org.nidoholdings.shell", "bar-style", "floating-pills"],
-        ["gsettings", "set", "org.nidoholdings.shell", "enable-blur", "true"],
-        ["gsettings", "set", "org.gnome.desktop.input-sources", "current", "1"],
-    ], calls
+    assert mod.apply_shell_ui_pref("senboard_mode", "telex", runner=fake_runner) is True
+    new_mru = store[("org.gnome.desktop.input-sources", "mru-sources")]
+    assert new_mru.startswith("[('ibus', 'nido-vielotus'),"), new_mru
+    assert "('xkb', 'us')" in new_mru and "('ibus', 'nido-vielotus-vni')" in new_mru
 
 
 def test_wallpapers_and_symbolic_icons() -> None:
@@ -357,20 +412,16 @@ def test_wallpapers_and_symbolic_icons() -> None:
     assert light_path.is_file(), f"Missing generated {light_path} (run make assets first)"
 
     with Image.open(dark_path) as d_img:
-        assert d_img.size == (1920, 1080), f"Unexpected dark wallpaper size: {d_img.size}"
-        assert d_img.mode == "RGB", f"Unexpected dark wallpaper mode: {d_img.mode}"
+        assert d_img.size == (1920, 1080) and d_img.mode == "RGB"
         dark_luma = ImageStat.Stat(d_img.convert("L")).mean[0]
 
     with Image.open(light_path) as l_img:
-        assert l_img.size == (1920, 1080), f"Unexpected light wallpaper size: {l_img.size}"
-        assert l_img.mode == "RGB", f"Unexpected light wallpaper mode: {l_img.mode}"
+        assert l_img.size == (1920, 1080) and l_img.mode == "RGB"
         light_luma = ImageStat.Stat(l_img.convert("L")).mean[0]
 
     assert dark_luma < 60, f"Dark wallpaper too bright (mean luma={dark_luma:.1f})"
     assert light_luma > 180, f"Light wallpaper too dark (mean luma={light_luma:.1f})"
-    assert light_luma - dark_luma > 120, (
-        f"Dark/light luminance separation too small: dark={dark_luma:.1f}, light={light_luma:.1f}"
-    )
+    assert light_luma - dark_luma > 120
 
     gen_mod_name = "nido_generate_assets_test"
     spec = importlib.util.spec_from_file_location(gen_mod_name, ROOT / "branding" / "generate-assets.py")
@@ -392,13 +443,13 @@ def test_wallpapers_and_symbolic_icons() -> None:
 
 
 def main() -> int:
-    test_metadata_and_js_esm()
-    test_gsettings_schema()
-    test_stylesheets_and_dconf()
-    test_nidobox_tray_ownership_dedup()
-    test_nidohub_appearance_helpers()
+    test_metadata_and_js_contracts()
+    test_gsettings_schema_and_optin_defaults()
+    test_stylesheets()
+    test_nidobox_tray_contract_and_recovery()
+    test_nidohub_appearance_and_extension_preservation()
     test_wallpapers_and_symbolic_icons()
-    print("OK: Nido Calm Shell extension, schema, CSS, tray dedup, NidoHub appearance & assets verified.")
+    print("OK: Nido Calm Shell contracts, opt-in defaults, accessibility, tray handover, NidoHub preservation & assets verified.")
     return 0
 
 

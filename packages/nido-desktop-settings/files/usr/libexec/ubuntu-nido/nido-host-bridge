@@ -14,8 +14,10 @@ resolve_hub_bin() {
 
 launch_hub_arg() {
   local arg="$1"
-  local hub_bin
-  hub_bin="$(resolve_hub_bin)"
+  local hub_bin=""
+  if [ "${NIDO_HOST_HUB_BIN:-}" != "none" ]; then
+    hub_bin="$(resolve_hub_bin)"
+  fi
   if [ -n "$hub_bin" ]; then
     if [ "${NIDO_HOST_BRIDGE_SYNC:-0}" = "1" ]; then
       "$hub_bin" "$arg"
@@ -421,13 +423,56 @@ cmd_ai_state() {
   _run_ai_policy_python "ai-state"
 }
 
+cmd_ai_set() {
+  local raw="${1:-}"
+  local norm=""
+  case "$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')" in
+    1|true|on|yes) norm="true" ;;
+    0|false|off|no) norm="false" ;;
+    *)
+      printf '%s\n' '{"ok":false,"error":"invalid_enabled_arg","message":"Pass true or false to ai-set."}'
+      return 2
+      ;;
+  esac
+
+  local hub_bin=""
+  if [ "${NIDO_HOST_HUB_BIN:-}" != "none" ]; then
+    hub_bin="$(resolve_hub_bin)"
+  fi
+  local script_dir repo_core
+  script_dir="$(cd "$(dirname "$0")" && pwd)"
+  repo_core="${script_dir}/../../../../../nido-hub/files/usr/lib/nido-hub/core_api.py"
+
+  local core_restart=""
+  local py_restart=""
+  if [ "${NIDOAI_NO_SYSTEMD_WAKE:-0}" != "1" ]; then
+    core_restart="--core-restart-service"
+    py_restart="--restart-service"
+  fi
+
+  if [ -n "$hub_bin" ]; then
+    if [ "${NIDO_TEST_FORCE_HOST_WRAPPER:-0}" = "1" ] || [ -x "$hub_bin" ]; then
+      exec "$hub_bin" --core-json ai-set --enabled "$norm" --core-home "${HOME:-}" ${core_restart:+"$core_restart"}
+    fi
+  fi
+
+  if [ -f "$repo_core" ]; then
+    exec python3 "$repo_core" ai-set --enabled "$norm" --home "${HOME:-}" ${py_restart:+"$py_restart"}
+  fi
+
+  printf '%s\n' '{"ok":false,"error":"hub_unavailable","message":"NidoHub core API unavailable."}'
+  return 2
+}
+
 cmd_wake_ai() {
   _run_ai_policy_python "wake-ai"
 }
 
 cmd_open_ai_settings() {
-  local hub_bin
-  hub_bin="$(resolve_hub_bin)"
+  local hub_bin=""
+  if [ "${NIDO_HOST_HUB_BIN:-}" != "none" ]; then
+    hub_bin="$(resolve_hub_bin)"
+  fi
   if [ -n "$hub_bin" ]; then
     if [ "${NIDO_HOST_BRIDGE_SYNC:-0}" = "1" ]; then
       "$hub_bin" --page settings
@@ -562,7 +607,26 @@ txt = open(sys.argv[1]).read()
 assert "report-crash --app nidobox --stack-stdin" in txt and "Traceback: Boom" in txt, txt
 ' "$td/fake-telemetry.out"
 
-  echo "nido-host-bridge self-test passed (5 assertions)."
+  # 6. ai-set unified Core delegation (toggle personal + fail-closed malformed policy)
+  NIDO_HOST_HUB_BIN=none NIDO_TEST_MANAGED_POLICY="$td/sys/no-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
+    XDG_CONFIG_HOME="$td/cfg_base" HOME="$td/aihome" NIDOAI_HOME="$td/aigw" NIDOAI_NO_SYSTEMD_WAKE=1 \
+    bash "$0" ai-set false > "$td/ais_off.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True and d["aiEnabled"] is False and d["state"]["reason"] == "user_policy_disabled", d' "$td/ais_off.json"
+
+  NIDO_HOST_HUB_BIN=none NIDO_TEST_MANAGED_POLICY="$td/sys/no-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
+    XDG_CONFIG_HOME="$td/cfg_base" HOME="$td/aihome" NIDOAI_HOME="$td/aigw" NIDOAI_NO_SYSTEMD_WAKE=1 \
+    bash "$0" ai-set true > "$td/ais_on.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True and d["aiEnabled"] is True, d' "$td/ais_on.json"
+
+  if NIDO_HOST_HUB_BIN=none NIDO_TEST_MANAGED_POLICY="$td/sys/bad-mpol.json" NIDO_TEST_AI_DISABLED_MARKER="$td/sys/no-marker" \
+     XDG_CONFIG_HOME="$td/cfg_base" HOME="$td/aihome" NIDOAI_HOME="$td/aigw" NIDOAI_NO_SYSTEMD_WAKE=1 \
+     bash "$0" ai-set true > "$td/ais_bad.json"; then
+    echo "Expected ai-set true to fail closed on malformed managed-policy.json" >&2
+    return 1
+  fi
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["error"] == "ai_policy_locked" and d["aiEnabled"] is False, d' "$td/ais_bad.json"
+
+  echo "nido-host-bridge self-test passed (6 assertions)."
 }
 
 case "${1:-}" in
@@ -573,6 +637,10 @@ case "${1:-}" in
   ai-state)
     shift
     cmd_ai_state "$@"
+    ;;
+  ai-set)
+    shift
+    cmd_ai_set "$@"
     ;;
   wake-ai)
     shift
@@ -595,7 +663,7 @@ case "${1:-}" in
     ;;
   --help|-h)
     cat <<'EOF'
-Usage: nido-host-bridge <status|ai-state|wake-ai|open-ai-settings|open-updates [app]|report-crash [args...]|--self-test>
+Usage: nido-host-bridge <status|ai-state|ai-set <true|false>|wake-ai|open-ai-settings|open-updates [app]|report-crash [args...]|--self-test>
 EOF
     ;;
   *)

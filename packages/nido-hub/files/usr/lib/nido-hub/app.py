@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime
 import html
 import importlib
@@ -25,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.10"
+NIDO_HUB_VERSION = "0.3.11"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -301,6 +302,7 @@ def parse_nido_uri(raw: str | None) -> dict[str, Any] | None:
     return {"page": "settings", "focus_fleet": False, "onboarding": False, "focus_browser": False, "focus_updates": False, "focus_update_app": ""}
 
 
+NIDO_SHELL_UUID = "nido-shell@nidoholdings.com"
 NIDO_SHELL_SCHEMA = "org.nidoholdings.shell"
 _SHELL_BOOL_KEYS = (
     "enable-blur",
@@ -314,17 +316,133 @@ _SHELL_BOOL_KEYS = (
 )
 
 
+def parse_gsettings_str_list(raw: str) -> list[str]:
+    """Parse GSettings string-array output (`@as [...]` or `[...]`) safely."""
+    text = (raw or "").strip()
+    if text.startswith("@as "):
+        text = text[4:].strip()
+    if not text:
+        return []
+    try:
+        parsed = ast.literal_eval(text)
+    except (SyntaxError, ValueError):
+        return []
+    if not isinstance(parsed, (list, tuple)):
+        return []
+    return [str(x).strip() for x in parsed if isinstance(x, str) and str(x).strip()]
+
+
+def _format_gsettings_str_list(items: list[str]) -> str:
+    return "[" + ", ".join(repr(str(x)) for x in items) + "]"
+
+
+def _parse_gsettings_input_sources(raw: str) -> list[tuple[str, str]]:
+    text = (raw or "").strip()
+    if text.startswith("@a(ss) "):
+        text = text[len("@a(ss) ") :].strip()
+    if not text:
+        return []
+    try:
+        parsed = ast.literal_eval(text)
+    except (SyntaxError, ValueError):
+        return []
+    if not isinstance(parsed, (list, tuple)):
+        return []
+    out: list[tuple[str, str]] = []
+    for item in parsed:
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) == 2
+            and isinstance(item[0], str)
+            and isinstance(item[1], str)
+        ):
+            out.append((item[0], item[1]))
+    return out
+
+
+def _format_gsettings_input_sources(items: list[tuple[str, str]]) -> str:
+    return "[" + ", ".join(f"('{kind}', '{ident}')" for kind, ident in items) + "]"
+
+
+def _gsettings_run(cmd: list[str], runner: Any = None) -> tuple[int, str]:
+    try:
+        if runner is not None:
+            rc, out = runner(cmd)
+            return int(rc), str(out or "").strip()
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5, check=False)
+        return res.returncode, res.stdout.strip()
+    except Exception:
+        return 1, ""
+
+
+def read_nido_shell_enabled(runner: Any = None) -> bool:
+    """Return True only when nido-shell@nidoholdings.com is enabled and not disabled in GNOME Shell."""
+    gs = shutil.which("gsettings") if runner is None else "gsettings"
+    if not gs:
+        return False
+    rc_en, out_en = _gsettings_run([gs, "get", "org.gnome.shell", "enabled-extensions"], runner=runner)
+    rc_dis, out_dis = _gsettings_run([gs, "get", "org.gnome.shell", "disabled-extensions"], runner=runner)
+    enabled_list = parse_gsettings_str_list(out_en) if rc_en == 0 else []
+    disabled_list = parse_gsettings_str_list(out_dis) if rc_dis == 0 else []
+    return NIDO_SHELL_UUID in enabled_list and NIDO_SHELL_UUID not in disabled_list
+
+
+def set_nido_shell_enabled(enabled: bool, runner: Any = None) -> bool:
+    """Enable or disable nido-shell@nidoholdings.com while preserving all user extensions."""
+    gs = shutil.which("gsettings") if runner is None else "gsettings"
+    if not gs:
+        return False
+
+    if runner is None:
+        ge = shutil.which("gnome-extensions")
+        if ge:
+            subprocess.run(
+                [ge, "enable" if enabled else "disable", NIDO_SHELL_UUID],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+
+    rc_en, out_en = _gsettings_run([gs, "get", "org.gnome.shell", "enabled-extensions"], runner=runner)
+    enabled_list = parse_gsettings_str_list(out_en) if rc_en == 0 else []
+    rc_dis, out_dis = _gsettings_run([gs, "get", "org.gnome.shell", "disabled-extensions"], runner=runner)
+    disabled_list = parse_gsettings_str_list(out_dis) if rc_dis == 0 else []
+
+    if enabled:
+        new_enabled = list(enabled_list)
+        if NIDO_SHELL_UUID not in new_enabled:
+            new_enabled.append(NIDO_SHELL_UUID)
+        new_disabled = [x for x in disabled_list if x != NIDO_SHELL_UUID]
+    else:
+        new_enabled = [x for x in enabled_list if x != NIDO_SHELL_UUID]
+        new_disabled = disabled_list
+
+    rc1, _ = _gsettings_run(
+        [gs, "set", "org.gnome.shell", "enabled-extensions", _format_gsettings_str_list(new_enabled)],
+        runner=runner,
+    )
+    rc2 = 0
+    if NIDO_SHELL_UUID in disabled_list or (enabled and rc_dis == 0):
+        rc2, _ = _gsettings_run(
+            [gs, "set", "org.gnome.shell", "disabled-extensions", _format_gsettings_str_list(new_disabled)],
+            runner=runner,
+        )
+    return rc1 == 0 and rc2 == 0
+
+
 def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
     """Read current Nido Shell & desktop appearance preferences safely (cross-platform defaults)."""
     prefs: dict[str, Any] = {
+        "nido_shell_enabled": False,
         "color_scheme": "prefer-dark",
         "bar_style": "floating-pills",
         "enable-blur": False,
         "show-workspace-dots": True,
         "show-quick-bar-button": True,
-        "show-quick-create": True,
-        "show-nidobox-pill": True,
-        "show-senboard-chip": True,
+        "show-quick-create": False,
+        "show-nidobox-pill": False,
+        "show-senboard-chip": False,
         "show-ai-quick-toggle": True,
         "compact-dock": True,
         "senboard_mode": "telex",
@@ -334,14 +452,10 @@ def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
         return prefs
 
     def _get(schema: str, key: str) -> str:
-        try:
-            if runner is not None:
-                rc, out = runner([gs, "get", schema, key])
-                return str(out).strip() if rc == 0 else ""
-            res = subprocess.run([gs, "get", schema, key], capture_output=True, text=True, timeout=2.0, check=False)
-            return res.stdout.strip() if res.returncode == 0 else ""
-        except Exception:
-            return ""
+        rc, out = _gsettings_run([gs, "get", schema, key], runner=runner)
+        return out if rc == 0 else ""
+
+    prefs["nido_shell_enabled"] = read_nido_shell_enabled(runner=runner)
 
     cs = _get("org.gnome.desktop.interface", "color-scheme").strip("'\"")
     if cs in {"prefer-dark", "default", "prefer-light"}:
@@ -353,14 +467,22 @@ def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
         val = _get(NIDO_SHELL_SCHEMA, k).lower()
         if val in {"true", "false"}:
             prefs[k] = val == "true"
-    cur_raw = _get("org.gnome.desktop.input-sources", "current")
-    if cur_raw.endswith("1"):
-        prefs["senboard_mode"] = "vni"
+
+    mru_sources = _parse_gsettings_input_sources(_get("org.gnome.desktop.input-sources", "mru-sources"))
+    if not mru_sources:
+        mru_sources = _parse_gsettings_input_sources(_get("org.gnome.desktop.input-sources", "sources"))
+    for _kind, ident in mru_sources:
+        low_id = ident.lower()
+        if "vielotus" in low_id:
+            prefs["senboard_mode"] = "vni" if "vni" in low_id else "telex"
+            break
     return prefs
 
 
 def apply_shell_ui_pref(key: str, value: Any, runner: Any = None) -> bool:
     """Persist a single Nido Shell, color-scheme, or SenBoard preference via gsettings."""
+    if key == "nido_shell_enabled":
+        return set_nido_shell_enabled(bool(value), runner=runner)
     gs = shutil.which("gsettings") if runner is None else "gsettings"
     if not gs:
         return False
@@ -374,18 +496,18 @@ def apply_shell_ui_pref(key: str, value: Any, runner: Any = None) -> bool:
     elif key in _SHELL_BOOL_KEYS:
         cmd = [gs, "set", NIDO_SHELL_SCHEMA, key, "true" if bool(value) else "false"]
     elif key == "senboard_mode":
-        idx = "1" if str(value).lower() == "vni" else "0"
-        cmd = [gs, "set", "org.gnome.desktop.input-sources", "current", idx]
+        target = ("ibus", "nido-vielotus-vni") if str(value).lower() == "vni" else ("ibus", "nido-vielotus")
+        rc_m, out_m = _gsettings_run([gs, "get", "org.gnome.desktop.input-sources", "mru-sources"], runner=runner)
+        cur_list = _parse_gsettings_input_sources(out_m) if rc_m == 0 else []
+        if not cur_list:
+            rc_s, out_s = _gsettings_run([gs, "get", "org.gnome.desktop.input-sources", "sources"], runner=runner)
+            cur_list = _parse_gsettings_input_sources(out_s) if rc_s == 0 else [("ibus", "nido-vielotus"), ("ibus", "nido-vielotus-vni"), ("xkb", "us")]
+        ordered = [target, *[src for src in cur_list if src != target]]
+        cmd = [gs, "set", "org.gnome.desktop.input-sources", "mru-sources", _format_gsettings_input_sources(ordered)]
     else:
         return False
-    try:
-        if runner is not None:
-            rc, _ = runner(cmd)
-            return rc == 0
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5, check=False)
-        return res.returncode == 0
-    except Exception:
-        return False
+    rc, _ = _gsettings_run(cmd, runner=runner)
+    return rc == 0
 
 
 def probe_hardware_drivers(
@@ -2387,6 +2509,11 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
         "--core-mark-completed",
         action="store_true",
         help="Mark onboarding completed when running `--core-json ai-set`",
+    )
+    parser.add_argument(
+        "--core-restart-service",
+        action="store_true",
+        help="Restart gateway service and sync automations during `--core-json ai-set`",
     )
     parser.add_argument(
         "--core-panel",
@@ -6236,6 +6363,16 @@ def run_gtk_app(
                         pass
 
                 style_grp = _make_group(title="Giao diện & Thanh menu")
+                shell_optin_row = _make_plain_row(
+                    Adw.SwitchRow(),
+                    "Thanh menu Nido Calm Shell (Thử nghiệm)",
+                    "Giữ nguyên các tiện ích GNOME khác; có thể tắt bất cứ lúc nào.",
+                )
+                restore_stock_btn = Gtk.Button(label=tr("Khôi phục giao diện gốc"), valign=Gtk.Align.CENTER)
+                restore_stock_btn.add_css_class("nido-choice-tile")
+                shell_optin_row.add_suffix(restore_stock_btn)
+                style_grp.add(shell_optin_row)
+
                 theme_row = _make_plain_row(Adw.ActionRow(), "Chế độ màu")
                 theme_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
                 btn_theme_dark = Gtk.Button(label=tr("Tối"))
@@ -6262,11 +6399,10 @@ def run_gtk_app(
                 for sk, stitle in (
                     ("enable-blur", "Mờ nền kính"),
                     ("show-workspace-dots", "Chấm không gian"),
-                    ("show-quick-bar-button", "Nút tìm nhanh (Super+K)"),
-                    ("show-quick-create", "Tạo nhanh NidoOffice"),
-                    ("show-nidobox-pill", "NidoBox trên thanh menu"),
-                    ("show-senboard-chip", "Chỉ báo SenBoard"),
+                    ("show-quick-bar-button", "Tìm nhanh (Super+K)"),
                     ("show-ai-quick-toggle", "Nút NidoAI trong menu nhanh"),
+                    ("show-nidobox-pill", "NidoBox trên thanh menu (Thử nghiệm)"),
+                    ("show-senboard-chip", "Chỉ báo SenBoard phụ (Thử nghiệm)"),
                     ("compact-dock", "Dock gọn nổi"),
                 ):
                     sw_r = _make_plain_row(Adw.SwitchRow(), stitle)
@@ -6287,7 +6423,7 @@ def run_gtk_app(
                     ("NidoOffice", "x-office-document-symbolic", lambda: _spawn_tool_detached(["nidooffice-desktop"])),
                     ("NidoBox", "applets-screenshooter-symbolic", lambda: _spawn_tool_detached(["nidobox"])),
                     ("SenBoard", "input-keyboard-symbolic", lambda: _spawn_tool_detached(["nido-vielotus-settings"])),
-                    (tr("Khôi phục"), "document-revert-symbolic", lambda: settings_section_cb[0]("recovery") if settings_section_cb[0] else None),
+                    (tr("Kiểm tra & khôi phục"), "document-revert-symbolic", lambda: settings_section_cb[0]("recovery") if settings_section_cb[0] else None),
                 ):
                     ebtn = Gtk.Button()
                     ebtn.add_css_class("nido-eco-tile")
@@ -6308,6 +6444,12 @@ def run_gtk_app(
                     _shell_prefs_syncing[0] = True
                     try:
                         cur = read_shell_ui_prefs()
+                        shell_on = bool(cur.get("nido_shell_enabled", False))
+                        shell_optin_row.set_active(shell_on)
+                        restore_stock_btn.set_sensitive(shell_on)
+                        bar_row.set_sensitive(shell_on)
+                        bar_items_grp.set_sensitive(shell_on)
+
                         is_dark = cur["color_scheme"] == "prefer-dark"
                         is_pills = cur["bar_style"] != "solid"
                         for btn_w, active in (
@@ -6324,6 +6466,21 @@ def run_gtk_app(
                             sw_w.set_active(bool(cur.get(sk, False)))
                     finally:
                         _shell_prefs_syncing[0] = False
+
+                def _on_shell_optin_changed(widget: Any, _pspec: Any) -> None:
+                    if _shell_prefs_syncing[0]:
+                        return
+                    set_nido_shell_enabled(bool(widget.get_active()))
+                    _refresh_appearance_panel()
+
+                def _restore_stock_shell() -> None:
+                    set_nido_shell_enabled(False)
+                    apply_shell_ui_pref("show-nidobox-pill", False)
+                    apply_shell_ui_pref("show-senboard-chip", False)
+                    _refresh_appearance_panel()
+
+                shell_optin_row.connect("notify::active", _on_shell_optin_changed)
+                restore_stock_btn.connect("clicked", lambda _b: _restore_stock_shell())
 
                 def _set_theme(val: str) -> None:
                     apply_shell_ui_pref("color_scheme", val)
@@ -9747,13 +9904,6 @@ def run_gtk_app(
                 )
                 ob_quick_bar.append(
                     _make_ob_pair(
-                        "Thanh menu", "Nổi", "Liền",
-                        _ob_init_prefs["bar_style"] != "solid",
-                        lambda is_pills: apply_shell_ui_pref("bar-style", "floating-pills" if is_pills else "solid"),
-                    )
-                )
-                ob_quick_bar.append(
-                    _make_ob_pair(
                         "SenBoard", "Telex", "VNI",
                         _ob_init_prefs["senboard_mode"] != "vni",
                         lambda is_telex: apply_shell_ui_pref("senboard_mode", "telex" if is_telex else "vni"),
@@ -10622,13 +10772,20 @@ def main() -> int:
             core_argv.extend(["--enabled", args.core_enabled])
         if args.core_mark_completed:
             core_argv.append("--mark-completed")
+        if args.core_restart_service:
+            core_argv.append("--restart-service")
         if args.core_panel:
             core_argv.extend(["--panel", args.core_panel])
         if args.core_apps:
             core_argv.extend(["--apps", args.core_apps])
         if args.core_out:
             core_argv.extend(["--out", args.core_out])
-        return int(_lazy_attr("run_core_cli")(core_argv))
+        hub_be = None
+        if args.core_json == "ai-set" and args.core_platform in (None, "linux"):
+            hub_be = NidoHubBackend(
+                home_dir=Path(args.core_home).expanduser() if args.core_home else None
+            )
+        return int(_lazy_attr("run_core_cli")(core_argv, backend=hub_be))
 
     if args.fire_reminder:
         enable_process_anti_dump(allow_portal=False)

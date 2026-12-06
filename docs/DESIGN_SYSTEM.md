@@ -1,21 +1,44 @@
 # NidoOS Design System — **Nido Calm Shell** (Obsidian & Jade Glass)
 
-> Single source of truth for NidoOS desktop visual identity across **GNOME Shell (`46–50`)**, **GDM Login / Lock Screen**, **GTK4 / Libadwaita (`1.9`)**, **NidoHub**, **NidoBox**, **NidoOffice**, and **SenBoard**.
+> Tài liệu thiết kế chuẩn cho **NidoOS Desktop UI** trên **GNOME Shell**, **GDM Login / Lock Screen**, **GTK4 / Libadwaita**, **NidoHub**, **NidoBox**, **NidoOffice**, và **SenBoard**.
+> Xem bảng phân loại mức độ kiểm chứng ở **Mục 0** trước khi đưa bất kỳ thay đổi nào vào ISO mặc định.
 
 ---
 
-## 1. Philosophy & Aesthetic Point of View
+## 0. Trạng thái kiểm chứng thực tế theo bề mặt
 
-- **Calm Obsidian & Jade Glass:** A quiet, cool slate-obsidian canvas paired with restrained jade-teal accents and razor-sharp `1px` specular hairline rims — never flat black `#000000`, never acid-neon green, and zero Ubuntu orange (`#E95420`).
-- **Low-Text Discipline:** Every surface favors recognizable iconography, spatial grouping, and 1–4 word sentence-case labels over explanatory paragraphs.
-- **Native Upstream Longevity:** Built strictly on upstream GNOME Shell (`46–50`) ESM APIs and Libadwaita rather than fighting the platform or bundling heavy third-party extensions.
-- **VM & Low-RAM Graceful:** Crisp translucent glass tints render smoothly at 60fps even on software renderers (`llvmpipe`/`softpipe`); backdrop blur is strictly opt-in and auto-guarded off on software GPUs.
+| Bề mặt | Trạng thái hiện tại | Phạm vi & Giới hạn thực tế |
+|---|---|---|
+| **GDM Login / Lock Screen** | **Đích thiết kế (Stitch)** + đã có dconf (`01-nidoos-logo`) | `01-nidoos-logo` hiện mới đặt logo, theme, font và màu nền qua dconf. Bố cục màn hình đăng nhập trong mockup Stitch là mục tiêu thị giác, **chưa có bằng chứng render thực tế giống mockup**. |
+| **GNOME Shell Extension (`nido-shell@nidoholdings.com`)** | **Đã có mã (opt-in, TẮT mặc định trong ISO)** | Đã thống nhất hợp đồng AI (`nido-host-bridge ai-state/ai-set`), `SenBoard` qua `Keyboard.getInputSourceManager()` (giữ nguyên chỉ báo GNOME gốc), và `NidoBox` qua `nidobox-tray --status-json/--action` + cơ chế tự khôi phục tray. `node --check` chỉ xác minh cú pháp ESM; **chưa chạy thử trên GNOME 46 (`noble`) hay GNOME 50 (`resolute`) trong VM**. Chỉ công bố hỗ trợ chính thức từng phiên bản sau khi chạy kiểm chứng thực tế trên VM. |
+| **Hình nền & biểu tượng SVG (`generate-assets.py`)** | **Đã đạt kiểm thử tĩnh & tạo PNG** | `wallpaper.png` (tối), `wallpaper-light.png` (sáng) `1920×1080` RGB và 5 SVG monochrome đạt kiểm thử kích thước/luma/hicolor. |
+| **NidoHub (`Giao diện` & First-Boot)** | **Đã có mã + kiểm thử helper** | Đọc/ghi cấu hình qua `gsettings`, giữ nguyên toàn bộ extension khác của người dùng khi bật/tắt `nido-shell`, có nút **Khôi phục giao diện gốc**. Chưa kiểm chứng thị giác trực tiếp cửa sổ GTK4/Libadwaita trên VM mới. |
+| **Hợp đồng AI (`Nido Core` + `nido-host-bridge` + `aiStateModel.js`)** | **Đã đạt kiểm thử đối chiếu tự động** | Kiểm thử chung qua `tests/test_ai_policy_parity.py` (14 fixture, `chmod 000`, `ai-set` gồm `managed-proxy`/khóa/thi/hỏng JSON, gateway đang chạy). |
+| **Hợp đồng NidoBox & Tray recovery (`nidobox-tray`)** | **Đã đạt kiểm thử đơn vị** | `collect_nidobox_status`, `--status-json`, và chuyển giao quyền hiển thị động khi `nido-shell` bật/tắt/dừng đột ngột đã có self-test. |
 
 ---
 
-## 2. Color Tokens
+## 1. Phân tách trách nhiệm kiến trúc & Chống trùng lặp UI
 
-### Dark Mode (Default — `prefer-dark`)
+| Lớp | Trách nhiệm duy nhất | Quy tắc an toàn |
+|---|---|---|
+| **GNOME Shell (`nido-shell`)** | Hiển thị trạng thái ngắn và lối tắt thao tác thường dùng. **Opt-in**, mặc định tắt trong ISO cho đến khi VM pass đủ `noble` + `resolute`. | Không tự đọc/ghi `ai-policy.json`, tài khoản hay logic khôi phục. Nếu extension tắt hoặc lỗi, desktop gốc và chỉ báo gốc (bàn phím, tray `nidobox-tray`) tự động hoạt động bình thường. |
+| **NidoHub** | Nơi cấu hình đầy đủ (gồm bật/tắt thử nghiệm Shell + **Khôi phục giao diện gốc**), tài khoản, ứng dụng và Recovery. | Giải thích rõ trạng thái, nguyên nhân lỗi chính sách/hệ thống và bước tiếp theo. |
+| **Nido Core / Host Contract (`nido-host-bridge`)** | Nguồn sự thật duy nhất cho trạng thái AI (`ai-state`), bật/tắt AI (`ai-set`), năng lực ứng dụng và lời gọi hành động. | Shell, Hub và app nhận cùng một kết quả; mọi trạng thái khóa (`managed-proxy`, `exam_mode`, `ai-disabled`, policy hỏng) đều fail-closed. |
+| **Ứng dụng Nido (`NidoOffice`, `NidoBox`, `SenBoard`)** | Thực thi tác vụ chuyên biệt và công bố trạng thái/hành động qua hợp đồng ổn định. | Shell không đoán tham số CLI hay đọc file nội bộ chưa được chuẩn hóa. |
+| **Nido Recovery** | Kiểm tra, sao lưu, sửa chữa và khôi phục độc lập khi Hub hoặc Shell không chạy. | Snapshot Btrfs tiếp tục đi theo luồng pilot riêng. |
+
+### Quy tắc chống trùng lặp giữa các bề mặt Shell
+- **Nido Menu (trái):** Mở ứng dụng & đích đến thường dùng (`NidoHub`, `NidoOffice`, `NidoBox`, `Giao diện`, `Kiểm tra & khôi phục`, `Cài đặt hệ thống`) + khóa/đăng xuất/tắt máy. Không lặp lại danh sách tạo tệp chưa kiểm chứng CLI.
+- **Quick Bar (`Super+K`, giữa):** Tìm kiếm nhanh ứng dụng hệ thống và lối tắt tên thống nhất.
+- **Quick Settings (phải):** Chỉ giữ trạng thái và nút bật/tắt nhanh (`NidoAI`), không nhét menu cấu hình rườm rà.
+- **Tên gọi thống nhất:** Mọi nơi dùng chung một tên (`Giao diện`, `Kiểm tra & khôi phục`, `Chụp & OCR`, `Hỏi NidoAI`).
+
+---
+
+## 2. Color Tokens (Calm Obsidian & Jade Glass)
+
+### Dark Mode (`prefer-dark`)
 
 | Token | Hex / Value | Role |
 |---|---|---|
@@ -24,13 +47,12 @@
 | `bg.raised` | `#192531` | Hover states, secondary interactive tiles, input fields |
 | `border.rim` | `rgba(215, 234, 230, 0.09)` | Crisp `1px` specular hairline around pills, cards, menus |
 | `border.rim-strong` | `rgba(215, 234, 230, 0.16)` | Focused input, elevated modal pill |
-| `accent.primary` | `#14B8A6` | Active focus ring, active pills, dot indicators, checked switches |
+| `accent.primary` | `#14B8A6` | Active focus ring (`2px`), active pills, dot indicators, checked switches |
 | `accent.fill` | `#0D9488` | Solid primary CTA button fill, Quick Settings active toggle |
-| `accent.soft` | `rgba(20, 184, 166, 0.16)` | Tinted chip/badge background |
 | `text.primary` | `#EDF3F2` | Primary headings, labels, active icons |
-| `text.secondary` | `#8FA5A3` | Subtle subtitles, inactive icons, secondary metadata |
+| `text.secondary` | `#8FA5A3` | Subtitles, inactive icons, secondary metadata |
 | `status.ok` | `#34D399` | Ready / AI online / verified state |
-| `status.warn` | `#FBBF24` | Attention needed / setup required / paused |
+| `status.warn` | `#FBBF24` | Attention needed / locked / paused |
 | `status.danger` | `#F87171` | Destructive action / critical error / exam lock |
 
 ### Light Mode Pair (`default`)
@@ -47,91 +69,12 @@
 
 ---
 
-## 3. Typography
+## 3. Typography & Khả năng truy cập (Accessibility)
 
-- **UI / Display / Labels:** `Be Vietnam Pro` (static TTFs only, zero variable `wght` clashes with Vietnamese diacritics).
-- **Clock & Numeric Counters:** `Be Vietnam Pro` with `font-feature-settings: "tnum" 1` (`tabular-nums`).
-- **Monospace / Paths / Codes:** `Noto Mono` (`10pt`).
-- **Type Restraint:**
-  - Strict **sentence case** everywhere — no ALL-CAPS eyebrows (`SYSTEM`, `AI ENGINE`).
-  - No ` · ` middle-dot stuffing inside row titles or buttons.
-  - Menu & tile labels: **1–3 words** (`Tài liệu`, `Chụp OCR`, `Gửi LAN`, `Khôi phục`).
-  - Settings row titles: **≤ 5 words**; subtitles: **max 1 short sentence** (omit subtitle whenever title + control is self-explanatory).
-  - Zero engineering jargon in end-user strings (never print ports, protocols, package tools, or internal daemon names).
-
----
-
-## 4. Spatial Geometry & Radii
-
-| Surface | Radius | Padding / Height |
-|---|---|---|
-| Top Bar outer margin (floating mode) | — | `6px` top, `10px` left/right, `32px` pill height |
-| Top Bar islands (Left / Center / Right) | `999px` | `3px 6px` internal padding, `1px` specular rim |
-| Top Bar maximized state (`nido-maximized`) | `0px` | Seamless full-width `#0B1117` bar, `0px` margin |
-| Popover Menus & Quick Settings | `18px` | `12px` outer padding, `8px` grid gap |
-| Floating Quick Bar (`Super+K`) | `20px` | `580px` width, upper-center anchor |
-| Quick Settings Pill Toggles | `14px` | Native GNOME 50 grid (`2` columns) |
-| Compact Action Tiles (Nido Menu / NidoBox) | `12px` | `10px 12px` padding, 2-column grid |
-| Floating Bottom Dock | `18px` | `40px` icon max, `6` core pinned apps max |
-| Control Center Window (`NidoHub`) | Native Libadwaita | Default `980×700`, min `740×540`, `Adw.Clamp(860)` |
-| First-Boot Wizard (`NidoHub`) | Native Libadwaita | Focused `Adw.Clamp(760)` |
-
----
-
-## 5. Desktop Shell Architecture (`nido-shell@nidoholdings.com`)
-
-### A. 3-Island Floating Top Bar
-```
-[ (N)  ● • • ]            [ 14:30  CN 06/12  🔍 ]            [ VI·T  [Box]  ● 📶 🔊 🔋 ]
-  Left Island                 Center Island                        Right Island
-```
-- **Left Island:**
-  - **Nido Glyph (`nidoos-symbolic`):** Opens compact 2-column icon-tile menu:
-    - Core apps: `NidoHub`, `NidoOffice`, `NidoBox`
-    - Quick create strip: `Tài liệu`, `Bảng tính`, `Trình chiếu`
-    - System tiles: `Giao diện`, `Khôi phục`, `Cài đặt`
-    - Quiet footer icons: `Khóa`, `Đăng xuất`, `Tắt máy`
-  - **Workspace Dots:** Pill for active workspace (`18×6px` jade `#14B8A6`), dot for inactive (`6×6px` muted). Replaces stock "Activities" label.
-- **Center Island:**
-  - Native `24h` clock + short weekday (`tabular-nums`).
-  - Subtle **Quick Bar** icon (`nido-search-symbolic`) — launches **Nido Quick Bar** (`Super+K`).
-- **Right Island (Unified Ecosystem Capsule):**
-  - **SenBoard Chip:** Compact monochrome pill (`VI·T` / `VI·V` / `EN`) — click opens input switcher (`Telex`, `VNI`, `Tiếng Anh`, `Cài đặt SenBoard`), replacing redundant flag/text clutter.
-  - **NidoBox Indicator:** Single quiet `nidobox-symbolic` glyph (shows tiny active jade dot when Cast/LAN session is live). Left-click opens 2×2 action tiles: `Chụp OCR`, `Quay hình`, `Gửi LAN`, `Mở NidoBox`. Owns `$XDG_RUNTIME_DIR/nido-shell-nidobox-owned` so standalone `nidobox-tray` suppresses duplicate icons automatically.
-  - **System Capsule:** Native Wi-Fi / Sound / Battery icons plus a tiny `6px` **NidoAI** status indicator dot (`jade` = ready, `amber` = paused/locked, `muted` = off).
-
-### B. Nido Quick Bar (`Super+K`)
-- Instant single-input floating launcher pill (`580px` wide) directly inside GNOME Shell (zero GTK cold-start latency).
-- Filters in real time across:
-  1. **NidoOffice:** `Tài liệu mới`, `Bảng tính mới`, `Trình chiếu mới`
-  2. **NidoBox:** `Chụp & OCR`, `Gửi tệp LAN`, `Màn hình phụ`
-  3. **SenBoard:** `Gõ Telex`, `Gõ VNI`, `Cài đặt bộ gõ`
-  4. **NidoOS:** `Giao diện`, `Khôi phục`, `Kho ứng dụng`
-  5. **Installed desktop apps** (`Shell.AppSystem`)
-  6. **Fallback:** `Hỏi NidoAI` → launches NidoHub Assistant
-
-### C. Native GNOME 50 Quick Settings Tiles
-- **`NidoAI` (`QuickMenuToggle`):** Fail-closed policy toggle synced with `/etc/ubuntu-nido/ai-disabled`, `/etc/ubuntu-nido/managed-policy.json`, and `~/.config/ubuntu-nido/ai-policy.json`. Shows `Bật` / `Tắt` / `Bị khóa` (non-reactive when locked by organization or exam mode).
-- **`Nido` (`QuickMenuToggle` — subtitle `Tạo nhanh`):** Compact menu hosting NidoOffice creation, NidoBox capture/LAN, SenBoard settings, Appearance, and Recovery.
-
-### D. Floating Bottom Dock (`6` Pinned Apps Max)
-- `Firefox` · `Tệp` · `Thư` · `NidoOffice` · `NidoHub` · `NidoBox` (no terminal in default dock; 1-page App Grid organized into `Hệ thống`, `Tiện ích`, `Đa phương tiện`).
-- Surface: `#121B24` at `0.78` opacity, `1px` specular rim, single jade dot running indicator.
-
-### E. Wallpaper & GDM Lock Screen
-- **Dark Wallpaper (`wallpaper.png`, `1920×1080`):** Layered atmospheric obsidian-to-deep-jade silk curves with 4×4 Bayer ordered dithering (zero 8-bit banding, zero giant logo sticker pasted in the center).
-- **Light Wallpaper (`wallpaper-light.png`, `1920×1080`):** Soft mist-slate-to-pale-jade companion curves for Light mode.
-- **GDM Login / Lock Screen:** Matching dark atmospheric backdrop, clean centered avatar, single frosted password pill, small NidoOS emblem, subtle `VI·T` indicator.
-
----
-
-## 6. NidoHub & First-Boot Unification
-
-- **Settings Sidebar (`Giao diện & Thanh menu` — `nidohub://appearance`):**
-  - Compact choice pills for **Chế độ màu** (`Tối` / `Sáng`) and **Thanh menu** (`Nổi 3 cụm` / `Liền mạch`).
-  - Clean toggle switches bound live to `org.nidoholdings.shell` (`Mờ nền kính`, `Chấm không gian`, `Tìm nhanh Super+K`, `Tạo nhanh NidoOffice`, `NidoBox`, `SenBoard`, `Nút NidoAI`).
-  - Horizontal 4-tile **Ứng dụng Nido** strip (`NidoOffice`, `NidoBox`, `SenBoard`, `Khôi phục`) with direct 1-click launch / settings.
-- **First-Boot Welcome (3 Quiet Steps):**
-  1. Compact visual bar for **Giao diện** (`Tối` / `Sáng`), **Thanh menu** (`Nổi` / `Liền`), and **Bộ gõ** (`Telex` / `VNI`) right above the **Trợ lý AI** choice (`Bật AI` vs `Ngoại tuyến`).
-  2. One-click account sign-in (only when AI is ON).
-  3. Clean ready screen showing the 4 core capabilities + primary `Bắt đầu dùng` button.
+- **UI / Display / Labels:** `Be Vietnam Pro` (static TTFs only, `tnum` cho đồng hồ và số liệu).
+- **Monospace:** `Noto Mono` (`10pt`).
+- **Low-Text & Rõ ràng:** Sentence case; nhãn 1–4 từ tiếng Việt có dấu tự nhiên, không nhồi thuật ngữ kỹ thuật.
+- **Khả năng truy cập & Màn hình nhỏ:**
+  - Mọi nút/chấm workspace/indicator đều có `accessible_name` rõ nghĩa — không chỉ dựa vào màu sắc hay icon.
+  - Có viền `:focus` rõ (`#14B8A6`) khi điều hướng bằng bàn phím.
+  - Popover và Quick Bar dùng `max-width` linh hoạt (thay vì chiều rộng cứng gây tràn trên màn hình 1280×720 hoặc khi phóng chữ lớn). Mockup HiDPI không thay thế cho việc kiểm tra thực tế độ tương phản sáng/tối và phóng chữ trên GNOME thật.

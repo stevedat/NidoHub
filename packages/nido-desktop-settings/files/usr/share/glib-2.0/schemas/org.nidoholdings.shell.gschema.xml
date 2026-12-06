@@ -31,14 +31,14 @@
       <description>Exposes one-click Word, Excel, and Presentation actions in the Nido menu and Quick Settings.</description>
     </key>
     <key name="show-nidobox-pill" type="b">
-      <default>true</default>
-      <summary>Show NidoBox top-bar indicator</summary>
-      <description>Shows the compact NidoBox indicator in the right island and suppresses duplicate tray icons.</description>
+      <default>false</default>
+      <summary>Show experimental NidoBox top-bar indicator</summary>
+      <description>Opt-in NidoBox indicator inside Nido Calm Shell; nidobox-tray restores the stock indicator automatically when disabled.</description>
     </key>
     <key name="show-senboard-chip" type="b">
-      <default>true</default>
-      <summary>Show SenBoard monochrome input chip</summary>
-      <description>Shows a clean VI-T / VI-V / EN indicator pill synced to system input sources.</description>
+      <default>false</default>
+      <summary>Show experimental SenBoard top-bar chip</summary>
+      <description>Opt-in monochrome input indicator synced to InputSourceManager; keeps stock keyboard indicator visible until verified across GNOME versions.</description>
     </key>
     <key name="show-ai-quick-toggle" type="b">
       <default>true</default>
