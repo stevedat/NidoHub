@@ -17,6 +17,8 @@ Features:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 import json
 import os
@@ -25,6 +27,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -39,15 +42,17 @@ from i18n import get_lang, is_en, tx
 SOURCE_PRIORITY = {
     "nido-apt": 0,
     "vendor-apt": 1,
-    "ubuntu-apt": 2,
-    "flatpak": 3,
-    "webapp": 4,
+    "direct-deb": 2,
+    "ubuntu-apt": 3,
+    "flatpak": 4,
+    "webapp": 5,
 }
 
 SOURCE_LABELS = {
     "nido-apt": "NidoOS",
     "vendor-apt": "Chính hãng",
-    "ubuntu-apt": "Hệ thống NidoOS",
+    "direct-deb": "Chính hãng",
+    "ubuntu-apt": "Kho NidoOS",
     "flatpak": "Kho mở rộng",
     "webapp": "Ứng dụng Web",
 }
@@ -55,7 +60,8 @@ SOURCE_LABELS = {
 SOURCE_LABELS_EN = {
     "nido-apt": "NidoOS",
     "vendor-apt": "Official",
-    "ubuntu-apt": "NidoOS System",
+    "direct-deb": "Official",
+    "ubuntu-apt": "NidoOS Catalog",
     "flatpak": "App Library",
     "webapp": "Web App",
 }
@@ -514,6 +520,53 @@ def did_package_version_change(before_ver: str, after_ver: str) -> bool:
     return bool(b and a and b != a)
 
 
+DIRECT_DEB_ALLOWED_HOSTS = frozenset({"download.runkiri.com"})
+DIRECT_DEB_MAX_BYTES = 512 * 1024 * 1024
+DIRECT_DEB_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9+-]*$")
+
+
+def validate_direct_deb_url(url: str, *, require_path: bool = True) -> str:
+    clean = str(url or "").strip()
+    if not clean or any(c.isspace() or ord(c) < 32 for c in clean):
+        raise ValueError(tx("Địa chỉ tải ứng dụng không hợp lệ.", "Invalid download URL."))
+    parsed = urllib.parse.urlparse(clean)
+    if parsed.scheme != "https" or parsed.username or parsed.password or not parsed.hostname:
+        raise ValueError(tx("Chỉ hỗ trợ địa chỉ HTTPS chính thức.", "Only official HTTPS URLs are permitted."))
+    host = parsed.hostname.lower()
+    if host not in DIRECT_DEB_ALLOWED_HOSTS:
+        raise ValueError(tx(f"Nguồn tải chưa được kiểm duyệt: {host}", f"Untrusted download host: {host}"))
+    if ".." in parsed.path.split("/"):
+        raise ValueError(tx("Đường dẫn tệp tải về không hợp lệ.", "Invalid download file path."))
+    if require_path and (not parsed.path or not parsed.path.startswith("/") or len(parsed.path) <= 1):
+        raise ValueError(tx("Đường dẫn tệp tải về không hợp lệ.", "Invalid download file path."))
+    return clean
+
+
+def parse_direct_deb_checksums(
+    checksums_text: str, deb_prefix: str, arch: str
+) -> tuple[str, str, str] | None:
+    prefix = str(deb_prefix or "").strip()
+    if not DIRECT_DEB_PREFIX_RE.match(prefix):
+        return None
+    norm_arch = normalize_arch_name(arch)
+    if norm_arch not in ("amd64", "arm64", "all"):
+        return None
+    line_re = re.compile(
+        rf"^([0-9a-fA-F]{{64}})\s+\*?({re.escape(prefix)}_([0-9][0-9A-Za-z.+~-]*)_{re.escape(norm_arch)}\.deb)$"
+    )
+    best: tuple[str, str, str] | None = None
+    for raw in str(checksums_text or "").splitlines():
+        m = line_re.match(raw.strip())
+        if not m:
+            continue
+        sha_hex = m.group(1).lower()
+        filename = m.group(2)
+        ver = m.group(3)
+        if best is None or is_version_newer(ver, best[0]):
+            best = (ver, filename, sha_hex)
+    return best
+
+
 def normalize_arch_name(arch: str) -> str:
     val = str(arch or "").strip().lower()
     mapping = {
@@ -700,6 +753,7 @@ class NidoAppStore:
         self.home_dir = home_dir or Path.home()
         self._arch_cache: dict[str, tuple[float, bool | None, str]] = {}
         self._flatpak_updates_cache: tuple[float, set[str]] | None = None
+        self._direct_deb_cache: dict[str, tuple[float, tuple[str, str, str] | None]] = {}
         self._cache_ttl_sec = 300.0
 
     def load_vendors(self) -> dict[str, dict[str, Any]]:
@@ -870,6 +924,32 @@ class NidoAppStore:
                 "installedVersion": "",
                 "candidateVersion": "",
             }
+        if source == "direct-deb":
+            pkgs = [str(p) for p in item.get("packages", []) if p]
+            inst_ver = self.get_installed_deb_version(pkgs[0]) if pkgs else ""
+            try:
+                latest = self.probe_direct_deb_latest(item)
+            except Exception:
+                return {
+                    "updateAvailable": False,
+                    "updateChecked": False,
+                    "installedVersion": inst_ver,
+                    "candidateVersion": "",
+                }
+            if latest is None:
+                return {
+                    "updateAvailable": False,
+                    "updateChecked": False,
+                    "installedVersion": inst_ver,
+                    "candidateVersion": "",
+                }
+            cand_ver = latest[0]
+            return {
+                "updateAvailable": bool(inst_ver and cand_ver and is_version_newer(cand_ver, inst_ver)),
+                "updateChecked": True,
+                "installedVersion": inst_ver,
+                "candidateVersion": cand_ver,
+            }
         pkgs = [str(p) for p in item.get("packages", []) if p]
         first_inst = ""
         first_cand = ""
@@ -1004,6 +1084,11 @@ class NidoAppStore:
             live_ok, live_note = self.probe_flathub_arch_support(str(item["flatpakId"]))
         elif source == "webapp":
             return True, tx("Ứng dụng web dùng được trên mọi máy", "Web app works on any device")
+        elif source == "direct-deb":
+            declared_ok = is_declared_arch_supported(item.get("arches"), self.host_arch)
+            if declared_ok is False:
+                return False, tx("Chưa hỗ trợ dòng máy hiện tại", "Not supported on this device")
+            return True, tx("Tương thích sẵn với máy NidoOS của bạn", "Compatible with your NidoOS device")
         elif source in ("ubuntu-apt", "nido-apt"):
             pkgs = item.get("packages", [])
             if pkgs:
@@ -1109,6 +1194,10 @@ class NidoAppStore:
                     "webappUrl": webapp_url,
                     "webappColor": webapp_color,
                     "webappGlyph": webapp_glyph,
+                    "checksumsUrl": str(entry.get("checksumsUrl", "")).strip(),
+                    "downloadBaseUrl": str(entry.get("downloadBaseUrl", "")).strip(),
+                    "debPrefix": str(entry.get("debPrefix", "")).strip(),
+                    "homepageUrl": str(entry.get("homepageUrl", "")).strip(),
                     "arches": list(declared_arches),
                     "recommended": bool(entry.get("recommended", False)),
                     "systemApp": is_system_app,
@@ -1401,6 +1490,76 @@ class NidoAppStore:
 
     def invalidate_caches(self) -> None:
         self._flatpak_updates_cache = None
+        self._direct_deb_cache.clear()
+
+    def probe_direct_deb_latest(self, item: dict[str, Any]) -> tuple[str, str, str] | None:
+        """Resolve (version, filename, sha256) from an allowlisted HTTPS SHA256SUMS manifest."""
+        checksums_url = validate_direct_deb_url(str(item.get("checksumsUrl", "")))
+        prefix = str(item.get("debPrefix") or (item.get("packages") or [""])[0]).strip()
+        cache_key = f"{checksums_url}:{prefix}:{self.host_arch}"
+        now = time.monotonic()
+        if cache_key in self._direct_deb_cache:
+            ts, cached = self._direct_deb_cache[cache_key]
+            if now - ts < self._cache_ttl_sec and cached is not None:
+                return cached
+        raw_sums = self.url_fetcher(checksums_url, 12.0).decode("utf-8", errors="replace")
+        parsed = parse_direct_deb_checksums(raw_sums, prefix, self.host_arch)
+        if parsed is not None:
+            self._direct_deb_cache[cache_key] = (now, parsed)
+        return parsed
+
+    def _download_url_to_file(
+        self,
+        url: str,
+        dest_path: Path,
+        op: OperationHandle,
+        on_progress: ProgressCallback | None = None,
+        start_pct: int = 25,
+        end_pct: int = 62,
+    ) -> str:
+        clean_url = validate_direct_deb_url(url)
+        req = urllib.request.Request(clean_url, headers={"User-Agent": "NidoHub/0.3"})
+        hasher = hashlib.sha256()
+        total_written = 0
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            final_url = str(resp.geturl() or clean_url)
+            if not final_url.startswith("https://"):
+                raise ValueError(tx("Chuyển hướng tải về không dùng HTTPS.", "Download redirected away from HTTPS."))
+            try:
+                content_len = int(resp.headers.get("Content-Length") or "0")
+            except ValueError:
+                content_len = 0
+            if content_len > DIRECT_DEB_MAX_BYTES:
+                raise ValueError(tx("Tệp cài đặt vượt quá dung lượng cho phép.", "Installer exceeds allowed size limit."))
+            with dest_path.open("wb") as out_f:
+                last_pct = start_pct
+                while True:
+                    if op.cancelled:
+                        raise InterruptedError("cancelled")
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total_written += len(chunk)
+                    if total_written > DIRECT_DEB_MAX_BYTES:
+                        raise ValueError(tx("Tệp cài đặt vượt quá dung lượng cho phép.", "Installer exceeds allowed size limit."))
+                    hasher.update(chunk)
+                    out_f.write(chunk)
+                    if on_progress and content_len > 0:
+                        pct = start_pct + int(((total_written / content_len) * (end_pct - start_pct)))
+                        pct = min(end_pct, max(start_pct, pct))
+                        if pct > last_pct:
+                            last_pct = pct
+                            mb_done = total_written / (1024 * 1024)
+                            mb_all = content_len / (1024 * 1024)
+                            on_progress(
+                                pct,
+                                tx(
+                                    f"Đang tải {dest_path.name} ({mb_done:.1f}/{mb_all:.1f} MB)...",
+                                    f"Downloading {dest_path.name} ({mb_done:.1f}/{mb_all:.1f} MB)...",
+                                ),
+                                True,
+                            )
+        return hasher.hexdigest().lower()
 
     def _run_mutating_helper(
         self,
@@ -1441,6 +1600,65 @@ class NidoAppStore:
             return self._run_mutating_helper(
                 ["install-apt", *pkgs], op, on_progress=on_progress
             )
+
+        if source == "direct-deb":
+            app_name = str(item.get("name") or item.get("id") or "App")
+            prefix = str(item.get("debPrefix") or (item.get("packages") or [""])[0]).strip()
+            if not DIRECT_DEB_PREFIX_RE.match(prefix):
+                return False, tx("Thiếu cấu hình gói cài đặt.", "Missing installer package prefix."), False
+            try:
+                checksums_url = validate_direct_deb_url(str(item.get("checksumsUrl", "")))
+                base_url = validate_direct_deb_url(str(item.get("downloadBaseUrl", "")), require_path=False)
+            except ValueError as exc:
+                return False, str(exc), False
+
+            op.set_safe_to_cancel(True)
+            if on_progress:
+                on_progress(10, tx(f"Đang kiểm tra bản mới nhất của {app_name}...", f"Checking latest {app_name} release..."), True)
+            try:
+                raw_sums = self.url_fetcher(checksums_url, 15.0).decode("utf-8", errors="replace")
+            except Exception as exc:
+                return False, tx(f"Không thể kết nối máy chủ {app_name}: {exc}", f"Could not reach {app_name} server: {exc}"), False
+            if op.cancelled:
+                return False, tx("Đã hủy cài đặt.", "Installation canceled."), False
+
+            parsed = parse_direct_deb_checksums(raw_sums, prefix, self.host_arch)
+            if parsed is None:
+                return False, tx(f"{app_name} chưa có gói .deb cho kiến trúc {self.host_arch}.", f"{app_name} has no .deb package for {self.host_arch}."), False
+            _ver, filename, expected_sha = parsed
+            try:
+                deb_url = validate_direct_deb_url(f"{base_url.rstrip('/')}/{filename}")
+            except ValueError as exc:
+                return False, str(exc), False
+
+            tmp_dir = Path(tempfile.mkdtemp(prefix="nido-direct-deb-"))
+            os.chmod(tmp_dir, 0o755)
+            tmp_deb = tmp_dir / filename
+            try:
+                if on_progress:
+                    on_progress(25, tx(f"Đang tải {filename}...", f"Downloading {filename}..."), True)
+                actual_sha = self._download_url_to_file(deb_url, tmp_deb, op, on_progress=on_progress)
+                if op.cancelled:
+                    return False, tx("Đã hủy cài đặt.", "Installation canceled."), False
+                if not hmac.compare_digest(actual_sha, expected_sha):
+                    return (
+                        False,
+                        tx(
+                            "Tệp tải về không khớp mã kiểm tra SHA-256 — đã hủy cài đặt để đảm bảo an toàn.",
+                            "Downloaded file failed SHA-256 verification — installation aborted.",
+                        ),
+                        False,
+                    )
+                os.chmod(tmp_deb, 0o644)
+                if on_progress:
+                    on_progress(65, tx(f"Đã kiểm tra chữ ký SHA-256 — đang cài đặt {filename}...", f"SHA-256 verified — installing {filename}..."), True)
+                return self.install_local_deb(tmp_deb, handle=op, on_progress=on_progress)
+            except InterruptedError:
+                return False, tx("Đã hủy tải ứng dụng.", "App download canceled."), False
+            except Exception as exc:
+                return False, tx(f"Không thể tải hoặc cài đặt {app_name}: {exc}", f"Failed to download or install {app_name}: {exc}"), False
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
         if source == "flatpak":
             app_id = str(item.get("flatpakId", "")).strip()
@@ -1516,7 +1734,7 @@ class NidoAppStore:
             or item.get("source") == "nido-apt"
             or is_core_pkg
         ):
-            return False, tx("Không thể gỡ thành phần cốt lõi của hệ thống.", "Core system components cannot be removed."), False
+            return False, tx("Ứng dụng này đi kèm NidoOS nên không hỗ trợ gỡ bỏ.", "This app is included with NidoOS and cannot be removed."), False
 
         source = item.get("source", "nido-apt")
         if source == "webapp":

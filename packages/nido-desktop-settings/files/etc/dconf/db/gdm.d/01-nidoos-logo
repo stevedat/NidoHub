@@ -12,10 +12,10 @@ clock-format='24h'
 font-name='Be Vietnam Pro 10'
 
 [org/gnome/desktop/background]
-picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
-picture-uri-dark='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
+picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper-halong.jpg'
+picture-uri-dark='file:///usr/share/backgrounds/ubuntu-nido/wallpaper-halong.jpg'
 picture-options='zoom'
 
 [org/gnome/desktop/screensaver]
-picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
+picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper-halong.jpg'
 picture-options='zoom'

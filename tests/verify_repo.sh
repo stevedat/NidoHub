@@ -148,11 +148,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.11_all.deb",
     "nidoagent-cli_0.2.13_all.deb",
-    "nido-desktop-settings_0.2.61_all.deb",
-    "nido-hub_0.3.16_all.deb",
+    "nido-desktop-settings_0.2.62_all.deb",
+    "nido-hub_0.3.17_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
-    "nido-desktop_0.2.71_all.deb",
+    "nido-desktop_0.2.72_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -220,7 +220,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.61_all.deb":
+        elif fname == "nido-desktop-settings_0.2.62_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot",
@@ -369,7 +369,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.3.16_all.deb":
+        elif fname == "nido-hub_0.3.17_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/i18n.py",
                 "./usr/lib/nido-hub/agent_accounts.py",
@@ -415,7 +415,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.71_all.deb":
+        elif fname == "nido-desktop_0.2.72_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -429,7 +429,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.61)", "nido-hub (>= 0.3.16)", "nidoagent-cli (>= 0.2.13)", "nidoai-gateway (>= 0.2.11)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard3)", "nido-ime-bridge (>= 0.2.14)", "nidobox (>= 1.5.17+nido2)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.62)", "nido-hub (>= 0.3.17)", "nidoagent-cli (>= 0.2.13)", "nidoai-gateway (>= 0.2.11)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard3)", "nido-ime-bridge (>= 0.2.14)", "nidobox (>= 1.5.17+nido2)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -618,7 +618,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.3.16+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.3.17+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -627,9 +627,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.3.16\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.16"
+assert "Version: 0.3.17\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.17"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.3.16+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.3.17+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -661,8 +661,8 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.11_all.deb",
     "nidoagent-cli_0.2.13_all.deb",
-    "nido-desktop-settings_0.2.61_all.deb",
-    "nido-hub_0.3.16_all.deb",
+    "nido-desktop-settings_0.2.62_all.deb",
+    "nido-hub_0.3.17_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
 ):
@@ -2412,10 +2412,10 @@ amd64_ids = {it["id"] for it in _amd64_store.load_catalog_entries(include_arch_p
 for x86_only in ("google-chrome", "microsoft-edge", "zoom-flatpak", "spotify-flatpak"):
     assert x86_only not in arm64_ids, f"{x86_only} must not be displayed on arm64/aarch64"
     assert x86_only in amd64_ids, f"{x86_only} should remain available on amd64"
-for arm64_ok in ("core", "office-cli", "sen-viet", "nidobox", "browser-companion", "firefox-deb", "hylki", "docker-ce", "telegram-flatpak", "zalo-web", "teams-web", "rustdesk-flatpak", "tailscale", "nido-fleet-agent"):
+for arm64_ok in ("core", "office-cli", "sen-viet", "nidobox", "browser-companion", "firefox-deb", "hylki", "kiri", "telegram-flatpak", "zalo-web", "teams-web", "rustdesk-flatpak", "tailscale", "nido-fleet-agent"):
     assert arm64_ok in arm64_ids, f"{arm64_ok} should be displayed on arm64"
     assert arm64_ok in amd64_ids, f"{arm64_ok} should be displayed on amd64"
-for removed_app in ("nidocut", "nidoagent-desktop", "brave-browser", "vscode", "dev-essentials", "vlc", "gimp", "obs-studio", "gnome-tweaks", "discord-flatpak", "blender-flatpak"):
+for removed_app in ("docker-ce", "nidocut", "nidoagent-desktop", "brave-browser", "vscode", "dev-essentials", "vlc", "gimp", "obs-studio", "gnome-tweaks", "discord-flatpak", "blender-flatpak"):
     assert removed_app not in amd64_ids and removed_app not in arm64_ids, f"Removed/APT-only app {removed_app} must not appear in curated Hub catalog"
 
 import re as _re
@@ -2426,6 +2426,10 @@ for _sec in ("editions", "apps"):
         _den = str(_entry.get("descriptionEn") or "").strip()
         assert _den and not _vn_re.search(_den), f"Missing or Vietnamese descriptionEn on catalog {_sec} entry {_entry.get('id')}: {_den!r}"
 _apps_by_id = {e["id"]: e for e in _raw_cat.get("apps", [])}
+assert _apps_by_id["kiri"]["source"] == "direct-deb", _apps_by_id["kiri"]
+assert _apps_by_id["kiri"]["homepageUrl"] == "https://runkiri.com/linux/", _apps_by_id["kiri"]
+assert "tự động bảo vệ, không gỡ bỏ" not in (root / "packages/nido-hub/files/usr/lib/nido-hub/app.py").read_text(encoding="utf-8")
+assert "tự động bảo vệ, không thể gỡ bỏ" not in (root / "packages/nido-hub/files/usr/lib/nido-hub/i18n.py").read_text(encoding="utf-8")
 for _opt_nido in ("nidocut", "nidoagent-desktop"):
     assert _opt_nido not in _apps_by_id, f"APT-only app {_opt_nido} must NOT be promoted in catalog.json"
 assert not any(e.get("recommended") for e in _raw_cat.get("apps", [])), "No app should be promoted under Hub recommended section"

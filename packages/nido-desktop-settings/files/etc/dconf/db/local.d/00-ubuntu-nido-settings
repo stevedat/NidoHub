@@ -26,12 +26,12 @@ center-new-windows=true
 attach-modal-dialogs=true
 
 [org/gnome/desktop/background]
-picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper-light.png'
-picture-uri-dark='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
+picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper-halong-light.jpg'
+picture-uri-dark='file:///usr/share/backgrounds/ubuntu-nido/wallpaper-halong.jpg'
 picture-options='zoom'
 
 [org/gnome/desktop/screensaver]
-picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
+picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper-halong.jpg'
 picture-options='zoom'
 
 [org/gnome/shell]

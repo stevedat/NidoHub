@@ -1042,8 +1042,8 @@ export class NidoBottomStage {
         header.add_child(headerRow);
         header.add_child(new St.Label({
             text: tr(
-                `${enriched.length} cửa sổ · tiến trình hệ thống luôn được bảo vệ`,
-                `${enriched.length} windows · system processes stay protected`
+                `${enriched.length} cửa sổ · không ảnh hưởng hệ thống`,
+                `${enriched.length} windows · won't close system services`
             ),
             style_class: 'nido-shelf-sub',
         }));
@@ -1168,8 +1168,8 @@ export class NidoBottomStage {
         if (forceAll.skipped.length > 0) {
             body.add_child(new St.Label({
                 text: tr(
-                    `Đã bảo vệ ${forceAll.skipped.length} cửa sổ hệ thống / không hợp lệ`,
-                    `Protected ${forceAll.skipped.length} system or non-killable windows`
+                    `Đã giữ lại ${forceAll.skipped.length} cửa sổ hệ thống`,
+                    `Kept ${forceAll.skipped.length} system windows open`
                 ),
                 style_class: 'nido-shelf-note',
                 x_align: Clutter.ActorAlign.START,

@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.16"
+NIDO_HUB_VERSION = "0.3.17"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -7705,7 +7705,7 @@ def run_gtk_app(
                     card.append(desc_lbl)
 
                     bot_r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                    source_tag = tr("Hệ thống NidoOS") if is_sys else str(item.get("sourceLabel") or "")
+                    source_tag = tr("Đi kèm NidoOS") if is_sys else str(item.get("sourceLabel") or "")
                     src_lbl = Gtk.Label(label=source_tag, xalign=0.0, hexpand=True)
                     src_lbl.add_css_class("dim-label")
                     src_lbl.add_css_class("caption")
@@ -7801,6 +7801,18 @@ def run_gtk_app(
                             ),
                         )
                         btn_box_row.append(rem_btn)
+
+                    homepage_url = str(item.get("homepageUrl") or "").strip()
+                    if homepage_url.startswith("https://"):
+                        web_btn = Gtk.Button(label=tr("Trang chủ"))
+                        web_btn.add_css_class("flat")
+                        web_btn.add_css_class("nido-chip-btn")
+                        web_btn.set_tooltip_text(homepage_url)
+                        web_btn.connect(
+                            "clicked",
+                            lambda _b, u=homepage_url: backend.open_external_url(u),
+                        )
+                        btn_box_row.append(web_btn)
 
                     bot_r.append(btn_box_row)
                     card.append(bot_r)
@@ -7943,7 +7955,7 @@ def run_gtk_app(
                             nido_row = _make_plain_row(
                                 Adw.ActionRow(),
                                 "Toàn bộ hệ thống NidoOS",
-                                "Hệ thống và tất cả ứng dụng tích hợp NidoOS đều đang ở phiên bản mới nhất.",
+                                "Hệ thống và tất cả ứng dụng đi kèm NidoOS đều đang ở phiên bản mới nhất.",
                             )
                             nido_row.add_suffix(_make_maint_pill(tr("Đã mới nhất"), "nido-badge-ok"))
                     maint_expander.add_row(nido_row)
@@ -7959,20 +7971,20 @@ def run_gtk_app(
                         if has_upd:
                             sub_txt = (
                                 tx(
-                                    f"Ứng dụng hệ thống (v{inst_v} → v{cand_v}) — bảo vệ, không gỡ bỏ.",
-                                    f"Built-in system app (v{inst_v} → v{cand_v}) — protected, cannot be removed.",
+                                    f"Có bản mới: v{inst_v} → v{cand_v}",
+                                    f"Update available: v{inst_v} → v{cand_v}",
                                 )
                                 if (inst_v and cand_v)
                                 else tx(
-                                    "Có bản cập nhật mới — ứng dụng hệ thống được bảo vệ.",
-                                    "Update available — protected built-in system app.",
+                                    "Có bản cập nhật mới · đi kèm NidoOS.",
+                                    "Update available · included with NidoOS.",
                                 )
                             )
                         else:
                             ver_part = f" (v{inst_v})" if inst_v else ""
                             sub_txt = tx(
-                                f"Ứng dụng hệ thống tích hợp sẵn{ver_part} — tự động bảo vệ, không gỡ bỏ.",
-                                f"Built-in system app{ver_part} — protected, updates with NidoOS.",
+                                f"Đi kèm NidoOS{ver_part} · cập nhật cùng hệ thống.",
+                                f"Included with NidoOS{ver_part} · updates with the OS.",
                             )
                         srow = _make_plain_row(Adw.ActionRow(), app_name, sub_txt)
                         sbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -10149,7 +10161,7 @@ def run_gtk_app(
 
                 ob_ime_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, homogeneous=True)
                 ob_lang_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                ob_lang_lbl = Gtk.Label(label=tr("Ngôn ngữ gõ (SenBoard)"), xalign=0.0)
+                ob_lang_lbl = Gtk.Label(label=tr("SenBoard Global Keyboard"), xalign=0.0)
                 ob_lang_lbl.add_css_class("dim-label")
                 _ob_lang_labels = [f"{name} ({code.upper()})" for code, name in SENBOARD_LANG_OPTIONS]
                 ob_lang_dd = Gtk.DropDown(model=Gtk.StringList.new(_ob_lang_labels))

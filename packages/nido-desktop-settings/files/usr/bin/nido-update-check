@@ -2,7 +2,7 @@
 """Rootless NidoOS system & built-in app update checker and desktop notifier.
 
 Inspects local APT upgrade candidates (zero sudo required) for NidoOS system apps
-(Nền tảng NidoOS, NidoOffice, Bàn phím SenBoard, NidoBox, Tiện ích trình duyệt Nido),
+(Nền tảng NidoOS, NidoOffice, SenBoard Global Keyboard, NidoBox, Tiện ích trình duyệt Nido),
 writes the shared cache at `~/.cache/ubuntu-nido/update-status.json` (0600) so every
 built-in NidoOS app can display an immediate in-app update notice, and optionally sends
 one deduplicated desktop notification opening `nidohub://updates`.
@@ -51,8 +51,8 @@ DEFAULT_SYSTEM_APPS = [
     {
         "id": "sen-viet",
         "key": "senboard",
-        "name": "Bàn phím SenBoard",
-        "nameEn": "SenBoard Keyboard",
+        "name": "SenBoard Global Keyboard",
+        "nameEn": "SenBoard Global Keyboard",
         "packages": ["vielotus", "nido-ime-bridge"],
     },
     {

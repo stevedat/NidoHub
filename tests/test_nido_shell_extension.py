@@ -517,11 +517,11 @@ def test_gsettings_schema_and_defaults() -> None:
         "Fallback dash-to-dock must keep show-show-apps-button=true so disabling nido-shell keeps App Grid reachable"
     )
     assert "dock-fixed=false" in dconf_txt
-    assert "wallpaper-light.png" in dconf_txt
-    assert "wallpaper.png" in dconf_txt
+    assert "wallpaper-halong-light.jpg" in dconf_txt
+    assert "wallpaper-halong.jpg" in dconf_txt
 
     gdm_txt = GDM_DEFAULTS.read_text(encoding="utf-8")
-    assert "wallpaper.png" in gdm_txt
+    assert "wallpaper-halong.jpg" in gdm_txt
     assert "Be Vietnam Pro" in gdm_txt
 
 
@@ -708,7 +708,7 @@ def test_nidohub_appearance_and_extension_preservation() -> None:
     assert 'ob_crash_default = (\n                    False\n                    if not ob_tel_init.get("consentAsked")' in app_src, (
         "Onboarding crash-report switch must default to opt-in (False) before consentAsked"
     )
-    for req_ob in ("Ngôn ngữ gõ (SenBoard)", "SENBOARD_LANG_OPTIONS", "ob_install_hylki_switch", '"bottom-bar-style"'):
+    for req_ob in ("SenBoard Global Keyboard", "SENBOARD_LANG_OPTIONS", "ob_install_hylki_switch", '"bottom-bar-style"'):
         assert req_ob in app_src, f"Onboarding missing expected token: {req_ob}"
 
 

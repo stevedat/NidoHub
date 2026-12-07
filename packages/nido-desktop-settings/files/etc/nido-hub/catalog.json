@@ -14,8 +14,8 @@
       "protected": true,
       "status": "available",
       "packages": ["nido-desktop", "nidoai-gateway", "nidoagent-cli", "nido-hub", "nido-desktop-settings"],
-      "description": "Bộ nền tảng NidoOS gồm Trợ lý AI, ứng dụng Thư và Trung tâm NidoHub.",
-      "descriptionEn": "Core NidoOS desktop suite with AI Assistant, Mail, and NidoHub."
+      "description": "Nền tảng NidoOS gồm Trợ lý AI, email dòng lệnh (Himalaya) và trung tâm điều khiển NidoHub.",
+      "descriptionEn": "Core NidoOS desktop suite with AI Assistant, Himalaya Mail CLI, and NidoHub."
     },
     {
       "id": "office-cli",
@@ -31,16 +31,16 @@
     },
     {
       "id": "sen-viet",
-      "name": "Bàn phím SenBoard",
-      "nameEn": "SenBoard Keyboard",
+      "name": "SenBoard Global Keyboard",
+      "nameEn": "SenBoard Global Keyboard",
       "category": "nido",
       "source": "nido-apt",
       "systemApp": true,
       "protected": true,
       "status": "available",
       "packages": ["vielotus", "nido-ime-bridge"],
-      "description": "Bộ gõ tiếng Việt (Telex/VNI) và đa ngôn ngữ mượt mà, không gạch chân, tự sửa lỗi thông minh.",
-      "descriptionEn": "Smooth Vietnamese (Telex/VNI) and multilingual keyboard with 1-key undo and zero underline."
+      "description": "Bàn phím đa ngôn ngữ (8 ngôn ngữ, tiếng Việt Telex/VNI) gõ mượt, không gạch chân, tự sửa lỗi thông minh.",
+      "descriptionEn": "Multilingual global keyboard (8 languages, Vietnamese Telex/VNI) with 1-key undo and zero underline."
     },
     {
       "id": "nidobox",
@@ -107,8 +107,8 @@
       "category": "social",
       "source": "ubuntu-apt",
       "packages": ["hylki"],
-      "description": "Ứng dụng email gốc gọn nhẹ hỗ trợ IMAP/SMTP, OAuth và tích hợp Trợ lý Nido.",
-      "descriptionEn": "Lightweight native desktop email client with IMAP/SMTP, OAuth, and Nido Assistant integration."
+      "description": "Ứng dụng email gọn nhẹ, hỗ trợ Gmail, Outlook và tích hợp Trợ lý Nido.",
+      "descriptionEn": "Lightweight desktop email app supporting Gmail, Outlook, and Nido Assistant."
     },
     {
       "id": "telegram-flatpak",
@@ -183,14 +183,18 @@
       "descriptionEn": "Optional tool for schools and organizations: manage labs, exam mode, and student session resets centrally."
     },
     {
-      "id": "docker-ce",
-      "name": "Docker",
+      "id": "kiri",
+      "name": "Kiri",
       "category": "dev",
-      "source": "vendor-apt",
-      "vendorId": "docker",
-      "packages": ["docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"],
-      "description": "Nền tảng chạy ứng dụng đóng gói Docker chính hãng dành cho lập trình viên.",
-      "descriptionEn": "Official Docker platform for developers."
+      "source": "direct-deb",
+      "arches": ["amd64", "arm64"],
+      "packages": ["kiri"],
+      "checksumsUrl": "https://download.runkiri.com/SHA256SUMS-linux",
+      "downloadBaseUrl": "https://download.runkiri.com",
+      "debPrefix": "kiri",
+      "homepageUrl": "https://runkiri.com/linux/",
+      "description": "Trình chạy container tương thích Docker gọn nhẹ (không cần máy ảo) dành cho lập trình viên.",
+      "descriptionEn": "Lightweight Docker-compatible container engine (no VM) for developers."
     },
     {
       "id": "spotify-flatpak",

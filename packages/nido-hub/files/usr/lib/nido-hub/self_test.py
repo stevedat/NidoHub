@@ -63,7 +63,9 @@ from app_store import (  # noqa: E402
     is_version_newer,
     parse_apt_policy_output,
     parse_apt_upgradable_sim,
+    parse_direct_deb_checksums,
     summarize_update_buckets,
+    validate_direct_deb_url,
 )
 from assistant_actions import (  # noqa: E402
     SETTINGS_PANELS,
@@ -1021,7 +1023,7 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         for cls_v03 in (".nido-pa4-pill", ".nido-app-card", ".nido-cat-pill", ".nido-slot-card", ".nido-step-pill", ".nido-sidebar-row"):
             assert cls_v03 in NIDO_HUB_CSS, f"Missing v0.3.0 CSS class {cls_v03}"
         assert {"nido", "gemini", "openai", "anthropic", "local"} == {k for k, _ in PROVIDERS}
-        assert all(SOURCE_LABELS.get(k) for k in ("nido-apt", "vendor-apt", "ubuntu-apt", "flatpak"))
+        assert all(SOURCE_LABELS.get(k) for k in ("nido-apt", "vendor-apt", "direct-deb", "ubuntu-apt", "flatpak"))
         assert all(isinstance(v[0], str) and v[0] for v in UNIVERSAL_ADAPTER_MODELS.values())
         plain_md = render_markdown_to_plain(md_sample)
         assert "**Tên tài liệu:**" not in plain_md and "`v0.13.1`" not in plain_md
@@ -1464,12 +1466,12 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         ok_rem_sys, msg_rem_sys, _ = store_arm64.remove_item(
             {"id": "nidobox", "name": "NidoBox", "source": "nido-apt", "protected": False, "packages": ["nidobox"]}
         )
-        assert not ok_rem_sys and "cốt lõi" in msg_rem_sys, (ok_rem_sys, msg_rem_sys)
+        assert not ok_rem_sys and "đi kèm NidoOS" in msg_rem_sys, (ok_rem_sys, msg_rem_sys)
 
         ok_rem_bc, msg_rem_bc, _ = store_arm64.remove_item(
             {"id": "browser-companion", "name": "Tiện ích trình duyệt Nido", "source": "nido-apt", "protected": False, "packages": ["nido-browser-companion"]}
         )
-        assert not ok_rem_bc and "cốt lõi" in msg_rem_bc, (ok_rem_bc, msg_rem_bc)
+        assert not ok_rem_bc and "đi kèm NidoOS" in msg_rem_bc, (ok_rem_bc, msg_rem_bc)
 
         from app_store import (
             split_system_and_store_items as _split_sys_store,
@@ -1527,6 +1529,79 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         opt_entries = opt_store.load_catalog_entries(include_arch_probe=False)
         assert len(opt_entries) == 1 and opt_entries[0]["systemApp"] is False and opt_entries[0]["protected"] is False, opt_entries
         assert opt_entries[0]["source"] == "nido-apt" and opt_entries[0]["sourceLabel"] == "NidoOS", opt_entries
+
+        # Pure direct-deb manifest parsing, URL allowlist, and SHA-256 verification tests (Kiri)
+        sample_sums = (
+            "7c06fe334d96f4a7348994a8822de9c5f0d3c75663ce693515c89b92f775b210  kiri-lite_0.3.1_amd64.deb\n"
+            "8eed6dff9cc04e5bcb116c1658c5449bd4c1fd97a39ff5cb03601f39c059738d  kiri-lite_0.3.1_arm64.deb\n"
+            "6e26ae7981b2af209531877ff7b73163fcbd30bcf1ed50dd4de99303b322b548  kiri_0.3.1_amd64.deb\n"
+            "31123af1d9561f8e9b151a936bdab4b140e314022da036b563593dc5d0070ae9  kiri_0.3.1_arm64.deb\n"
+            "aaaa3af1d9561f8e9b151a936bdab4b140e314022da036b563593dc5d0070ae9  kiri_0.3.2_arm64.deb\n"
+        )
+        assert parse_direct_deb_checksums(sample_sums, "kiri", "amd64") == (
+            "0.3.1",
+            "kiri_0.3.1_amd64.deb",
+            "6e26ae7981b2af209531877ff7b73163fcbd30bcf1ed50dd4de99303b322b548",
+        )
+        assert parse_direct_deb_checksums(sample_sums, "kiri", "aarch64") == (
+            "0.3.2",
+            "kiri_0.3.2_arm64.deb",
+            "aaaa3af1d9561f8e9b151a936bdab4b140e314022da036b563593dc5d0070ae9",
+        )
+        assert parse_direct_deb_checksums("0" * 64 + "  kiri-lite_0.3.1_amd64.deb\n", "kiri", "amd64") is None
+        assert validate_direct_deb_url("https://download.runkiri.com/SHA256SUMS-linux") == "https://download.runkiri.com/SHA256SUMS-linux"
+        for bad_u in (
+            "http://download.runkiri.com/SHA256SUMS-linux",
+            "https://evil.example/kiri_0.3.1_arm64.deb",
+            "https://user@download.runkiri.com/kiri_0.3.1_arm64.deb",
+        ):
+            try:
+                validate_direct_deb_url(bad_u)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"Expected ValueError for untrusted direct-deb URL: {bad_u}")
+
+        payload_bytes = b"fake-deb-content-kiri-0.3.1"
+        good_sha = hashlib.sha256(payload_bytes).hexdigest().lower()
+        kiri_item = {
+            "id": "kiri",
+            "name": "Kiri",
+            "source": "direct-deb",
+            "arches": ["amd64", "arm64"],
+            "packages": ["kiri"],
+            "checksumsUrl": "https://download.runkiri.com/SHA256SUMS-linux",
+            "downloadBaseUrl": "https://download.runkiri.com",
+            "debPrefix": "kiri",
+        }
+        kiri_store = NidoAppStore(
+            opt_cat,
+            host_arch="arm64",
+            url_fetcher=lambda _u, _t: f"{good_sha}  kiri_0.3.1_arm64.deb\n".encode("utf-8"),
+        )
+        local_deb_calls: list[Path] = []
+        seen_tmp_dirs: list[Path] = []
+
+        def _fake_dl_bad(_url: str, dest: Path, _op: Any, on_progress: Any = None) -> str:
+            seen_tmp_dirs.append(dest.parent)
+            dest.write_bytes(b"tampered")
+            return hashlib.sha256(b"tampered").hexdigest().lower()
+
+        kiri_store._download_url_to_file = _fake_dl_bad  # type: ignore[method-assign]
+        kiri_store.install_local_deb = lambda p, handle=None, on_progress=None: (local_deb_calls.append(p) or True, "ok", False)  # type: ignore[method-assign]
+        ok_bad, msg_bad, _ = kiri_store.install_item(kiri_item)
+        assert not ok_bad and "SHA-256" in msg_bad and not local_deb_calls, (ok_bad, msg_bad, local_deb_calls)
+        assert seen_tmp_dirs and not seen_tmp_dirs[-1].exists(), "direct-deb temp dir leaked after hash mismatch"
+
+        def _fake_dl_good(_url: str, dest: Path, _op: Any, on_progress: Any = None) -> str:
+            seen_tmp_dirs.append(dest.parent)
+            dest.write_bytes(payload_bytes)
+            return good_sha
+
+        kiri_store._download_url_to_file = _fake_dl_good  # type: ignore[method-assign]
+        ok_good, _msg_good, _ = kiri_store.install_item(kiri_item)
+        assert ok_good and len(local_deb_calls) == 1 and local_deb_calls[0].name == "kiri_0.3.1_arm64.deb", (ok_good, local_deb_calls)
+        assert not seen_tmp_dirs[-1].exists(), "direct-deb temp dir leaked after install"
         nidobox_conflict = app_mod.evaluate_local_deb_safety(
             dummy_deb,
             "bad-app",
@@ -3646,7 +3721,7 @@ def run_i18n_self_tests(app_mod: Any, root: Path) -> None:
         assert app_mod._resolve_launch_command({"id": "firefox-deb", "packages": ["firefox"]}, which_fn=which_stub) == ("cmd", ["/usr/bin/firefox"])
         assert app_mod._resolve_launch_command({"id": "telegram-flatpak", "flatpakId": "org.telegram.desktop"}, which_fn=which_stub) == ("cmd", ["flatpak", "run", "org.telegram.desktop"])
         assert app_mod._resolve_launch_command({"id": "zalo-web", "webappUrl": "https://chat.zalo.me"}, which_fn=which_stub) == ("url", ["https://chat.zalo.me"])
-        assert app_mod._resolve_launch_command({"id": "docker-ce", "packages": ["docker-ce"]}, which_fn=which_stub) is None
+        assert app_mod._resolve_launch_command({"id": "kiri", "packages": ["kiri"]}, which_fn=which_stub) is None
 
         # Clean onboarding gate labels (zero internal CLI IDs / zero ALL-CAPS)
         clean_gate = app_mod.evaluate_ai_onboarding_gate(
