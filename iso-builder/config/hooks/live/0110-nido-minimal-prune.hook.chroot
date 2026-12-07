@@ -102,6 +102,7 @@ rm -f \
   /var/lib/snapd/desktop/applications/snap-store_*.desktop \
   /var/lib/snapd/desktop/applications/desktop-security-center_*.desktop \
   /var/lib/snapd/desktop/applications/firefox_*.desktop \
+  /var/lib/snapd/desktop/applications/mimeinfo.cache \
   /usr/share/applications/transmission*.desktop \
   /usr/share/applications/org.gnome.Rhythmbox3*.desktop \
   /usr/share/applications/org.gnome.Shotwell*.desktop \
@@ -109,6 +110,22 @@ rm -f \
   /usr/share/applications/org.gnome.DejaDup*.desktop \
   /etc/xdg/autostart/org.gnome.DejaDup*.desktop \
   /etc/xdg/autostart/ubuntu-report-on-upgrade.desktop
+
+if [ -f /var/lib/snapd/dbus-1/services/org.freedesktop.PackageKit.service ] \
+  && grep -qs "snap-store" /var/lib/snapd/dbus-1/services/org.freedesktop.PackageKit.service 2>/dev/null; then
+  rm -f /var/lib/snapd/dbus-1/services/org.freedesktop.PackageKit.service
+fi
+for _mf in /usr/share/applications/ubuntu-mimeapps.list /usr/share/applications/gnome-mimeapps.list /etc/xdg/ubuntu-mimeapps.list; do
+  if [ -f "$_mf" ]; then
+    sed -i -E \
+      -e "s/snap-store[^;]*\.desktop;?//g" \
+      -e "/^[^=[]+=$/d" \
+      "$_mf" || true
+  fi
+done
+if [ -d /var/lib/snapd/desktop/applications ] && command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /var/lib/snapd/desktop/applications 2>/dev/null || true
+fi
 
 if dpkg -s ptyxis >/dev/null 2>&1; then
   rm -f \

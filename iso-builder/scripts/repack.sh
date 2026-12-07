@@ -17,6 +17,55 @@ clean_virtual_dirs() {
   done
 }
 
+reset_and_prune_snap_seed() {
+  local target_dir="$1"
+  local require_installer="${2:-0}"
+  local seed_yaml="${target_dir}/var/lib/snapd/seed/seed.yaml"
+  if [ ! -f "$seed_yaml" ]; then
+    return 0
+  fi
+
+  local snap_preseed=""
+  if [ -x /usr/lib/snapd/snap-preseed ]; then
+    snap_preseed="/usr/lib/snapd/snap-preseed"
+  elif [ -x "${target_dir}/usr/lib/snapd/snap-preseed" ]; then
+    snap_preseed="${target_dir}/usr/lib/snapd/snap-preseed"
+  fi
+
+  local extra_flags=()
+  if [ "$require_installer" = "1" ]; then
+    extra_flags+=(--require-installer)
+  fi
+
+  if [ -n "$snap_preseed" ] && [ -f "${target_dir}/var/lib/snapd/state.json" ]; then
+    info "  → Resetting pre-seeded snapd state in ${target_dir}..."
+    "$snap_preseed" --reset "$target_dir" || warn "snap-preseed --reset returned non-zero for ${target_dir}; continuing with deterministic cleanup."
+  fi
+
+  info "  → Pruning unwanted pre-seeded snaps (snap-store, firefox, thunderbird, desktop-security-center, snapd-desktop-integration) in ${target_dir}..."
+  python3 "$SCRIPT_DIR/scripts/prune_snap_seed.py" \
+    --rootfs "$target_dir" \
+    --reset-state \
+    ${extra_flags[@]+"${extra_flags[@]}"}
+
+  if [ -n "$snap_preseed" ] && [ "${NIDO_SKIP_SNAP_RESEED:-0}" != "1" ]; then
+    info "  → Re-preseeding clean snap seed in ${target_dir}..."
+    if ! "$snap_preseed" "$target_dir"; then
+      warn "snap-preseed re-preseed failed for ${target_dir}; resetting to clean un-preseeded state (snapd.seeded.service will seed on first boot)."
+      "$snap_preseed" --reset "$target_dir" || true
+      python3 "$SCRIPT_DIR/scripts/prune_snap_seed.py" \
+        --rootfs "$target_dir" \
+        --reset-state \
+        ${extra_flags[@]+"${extra_flags[@]}"}
+    fi
+  fi
+
+  python3 "$SCRIPT_DIR/scripts/prune_snap_seed.py" \
+    --rootfs "$target_dir" \
+    --verify \
+    ${extra_flags[@]+"${extra_flags[@]}"}
+}
+
 repack_layered_live_overlays() {
   local casper_dir="$WORK_DIR/custom/casper"
   info "  → Creating pass-through minimal.standard.squashfs layer..."
@@ -35,9 +84,19 @@ repack_layered_live_overlays() {
     --base-rootfs "$WORK_DIR/squashfs" \
     --live-delta "$WORK_DIR/live_delta"
 
+  if [ -f "$WORK_DIR/live_delta/var/lib/snapd/seed/seed.yaml" ]; then
+    python3 "$SCRIPT_DIR/scripts/prune_snap_seed.py" \
+      --rootfs "$WORK_DIR/live_delta" \
+      --require-installer \
+      --delta-only
+  fi
+
   mount -t overlay overlay \
     -o "lowerdir=$WORK_DIR/squashfs,upperdir=$WORK_DIR/live_delta,workdir=$WORK_DIR/live_work" \
     "$WORK_DIR/live_merged"
+
+  reset_and_prune_snap_seed "$WORK_DIR/live_merged" 1
+
   mount --bind /dev "$WORK_DIR/live_merged/dev"
   mount --bind /dev/pts "$WORK_DIR/live_merged/dev/pts"
   mount -t proc proc "$WORK_DIR/live_merged/proc"
@@ -102,6 +161,7 @@ repack_layered_live_overlays() {
       /var/lib/snapd/desktop/applications/snap-store_*.desktop \
       /var/lib/snapd/desktop/applications/desktop-security-center_*.desktop \
       /var/lib/snapd/desktop/applications/firefox_*.desktop \
+      /var/lib/snapd/desktop/applications/mimeinfo.cache \
       /usr/share/applications/transmission*.desktop \
       /usr/share/applications/org.gnome.Rhythmbox3*.desktop \
       /usr/share/applications/org.gnome.Shotwell*.desktop \
@@ -123,10 +183,12 @@ repack_layered_live_overlays() {
           -e "s/libreoffice-[A-Za-z0-9_.-]+\.desktop;?//g" \
           -e "s/thunderbird_thunderbird\.desktop/co.hyprlab.Hylki.desktop/g" \
           -e "s/thunderbird\.desktop/co.hyprlab.Hylki.desktop/g" \
+          -e "s/snap-store[^;]*\.desktop;?//g" \
           -e "/^[^=[]+=$/d" \
           "$sys_mf" || true
         ! grep -q "libreoffice-" "$sys_mf"
         ! grep -q "thunderbird" "$sys_mf"
+        ! grep -q "snap-store" "$sys_mf"
       fi
     done
     ldconfig
@@ -166,6 +228,9 @@ repack_layered_live_overlays() {
     fi
     if command -v update-desktop-database >/dev/null 2>&1; then
       update-desktop-database -q /usr/share/applications || true
+      if [ -d /var/lib/snapd/desktop/applications ]; then
+        update-desktop-database -q /var/lib/snapd/desktop/applications || true
+      fi
     fi
     apt-get check
     test -x /sbin/init
@@ -242,9 +307,23 @@ repack_layered_live_overlays() {
     fi
   '
 
+  python3 "$SCRIPT_DIR/scripts/prune_snap_seed.py" \
+    --record-snapd-absent \
+    --base-rootfs "$WORK_DIR/squashfs" \
+    --merged "$WORK_DIR/live_merged" \
+    --out-list "$WORK_DIR/live-snapd-absent.txt"
+
   umount_layers
   python3 "$SCRIPT_DIR/scripts/reconcile_live_layer.py" \
     --strip-overlay-xattrs "$WORK_DIR/live_delta"
+  python3 "$SCRIPT_DIR/scripts/prune_snap_seed.py" \
+    --apply-whiteouts \
+    --live-delta "$WORK_DIR/live_delta" \
+    --in-list "$WORK_DIR/live-snapd-absent.txt"
+  python3 "$SCRIPT_DIR/scripts/prune_snap_seed.py" \
+    --dedupe-live-delta "$WORK_DIR/live_delta" \
+    --base-rootfs "$WORK_DIR/squashfs"
+  rm -f "$WORK_DIR/live-snapd-absent.txt"
 
   rm -rf "${WORK_DIR:?}/live_delta/tmp/"* "${WORK_DIR:?}/live_delta/var/tmp/"* 2>/dev/null || true
 
@@ -274,6 +353,8 @@ step_repack_squashfs() {
     squashfs_target="${SQUASHFS_TARGET:-filesystem.squashfs}"
     has_live_layer="${HAS_LIVE_LAYER:-0}"
   fi
+
+  reset_and_prune_snap_seed "$WORK_DIR/squashfs" 0
 
   local out_sfs="$WORK_DIR/custom/casper/${squashfs_target}"
   info "  → Packing ${squashfs_target} (${SQUASHFS_COMP})..."

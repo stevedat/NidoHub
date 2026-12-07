@@ -220,6 +220,35 @@ jobs:
             echo "ERROR: Missing 100% Vietnamese installer bundle in minimal.standard.live.squashfs" >&2
             exit 1
           }
+          for _sq in minimal.squashfs minimal.standard.live.squashfs; do
+            _seed_txt="$(unsquashfs -cat "$MNT_DIR/casper/${_sq}" var/lib/snapd/seed/seed.yaml 2>/dev/null || true)"
+            for _bad_snap in snap-store desktop-security-center firefox thunderbird snapd-desktop-integration; do
+              if printf '%s\n' "$_seed_txt" | grep -Eq "^[[:space:]]*(-[[:space:]]*)?name:[[:space:]]*${_bad_snap}[[:space:]]*$"; then
+                echo "ERROR: Unwanted snap '${_bad_snap}' remained in ${_sq} seed.yaml" >&2
+                exit 1
+              fi
+              if unsquashfs -ls "$MNT_DIR/casper/${_sq}" var/lib/snapd/seed/snaps var/lib/snapd/snaps snap/bin 2>/dev/null \
+                | grep -Eq "/(${_bad_snap}_[^/]+\.snap|${_bad_snap}(\.[^/]+)?)$"; then
+                echo "ERROR: Unwanted snap file/binary '${_bad_snap}' remained in ${_sq}" >&2
+                exit 1
+              fi
+            done
+            if unsquashfs -cat "$MNT_DIR/casper/${_sq}" var/lib/snapd/dbus-1/services/org.freedesktop.PackageKit.service 2>/dev/null \
+              | grep -q "snap-store"; then
+              echo "ERROR: snap-store PackageKit D-Bus activation remained in ${_sq}" >&2
+              exit 1
+            fi
+          done
+          unsquashfs -cat "$MNT_DIR/casper/minimal.standard.live.squashfs" var/lib/snapd/seed/seed.yaml \
+            | grep -Eq "^[[:space:]]*(-[[:space:]]*)?name:[[:space:]]*ubuntu-desktop-bootstrap[[:space:]]*$" || {
+            echo "ERROR: ubuntu-desktop-bootstrap missing from minimal.standard.live.squashfs seed.yaml" >&2
+            exit 1
+          }
+          unsquashfs -ls "$MNT_DIR/casper/minimal.standard.live.squashfs" var/lib/snapd/seed/snaps \
+            | grep -Eq "/ubuntu-desktop-bootstrap_[^/]+\.snap$" || {
+            echo "ERROR: ubuntu-desktop-bootstrap .snap missing from minimal.standard.live.squashfs" >&2
+            exit 1
+          }
           if grep -q "^sources:" "$MNT_DIR/casper/install-sources.yaml"; then
             grep -q "^version: 2" "$MNT_DIR/casper/install-sources.yaml"
           fi
@@ -314,7 +343,7 @@ jobs:
           DEADLINE=$((SECONDS + 420))
           BOOTED=0
           while [ "$SECONDS" -lt "$DEADLINE" ]; do
-            if grep -qE "(File system layers are missing|Unable to find a medium|overlay mount failed|Kernel panic|Failed to start initrd-switch-root|Entering emergency mode|\(initramfs\))" "$BOOT_LOG" 2>/dev/null; then
+            if grep -qE "(File system layers are missing|Unable to find a medium|overlay mount failed|Kernel panic|Failed to start initrd-switch-root|Failed to start .*snapd\.seeded\.service|Entering emergency mode|\(initramfs\))" "$BOOT_LOG" 2>/dev/null; then
               echo "ERROR: Live boot failure detected in QEMU serial log:" >&2
               tail -n 80 "$BOOT_LOG" >&2
               exit 1
