@@ -272,7 +272,9 @@ for sys_unit in \
   motd-news.timer \
   motd-news.service \
   packagekit.service \
-  packagekit-offline-update.service; do
+  packagekit-offline-update.service \
+  NetworkManager-wait-online.service \
+  systemd-networkd-wait-online.service; do
   ln -snf /dev/null "/etc/systemd/system/${sys_unit}"
 done
 

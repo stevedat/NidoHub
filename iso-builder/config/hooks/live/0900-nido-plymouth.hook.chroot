@@ -198,8 +198,8 @@ Transition=none
 TransitionDuration=0.0
 BackgroundStartColor=0x000000
 BackgroundEndColor=0x000000
-ProgressBarBackgroundColor=0x374151
-ProgressBarForegroundColor=0x10b981
+ProgressBarBackgroundColor=0x0f172a
+ProgressBarForegroundColor=0x14b8a6
 MessageBelowAnimation=true
 
 [boot-up]
@@ -223,7 +223,7 @@ cat > /etc/plymouth/plymouthd.conf <<'PCONF'
 [Daemon]
 Theme=nidoos
 ShowDelay=0
-DeviceTimeout=8
+DeviceTimeout=5
 PCONF
 
 rm -f /usr/share/plymouth/themes/default.plymouth

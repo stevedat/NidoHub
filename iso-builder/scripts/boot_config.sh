@@ -151,9 +151,20 @@ for line in raw.splitlines():
     ):
         if is_debug:
             indent = line[: len(line) - len(stripped)]
-            cleaned = re.sub(r"(?<!\S)(?:quiet|splash)(?!\S)", "", stripped)
+            cleaned = re.sub(
+                r"(?<!\S)(?:quiet|splash|loglevel=3|rd\.udev\.log_level=3|vt\.global_cursor_default=0)(?!\S)",
+                "",
+                stripped,
+            )
             cleaned = re.sub(r" {2,}", " ", cleaned).strip()
             line = f"{indent}{cleaned}"
+        else:
+            for quiet_arg in ("loglevel=3", "rd.udev.log_level=3", "vt.global_cursor_default=0"):
+                if not re.search(rf"(?<!\S){re.escape(quiet_arg)}(?!\S)", line):
+                    if re.search(r"(?<!\S)---(?=\s|$)", line):
+                        line = re.sub(r"\s+---(?=\s|$)", f" {quiet_arg} ---", line, count=1)
+                    else:
+                        line = f"{line.rstrip()} {quiet_arg}"
         if not re.search(r"(?<!\S)locale=", line):
             if re.search(r"(?<!\S)---(?=\s|$)", line):
                 line = re.sub(r"\s+---(?=\s|$)", " locale=vi_VN.UTF-8 ---", line, count=1)
@@ -168,7 +179,7 @@ if is_main_grub:
     theme_block = (
         "# BEGIN NIDOOS GRUB THEME\n"
         "set timeout_style=menu\n"
-        "set timeout=8\n"
+        "set timeout=4\n"
         "set menu_color_normal=light-gray/black\n"
         "set menu_color_highlight=white/cyan\n"
         "set color_normal=light-gray/black\n"

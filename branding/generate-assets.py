@@ -988,18 +988,14 @@ def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
     write_rgb_png(p_wm, w, h, wm)
     generated.append(p_wm)
 
-    # 2. GRUB/ISOLINUX splash.png (640x480 required for vesamenu.c32 & GRUB fallback)
+    # 2. GRUB/ISOLINUX splash.png (640x480 OLED minimal fallback matching Monolith Horizon theme)
     w, h = 640, 480
-    sp = make_gradient_canvas(w, h, (11, 17, 23), (18, 27, 36))
-    draw_rounded_box(
-        sp, w, h, w / 2.0, h * 0.36, 120.0, 120.0, 32.0,
-        stroke_color=(20, 184, 166), stroke_width=2.0, stroke_opacity=0.28,
+    sp = make_gradient_canvas(w, h, (4, 7, 11), (6, 10, 16))
+    draw_capsule(
+        sp, w, h, w * 0.24, h * 0.18, w * 0.42, h * 0.56, 3.0,
+        (16, 185, 129), (245, 158, 11), 0.30,
     )
-    draw_rounded_box(
-        sp, w, h, w / 2.0, h * 0.36, 156.0, 156.0, 42.0,
-        stroke_color=(13, 148, 136), stroke_width=1.4, stroke_opacity=0.14,
-    )
-    draw_nido_emblem(sp, w, h, w / 2.0, h * 0.36, 0.96, with_badge=True)
+    draw_nido_emblem(sp, w, h, w / 2.0, h * 0.38, 0.84, with_badge=True)
     p_sp = out_dir / "splash.png"
     write_rgb_png(p_sp, w, h, sp)
     generated.append(p_sp)
@@ -1130,173 +1126,265 @@ def _write_nine_slice_rgba(
     return written
 
 
+def _write_accent_rail_select_slices(theme_dir: Path) -> list[Path]:
+    """Emit avant-garde borderless selection bar with a luminous 3px emerald->amber left rail."""
+    corner = 6
+    mid = 8
+    full_w = corner * 2 + mid
+    full_h = corner * 2 + mid
+    panel = _render_rounded_panel_rgba(
+        full_w,
+        full_h,
+        radius=5.0,
+        fill_rgba=(20, 184, 166, 36),
+        border_rgba=(45, 212, 191, 72),
+        border_width=1.0,
+    )
+    # Paint a crisp 3px emerald-to-amber vertical accent blade along the inner left edge
+    for y in range(2, full_h - 2):
+        t = (y - 2) / max(full_h - 5, 1)
+        rr = int(round(52 + (251 - 52) * t))
+        gg = int(round(211 + (191 - 211) * t))
+        bb = int(round(153 + (36 - 153) * t))
+        for x in range(0, 3):
+            off = (y * full_w + x) * 4
+            panel[off] = rr
+            panel[off + 1] = gg
+            panel[off + 2] = bb
+            panel[off + 3] = 245
+
+    def crop(x0: int, y0: int, cw: int, ch: int) -> bytearray:
+        out = bytearray(cw * ch * 4)
+        for row in range(ch):
+            src_off = ((y0 + row) * full_w + x0) * 4
+            dst_off = (row * cw) * 4
+            out[dst_off : dst_off + cw * 4] = panel[src_off : src_off + cw * 4]
+        return out
+
+    xs = [(0, corner), (corner, mid), (corner + mid, corner)]
+    ys = [(0, corner), (corner, mid), (corner + mid, corner)]
+    names = (("nw", "n", "ne"), ("w", "c", "e"), ("sw", "s", "se"))
+    written: list[Path] = []
+    for yi, (y0, ch) in enumerate(ys):
+        for xi, (x0, cw) in enumerate(xs):
+            p = theme_dir / f"select_{names[yi][xi]}.png"
+            write_rgba_png(p, cw, ch, crop(x0, y0, cw, ch))
+            written.append(p)
+    return written
+
+
 def generate_grub_theme(theme_dir: Path, nido_version: str = "") -> list[Path]:
-    """Generate a compact, crisp NidoOS Teal-Slate GRUB2 graphical theme (UEFI & BIOS)."""
+    """Generate an ultra-simplified, asymmetric OLED NidoOS GRUB2 theme ('Monolith Horizon').
+
+    Designed for minimal framebuffer decode time, zero visual box clutter, and a
+    seamless obsidian transition into Plymouth (#000000).
+    """
     theme_dir.mkdir(parents=True, exist_ok=True)
     generated: list[Path] = []
 
-    # 1. Background (1280x800, crisp deep slate with soft Teal radial accent halo at top-center)
+    # 1. Background (1280x800 pure OLED obsidian + whisper diagonal Nido emerald/amber signature)
     w, h = 1280, 800
-    bg = make_gradient_canvas(w, h, (9, 17, 29), (15, 23, 42))
-    cx, cy = w / 2.0, h * 0.21
-    max_r = 340.0
-    inv_r2 = 1.0 / (max_r * max_r)
-    y_min = max(0, int(cy - max_r))
-    y_max = min(h, int(cy + max_r) + 1)
-    x_min = max(0, int(cx - max_r))
-    x_max = min(w, int(cx + max_r) + 1)
-    for y in range(y_min, y_max):
-        dy2 = (y - cy) * (y - cy)
+    bg = bytearray(b"\x04\x07\x0b" * (w * h))
+
+    # Subtle diagonal ambient bloom echoing the Nido logo crossbar (tight bounded loop, tiny PNG)
+    ax, ay = w * 0.16, h * 0.28
+    bx, by = w * 0.35, h * 0.68
+    vx, vy = bx - ax, by - ay
+    vlen2 = vx * vx + vy * vy
+    glow_r = 165.0
+    inv_gr = 1.0 / glow_r
+    y0_g = max(0, int(min(ay, by) - glow_r))
+    y1_g = min(h, int(max(ay, by) + glow_r) + 1)
+    x0_g = max(0, int(min(ax, bx) - glow_r))
+    x1_g = min(w, int(max(ax, bx) + glow_r) + 1)
+    for y in range(y0_g, y1_g):
+        py = y - ay
         row_off = y * w * 3
-        for x in range(x_min, x_max):
-            d2 = (x - cx) * (x - cx) + dy2
-            if d2 >= max_r * max_r:
+        for x in range(x0_g, x1_g):
+            px = x - ax
+            t = max(0.0, min(1.0, (px * vx + py * vy) / vlen2))
+            d = math.hypot(px - vx * t, py - vy * t)
+            if d >= glow_r:
                 continue
-            falloff = 1.0 - math.sqrt(d2 * inv_r2)
-            a = 0.11 * falloff * falloff
+            f = 1.0 - d * inv_gr
+            a = 0.068 * f * f * f
+            cr = 16.0 + (245.0 - 16.0) * t
+            cg = 185.0 + (158.0 - 185.0) * t
+            cb = 129.0 + (11.0 - 129.0) * t
             off = row_off + x * 3
-            bg[off] = int(bg[off] * (1.0 - a) + 16 * a)
-            bg[off + 1] = int(bg[off + 1] * (1.0 - a) + 185 * a)
-            bg[off + 2] = int(bg[off + 2] * (1.0 - a) + 129 * a)
+            bg[off] = min(255, int(bg[off] + (cr - bg[off]) * a))
+            bg[off + 1] = min(255, int(bg[off + 1] + (cg - bg[off + 1]) * a))
+            bg[off + 2] = min(255, int(bg[off + 2] + (cb - bg[off + 2]) * a))
+
+    # Architectural 1px vertical hairline divider anchoring asymmetric split (x = 36%)
+    div_x = int(w * 0.36)
+    div_y0 = int(h * 0.33)
+    div_y1 = int(h * 0.67)
+    div_span = max(div_y1 - div_y0, 1)
+    for y in range(div_y0, div_y1):
+        t = (y - div_y0) / div_span
+        env = math.sin(math.pi * t)
+        a = 0.42 * env
+        if t < 0.5:
+            u = t * 2.0
+            cr, cg, cb = 20 + (148 - 20) * u, 184 + (163 - 184) * u, 166 + (184 - 166) * u
+        else:
+            u = (t - 0.5) * 2.0
+            cr, cg, cb = 148 + (251 - 148) * u, 163 + (191 - 163) * u, 184 + (36 - 184) * u
+        off = (y * w + div_x) * 3
+        bg[off] = int(bg[off] * (1.0 - a) + cr * a)
+        bg[off + 1] = int(bg[off + 1] * (1.0 - a) + cg * a)
+        bg[off + 2] = int(bg[off + 2] * (1.0 - a) + cb * a)
+
+    # Micro top-left Nido signature dot triad (emerald + amber + silver-slate)
+    draw_disc(bg, w, h, w * 0.19 + 4.0, h * 0.12, 2.2, (52, 211, 153), 0.78)
+    draw_disc(bg, w, h, w * 0.19 + 14.0, h * 0.12, 2.2, (251, 191, 36), 0.78)
+    draw_disc(bg, w, h, w * 0.19 + 24.0, h * 0.12, 2.2, (226, 232, 240), 0.52)
+
     p_bg = theme_dir / "background.png"
     write_rgb_png(p_bg, w, h, bg)
     generated.append(p_bg)
 
-    # 2. Centered NidoOS emblem badge (96x96 RGBA)
+    # 2. Compact NidoOS emblem badge (72x72 RGBA — crisp & fast decode)
     p_logo = theme_dir / "logo.png"
-    write_rgba_png(p_logo, 96, 96, render_nidoos_badge_rgba(96))
+    write_rgba_png(p_logo, 72, 72, render_nidoos_badge_rgba(72))
     generated.append(p_logo)
 
-    # 3. Translucent Slate Glass menu card & terminal frame (9-slice)
+    # 3. Transparent borderless 9-slice for floating boot menu (zero clunky card box)
     generated.extend(
         _write_nine_slice_rgba(
             theme_dir,
             "menu",
-            corner=14,
-            fill_rgba=(15, 23, 42, 208),
-            border_rgba=(16, 185, 129, 76),
-            border_width=1.0,
+            corner=2,
+            fill_rgba=(0, 0, 0, 0),
+            border_rgba=None,
+            border_width=0.0,
         )
     )
 
-    # 4. NidoOS Teal active selection pill (9-slice)
+    # 3b. Subtle obsidian editor frame when user presses E (edit) or C (console)
     generated.extend(
         _write_nine_slice_rgba(
             theme_dir,
-            "select",
-            corner=10,
-            fill_rgba=(13, 148, 136, 232),
-            border_rgba=(52, 211, 153, 128),
+            "terminal",
+            corner=8,
+            fill_rgba=(9, 14, 22, 236),
+            border_rgba=(148, 163, 184, 58),
             border_width=1.0,
         )
     )
 
-    # 5. Slim Emerald countdown progress bar & Slate track (9-slice)
+    # 4. Luminous left-rail selection indicator (9-slice, emerald->amber blade)
+    generated.extend(_write_accent_rail_select_slices(theme_dir))
+
+    # 5. Ultra-slim 3px edge-to-edge countdown hairline (9-slice)
     generated.extend(
         _write_nine_slice_rgba(
             theme_dir,
             "progress_frame",
-            corner=4,
-            fill_rgba=(30, 41, 59, 195),
-            border_rgba=(148, 163, 184, 52),
-            border_width=1.0,
+            corner=1,
+            fill_rgba=(15, 23, 42, 180),
+            border_rgba=None,
+            border_width=0.0,
         )
     )
     generated.extend(
         _write_nine_slice_rgba(
             theme_dir,
             "progress_bar",
-            corner=4,
-            fill_rgba=(16, 185, 129, 240),
-            border_rgba=(52, 211, 153, 160),
-            border_width=1.0,
+            corner=1,
+            fill_rgba=(20, 184, 166, 245),
+            border_rgba=None,
+            border_width=0.0,
         )
     )
 
-    # 6. Minimal, balanced NidoOS GRUB2 theme.txt (pure ASCII for 100% firmware font safety)
+    # 6. Swiss-editorial asymmetric GRUB2 theme.txt (pure ASCII for 100% firmware font safety)
     ver_clean = nido_version.strip()
-    title_line = f"NidoOS {ver_clean}" if ver_clean else "NidoOS"
-    theme_txt = f"""# NidoOS Teal-Slate GRUB2 Boot Theme
+    sub_line = f"v{ver_clean}" if ver_clean else "LTS"
+    theme_txt = f"""# NidoOS Monolith Horizon — Ultra-Minimal GRUB2 Theme
 title-text: ""
-desktop-color: "#09111D"
+desktop-color: "#04070B"
 desktop-image: "background.png"
 desktop-image-scale-method: "crop"
 desktop-image-h-align: "center"
 desktop-image-v-align: "center"
-terminal-left: "12%"
-terminal-top: "14%"
-terminal-width: "76%"
-terminal-height: "72%"
+terminal-left: "10%"
+terminal-top: "12%"
+terminal-width: "80%"
+terminal-height: "76%"
 terminal-border: "12"
-terminal-box: "menu_*.png"
+terminal-box: "terminal_*.png"
 
+# Left monolith: crest + bare wordmark
 + image {{
-  left = 50%-48
-  top = 11%
-  width = 96
-  height = 96
+  left = 19%
+  top = 38%
+  width = 72
+  height = 72
   file = "logo.png"
 }}
 
 + label {{
-  left = 20%
-  top = 26%
-  width = 60%
+  left = 19%
+  top = 50%
+  width = 15%
   height = 28
-  align = "center"
+  align = "left"
   color = "#F8FAFC"
-  text = "{title_line}"
+  text = "NidoOS"
 }}
 
 + label {{
-  left = 20%
-  top = 31%
-  width = 60%
-  height = 22
-  align = "center"
-  color = "#94A3B8"
-  text = "AI-Native Desktop"
+  left = 19%
+  top = 54%
+  width = 15%
+  height = 20
+  align = "left"
+  color = "#64748B"
+  text = "{sub_line}"
 }}
 
+# Right floating borderless boot entries
 + boot_menu {{
-  left = 24%
-  top = 39%
-  width = 52%
-  height = 36%
+  left = 41%
+  top = 36%
+  width = 43%
+  height = 33%
   menu_pixmap_style = "menu_*.png"
-  item_color = "#CBD5E1"
+  item_color = "#7C8EA3"
   selected_item_color = "#FFFFFF"
   selected_item_pixmap_style = "select_*.png"
-  item_height = 42
-  item_padding = 16
-  item_spacing = 8
+  item_height = 44
+  item_padding = 18
+  item_spacing = 10
   icon_width = 0
   icon_height = 0
   item_icon_space = 0
   scrollbar = false
 }}
 
-+ progress_bar {{
-  id = "__timeout__"
-  left = 28%
-  top = 80%
-  width = 44%
+# Whisper-quiet keyboard hint aligned to menu column
++ label {{
+  left = 41%
+  top = 72%
+  width = 43%
   height = 20
-  show_text = true
-  text = "@TIMEOUT_NOTIFICATION_SHORT@"
-  text_color = "#94A3B8"
-  bar_style = "progress_frame_*.png"
-  highlight_style = "progress_bar_*.png"
+  align = "left"
+  color = "#475569"
+  text = "Enter  boot   /   Up Down  select   /   E  edit"
 }}
 
-+ label {{
-  left = 14%
-  top = 89%
-  width = 72%
-  height = 22
-  align = "center"
-  color = "#64748B"
-  text = "Enter: Boot   |   Up/Down: Select   |   E: Edit Options"
+# Razor-thin 3px bottom-edge timeout glide bar (zero box clutter)
++ progress_bar {{
+  id = "__timeout__"
+  left = 0%
+  top = 100%-3
+  width = 100%
+  height = 3
+  show_text = false
+  bar_style = "progress_frame_*.png"
+  highlight_style = "progress_bar_*.png"
 }}
 """
     p_theme = theme_dir / "theme.txt"
