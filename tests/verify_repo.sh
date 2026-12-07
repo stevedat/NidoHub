@@ -148,11 +148,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.12_all.deb",
     "nidoagent-cli_0.2.14_all.deb",
-    "nido-desktop-settings_0.2.62_all.deb",
+    "nido-desktop-settings_0.2.63_all.deb",
     "nido-hub_0.3.17_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
-    "nido-desktop_0.2.74_all.deb",
+    "nido-desktop_0.2.75_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -220,7 +220,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.62_all.deb":
+        elif fname == "nido-desktop-settings_0.2.63_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot",
@@ -280,6 +280,10 @@ for fname in expected:
                 "./usr/local/share/applications/thunderbird_thunderbird.desktop",
                 "./usr/local/share/applications/gnome-initial-setup.desktop",
                 "./usr/local/share/applications/snap-store_snap-store.desktop",
+                "./usr/local/share/applications/snap-store_show-updates.desktop",
+                "./usr/local/share/applications/snap-store_packagekit-session-installer.desktop",
+                "./usr/local/share/applications/snap-store_ubuntu-software.desktop",
+                "./usr/local/share/applications/snap-handle-link.desktop",
                 "./usr/local/share/applications/desktop-security-center_desktop-security-center.desktop",
                 "./usr/local/share/applications/yelp.desktop",
                 "./usr/local/share/applications/org.gnome.Yelp.desktop",
@@ -415,7 +419,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.74_all.deb":
+        elif fname == "nido-desktop_0.2.75_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -429,7 +433,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.62)", "nido-hub (>= 0.3.17)", "nidoagent-cli (>= 0.2.14)", "nidoai-gateway (>= 0.2.12)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard4)", "nido-ime-bridge (>= 0.2.15)", "nidobox (>= 1.5.17+nido3)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.63)", "nido-hub (>= 0.3.17)", "nidoagent-cli (>= 0.2.14)", "nidoai-gateway (>= 0.2.12)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard4)", "nido-ime-bridge (>= 0.2.15)", "nidobox (>= 1.5.17+nido3)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -661,7 +665,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.12_all.deb",
     "nidoagent-cli_0.2.14_all.deb",
-    "nido-desktop-settings_0.2.62_all.deb",
+    "nido-desktop-settings_0.2.63_all.deb",
     "nido-hub_0.3.17_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
@@ -2383,7 +2387,10 @@ for expected_dconf in (
 ):
     assert expected_dconf in dconf_txt, f"Missing expected dconf setting: {expected_dconf}"
 nido_menu_js_txt = (root / "packages/nido-desktop-settings/files/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/nidoMenu.js").read_text(encoding="utf-8")
-assert "co.hyprlab.Hylki.desktop" in nido_menu_js_txt and "org.gnome.Geary.desktop" not in nido_menu_js_txt, "Top-left Nido Menu must launch Hylki email (not Geary)"
+for _req_tile in ("NidoHub", "NidoOffice", "firefox.desktop", "org.gnome.Nautilus.desktop"):
+    assert _req_tile in nido_menu_js_txt, f"Top-left Nido Menu missing core tile: {_req_tile}"
+for _no_mail in ("co.hyprlab.Hylki.desktop", "org.gnome.Geary.desktop", "'Email'"):
+    assert _no_mail not in nido_menu_js_txt, f"Top-left Nido Menu must not expose default Email tile ({_no_mail})"
 
 # Verify PackageKit APT/D-Bus hooks are diverted wherever packagekit.service is masked
 for pk_file in (

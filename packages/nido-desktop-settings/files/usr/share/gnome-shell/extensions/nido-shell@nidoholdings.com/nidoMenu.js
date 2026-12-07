@@ -111,25 +111,13 @@ class NidoMenuButton extends PanelMenu.Button {
 
         const root = new St.BoxLayout(vBoxProps({style_class: 'nido-menu-root'}));
 
-        // Top-left Nido Menu owns core everyday app launches so the bottom bar stays
-        // strictly unpinned (open/active apps only). NidoBox already lives in the right
-        // top bar, and System Settings / Lock / Log out / Power stay solely in GNOME Quick Settings.
-        const heroRow = new St.BoxLayout({style_class: 'nido-tile-row'});
-        heroRow.add_child(this._makeTile(
-            'nidoos-symbolic',
-            'preferences-desktop-apps-symbolic',
-            'NidoHub',
-            () => openNidoHub('assistant'),
-            true
-        ));
-        root.add_child(heroRow);
-
+        // Top-left Nido Menu owns core everyday app launches in a symmetric 2x2 grid so
+        // the bottom bar stays strictly unpinned (open/active apps only). NidoBox already
+        // lives in the right top bar, optional mail apps live in NidoHub Apps (no default
+        // GUI email app bundled), and Settings / Lock / Log out / Power stay in Quick Settings.
         const appTiles = [
+            ['nidoos-symbolic', 'preferences-desktop-apps-symbolic', 'NidoHub', () => openNidoHub('assistant'), true],
             ['nidooffice-symbolic', 'x-office-document-symbolic', 'NidoOffice', () => launchNidoOffice(), false],
-            ['mail-unread-symbolic', 'mail-send-receive-symbolic', 'Email', () => {
-                if (!launchDesktopApp(['co.hyprlab.Hylki.desktop'], ['hylki'], 'mailto'))
-                    openNidoHub('apps');
-            }, false],
             ['web-browser-symbolic', 'network-workgroup-symbolic', tr('Trình duyệt', 'Browser'), () => launchDesktopApp(['firefox.desktop'], ['firefox'], 'https'), false],
             ['system-file-manager-symbolic', 'folder-symbolic', tr('Tệp', 'Files'), () => launchDesktopApp(['org.gnome.Nautilus.desktop'], ['nautilus']), false],
         ];

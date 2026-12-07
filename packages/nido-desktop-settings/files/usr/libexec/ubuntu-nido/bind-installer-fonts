@@ -181,7 +181,11 @@ clean_live_snap_launchers() {
     "${SNAP_DESKTOP_DIR}"/thunderbird_*.desktop \
     "${SNAP_DESKTOP_DIR}"/snap-store_*.desktop \
     "${SNAP_DESKTOP_DIR}"/desktop-security-center_*.desktop \
-    "${SNAP_DESKTOP_DIR}"/firefox_*.desktop 2>/dev/null || true
+    "${SNAP_DESKTOP_DIR}"/firefox_*.desktop \
+    "${SNAP_DESKTOP_DIR}/mimeinfo.cache" 2>/dev/null || true
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q "$SNAP_DESKTOP_DIR" 2>/dev/null || true
+  fi
 }
 
 run_self_test() {

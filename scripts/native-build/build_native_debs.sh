@@ -238,6 +238,10 @@ PY
     for hidden_desktop in \
       thunderbird_thunderbird.desktop \
       snap-store_snap-store.desktop \
+      snap-store_show-updates.desktop \
+      snap-store_packagekit-session-installer.desktop \
+      snap-store_ubuntu-software.desktop \
+      snap-handle-link.desktop \
       desktop-security-center_desktop-security-center.desktop \
       firefox_firefox.desktop \
       yelp.desktop \
@@ -270,7 +274,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.62${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.63${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 6. Native nidooffice-cli_<ver>_<arch>.deb (Cython _engine_native.so + thin shim)
   local oc_work="${work_tmp}/nidooffice-cli"

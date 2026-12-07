@@ -65,6 +65,10 @@ python3 "${ROOT_DIR}/branding/generate-assets.py" --grub-theme-dir "${SETTINGS_S
 for hidden_desktop in \
   thunderbird_thunderbird.desktop \
   snap-store_snap-store.desktop \
+  snap-store_show-updates.desktop \
+  snap-store_packagekit-session-installer.desktop \
+  snap-store_ubuntu-software.desktop \
+  snap-handle-link.desktop \
   desktop-security-center_desktop-security-center.desktop \
   firefox_firefox.desktop \
   yelp.desktop \
@@ -276,7 +280,7 @@ python3 "$DEB_BUILDER" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.62${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.63${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
@@ -308,7 +312,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.74${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.75${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \

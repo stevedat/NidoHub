@@ -255,9 +255,10 @@ def test_metadata_and_js_contracts() -> None:
         assert forbidden_box not in menu_src, (
             f"nidoMenu.js must NOT duplicate top-bar NidoBox indicator: {forbidden_box}"
         )
-    for req_app in ("co.hyprlab.Hylki.desktop", "firefox.desktop", "org.gnome.Nautilus.desktop"):
+    for req_app in ("NidoHub", "NidoOffice", "firefox.desktop", "org.gnome.Nautilus.desktop"):
         assert req_app in menu_src, f"nidoMenu.js must launch {req_app} since bottom bar is unpinned"
-    assert "org.gnome.Geary.desktop" not in menu_src, "nidoMenu.js must launch Hylki instead of Geary"
+    for forbidden_mail in ("co.hyprlab.Hylki.desktop", "org.gnome.Geary.desktop", "mail-unread-symbolic", "'Email'"):
+        assert forbidden_mail not in menu_src, f"nidoMenu.js must omit default Email tile ({forbidden_mail})"
     assert "showApps" in menu_src, "nidoMenu.js footer must expose All Apps grid launcher"
 
     bs_src = (EXT_DIR / "bottomStage.js").read_text(encoding="utf-8")
