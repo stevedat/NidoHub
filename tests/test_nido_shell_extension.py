@@ -271,6 +271,7 @@ def test_metadata_and_js_contracts() -> None:
         "computeCycleTargetId",
         "computePopoverX",
         "doesWindowOverlapStage",
+        "isLiveInstallerWindow",
         "addChrome",
         "removeChrome",
         "dashtodockContainer",
@@ -320,6 +321,7 @@ import {
   computeStageSignature,
   doesWindowOverlapStage,
   extractContextSubtitle,
+  isLiveInstallerWindow,
   isProtectedProcessName,
   normalizeBottomBarStyle,
   shortAppName,
@@ -385,6 +387,10 @@ assert.equal(computeCycleTargetId([], '1', 1), null);
 // Overlap detection & horizontal popover clamp
 assert.equal(doesWindowOverlapStage({x: 400, y: 500, width: 400, height: 220}, {x: 500, y: 670, width: 280, height: 48}), true);
 assert.equal(doesWindowOverlapStage({x: 100, y: 100, width: 400, height: 300}, {x: 500, y: 670, width: 280, height: 48}), false);
+assert.equal(isLiveInstallerWindow({appId: 'ubuntu-desktop-bootstrap_ubuntu-desktop-bootstrap.desktop'}), true);
+assert.equal(isLiveInstallerWindow({wmClass: 'ubuntu_bootstrap'}), true);
+assert.equal(isLiveInstallerWindow({title: 'Dùng thử hoặc cài đặt NidoOS'}), true);
+assert.equal(isLiveInstallerWindow({appId: 'org.gnome.Ptyxis.desktop', title: 'nido@nido: ~'}), false);
 assert.equal(computePopoverX(20, 300, 0, 1280, 12), 12);
 assert.equal(computePopoverX(1270, 300, 0, 1280, 12), 968);
 assert.equal(computePopoverX(640, 300, 0, 1280, 12), 490);

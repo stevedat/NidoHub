@@ -1,4 +1,4 @@
-.PHONY: help assets packages ime-bridge browser-companion apt-repo dev-apt dev-apt-deploy release-apt release-apt-deploy release-apt-native release-apt-native-deploy apt-check-expiry apt-renew-metadata check security-audit native-packages native-packages-amd64 native-packages-arm64 iso iso-arm64 iso-arm64-fast docker-iso clean
+.PHONY: help assets packages ime-bridge browser-companion apt-repo dev-apt dev-apt-deploy release-apt release-apt-deploy release-apt-native release-apt-native-deploy apt-check-expiry apt-renew-metadata apt-promote-snapshot check security-audit native-packages native-packages-amd64 native-packages-arm64 iso iso-arm64 iso-arm64-fast docker-iso clean
 
 UBUNTU_VERSION     ?= 26.04
 NIDO_VERSION       ?= 0.2.1
@@ -8,6 +8,8 @@ APT_PAGES_PROJECT  ?= ubuntu-nido-apt
 APT_VALID_DAYS     ?= 90
 APT_PRIMARY_URL    ?= https://apt.nido-holdings.com
 APT_FALLBACK_URL   ?= https://ubuntu-nido-apt.pages.dev
+APT_SNAPSHOT_DIR   ?= apt-repo
+APT_KEYRING_ASC    ?= packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc
 
 help:
 	@echo "NidoOS (NidoHub) Build & Verification Targets"
@@ -27,7 +29,8 @@ help:
 	@echo "  make native-packages-arm64  Build Stage 2 native Cython/SEA packages for arm64 (requires Docker)"
 	@echo "  make release-apt-native-deploy  Build Stage 1+2 native APT repo (resolute=native, noble=all) & deploy"
 	@echo "  make apt-check-expiry   Verify live APT GPG signatures & Valid-Until lifetime across both domains"
-	@echo "  make apt-renew-metadata Re-sign & deploy APT metadata with fresh Valid-Until (+$(APT_VALID_DAYS)d) & verify"
+	@echo "  make apt-renew-metadata Refresh ONLY Date/Valid-Until (+$(APT_VALID_DAYS)d) on APT_SNAPSHOT_DIR (no /pool/* rebuild), deploy & verify"
+	@echo "  make apt-promote-snapshot Verify exact QA snapshot (APT_SNAPSHOT_DIR, 0 prod hash conflicts), deploy to main & verify"
 	@echo "  make iso            Build NidoOS amd64 ISO (Linux host/root)"
 	@echo "  make iso-arm64      Build NidoOS arm64 ISO (Linux host/root)"
 	@echo "  make iso-arm64-fast Build NidoOS arm64 ISO locally (FAST_ISO=1 + ext4 workspace/cache)"
@@ -69,29 +72,34 @@ dev-apt-deploy: dev-apt
 	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
 
 release-apt:
-	DEB_VERSION_SUFFIX="" bash packages/build-all.sh
+	@command -v gpg >/dev/null 2>&1 && gpg --batch --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1 || { \
+		echo "ERROR: GPG secret key $(APT_GPG_KEY) not found; refusing to build unsigned release APT repo." >&2; \
+		exit 1; \
+	}
+	NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash packages/build-all.sh
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
-	cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
-	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1; then \
-		for suite in resolute noble; do \
-			rel="apt-repo/dists/$${suite}/Release"; \
-			gpg --batch --yes -u "$(APT_GPG_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
-			gpg --batch --yes -u "$(APT_GPG_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
-		done; \
-		echo "Signed clean release apt-repo Release metadata with $(APT_GPG_KEY)."; \
-	else \
-		echo "WARN: GPG secret key $(APT_GPG_KEY) not found; apt-repo left unsigned." >&2; \
-	fi
+	cp "$(APT_KEYRING_ASC)" apt-repo/ubuntu-nido.asc
+	@for suite in resolute noble; do \
+		rel="apt-repo/dists/$${suite}/Release"; \
+		gpg --batch --yes -u "$(APT_GPG_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
+		gpg --batch --yes -u "$(APT_GPG_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
+	done
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)"
+	@echo "Signed and verified clean release apt-repo Release metadata with $(APT_GPG_KEY)."
 
 release-apt-deploy: release-apt
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21
 	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+	$(MAKE) apt-check-expiry
 
 check:
 	bash tests/verify_repo.sh
 
 security-audit:
 	python3 packages/nido-desktop-settings/files/usr/bin/nido-security-verify --self-test
+	python3 packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/fix-offline-netplan --self-test
 	bash packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall --self-test
+	python3 scripts/manage_apt_snapshot.py --self-test
 	python3 scripts/harden_dist.py --self-test
 	node scripts/harden_js.mjs --self-test
 	bash scripts/native-build/build_native_debs.sh --dry-run
@@ -106,31 +114,63 @@ native-packages-arm64:
 	APT_GPG_KEY="$(APT_GPG_KEY)" bash scripts/native-build/build_native_debs.sh --arch arm64
 
 release-apt-native:
-	DEB_VERSION_SUFFIX="" bash packages/build-all.sh
-	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.12_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.12_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.3.18_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.3.18_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.15_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.15_amd64.deb ] || [ ! -f packages/dist/native/nido-fleet-agent_0.1.5_arm64.deb ] || [ ! -f packages/dist/native/nido-fleet-agent_0.1.5_amd64.deb ] || [ ! -f packages/dist/native/nido-desktop-settings_0.2.64_arm64.deb ] || [ ! -f packages/dist/native/nido-desktop-settings_0.2.64_amd64.deb ] || [ ! -f packages/dist/native/nidooffice-cli_0.2.4_arm64.deb ] || [ ! -f packages/dist/native/nidooffice-cli_0.2.4_amd64.deb ]; then \
-		APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
+	@command -v gpg >/dev/null 2>&1 && gpg --batch --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1 || { \
+		echo "ERROR: GPG secret key $(APT_GPG_KEY) not found; refusing to build unsigned native release APT repo." >&2; \
+		exit 1; \
+	}
+	NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash packages/build-all.sh
+	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.12_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.12_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.3.18_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.3.18_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.15_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.15_amd64.deb ] || [ ! -f packages/dist/native/nido-fleet-agent_0.1.5_arm64.deb ] || [ ! -f packages/dist/native/nido-fleet-agent_0.1.5_amd64.deb ] || [ ! -f packages/dist/native/nido-desktop-settings_0.2.65_arm64.deb ] || [ ! -f packages/dist/native/nido-desktop-settings_0.2.65_amd64.deb ] || [ ! -f packages/dist/native/nidooffice-cli_0.2.4_arm64.deb ] || [ ! -f packages/dist/native/nidooffice-cli_0.2.4_amd64.deb ]; then \
+		NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
 	fi
 	python3 scripts/audit_closed_source.py --native-dir packages/dist/native
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
-	cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
-	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1; then \
-		for suite in resolute noble; do \
-			rel="apt-repo/dists/$${suite}/Release"; \
-			gpg --batch --yes -u "$(APT_GPG_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
-			gpg --batch --yes -u "$(APT_GPG_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
-		done; \
-		echo "Signed Stage 2 native release apt-repo Release metadata with $(APT_GPG_KEY)."; \
-	else \
-		echo "WARN: GPG secret key $(APT_GPG_KEY) not found; apt-repo left unsigned." >&2; \
-	fi
+	cp "$(APT_KEYRING_ASC)" apt-repo/ubuntu-nido.asc
+	@for suite in resolute noble; do \
+		rel="apt-repo/dists/$${suite}/Release"; \
+		gpg --batch --yes -u "$(APT_GPG_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
+		gpg --batch --yes -u "$(APT_GPG_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
+	done
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)"
+	@echo "Signed and verified Stage 2 native release apt-repo Release metadata with $(APT_GPG_KEY)."
 
 release-apt-native-deploy: release-apt-native
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21
 	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+	$(MAKE) apt-check-expiry
 
 apt-check-expiry:
-	python3 scripts/check_apt_expiry.py --url "$(APT_PRIMARY_URL)" --url "$(APT_FALLBACK_URL)" --keyring packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc --verify-gpg --warn-days 21 --min-days 7
+	python3 scripts/check_apt_expiry.py --url "$(APT_PRIMARY_URL)" --url "$(APT_FALLBACK_URL)" --keyring "$(APT_KEYRING_ASC)" --verify-gpg --warn-days 21 --min-days 7
 
-apt-renew-metadata: release-apt-native-deploy
+apt-renew-metadata:
+	@test -d "$(APT_SNAPSHOT_DIR)/dists" || { \
+		echo "ERROR: APT_SNAPSHOT_DIR='$(APT_SNAPSHOT_DIR)' missing dists/. Point APT_SNAPSHOT_DIR at the exact immutable APT snapshot (never rebuild /pool/*)." >&2; \
+		exit 1; \
+	}
+	python3 scripts/manage_apt_snapshot.py renew-metadata \
+		--repo-dir "$(APT_SNAPSHOT_DIR)" \
+		--gpg-key "$(APT_GPG_KEY)" \
+		--keyring "$(APT_KEYRING_ASC)" \
+		--valid-days "$(APT_VALID_DAYS)"
+	python3 scripts/manage_apt_snapshot.py verify-snapshot \
+		--repo-dir "$(APT_SNAPSHOT_DIR)" \
+		--keyring "$(APT_KEYRING_ASC)" \
+		--prod-url "$(APT_PRIMARY_URL)" \
+		--min-days 21 \
+		--require-exact-pool-match
+	wrangler pages deploy "$(APT_SNAPSHOT_DIR)" --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+	$(MAKE) apt-check-expiry
+
+apt-promote-snapshot:
+	@test -d "$(APT_SNAPSHOT_DIR)/dists" || { \
+		echo "ERROR: Pass APT_SNAPSHOT_DIR=/path/to/qa-verified-apt-snapshot (missing dists/)." >&2; \
+		exit 1; \
+	}
+	python3 scripts/manage_apt_snapshot.py verify-snapshot \
+		--repo-dir "$(APT_SNAPSHOT_DIR)" \
+		--keyring "$(APT_KEYRING_ASC)" \
+		--prod-url "$(APT_PRIMARY_URL)" \
+		--min-days 21
+	wrangler pages deploy "$(APT_SNAPSHOT_DIR)" --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
 	$(MAKE) apt-check-expiry
 
 iso: assets packages

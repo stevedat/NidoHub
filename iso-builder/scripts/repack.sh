@@ -197,6 +197,11 @@ repack_layered_live_overlays() {
       ln -snf /usr/lib/systemd/system/nido-installer-fonts.service \
         /etc/systemd/system/graphical.target.wants/nido-installer-fonts.service
     fi
+    if [ -f /usr/lib/systemd/system/nido-offline-netplan-fix.service ]; then
+      mkdir -p /etc/systemd/system/multi-user.target.wants
+      ln -snf /usr/lib/systemd/system/nido-offline-netplan-fix.service \
+        /etc/systemd/system/multi-user.target.wants/nido-offline-netplan-fix.service
+    fi
     for inst_desk in /var/lib/snapd/desktop/applications/ubuntu-desktop-bootstrap*.desktop; do
       if [ -f "$inst_desk" ]; then
         sed -i \
@@ -249,6 +254,9 @@ repack_layered_live_overlays() {
     /usr/libexec/ubuntu-nido/bind-installer-fonts --self-test >/dev/null
     /usr/libexec/ubuntu-nido/bind-installer-fonts --verify-system >/dev/null
     test -L /etc/systemd/system/graphical.target.wants/nido-installer-fonts.service
+    test -x /usr/libexec/ubuntu-nido/fix-offline-netplan
+    /usr/libexec/ubuntu-nido/fix-offline-netplan --self-test >/dev/null
+    test -L /etc/systemd/system/multi-user.target.wants/nido-offline-netplan-fix.service
     test -f /usr/share/desktop-provision/whitelabel.yaml
     test -f /usr/share/desktop-provision/images/nidoos-logo-dark.svg
     test -f /usr/share/desktop-provision/slides/1/slide_vi_VN.html

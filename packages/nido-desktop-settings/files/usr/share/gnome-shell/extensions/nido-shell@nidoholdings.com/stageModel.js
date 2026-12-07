@@ -241,6 +241,31 @@ export function computeCycleTargetId(cycleWindowIds, currentFocusedId, direction
 }
 
 /**
+ * Detect whether a window belongs to the NidoOS Live ISO installer wizard
+ * (`ubuntu-desktop-bootstrap`) so Stage Capsule yields extra clearance and stays
+ * out of the way of centered wizard navigation dots and action buttons.
+ */
+export function isLiveInstallerWindow(meta) {
+    if (!meta || typeof meta !== 'object')
+        return false;
+    const fields = [meta.appId, meta.wmClass, meta.wmClassInstance, meta.gtkApplicationId];
+    for (const raw of fields) {
+        const low = String(raw || '').trim().toLowerCase();
+        if (!low)
+            continue;
+        if (low.includes('ubuntu-desktop-bootstrap') || low.includes('ubuntu_bootstrap'))
+            return true;
+    }
+    const title = String(meta.title || '').trim().toLowerCase();
+    return (
+        title === 'cài đặt nidoos' ||
+        title === 'dùng thử hoặc cài đặt nidoos' ||
+        title === 'install nidoos' ||
+        title === 'try or install nidoos'
+    );
+}
+
+/**
  * Pure AABB overlap test for adaptive window dodging.
  */
 export function doesWindowOverlapStage(winRect, stageRect, pad = 6) {

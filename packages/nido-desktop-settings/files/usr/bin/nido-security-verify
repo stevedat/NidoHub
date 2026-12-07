@@ -31,6 +31,64 @@ REQUIRED_CORE_PACKAGES: tuple[str, ...] = (
     "vielotus",
 )
 
+# First-party packages that ship `/usr/share/nido-security/manifests/<pkg>.sha256`
+# (vendor packages `hylki`, `nidobox`, `vielotus` do not embed manifest files).
+CORE_MANIFEST_PACKAGES: tuple[str, ...] = (
+    "nido-browser-companion",
+    "nido-desktop",
+    "nido-desktop-settings",
+    "nido-hub",
+    "nido-ime-bridge",
+    "nidoagent-cli",
+    "nidoai-gateway",
+    "nidooffice-cli",
+    "nidooffice-desktop",
+)
+
+OPTIONAL_MANIFEST_PACKAGES: tuple[str, ...] = (
+    "nido-fleet-agent",
+    "nido-fleet-server",
+    "nidoagent-desktop",
+)
+
+
+def _read_installed_packages(root_resolved: Path) -> tuple[set[str], str | None]:
+    """Parse `/var/lib/dpkg/status` under `root_resolved` for `install ok installed` packages."""
+    status_path = root_resolved / "var/lib/dpkg/status"
+    installed: set[str] = set()
+    if not status_path.is_file():
+        return installed, None
+    try:
+        raw = status_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return installed, f"unreadable dpkg status: {exc}"
+    for stanza in raw.split("\n\n"):
+        pkg = ""
+        st = ""
+        for ln in stanza.splitlines():
+            if ln.startswith("Package:"):
+                pkg = ln.split(":", 1)[1].strip()
+            elif ln.startswith("Status:"):
+                st = ln.split(":", 1)[1].strip()
+        if pkg and st == "install ok installed":
+            installed.add(pkg)
+    return installed, None
+
+
+def _expected_manifest_packages(
+    root_resolved: Path,
+    require_core: bool = False,
+) -> tuple[list[str], str | None]:
+    """Return sorted package names expected to have `<pkg>.sha256` manifests on `root_resolved`."""
+    installed, read_err = _read_installed_packages(root_resolved)
+    has_nido_release = (root_resolved / "etc/nido-release").is_file()
+    expected: set[str] = set()
+    if require_core or has_nido_release or ("nido-desktop" in installed):
+        expected.update(CORE_MANIFEST_PACKAGES)
+    known = set(CORE_MANIFEST_PACKAGES) | set(OPTIONAL_MANIFEST_PACKAGES)
+    expected.update(installed & known)
+    return sorted(expected), read_err
+
 
 def _resolve_desktop_user_home() -> Path:
     if os.geteuid() == 0:
@@ -100,32 +158,52 @@ def verify_manifests(
     keyring: Path | None = None,
     require_signature: bool = False,
     trusted_fpr: str = TRUSTED_GPG_FPR,
+    require_core: bool = False,
 ) -> dict[str, Any]:
     root_resolved = root.resolve()
     is_live_system_root = root_resolved == Path("/")
     manifests_dir = root_resolved / "usr/share/nido-security/manifests"
     keyring_path = keyring if keyring is not None else (root_resolved / "etc/apt/keyrings/ubuntu-nido.asc")
+    expected_pkgs, dpkg_err = _expected_manifest_packages(root_resolved, require_core=require_core)
 
     if not manifests_dir.is_dir():
+        errs = [f"Manifest directory not found: {manifests_dir}"]
+        if dpkg_err and (require_core or (root_resolved / "etc/nido-release").is_file()):
+            errs.append(dpkg_err)
         return {
             "ok": False,
             "manifestsChecked": 0,
+            "expectedManifests": len(expected_pkgs),
+            "missingManifests": list(expected_pkgs),
             "filesChecked": 0,
             "signedManifests": 0,
-            "errors": [f"Manifest directory not found: {manifests_dir}"],
+            "errors": errs,
         }
 
     manifest_files = sorted(manifests_dir.glob("*.sha256"))
     if not manifest_files:
+        errs = [f"No integrity manifests found in {manifests_dir}"]
+        if dpkg_err and (require_core or (root_resolved / "etc/nido-release").is_file()):
+            errs.append(dpkg_err)
         return {
             "ok": False,
             "manifestsChecked": 0,
+            "expectedManifests": len(expected_pkgs),
+            "missingManifests": list(expected_pkgs),
             "filesChecked": 0,
             "signedManifests": 0,
-            "errors": [f"No integrity manifests found in {manifests_dir}"],
+            "errors": errs,
         }
 
     errors: list[str] = []
+    if dpkg_err and (require_core or (root_resolved / "etc/nido-release").is_file()):
+        errors.append(dpkg_err)
+
+    present_pkgs = {mf.name[: -len(".sha256")] for mf in manifest_files if mf.name.endswith(".sha256")}
+    missing_manifests = [pkg for pkg in expected_pkgs if pkg not in present_pkgs]
+    for missing_pkg in missing_manifests:
+        errors.append(f"missing integrity manifest for expected package: {missing_pkg}.sha256")
+
     files_checked = 0
     signed_manifests = 0
 
@@ -188,6 +266,8 @@ def verify_manifests(
     return {
         "ok": len(errors) == 0,
         "manifestsChecked": len(manifest_files),
+        "expectedManifests": len(expected_pkgs),
+        "missingManifests": missing_manifests,
         "filesChecked": files_checked,
         "signedManifests": signed_manifests,
         "errors": errors,
@@ -337,31 +417,17 @@ def verify_core_packages(
 ) -> dict[str, Any]:
     """Verify all required-core NidoOS packages remain installed on a NidoOS host."""
     root_resolved = root.resolve()
-    status_path = root_resolved / "var/lib/dpkg/status"
     has_nido_release = (root_resolved / "etc/nido-release").is_file()
-    installed: set[str] = set()
-    if status_path.is_file():
-        try:
-            raw = status_path.read_text(encoding="utf-8", errors="replace")
-            for stanza in raw.split("\n\n"):
-                pkg = ""
-                st = ""
-                for ln in stanza.splitlines():
-                    if ln.startswith("Package:"):
-                        pkg = ln.split(":", 1)[1].strip()
-                    elif ln.startswith("Status:"):
-                        st = ln.split(":", 1)[1].strip()
-                if pkg and st == "install ok installed":
-                    installed.add(pkg)
-        except OSError as exc:
-            return {
-                "ok": not (require_core or has_nido_release),
-                "enforced": bool(require_core or has_nido_release),
-                "installedCount": 0,
-                "expectedCount": len(REQUIRED_CORE_PACKAGES),
-                "missing": list(REQUIRED_CORE_PACKAGES),
-                "errors": [f"unreadable dpkg status: {exc}"],
-            }
+    installed, read_err = _read_installed_packages(root_resolved)
+    if read_err is not None:
+        return {
+            "ok": not (require_core or has_nido_release),
+            "enforced": bool(require_core or has_nido_release),
+            "installedCount": 0,
+            "expectedCount": len(REQUIRED_CORE_PACKAGES),
+            "missing": list(REQUIRED_CORE_PACKAGES),
+            "errors": [read_err],
+        }
 
     enforced = bool(require_core or has_nido_release or ("nido-desktop" in installed))
     if not enforced:
@@ -482,6 +548,43 @@ def run_self_test() -> int:
             res_gpg_bad = verify_manifests(root=root, keyring=keyring, require_signature=True, trusted_fpr=test_fpr)
             assert res_gpg_bad["ok"] is False, res_gpg_bad
 
+        # Restore clean nido-demo manifest (remove tampered/sig files for expected-manifest tests)
+        mf.write_text(f"{digest}  /usr/bin/nido-demo\n", encoding="utf-8")
+        (mf_dir / "nido-demo.sha256.asc").unlink(missing_ok=True)
+
+        # Expected manifest enforcement against installed dpkg packages (detects deleted .sha256)
+        st_file = root / "var/lib/dpkg/status"
+        st_file.parent.mkdir(parents=True, exist_ok=True)
+        st_file.write_text(
+            "Package: nido-hub\nStatus: install ok installed\nVersion: 0.3.18\n\n"
+            "Package: nido-fleet-agent\nStatus: install ok installed\nVersion: 0.1.5\n\n"
+            "Package: vielotus\nStatus: install ok installed\nVersion: 2.0.11\n",
+            encoding="utf-8",
+        )
+        res_missing_mf = verify_manifests(root=root, require_signature=False)
+        assert res_missing_mf["ok"] is False, res_missing_mf
+        assert set(res_missing_mf["missingManifests"]) == {"nido-hub", "nido-fleet-agent"}, res_missing_mf
+        assert res_missing_mf["expectedManifests"] == 2, res_missing_mf
+
+        for exp_pkg in ("nido-hub", "nido-fleet-agent"):
+            (mf_dir / f"{exp_pkg}.sha256").write_text(f"{digest}  /usr/bin/nido-demo\n", encoding="utf-8")
+        res_exp_ok = verify_manifests(root=root, require_signature=False)
+        assert res_exp_ok["ok"] is True and res_exp_ok["expectedManifests"] == 2 and not res_exp_ok["missingManifests"], res_exp_ok
+
+        # Simulate attacker deleting optional manifest file -> must FAIL
+        (mf_dir / "nido-fleet-agent.sha256").unlink()
+        res_del_opt = verify_manifests(root=root, require_signature=False)
+        assert res_del_opt["ok"] is False and res_del_opt["missingManifests"] == ["nido-fleet-agent"], res_del_opt
+        st_file.unlink()
+
+        # Core host enforcement requires all 9 CORE_MANIFEST_PACKAGES manifests
+        res_core_mf_missing = verify_manifests(root=root, require_signature=False, require_core=True)
+        assert res_core_mf_missing["ok"] is False and len(res_core_mf_missing["missingManifests"]) == len(CORE_MANIFEST_PACKAGES) - 1, res_core_mf_missing
+        for cpkg in CORE_MANIFEST_PACKAGES:
+            (mf_dir / f"{cpkg}.sha256").write_text(f"{digest}  /usr/bin/nido-demo\n", encoding="utf-8")
+        res_core_mf_ok = verify_manifests(root=root, require_signature=False, require_core=True)
+        assert res_core_mf_ok["ok"] is True and res_core_mf_ok["expectedManifests"] == len(CORE_MANIFEST_PACKAGES), res_core_mf_ok
+
         # Audit runtime directory mode check
         bad_ai = root / "home/.nidoai"
         bad_ai.mkdir(parents=True, exist_ok=True)
@@ -564,6 +667,7 @@ def main(argv: list[str] | None = None) -> int:
         root=args.root,
         keyring=args.keyring,
         require_signature=args.require_signature,
+        require_core=args.require_core,
     )
     runtime_res = audit_runtime_hardening(root=args.root)
     core_res = verify_core_packages(root=args.root, require_core=args.require_core)
@@ -577,9 +681,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
+        exp_note = f"/{manifest_res['expectedManifests']}" if manifest_res["expectedManifests"] else ""
         print(
             f"Integrity: {'PASS' if manifest_res['ok'] else 'FAIL'} "
-            f"(manifests={manifest_res['manifestsChecked']}, files={manifest_res['filesChecked']}, "
+            f"(manifests={manifest_res['manifestsChecked']}{exp_note}, files={manifest_res['filesChecked']}, "
             f"signed={manifest_res['signedManifests']})"
         )
         for err in manifest_res["errors"]:

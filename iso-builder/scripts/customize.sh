@@ -410,6 +410,9 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf\")
 check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     test -f /usr/lib/systemd/system/nido-installer-fonts.service
     test -L /etc/systemd/system/graphical.target.wants/nido-installer-fonts.service
+    test -x /usr/libexec/ubuntu-nido/fix-offline-netplan
+    test -f /usr/lib/systemd/system/nido-offline-netplan-fix.service
+    test -L /etc/systemd/system/multi-user.target.wants/nido-offline-netplan-fix.service
     test -f /usr/share/desktop-provision/whitelabel.yaml
     grep -q "^app-name: \"NidoOS\"\$" /usr/share/desktop-provision/whitelabel.yaml
     test -f /usr/share/desktop-provision/images/nidoos-logo-dark.svg

@@ -1,0 +1,15 @@
+[Unit]
+Description=NidoOS Offline-Install Netplan Ethernet DHCP Repair
+ConditionPathExists=!/snap/ubuntu-desktop-bootstrap
+ConditionPathExists=!/run/casper-md5check.json
+ConditionDirectoryNotEmpty=/etc/netplan
+After=local-fs.target
+Before=network-pre.target NetworkManager.service systemd-networkd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ubuntu-nido/fix-offline-netplan
+
+[Install]
+WantedBy=multi-user.target

@@ -148,11 +148,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.12_all.deb",
     "nidoagent-cli_0.2.15_all.deb",
-    "nido-desktop-settings_0.2.64_all.deb",
+    "nido-desktop-settings_0.2.65_all.deb",
     "nido-hub_0.3.18_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
-    "nido-desktop_0.2.76_all.deb",
+    "nido-desktop_0.2.77_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -220,7 +220,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.64_all.deb":
+        elif fname == "nido-desktop-settings_0.2.65_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot",
@@ -253,6 +253,7 @@ for fname in expected:
                 "./usr/lib/systemd/zram-generator.conf.d/50-nidoos.conf",
                 "./etc/ufw/applications.d/nidoos",
                 "./usr/share/glib-2.0/schemas/90_nidoos-input-sources.gschema.override",
+                "./usr/share/glib-2.0/schemas/90_nidoos-ptyxis.gschema.override",
                 "./etc/fonts/conf.d/52-ubuntu-nido-vietnamese.conf",
                 "./usr/share/backgrounds/ubuntu-nido/wallpaper.png",
                 "./usr/share/backgrounds/ubuntu-nido/wallpaper-light.png",
@@ -290,6 +291,8 @@ for fname in expected:
                 "./usr/local/share/applications/apport-gtk.desktop",
                 "./usr/local/share/applications/update-manager.desktop",
                 "./usr/lib/systemd/system/nido-installer-fonts.service",
+                "./usr/lib/systemd/system/nido-offline-netplan-fix.service",
+                "./usr/libexec/ubuntu-nido/fix-offline-netplan",
                 "./usr/bin/nido-doctor",
                 "./usr/bin/nido-kb",
                 "./usr/bin/nido-recovery",
@@ -420,7 +423,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.76_all.deb":
+        elif fname == "nido-desktop_0.2.77_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -434,7 +437,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.64)", "nido-hub (>= 0.3.18)", "nidoagent-cli (>= 0.2.15)", "nidoai-gateway (>= 0.2.12)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard4)", "nido-ime-bridge (>= 0.2.15)", "nidobox (>= 1.5.17+nido3)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.65)", "nido-hub (>= 0.3.18)", "nidoagent-cli (>= 0.2.15)", "nidoai-gateway (>= 0.2.12)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard4)", "nido-ime-bridge (>= 0.2.15)", "nidobox (>= 1.5.17+nido3)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -666,7 +669,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.12_all.deb",
     "nidoagent-cli_0.2.15_all.deb",
-    "nido-desktop-settings_0.2.64_all.deb",
+    "nido-desktop-settings_0.2.65_all.deb",
     "nido-hub_0.3.18_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
@@ -2733,6 +2736,10 @@ nidooffice_txt = nidooffice_launcher.read_text(encoding="utf-8")
 assert "_nido_is_software_gpu_vm" in nidooffice_txt and "--disable-gpu" in nidooffice_txt, "nidooffice-desktop must keep VM software-GPU --disable-gpu guard"
 sec_verify_script = root / "packages/nido-desktop-settings/files/usr/bin/nido-security-verify"
 subprocess.run([sys.executable, str(sec_verify_script), "--self-test"], check=True)
+netplan_fix_script = root / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/fix-offline-netplan"
+subprocess.run([sys.executable, str(netplan_fix_script), "--self-test"], check=True)
+subprocess.run([sys.executable, "-m", "unittest", str(root / "tests/test_fix_offline_netplan.py")], check=True)
+subprocess.run([sys.executable, str(root / "scripts/manage_apt_snapshot.py"), "--self-test"], check=True)
 fw_script = root / "packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall"
 subprocess.run(["bash", str(fw_script), "--self-test"], check=True)
 subprocess.run([sys.executable, str(root / "scripts/harden_dist.py"), "--self-test"], check=True)

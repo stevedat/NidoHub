@@ -414,6 +414,12 @@ if [ -f /usr/lib/systemd/system/nido-installer-fonts.service ]; then
     /etc/systemd/system/graphical.target.wants/nido-installer-fonts.service
 fi
 
+if [ -f /usr/lib/systemd/system/nido-offline-netplan-fix.service ]; then
+  mkdir -p /etc/systemd/system/multi-user.target.wants
+  ln -snf /usr/lib/systemd/system/nido-offline-netplan-fix.service \
+    /etc/systemd/system/multi-user.target.wants/nido-offline-netplan-fix.service
+fi
+
 if [ -f /usr/lib/systemd/user/nido-telemetry.timer ]; then
   mkdir -p /etc/systemd/user/timers.target.wants
   ln -snf /usr/lib/systemd/user/nido-telemetry.timer \

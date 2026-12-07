@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      require_signed_manifests:
+        description: "Fail-closed unless APT_GPG_PRIVATE_KEY is configured and 9/9 core ISO manifests carry valid .sha256.asc signatures (always true on v* tags)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -43,12 +48,14 @@ jobs:
       release_id: ${{ steps.set-matrix.outputs.release_id }}
       nido_version: ${{ steps.set-matrix.outputs.nido_version }}
       ubuntu_version: ${{ steps.set-matrix.outputs.ubuntu_version }}
+      require_signed_manifests: ${{ steps.set-matrix.outputs.require_signed_manifests }}
     steps:
       - id: set-matrix
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_ARCH: ${{ inputs.arch || 'both' }}
           INPUT_UBUNTU: ${{ inputs.ubuntu_version || '26.04' }}
+          INPUT_REQUIRE_SIGNED: ${{ inputs.require_signed_manifests || false }}
         run: |
           if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
             ARCH_MODE="both"
@@ -72,9 +79,15 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             IMMUTABLE_PREFIX="releases/${GITHUB_REF_NAME}"
             RELEASE_ID="${GITHUB_REF_NAME}"
+            REQUIRE_SIGNED="true"
           else
             IMMUTABLE_PREFIX="staging/run-${GITHUB_RUN_ID}-${SHORT_SHA}"
             RELEASE_ID="run-${GITHUB_RUN_ID}-${SHORT_SHA}"
+            if [ "$INPUT_REQUIRE_SIGNED" = "true" ]; then
+              REQUIRE_SIGNED="true"
+            else
+              REQUIRE_SIGNED="false"
+            fi
           fi
           {
             echo "matrix=$MATRIX"
@@ -84,6 +97,7 @@ jobs:
             echo "release_id=$RELEASE_ID"
             echo "nido_version=$NIDO_VER"
             echo "ubuntu_version=$UBUNTU_VER"
+            echo "require_signed_manifests=$REQUIRE_SIGNED"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -119,7 +133,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y squashfs-tools xorriso rsync wget curl dpkg-dev python3 p7zip-full zstd rclone \
-            clang cmake jq libgtk-3-dev ninja-build pkg-config unzip zip
+            clang cmake jq libgtk-3-dev ninja-build pkg-config unzip zip gnupg gpgv
           if [ "${TARGET_ARCH}" = "amd64" ]; then
             sudo apt-get install -y isolinux syslinux-utils grub-pc-bin qemu-system-x86
           else
@@ -142,19 +156,108 @@ jobs:
         run: |
           bash scripts/build_installer_vi.sh --arch "${TARGET_ARCH}" --out-dir iso-builder/work/installer-vi-bundle
 
-      - name: Build assets, .deb packages (Stage 1 + Stage 2 native on 26.04) & static APT repo
+      - name: Configure ephemeral GPG signing keyring
+        id: gpg-setup
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          EXPECTED_FPR: ${{ vars.APT_GPG_KEY_FPR || 'AC980631CB8BA9D2602A0990528AF2083F61DC2F' }}
+          REQUIRE_SIGNED: ${{ needs.prepare.outputs.require_signed_manifests }}
         run: |
-          make assets packages
+          set -euo pipefail
+          if [ -z "${APT_GPG_PRIVATE_KEY:-}" ]; then
+            if [ "$REQUIRE_SIGNED" = "true" ]; then
+              echo "ERROR: APT_GPG_PRIVATE_KEY secret is required when signed manifests are enforced (v* tag or require_signed_manifests=true)." >&2
+              exit 1
+            fi
+            echo "WARN: APT_GPG_PRIVATE_KEY secret not set; building unsigned dev manifests."
+            {
+              echo "signing_enabled=false"
+              echo "gpg_key="
+              echo "gnupghome="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          GPG_DIR="$(mktemp -d "${RUNNER_TEMP}/nido-gnupg.XXXXXX")"
+          chmod 700 "$GPG_DIR"
+          printf 'allow-loopback-pinentry\n' > "${GPG_DIR}/gpg-agent.conf"
+          export GNUPGHOME="$GPG_DIR"
+          IMPORT_CMD=(gpg --batch --no-tty --import)
+          if [ -n "${APT_GPG_PASSPHRASE:-}" ]; then
+            IMPORT_CMD=(gpg --batch --no-tty --pinentry-mode loopback --passphrase-fd 3 --import)
+          fi
+          if printf '%s' "$APT_GPG_PRIVATE_KEY" | grep -q "PGP PRIVATE KEY"; then
+            if [ -n "${APT_GPG_PASSPHRASE:-}" ]; then
+              printf '%s\n' "$APT_GPG_PRIVATE_KEY" | "${IMPORT_CMD[@]}" 3<<<"$APT_GPG_PASSPHRASE"
+            else
+              printf '%s\n' "$APT_GPG_PRIVATE_KEY" | "${IMPORT_CMD[@]}"
+            fi
+          else
+            if [ -n "${APT_GPG_PASSPHRASE:-}" ]; then
+              printf '%s' "$APT_GPG_PRIVATE_KEY" | tr -d '[:space:]' | base64 -d | "${IMPORT_CMD[@]}" 3<<<"$APT_GPG_PASSPHRASE"
+            else
+              printf '%s' "$APT_GPG_PRIVATE_KEY" | tr -d '[:space:]' | base64 -d | "${IMPORT_CMD[@]}"
+            fi
+          fi
+          if ! gpg --batch --no-tty --list-secret-keys "$EXPECTED_FPR" >/dev/null 2>&1; then
+            echo "ERROR: Imported APT_GPG_PRIVATE_KEY does not contain secret key ${EXPECTED_FPR}." >&2
+            rm -rf "$GPG_DIR"
+            exit 1
+          fi
+          echo "Imported ephemeral GPG signing key matching ${EXPECTED_FPR}."
+          {
+            echo "signing_enabled=true"
+            echo "gpg_key=${EXPECTED_FPR}"
+            echo "gnupghome=${GPG_DIR}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build assets, .deb packages (Stage 1 + Stage 2 native on 26.04) & static APT repo
+        env:
+          SIGNING_ENABLED: ${{ steps.gpg-setup.outputs.signing_enabled }}
+          APT_GPG_KEY: ${{ steps.gpg-setup.outputs.gpg_key }}
+          GNUPGHOME: ${{ steps.gpg-setup.outputs.gnupghome }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ "$SIGNING_ENABLED" = "true" ]; then
+            export NIDO_REQUIRE_SIGNED_MANIFEST=1
+          else
+            unset GNUPGHOME || true
+            export NIDO_REQUIRE_SIGNED_MANIFEST=0
+          fi
+          APT_GPG_KEY="${APT_GPG_KEY}" make assets packages
           echo "==> Building NidoOS zero-underline Sen Viet bridge (nido-ime-bridge) for ${TARGET_ARCH}..."
-          APT_GPG_KEY="" bash scripts/build_ime_bridge.sh --arch "${TARGET_ARCH}" --out-dir packages/vendor
+          APT_GPG_KEY="${APT_GPG_KEY}" bash scripts/build_ime_bridge.sh --arch "${TARGET_ARCH}" --out-dir packages/vendor
           if [ "${UBUNTU_VERSION}" = "26.04" ]; then
             echo "==> Building Stage 2 native Cython .so + Node 22 SEA ELF for ${TARGET_ARCH}..."
-            APT_GPG_KEY="" bash scripts/native-build/build_native_debs.sh --arch "${TARGET_ARCH}"
+            APT_GPG_KEY="${APT_GPG_KEY}" bash scripts/native-build/build_native_debs.sh --arch "${TARGET_ARCH}"
             python3 scripts/audit_closed_source.py --native-dir packages/dist/native --arch "${TARGET_ARCH}"
             python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --out-dir apt-repo
           else
             python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --out-dir apt-repo
           fi
+          cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
+          if [ "$SIGNING_ENABLED" = "true" ]; then
+            for suite in resolute noble; do
+              rel="apt-repo/dists/${suite}/Release"
+              if [ -n "${APT_GPG_PASSPHRASE:-}" ]; then
+                printf '%s\n' "$APT_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 -u "$APT_GPG_KEY" -abs -o "apt-repo/dists/${suite}/Release.gpg" "$rel"
+                printf '%s\n' "$APT_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 -u "$APT_GPG_KEY" --clearsign -o "apt-repo/dists/${suite}/InRelease" "$rel"
+              else
+                gpg --batch --yes -u "$APT_GPG_KEY" -abs -o "apt-repo/dists/${suite}/Release.gpg" "$rel"
+                gpg --batch --yes -u "$APT_GPG_KEY" --clearsign -o "apt-repo/dists/${suite}/InRelease" "$rel"
+              fi
+            done
+            echo "==> Signed apt-repo Release metadata & .deb integrity manifests with ${APT_GPG_KEY}."
+          fi
+
+      - name: Cleanup ephemeral GPG signing keyring
+        if: always() && steps.gpg-setup.outputs.gnupghome != ''
+        env:
+          GPG_DIR: ${{ steps.gpg-setup.outputs.gnupghome }}
+        run: |
+          gpgconf --homedir "$GPG_DIR" --kill gpg-agent >/dev/null 2>&1 || true
+          rm -rf "$GPG_DIR"
 
       - name: Build NidoOS ISO
         run: |
@@ -168,6 +271,9 @@ jobs:
           fi
 
       - name: Verify ISO Live Boot in QEMU
+        env:
+          SIGNING_ENABLED: ${{ steps.gpg-setup.outputs.signing_enabled }}
+          REQUIRE_SIGNED: ${{ needs.prepare.outputs.require_signed_manifests }}
         run: |
           set -euo pipefail
           ISO_PATH="iso-builder/NidoOS-desktop-${{ matrix.arch }}.iso"
@@ -266,6 +372,60 @@ jobs:
             echo "ERROR: install-sources.yaml size mismatch for minimal.squashfs (expected ${EXPECTED_SIZE_BYTES} bytes)" >&2
             exit 1
           }
+
+          # Verify core integrity manifests & offline-netplan/ptyxis polish inside minimal.squashfs
+          SQ_EXTRACT="$TMP_BOOT/sq-mf"
+          mkdir -p "$SQ_EXTRACT"
+          unsquashfs -no-progress -f -d "$SQ_EXTRACT" "$MNT_DIR/casper/minimal.squashfs" \
+            usr/share/nido-security/manifests \
+            etc/apt/keyrings/ubuntu-nido.asc \
+            usr/libexec/ubuntu-nido/fix-offline-netplan \
+            usr/lib/systemd/system/nido-offline-netplan-fix.service \
+            usr/share/glib-2.0/schemas/90_nidoos-ptyxis.gschema.override
+          test -x "$SQ_EXTRACT/usr/libexec/ubuntu-nido/fix-offline-netplan" || {
+            echo "ERROR: fix-offline-netplan missing or non-executable in minimal.squashfs" >&2
+            exit 1
+          }
+          test -s "$SQ_EXTRACT/usr/lib/systemd/system/nido-offline-netplan-fix.service" || {
+            echo "ERROR: nido-offline-netplan-fix.service missing in minimal.squashfs" >&2
+            exit 1
+          }
+          test -s "$SQ_EXTRACT/usr/share/glib-2.0/schemas/90_nidoos-ptyxis.gschema.override" || {
+            echo "ERROR: 90_nidoos-ptyxis.gschema.override missing in minimal.squashfs" >&2
+            exit 1
+          }
+          KEYRING_GPG="$TMP_BOOT/ubuntu-nido.gpg"
+          gpg --dearmor < "$SQ_EXTRACT/etc/apt/keyrings/ubuntu-nido.asc" > "$KEYRING_GPG"
+          CORE_MF_PKGS=(
+            nido-browser-companion
+            nido-desktop
+            nido-desktop-settings
+            nido-hub
+            nido-ime-bridge
+            nidoagent-cli
+            nidoai-gateway
+            nidooffice-cli
+            nidooffice-desktop
+          )
+          SIGNED_MF_COUNT=0
+          for _pkg in "${CORE_MF_PKGS[@]}"; do
+            _mf="$SQ_EXTRACT/usr/share/nido-security/manifests/${_pkg}.sha256"
+            test -s "$_mf" || {
+              echo "ERROR: Missing core integrity manifest ${_pkg}.sha256 in minimal.squashfs" >&2
+              exit 1
+            }
+            if [ -s "${_mf}.asc" ]; then
+              gpgv --keyring "$KEYRING_GPG" "${_mf}.asc" "$_mf" >/dev/null 2>&1 || {
+                echo "ERROR: Invalid GPG signature on ${_pkg}.sha256.asc in minimal.squashfs" >&2
+                exit 1
+              }
+              SIGNED_MF_COUNT=$((SIGNED_MF_COUNT + 1))
+            elif [ "$SIGNING_ENABLED" = "true" ] || [ "$REQUIRE_SIGNED" = "true" ]; then
+              echo "ERROR: Missing required GPG signature ${_pkg}.sha256.asc in minimal.squashfs" >&2
+              exit 1
+            fi
+          done
+          echo "Verified minimal.squashfs core integrity manifests: ${#CORE_MF_PKGS[@]}/9 present, ${SIGNED_MF_COUNT}/9 GPG-signed."
 
           cp "$MNT_DIR/casper/vmlinuz" "$TMP_BOOT/vmlinuz"
           cp "$MNT_DIR/casper/initrd" "$TMP_BOOT/initrd"
@@ -373,6 +533,7 @@ jobs:
           {
             echo "### QEMU Live Boot Verification (${{ matrix.arch }})"
             echo "- Result: Passed (default layered Casper stack -> Multi-User System)"
+            echo "- Integrity Manifests: \`${#CORE_MF_PKGS[@]}/9\` present, \`${SIGNED_MF_COUNT}/9\` GPG-signed"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record ISO checksum & metadata

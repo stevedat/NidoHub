@@ -22,6 +22,7 @@ import {
     computePopoverX,
     computeStageSignature,
     doesWindowOverlapStage,
+    isLiveInstallerWindow,
     normalizeBottomBarStyle,
     shouldShowCloseAllButton,
 } from './stageModel.js';
@@ -656,6 +657,7 @@ export class NidoBottomStage {
         this._positionStage();
         this._updateVisibility();
         this._updateDodgeState();
+        this._scheduleLiveDodgeCheck();
 
         // Keep open Window Shelf / Close All popover fresh when windows change
         if (this._shelfAppId === CLOSE_ALL_SHELF_ID) {
@@ -1548,6 +1550,8 @@ export class NidoBottomStage {
         const y = Math.round(mon.y + mon.height - h - BOTTOM_MARGIN_PX);
         this._wrapper.set_size(w, h);
         this._wrapper.set_position(x, y);
+        if (this._dodged)
+            this._wrapper.translation_y = Math.max(28, h) + BOTTOM_MARGIN_PX - 5;
 
         const sensorW = Math.min(mon.width, Math.max(220, w + 56));
         const sensorH = 7;
@@ -1575,18 +1579,34 @@ export class NidoBottomStage {
             height: Math.max(32, this._wrapper.height + BOTTOM_MARGIN_PX),
         };
 
+        const tracker = Shell.WindowTracker.get_default();
         for (const win of ws.list_windows()) {
             if (!win || win.minimized)
                 continue;
-            if (win.get_window_type() !== Meta.WindowType.NORMAL)
+            const wtype = win.get_window_type();
+            if (
+                wtype !== Meta.WindowType.NORMAL &&
+                wtype !== Meta.WindowType.DIALOG &&
+                wtype !== Meta.WindowType.MODAL_DIALOG
+            )
                 continue;
             if (typeof win.is_on_primary_monitor === 'function' && !win.is_on_primary_monitor())
                 continue;
             if (isWindowMaximized(win))
                 return true;
+            const app = tracker ? tracker.get_window_app(win) : null;
+            const installerWin = isLiveInstallerWindow({
+                appId: app?.get_id?.() || '',
+                wmClass: typeof win.get_wm_class === 'function' ? win.get_wm_class() : '',
+                wmClassInstance: typeof win.get_wm_class_instance === 'function' ? win.get_wm_class_instance() : '',
+                gtkApplicationId: typeof win.get_gtk_application_id === 'function' ? win.get_gtk_application_id() : '',
+                title: typeof win.get_title === 'function' ? win.get_title() : '',
+            });
+            if (installerWin && mon.height <= 900)
+                return true;
             try {
                 const fr = win.get_frame_rect();
-                if (doesWindowOverlapStage(fr, stageRect, 6))
+                if (doesWindowOverlapStage(fr, stageRect, installerWin ? 24 : 10))
                     return true;
             } catch {
                 // Ignore frame rect race

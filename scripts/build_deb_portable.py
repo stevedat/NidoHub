@@ -272,6 +272,7 @@ def generate_integrity_manifest(stage_dir: Path, pkg_name: str, gpg_key: str = "
     manifest_path.chmod(0o644)
 
     clean_key = gpg_key.strip()
+    require_signed = os.environ.get("NIDO_REQUIRE_SIGNED_MANIFEST", "").strip() == "1"
     gpg = shutil.which("gpg")
     if clean_key and gpg:
         chk = subprocess.run(
@@ -281,23 +282,36 @@ def generate_integrity_manifest(stage_dir: Path, pkg_name: str, gpg_key: str = "
         )
         if chk.returncode == 0:
             sig_path = manifest_dir / f"{pkg_name}.sha256.asc"
+            cmd = [
+                gpg,
+                "--batch",
+                "--yes",
+                "--armor",
+                "-u",
+                clean_key,
+            ]
+            passphrase = os.environ.get("APT_GPG_PASSPHRASE", "")
+            stdin_bytes: bytes | None = None
+            if passphrase:
+                cmd.extend(["--pinentry-mode", "loopback", "--passphrase-fd", "0"])
+                stdin_bytes = passphrase.encode("utf-8") + b"\n"
+            cmd.extend(["--detach-sign", "-o", str(sig_path), str(manifest_path)])
             subprocess.run(
-                [
-                    gpg,
-                    "--batch",
-                    "--yes",
-                    "--armor",
-                    "-u",
-                    clean_key,
-                    "--detach-sign",
-                    "-o",
-                    str(sig_path),
-                    str(manifest_path),
-                ],
+                cmd,
+                input=stdin_bytes,
                 check=True,
                 capture_output=True,
             )
             sig_path.chmod(0o644)
+        elif require_signed:
+            raise RuntimeError(
+                f"NIDO_REQUIRE_SIGNED_MANIFEST=1 but GPG secret key {clean_key} is unavailable "
+                f"while packaging {pkg_name}"
+            )
+    elif require_signed:
+        raise RuntimeError(
+            f"NIDO_REQUIRE_SIGNED_MANIFEST=1 requires gpg and --gpg-key while packaging {pkg_name}"
+        )
 
 
 def build_deb(

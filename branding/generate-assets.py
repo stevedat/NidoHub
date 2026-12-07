@@ -1129,8 +1129,9 @@ def _write_nine_slice_rgba(
 def _write_accent_rail_select_slices(theme_dir: Path) -> list[Path]:
     """Emit avant-garde borderless selection bar with a luminous 3px emerald->amber left rail."""
     corner = 6
+    left_w = 18  # 3px emerald->amber blade + 15px horizontal breathing room before item text
     mid = 8
-    full_w = corner * 2 + mid
+    full_w = left_w + mid + corner
     full_h = corner * 2 + mid
     panel = _render_rounded_panel_rgba(
         full_w,
@@ -1161,7 +1162,7 @@ def _write_accent_rail_select_slices(theme_dir: Path) -> list[Path]:
             out[dst_off : dst_off + cw * 4] = panel[src_off : src_off + cw * 4]
         return out
 
-    xs = [(0, corner), (corner, mid), (corner + mid, corner)]
+    xs = [(0, left_w), (left_w, mid), (left_w + mid, corner)]
     ys = [(0, corner), (corner, mid), (corner + mid, corner)]
     names = (("nw", "n", "ne"), ("w", "c", "e"), ("sw", "s", "se"))
     written: list[Path] = []

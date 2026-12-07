@@ -1372,10 +1372,11 @@ def collect_checks(
         )
         _, acc, _ = _run(["gsettings", "get", "org.gnome.desktop.interface", "accent-color"])
         _, dock, _ = _run(["gsettings", "get", "org.gnome.shell.extensions.dash-to-dock", "dock-position"])
+        valid_accent = any(a in acc for a in ("teal", "yellow", "slate"))
         results.append(
             CheckResult(
                 "GNOME Theme & Dock",
-                "PASS" if ("teal" in acc and "BOTTOM" in dock) else "WARN",
+                "PASS" if (valid_accent and "BOTTOM" in dock) else "WARN",
                 f"accent={acc}, dock={dock}",
             )
         )
