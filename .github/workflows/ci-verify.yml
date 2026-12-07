@@ -7,7 +7,53 @@ on:
     branches: [main]
 
 jobs:
-  verify:
+  build-vendor:
+    name: Build nido-ime-bridge (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            elf_pattern: "x86-64"
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            elf_pattern: "ARM aarch64"
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dpkg-dev file gcc make pkg-config libibus-1.0-dev libglib2.0-dev
+
+      - name: Build nido-ime-bridge from source (${{ matrix.arch }})
+        run: |
+          APT_GPG_KEY="" bash scripts/build_ime_bridge.sh --arch "${{ matrix.arch }}" --native --out-dir packages/vendor
+          deb_file="$(ls -1 packages/vendor/nido-ime-bridge_*_${{ matrix.arch }}.deb)"
+          test -f "$deb_file"
+          tmp_check="$(mktemp -d)"
+          dpkg-deb -x "$deb_file" "$tmp_check"
+          file "$tmp_check/usr/lib/ibus/nido-ibus-vielotus" | grep -q "${{ matrix.elf_pattern }}"
+          rm -rf "$tmp_check"
+          (cd packages/vendor && sha256sum "$(basename "$deb_file")" > "nido-ime-bridge_${{ matrix.arch }}.sha256")
+          cat "packages/vendor/nido-ime-bridge_${{ matrix.arch }}.sha256"
+
+      - name: Upload verified vendor artifact (${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: vendor-nido-ime-bridge-${{ matrix.arch }}
+          path: |
+            packages/vendor/nido-ime-bridge_*_${{ matrix.arch }}.deb
+            packages/vendor/nido-ime-bridge_${{ matrix.arch }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-dual-arch:
+    name: Verify dual-arch gates (make check)
+    needs: [build-vendor]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -21,16 +67,71 @@ jobs:
       - name: Install verification tools
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck dpkg-dev gcc make pkg-config libibus-1.0-dev libglib2.0-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck dpkg-dev
 
-      - name: Build & verify nido-ime-bridge from source
+      - name: Download amd64 vendor artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vendor-nido-ime-bridge-amd64
+          path: packages/vendor
+
+      - name: Download arm64 vendor artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vendor-nido-ime-bridge-arm64
+          path: packages/vendor
+
+      - name: Verify dual-arch vendor checksums and parity presence
         run: |
-          APT_GPG_KEY="" bash scripts/build_ime_bridge.sh --arch amd64 --native --out-dir packages/vendor
+          (cd packages/vendor && sha256sum -c nido-ime-bridge_amd64.sha256 && sha256sum -c nido-ime-bridge_arm64.sha256)
+          rm -f packages/vendor/nido-ime-bridge_*.sha256
+          test "$(ls -1 packages/vendor/nido-ime-bridge_*_amd64.deb | wc -l)" -eq 1
+          test "$(ls -1 packages/vendor/nido-ime-bridge_*_arm64.deb | wc -l)" -eq 1
+          ls -lh packages/vendor/
 
-      - name: Run full verification suite
+      - name: Run full dual-arch verification suite (make check)
         run: make check
 
-      - name: Test real dpkg installation on Ubuntu
+  install-verify:
+    name: Native Ubuntu install (${{ matrix.arch }})
+    needs: [build-vendor]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dpkg-dev
+
+      - name: Download matching vendor artifact (${{ matrix.arch }})
+        uses: actions/download-artifact@v4
+        with:
+          name: vendor-nido-ime-bridge-${{ matrix.arch }}
+          path: packages/vendor
+
+      - name: Verify vendor checksum & build portable packages
+        run: |
+          (cd packages/vendor && sha256sum -c "nido-ime-bridge_${{ matrix.arch }}.sha256")
+          rm -f "packages/vendor/nido-ime-bridge_${{ matrix.arch }}.sha256"
+          bash packages/build-all.sh
+          python3 scripts/validate_core_protection.py --root . --vendor-archs "${{ matrix.arch }}"
+
+      - name: Test real dpkg installation on Ubuntu (${{ matrix.arch }})
         run: |
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ./packages/dist/nidoai-gateway_*_all.deb \
             ./packages/dist/nidoagent-cli_*_all.deb \
@@ -51,7 +152,9 @@ jobs:
           apt-cache policy nidobox | grep -qE "apt\.nido-holdings\.com|ubuntu-nido-apt"
           apt-cache policy nidooffice-desktop | grep -qE "apt\.nido-holdings\.com|ubuntu-nido-apt"
           apt-cache policy nido-desktop | grep -qE "apt\.nido-holdings\.com|ubuntu-nido-apt"
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./packages/vendor/nido-ime-bridge_*_amd64.deb ./packages/dist/nido-desktop_*_all.deb
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ./packages/vendor/nido-ime-bridge_*_${{ matrix.arch }}.deb \
+            ./packages/dist/nido-desktop_*_all.deb
           /usr/lib/ibus/nido-ibus-vielotus --self-test
           dpkg --compare-versions "$(dpkg-query -W -f='${Version}' nidobox)" ge "1.5.0"
           nidobox --self-test

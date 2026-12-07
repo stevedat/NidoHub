@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
@@ -226,14 +227,47 @@ export class NidoBottomStage {
         this._signals.push([lm, lm.connect('monitors-changed', () => {
             this._closeShelf();
             this._syncDockSuppression();
+            this._scheduleDockSuppression(0);
+            this._scheduleDockSuppression(180);
             queue();
         })]);
+        try {
+            this._signals.push([lm, lm.connect('startup-complete', () => {
+                this._scheduleDockSuppression(0);
+                this._scheduleDockSuppression(250);
+            })]);
+        } catch {
+            // Safe ignore if host shell lacks signal
+        }
+        try {
+            if (Main.sessionMode) {
+                this._signals.push([Main.sessionMode, Main.sessionMode.connect('updated', () => {
+                    this._scheduleDockSuppression(0);
+                    this._scheduleDockSuppression(180);
+                })]);
+            }
+        } catch {
+            // Safe ignore
+        }
+        try {
+            if (Main.extensionManager) {
+                this._signals.push([Main.extensionManager, Main.extensionManager.connect('extension-state-changed', (_mgr, ext) => {
+                    if (ext?.uuid === 'ubuntu-dock@ubuntu.com' || ext?.uuid === 'dash-to-dock@micxgx.gmail.com') {
+                        this._scheduleDockSuppression(0);
+                        this._scheduleDockSuppression(250);
+                    }
+                })]);
+            }
+        } catch {
+            // Safe ignore
+        }
         this._signals.push([Main.overview, Main.overview.connect('showing', () => {
             this._closeShelf();
             this._hideTooltip();
             this._updateVisibility();
         })]);
         this._signals.push([Main.overview, Main.overview.connect('hidden', () => {
+            this._syncDockSuppression();
             this._updateVisibility();
             this._scheduleRebuild();
         })]);
@@ -241,23 +275,42 @@ export class NidoBottomStage {
         // Watch uiGroup for late-loading or rebuilt ubuntu-dock (#dashtodockContainer).
         // Defer hiding to an idle tick so St finishes attaching the actor to the stage
         // before theme-node queries run (prevents St-CRITICAL warnings in journal).
-        const childAddedSig = Clutter.Container !== undefined ? 'actor-added' : 'child-added';
+        const childAddedSig = GObject.signal_lookup('actor-added', lm.uiGroup.$gtype)
+            ? 'actor-added'
+            : 'child-added';
         try {
             const sid = lm.uiGroup.connect(childAddedSig, (_parent, child) => {
                 if (!this._isCustomStageEnabled() || !child || child.name !== 'dashtodockContainer')
                     return;
-                const iid = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-                    this._dockIdleIds.delete(iid);
-                    if (!this._destroyed && this._isCustomStageEnabled() && child.get_stage?.())
-                        this._suppressDockActor(child);
-                    return GLib.SOURCE_REMOVE;
-                });
-                this._dockIdleIds.add(iid);
+                this._scheduleDockSuppression(0);
             });
             this._signals.push([lm.uiGroup, sid]);
         } catch {
             // Safe ignore if host signal name differs
         }
+        if (lm._startingUp) {
+            this._scheduleDockSuppression(400);
+            this._scheduleDockSuppression(1500);
+        }
+    }
+
+    _scheduleDockSuppression(delayMs = 0) {
+        if (this._destroyed || !this._isCustomStageEnabled())
+            return;
+        const id = delayMs > 0
+            ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+                this._dockIdleIds.delete(id);
+                if (!this._destroyed && this._isCustomStageEnabled())
+                    this._syncDockSuppression();
+                return GLib.SOURCE_REMOVE;
+            })
+            : GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                this._dockIdleIds.delete(id);
+                if (!this._destroyed && this._isCustomStageEnabled())
+                    this._syncDockSuppression();
+                return GLib.SOURCE_REMOVE;
+            });
+        this._dockIdleIds.add(id);
     }
 
     _isCustomStageEnabled() {

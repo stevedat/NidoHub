@@ -450,12 +450,12 @@
 }
 
 .nido-stage-capsule {
-    background-color: rgba(14, 22, 30, 0.84);
-    border: 1px solid rgba(215, 234, 230, 0.13);
+    background-color: rgba(11, 18, 26, 0.94);
+    border: 1px solid rgba(215, 234, 230, 0.16);
     border-radius: 999px;
     padding: 5px 8px;
     spacing: 4px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
 }
 
 .nido-stage-capsule-compact {
@@ -464,11 +464,11 @@
 }
 
 .nido-stage-capsule-rail {
-    background-color: rgba(12, 19, 27, 0.82);
-    border: 1px solid rgba(215, 234, 230, 0.11);
+    background-color: rgba(11, 18, 26, 0.92);
+    border: 1px solid rgba(215, 234, 230, 0.14);
     padding: 3px 6px;
     spacing: 3px;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.40);
 }
 
 .nido-stage-capsule-empty {
@@ -556,14 +556,14 @@
 /* Active Context Pill & Orbital Chips */
 .nido-stage-chip {
     border-radius: 999px;
-    padding: 4px 8px 3px 8px;
+    padding: 5px 9px 4px 9px;
     background-color: transparent;
     border: 1px solid transparent;
     transition-duration: 160ms;
 }
 
 .nido-stage-chip-rail {
-    padding: 3px 6px 2px 6px;
+    padding: 4px 7px 3px 7px;
 }
 
 .nido-stage-chip:hover {
@@ -572,9 +572,9 @@
 }
 
 .nido-stage-chip-active {
-    background-color: rgba(20, 184, 166, 0.20);
-    border: 1px solid rgba(20, 184, 166, 0.46);
-    padding: 4px 12px 3px 10px;
+    background-color: rgba(20, 184, 166, 0.22);
+    border: 1px solid rgba(20, 184, 166, 0.50);
+    padding: 5px 12px 4px 10px;
 }
 
 .nido-stage-chip-rail.nido-stage-chip-active {
@@ -599,7 +599,7 @@
 }
 
 .nido-stage-chip-outer {
-    spacing: 2px;
+    spacing: 3px;
 }
 
 .nido-stage-chip-row {

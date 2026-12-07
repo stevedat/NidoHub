@@ -114,7 +114,26 @@ def parse_pkg_helper_protected_set(path: Path) -> set[str]:
     raise AssertionError(f"Could not extract PROTECTED_PACKAGES from {path}")
 
 
-def validate_repo(root: Path, *, check_dist: bool = True, check_vendor: bool = True) -> dict[str, Any]:
+def _parse_vendor_archs(raw: str | tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
+    if raw is None:
+        return ARCHS
+    parts = [p.strip() for p in raw.split(",") if p.strip()] if isinstance(raw, str) else [str(p).strip() for p in raw if str(p).strip()]
+    if not parts:
+        raise AssertionError("--vendor-archs must specify at least one architecture (amd64, arm64)")
+    unknown = sorted(set(parts) - set(ARCHS))
+    if unknown:
+        raise AssertionError(f"Unsupported --vendor-archs entries: {unknown} (allowed: {list(ARCHS)})")
+    return tuple(a for a in ARCHS if a in parts)
+
+
+def validate_repo(
+    root: Path,
+    *,
+    check_dist: bool = True,
+    check_vendor: bool = True,
+    vendor_archs: tuple[str, ...] | list[str] | str | None = None,
+) -> dict[str, Any]:
+    expected_vendor_archs = _parse_vendor_archs(vendor_archs)
     manifest_path = root / "docs" / "core-protection-manifest.json"
     if not manifest_path.is_file():
         raise AssertionError(f"Missing manifest: {manifest_path}")
@@ -250,17 +269,19 @@ def validate_repo(root: Path, *, check_dist: bool = True, check_vendor: bool = T
             vendor_checked += 1
 
         for pkg_name, arch_map in by_vendor_arch.items():
-            if set(arch_map.keys()) != set(ARCHS):
+            if set(arch_map.keys()) != set(expected_vendor_archs):
+                scope_label = "dual-arch" if len(expected_vendor_archs) == len(ARCHS) else "scoped-arch"
                 raise AssertionError(
-                    f"Vendor {pkg_name} dual-arch mismatch: found {sorted(arch_map.keys())}, expected {list(ARCHS)}"
+                    f"Vendor {pkg_name} {scope_label} mismatch: found {sorted(arch_map.keys())}, expected {list(expected_vendor_archs)}"
                 )
-            amd = arch_map["amd64"]
-            arm = arch_map["arm64"]
-            for fld in ("version", "protected", "prermGuard", "depends"):
-                if amd[fld] != arm[fld]:
-                    raise AssertionError(
-                        f"Vendor {pkg_name} {fld} mismatch between amd64 ({amd[fld]!r}) and arm64 ({arm[fld]!r})"
-                    )
+            if set(expected_vendor_archs) == set(ARCHS):
+                amd = arch_map["amd64"]
+                arm = arch_map["arm64"]
+                for fld in ("version", "protected", "prermGuard", "depends"):
+                    if amd[fld] != arm[fld]:
+                        raise AssertionError(
+                            f"Vendor {pkg_name} {fld} mismatch between amd64 ({amd[fld]!r}) and arm64 ({arm[fld]!r})"
+                        )
 
     return {
         "manifestPackages": len(by_name),
@@ -268,6 +289,7 @@ def validate_repo(root: Path, *, check_dist: bool = True, check_vendor: bool = T
         "repoChecked": repo_checked,
         "distChecked": dist_checked,
         "vendorChecked": vendor_checked,
+        "vendorArchs": list(expected_vendor_archs),
     }
 
 
@@ -328,7 +350,45 @@ def run_self_test(repo_root: Path) -> None:
         _expect_failure(lambda: validate_repo(tmp, check_dist=False, check_vendor=False), "Protected: yes=False != manifest True", "missing_protected_field")
         hub_ctrl.write_text(hc_orig, encoding="utf-8")
 
-    print("validate_core_protection self-test passed (4 checks: synthetic pass + 3 failure guards).")
+        # Case D: Architecture scope validation (default requires dual-arch; explicit scope isolates single arch)
+        assert _parse_vendor_archs(None) == ARCHS
+        assert _parse_vendor_archs("amd64") == ("amd64",)
+        assert _parse_vendor_archs("arm64,amd64") == ARCHS
+        _expect_failure(lambda: _parse_vendor_archs("riscv64"), "Unsupported --vendor-archs", "invalid_vendor_arch")
+        _expect_failure(lambda: _parse_vendor_archs(""), "at least one architecture", "empty_vendor_arch")
+
+        # Synthetic single-arch vendor .deb check (default dual-arch MUST reject; --vendor-archs amd64 passes)
+        deb_builder = repo_root / "scripts" / "build_deb_portable.py"
+        if deb_builder.is_file():
+            ime_stage = tmp / "_ime_stage"
+            shutil.copytree(repo_root / "packages/nido-ime-bridge/DEBIAN", ime_stage / "DEBIAN")
+            (ime_stage / "files").mkdir(parents=True, exist_ok=True)
+            ictrl = ime_stage / "DEBIAN/control"
+            ictrl.write_text(ictrl.read_text(encoding="utf-8").replace("@ARCH@", "amd64"), encoding="utf-8")
+            vdir = tmp / "packages/vendor"
+            vdir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [sys.executable, str(deb_builder), "--source-dir", str(ime_stage), "--output", str(vdir / "nido-ime-bridge_0.2.14_amd64.deb")],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _expect_failure(
+                lambda: validate_repo(tmp, check_dist=False, check_vendor=True),
+                "dual-arch mismatch",
+                "single_arch_rejected_by_default",
+            )
+            scoped = validate_repo(tmp, check_dist=False, check_vendor=True, vendor_archs=("amd64",))
+            assert scoped["vendorChecked"] == 1 and scoped["vendorArchs"] == ["amd64"], scoped
+            _expect_failure(
+                lambda: validate_repo(tmp, check_dist=False, check_vendor=True, vendor_archs=("arm64",)),
+                "scoped-arch mismatch",
+                "wrong_single_arch_rejected",
+            )
+            shutil.rmtree(vdir)
+            shutil.rmtree(ime_stage)
+
+    print("validate_core_protection self-test passed (synthetic pass, 3 policy guards, and dual/single-arch vendor scope guards).")
 
 
 def main() -> int:
@@ -340,6 +400,11 @@ def main() -> int:
     )
     parser.add_argument("--no-dist", action="store_true", help="Skip packages/dist/*.deb checks")
     parser.add_argument("--no-vendor", action="store_true", help="Skip packages/vendor/*.deb checks")
+    parser.add_argument(
+        "--vendor-archs",
+        default="amd64,arm64",
+        help="Comma-separated vendor architectures required per vendor package (default: amd64,arm64)",
+    )
     parser.add_argument("--self-test", action="store_true", help="Run validator self-tests")
     args = parser.parse_args()
 
@@ -348,11 +413,17 @@ def main() -> int:
         run_self_test(root)
         return 0
 
-    summary = validate_repo(root, check_dist=not args.no_dist, check_vendor=not args.no_vendor)
+    summary = validate_repo(
+        root,
+        check_dist=not args.no_dist,
+        check_vendor=not args.no_vendor,
+        vendor_archs=args.vendor_archs,
+    )
     print(
         "Core protection manifest verified cleanly: "
         f"{summary['manifestPackages']} packages ({summary['requiredCoreCount']} required-core), "
-        f"repo={summary['repoChecked']}, dist={summary['distChecked']}, vendor={summary['vendorChecked']}."
+        f"repo={summary['repoChecked']}, dist={summary['distChecked']}, vendor={summary['vendorChecked']} "
+        f"(vendorArchs={','.join(summary['vendorArchs'])})."
     )
     return 0
 
