@@ -10,6 +10,27 @@
       <summary>Top bar visual layout</summary>
       <description>Render the top bar as three floating frosted pills or a unified solid bar.</description>
     </key>
+    <key name="accent-palette" type="s">
+      <choices>
+        <choice value="jade"/>
+        <choice value="amber"/>
+        <choice value="slate"/>
+      </choices>
+      <default>'jade'</default>
+      <summary>NidoOS theme accent palette</summary>
+      <description>Choose the NidoOS brand accent palette derived from the Nido logo: jade (default teal-emerald), amber (warm logo gold), or slate (cool silver-slate).</description>
+    </key>
+    <key name="text-tone" type="s">
+      <choices>
+        <choice value="default"/>
+        <choice value="crisp"/>
+        <choice value="warm"/>
+        <choice value="tinted"/>
+      </choices>
+      <default>'default'</default>
+      <summary>NidoOS theme text tone</summary>
+      <description>Choose the desktop foreground text color tone for both dark and light modes: default (calm), crisp (high contrast), warm (ivory/sepia ink), or tinted (harmonized with the selected accent palette).</description>
+    </key>
     <key name="bottom-bar-style" type="s">
       <choices>
         <choice value="stage-capsule"/>

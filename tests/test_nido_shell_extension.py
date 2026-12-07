@@ -119,6 +119,8 @@ EXPECTED_JS_FILES = {
     "stageModel.js",
 }
 EXPECTED_SCHEMA_KEYS = {
+    "accent-palette",
+    "text-tone",
     "bar-style",
     "bottom-bar-style",
     "enable-blur",
@@ -466,6 +468,8 @@ def test_gsettings_schema_and_defaults() -> None:
     for el in schema_el.findall("key"):
         key_defaults[el.attrib.get("name")] = (el.findtext("default") or "").strip()
     assert set(key_defaults.keys()) == EXPECTED_SCHEMA_KEYS, key_defaults
+    assert key_defaults["accent-palette"] == "'jade'", key_defaults["accent-palette"]
+    assert key_defaults["text-tone"] == "'default'", key_defaults["text-tone"]
     assert key_defaults["bottom-bar-style"] == "'stage-capsule'", (
         f"bottom-bar-style must default to 'stage-capsule', got {key_defaults['bottom-bar-style']}"
     )
@@ -1095,6 +1099,120 @@ def test_wallpaper_provenance_and_fail_fast() -> None:
             mod.NATURE_WALLPAPERS_DIR = orig_dir
 
 
+def _rel_luminance(hex_color: str) -> float:
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def _contrast_ratio(fg_hex: str, bg_hex: str) -> float:
+    l1, l2 = _rel_luminance(fg_hex), _rel_luminance(bg_hex)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_theme_palettes_text_tones_and_wcag_contrast() -> None:
+    """Verify 3 logo accent palettes, 4 text tones, Light/Dark CSS, WCAG AAA contrast & GTK sync."""
+    schema_txt = SCHEMA_FILE.read_text(encoding="utf-8")
+    for tok in (
+        'name="accent-palette"',
+        'value="jade"',
+        'value="amber"',
+        'value="slate"',
+        'name="text-tone"',
+        'value="default"',
+        'value="crisp"',
+        'value="warm"',
+        'value="tinted"',
+    ):
+        assert tok in schema_txt, f"Missing schema token {tok}"
+
+    css_txt = (EXT_DIR / "stylesheet.css").read_text(encoding="utf-8")
+    for cls in (
+        ".nido-light",
+        ".nido-accent-amber",
+        ".nido-accent-slate",
+        ".nido-text-crisp",
+        ".nido-text-warm",
+        ".nido-text-tinted",
+    ):
+        assert cls in css_txt, f"Missing shell CSS selector {cls}"
+    assert "#e95420" not in css_txt.lower(), "Forbidden Ubuntu orange leaked into stylesheet.css"
+
+    ext_txt = (EXT_DIR / "extension.js").read_text(encoding="utf-8")
+    assert "changed::color-scheme" in ext_txt and "nido-accent-" in ext_txt and "nido-text-" in ext_txt
+
+    gtk4_sys = (ROOT / "packages/nido-desktop-settings/files/etc/xdg/gtk-4.0/gtk.css").read_text(encoding="utf-8")
+    assert "background-color: @accent_bg_color;" in gtk4_sys, "Global gtk.css must use @accent_bg_color"
+
+    sys.path.insert(0, str(ROOT / "packages/nido-hub/files/usr/lib/nido-hub"))
+    import app as hub_app  # type: ignore
+
+    # Verify WCAG AAA (>= 7.0:1) contrast for every primary text tone across Dark & Light canvases
+    for scheme, bg_hex, default_fg in (
+        ("prefer-dark", "#121B24", "#EDF3F2"),
+        ("default", "#EFF4F3", "#0F172A"),
+    ):
+        for acc in ("jade", "amber", "slate"):
+            for tone in ("default", "crisp", "warm", "tinted"):
+                tok = hub_app.resolve_theme_colors(scheme, acc, tone)
+                fg = tok["fg_color"] or default_fg
+                cr = _contrast_ratio(fg, bg_hex)
+                assert cr >= 7.0, f"Low contrast {cr:.2f}:1 for ({scheme}, {acc}, {tone}) fg={fg} bg={bg_hex}"
+                assert tok["accent_bg"].lower() != "#e95420"
+                assert tok["accent_color"].lower() != "#e95420"
+
+    # Verify apply_shell_ui_pref syncs GNOME keys + idempotent gtk-{3,4}.0/nido-theme.css without clobbering custom CSS
+    store: dict[tuple[str, str], str] = {
+        ("org.gnome.desktop.interface", "color-scheme"): "'prefer-dark'",
+        ("org.nidoholdings.shell", "accent-palette"): "'jade'",
+        ("org.nidoholdings.shell", "text-tone"): "'default'",
+    }
+
+    def _runner(argv: list[str]) -> tuple[int, str]:
+        if argv[1] == "get":
+            return (0, store[(argv[2], argv[3])]) if (argv[2], argv[3]) in store else (1, "")
+        if argv[1] == "set":
+            store[(argv[2], argv[3])] = argv[4]
+            return (0, "")
+        return (1, "")
+
+    with tempfile.TemporaryDirectory(prefix="nido-gtk-theme-") as td:
+        cfg_dir = Path(td)
+        g4 = cfg_dir / "gtk-4.0"
+        g4.mkdir(parents=True)
+        (g4 / "gtk.css").write_text("/* user custom */\nlabel.demo { color: red; }\n", encoding="utf-8")
+
+        assert hub_app.apply_shell_ui_pref("accent-palette", "amber", runner=_runner, config_dir=cfg_dir) is True
+        assert store[("org.nidoholdings.shell", "accent-palette")] == "amber"
+        assert store[("org.gnome.desktop.interface", "accent-color")] == "yellow"
+        assert store[("org.gnome.desktop.interface", "gtk-theme")] == "Yaru-yellow-dark"
+
+        assert hub_app.apply_shell_ui_pref("text-tone", "tinted", runner=_runner, config_dir=cfg_dir) is True
+        tcss_dark = (g4 / "nido-theme.css").read_text(encoding="utf-8")
+        assert "@define-color accent_bg_color #D97706;" in tcss_dark
+        assert "@define-color window_fg_color #FDECC8;" in tcss_dark
+        assert (cfg_dir / "gtk-3.0" / "nido-theme.css").is_file()
+
+        assert hub_app.apply_shell_ui_pref("color_scheme", "default", runner=_runner, config_dir=cfg_dir) is True
+        assert store[("org.gnome.desktop.interface", "gtk-theme")] == "Yaru-yellow"
+        tcss_light = (g4 / "nido-theme.css").read_text(encoding="utf-8")
+        assert "@define-color window_fg_color #3B2308;" in tcss_light
+
+        assert hub_app.apply_shell_ui_pref("accent-palette", "slate", runner=_runner, config_dir=cfg_dir) is True
+        assert store[("org.gnome.desktop.interface", "accent-color")] == "slate"
+        assert store[("org.gnome.desktop.interface", "gtk-theme")] == "Yaru-blue"
+
+        assert hub_app.apply_shell_ui_pref("text-tone", "default", runner=_runner, config_dir=cfg_dir) is True
+        assert "window_fg_color" not in (g4 / "nido-theme.css").read_text(encoding="utf-8")
+
+        # Idempotent single @import line + custom user CSS preserved
+        user_gtk = (g4 / "gtk.css").read_text(encoding="utf-8")
+        assert user_gtk.count('@import url("nido-theme.css");') == 1, user_gtk
+        assert "/* user custom */" in user_gtk and "label.demo" in user_gtk, user_gtk
+
+
 def main() -> int:
     test_metadata_and_js_contracts()
     test_gsettings_schema_and_defaults()
@@ -1105,7 +1223,8 @@ def main() -> int:
     test_postinst_dpkg_divert_safety()
     test_polling_backoff_and_timeout_contracts()
     test_wallpaper_provenance_and_fail_fast()
-    print("OK: Nido Calm Shell contracts, dpkg-divert P1 safety, adaptive polling, wallpaper provenance, default-on layout, zero-% CSS, deduplication, tray handover & branding hygiene verified.")
+    test_theme_palettes_text_tones_and_wcag_contrast()
+    print("OK: Nido Calm Shell contracts, theme palettes/text tones (WCAG AAA), dpkg-divert P1 safety, adaptive polling, wallpaper provenance, default-on layout, zero-% CSS, deduplication, tray handover & branding hygiene verified.")
     return 0
 
 

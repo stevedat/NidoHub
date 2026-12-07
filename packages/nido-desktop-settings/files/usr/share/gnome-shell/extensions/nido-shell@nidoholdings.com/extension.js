@@ -1,3 +1,4 @@
+import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
@@ -12,10 +13,21 @@ import {NidoQuickBarDialog, QuickBarTrigger} from './quickBar.js';
 import {NidoQuickSettingsIndicator} from './quickSettings.js';
 
 const PANEL_CLASSES = ['nido-floating-bar', 'nido-solid-bar', 'nido-maximized', 'nido-blur'];
+const MODE_CLASSES = ['nido-dark', 'nido-light'];
+const ACCENT_CLASSES = ['nido-accent-jade', 'nido-accent-amber', 'nido-accent-slate'];
+const TEXT_TONE_CLASSES = ['nido-text-default', 'nido-text-crisp', 'nido-text-warm', 'nido-text-tinted'];
+const VALID_ACCENTS = new Set(['jade', 'amber', 'slate']);
+const VALID_TEXT_TONES = new Set(['default', 'crisp', 'warm', 'tinted']);
 
 export default class NidoShellExtension extends Extension {
     enable() {
         this._settings = this.getSettings('org.nidoholdings.shell');
+        this._ifaceSettings = null;
+        try {
+            this._ifaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        } catch {
+            this._ifaceSettings = null;
+        }
         this._signals = [];
         this._winSignals = new Map();
         this._hiddenActivities = false;
@@ -75,6 +87,10 @@ export default class NidoShellExtension extends Extension {
     _connectSettings() {
         const sid = this._settings.connect('changed', () => this._applyAllSettings());
         this._signals.push([this._settings, sid]);
+        if (this._ifaceSettings) {
+            const csid = this._ifaceSettings.connect('changed::color-scheme', () => this._applyAllSettings());
+            this._signals.push([this._ifaceSettings, csid]);
+        }
     }
 
     _connectWindowTracking() {
@@ -116,10 +132,42 @@ export default class NidoShellExtension extends Extension {
         const showBox = this._settings.get_boolean('show-nidobox-pill');
         const showSb = this._settings.get_boolean('show-senboard-chip');
         const compactDock = this._settings.get_boolean('compact-dock');
+        let accent = 'jade';
+        try {
+            const rawAccent = this._settings.get_string('accent-palette');
+            if (VALID_ACCENTS.has(rawAccent))
+                accent = rawAccent;
+        } catch {
+            accent = 'jade';
+        }
+        let textTone = 'default';
+        try {
+            const rawTone = this._settings.get_string('text-tone');
+            if (VALID_TEXT_TONES.has(rawTone))
+                textTone = rawTone;
+        } catch {
+            textTone = 'default';
+        }
+        let isLight = false;
+        if (this._ifaceSettings) {
+            try {
+                isLight = this._ifaceSettings.get_string('color-scheme') !== 'prefer-dark';
+            } catch {
+                isLight = false;
+            }
+        }
 
         Main.panel.remove_style_class_name('nido-floating-bar');
         Main.panel.remove_style_class_name('nido-solid-bar');
         Main.panel.add_style_class_name(barStyle === 'solid' ? 'nido-solid-bar' : 'nido-floating-bar');
+
+        for (const target of [Main.layoutManager.uiGroup, Main.panel]) {
+            for (const cls of [...MODE_CLASSES, ...ACCENT_CLASSES, ...TEXT_TONE_CLASSES])
+                target.remove_style_class_name(cls);
+            target.add_style_class_name(isLight ? 'nido-light' : 'nido-dark');
+            target.add_style_class_name(`nido-accent-${accent}`);
+            target.add_style_class_name(`nido-text-${textTone}`);
+        }
 
         if (wantBlur)
             Main.panel.add_style_class_name('nido-blur');
@@ -201,6 +249,10 @@ export default class NidoShellExtension extends Extension {
 
         for (const cls of PANEL_CLASSES)
             Main.panel.remove_style_class_name(cls);
+        for (const target of [Main.layoutManager.uiGroup, Main.panel]) {
+            for (const cls of [...MODE_CLASSES, ...ACCENT_CLASSES, ...TEXT_TONE_CLASSES])
+                target.remove_style_class_name(cls);
+        }
         Main.layoutManager.uiGroup.remove_style_class_name('nido-compact-dock');
 
         this._nidoMenu?.destroy();
@@ -221,6 +273,7 @@ export default class NidoShellExtension extends Extension {
         this._bottomStage = null;
 
         releaseNidoBoxOwnership();
+        this._ifaceSettings = null;
         this._settings = null;
     }
 }

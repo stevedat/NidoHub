@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.17"
+NIDO_HUB_VERSION = "0.3.18"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -567,6 +567,179 @@ def _update_vielotus_config_env(updates: dict[str, str], cfg_path: Path | None =
         return False
 
 
+THEME_ACCENT_PALETTES: dict[str, dict[str, str]] = {
+    "jade": {
+        "label_vi": "Ngọc bích",
+        "label_en": "Jade",
+        "gnome_accent": "teal",
+        "yaru_base": "Yaru-prussiangreen",
+        "accent_bg_dark": "#0D9488",
+        "accent_bg_light": "#0D9488",
+        "accent_fg_dark": "#FFFFFF",
+        "accent_fg_light": "#FFFFFF",
+        "accent_text_dark": "#2DD4BF",
+        "accent_text_light": "#0F766E",
+        "swatch": "#14B8A6",
+    },
+    "amber": {
+        "label_vi": "Hổ phách",
+        "label_en": "Amber",
+        "gnome_accent": "yellow",
+        "yaru_base": "Yaru-yellow",
+        "accent_bg_dark": "#D97706",
+        "accent_bg_light": "#B45309",
+        "accent_fg_dark": "#FFFFFF",
+        "accent_fg_light": "#FFFFFF",
+        "accent_text_dark": "#FBBF24",
+        "accent_text_light": "#92400E",
+        "swatch": "#F59E0B",
+    },
+    "slate": {
+        "label_vi": "Khói bạc",
+        "label_en": "Slate",
+        "gnome_accent": "slate",
+        "yaru_base": "Yaru-blue",
+        "accent_bg_dark": "#475569",
+        "accent_bg_light": "#334155",
+        "accent_fg_dark": "#F8FAFC",
+        "accent_fg_light": "#FFFFFF",
+        "accent_text_dark": "#CBD5E1",
+        "accent_text_light": "#334155",
+        "swatch": "#94A3B8",
+    },
+}
+
+THEME_TEXT_TONES: dict[str, dict[str, str]] = {
+    "default": {
+        "label_vi": "Dịu mắt",
+        "label_en": "Calm",
+        "fg_dark": "",
+        "fg_light": "",
+    },
+    "crisp": {
+        "label_vi": "Sắc nét",
+        "label_en": "Crisp",
+        "fg_dark": "#FFFFFF",
+        "fg_light": "#020617",
+    },
+    "warm": {
+        "label_vi": "Ấm áp",
+        "label_en": "Warm",
+        "fg_dark": "#F5EFE4",
+        "fg_light": "#292218",
+    },
+    "tinted": {
+        "label_vi": "Theo màu nhấn",
+        "label_en": "Accent tint",
+        "fg_dark": "",
+        "fg_light": "",
+    },
+}
+
+_TINTED_TEXT_BY_ACCENT: dict[str, tuple[str, str]] = {
+    "jade": ("#D6F5F0", "#0B3330"),
+    "amber": ("#FDECC8", "#3B2308"),
+    "slate": ("#E2E8F0", "#1E293B"),
+}
+
+_NIDO_GTK_IMPORT_LINE = '@import url("nido-theme.css");'
+
+
+def normalize_accent_palette(raw: Any) -> str:
+    val = str(raw or "").strip().strip("'\"").lower()
+    return val if val in THEME_ACCENT_PALETTES else "jade"
+
+
+def normalize_text_tone(raw: Any) -> str:
+    val = str(raw or "").strip().strip("'\"").lower()
+    return val if val in THEME_TEXT_TONES else "default"
+
+
+def resolve_theme_colors(color_scheme: str, accent_palette: str, text_tone: str) -> dict[str, str]:
+    """Return resolved WCAG-checked accent and foreground hex tokens for Dark or Light mode."""
+    is_dark = str(color_scheme or "prefer-dark").strip().strip("'\"") == "prefer-dark"
+    acc_key = normalize_accent_palette(accent_palette)
+    tone_key = normalize_text_tone(text_tone)
+    pal = THEME_ACCENT_PALETTES[acc_key]
+    if tone_key == "tinted":
+        fg_dark, fg_light = _TINTED_TEXT_BY_ACCENT[acc_key]
+        fg = fg_dark if is_dark else fg_light
+    else:
+        tinfo = THEME_TEXT_TONES[tone_key]
+        fg = tinfo["fg_dark"] if is_dark else tinfo["fg_light"]
+    return {
+        "mode": "dark" if is_dark else "light",
+        "accent": acc_key,
+        "text_tone": tone_key,
+        "gnome_accent": pal["gnome_accent"],
+        "yaru_theme": f"{pal['yaru_base']}-dark" if is_dark else pal["yaru_base"],
+        "accent_bg": pal["accent_bg_dark"] if is_dark else pal["accent_bg_light"],
+        "accent_fg": pal["accent_fg_dark"] if is_dark else pal["accent_fg_light"],
+        "accent_color": pal["accent_text_dark"] if is_dark else pal["accent_text_light"],
+        "fg_color": fg,
+    }
+
+
+def build_user_theme_css(color_scheme: str, accent_palette: str, text_tone: str) -> str:
+    """Generate dynamic GTK3/GTK4 `@define-color` CSS snippet for NidoOS accent & text tone."""
+    tok = resolve_theme_colors(color_scheme, accent_palette, text_tone)
+    lines = [
+        "/* Managed by NidoHub Appearance — safe to regenerate */",
+        f"@define-color accent_bg_color {tok['accent_bg']};",
+        f"@define-color accent_fg_color {tok['accent_fg']};",
+        f"@define-color accent_color {tok['accent_color']};",
+    ]
+    if tok["fg_color"]:
+        fg = tok["fg_color"]
+        for var in (
+            "window_fg_color",
+            "view_fg_color",
+            "headerbar_fg_color",
+            "card_fg_color",
+            "popover_fg_color",
+            "dialog_fg_color",
+            "sidebar_fg_color",
+            "theme_fg_color",
+            "theme_text_color",
+        ):
+            lines.append(f"@define-color {var} {fg};")
+    return "\n".join(lines) + "\n"
+
+
+def sync_user_gtk_theme_css(
+    color_scheme: str,
+    accent_palette: str,
+    text_tone: str,
+    config_dir: Path | None = None,
+) -> bool:
+    """Atomically write user GTK3/GTK4 nido-theme.css and ensure idempotent @import."""
+    base_cfg = config_dir
+    if base_cfg is None:
+        xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+        base_cfg = Path(xdg) if xdg else (Path.home() / ".config")
+    css_body = build_user_theme_css(color_scheme, accent_palette, text_tone)
+    ok_all = True
+    for subdir in ("gtk-4.0", "gtk-3.0"):
+        gdir = base_cfg / subdir
+        try:
+            gdir.mkdir(parents=True, exist_ok=True)
+            theme_file = gdir / "nido-theme.css"
+            tmp_file = gdir / f".nido-theme.css.tmp.{os.getpid()}"
+            tmp_file.write_text(css_body, encoding="utf-8")
+            os.replace(tmp_file, theme_file)
+
+            gtk_css = gdir / "gtk.css"
+            existing = gtk_css.read_text(encoding="utf-8", errors="replace") if gtk_css.is_file() else ""
+            if _NIDO_GTK_IMPORT_LINE not in existing:
+                merged = f"{_NIDO_GTK_IMPORT_LINE}\n{existing}" if existing else f"{_NIDO_GTK_IMPORT_LINE}\n"
+                tmp_main = gdir / f".gtk.css.tmp.{os.getpid()}"
+                tmp_main.write_text(merged, encoding="utf-8")
+                os.replace(tmp_main, gtk_css)
+        except OSError:
+            ok_all = False
+    return ok_all
+
+
 def read_shell_ui_prefs(runner: Any = None, vielotus_cfg: Path | None = None) -> dict[str, Any]:
     """Read current Nido Shell & desktop appearance preferences safely (cross-platform defaults)."""
     vl_cfg = _read_vielotus_config_env(vielotus_cfg) if (vielotus_cfg is not None or runner is None) else {}
@@ -576,6 +749,8 @@ def read_shell_ui_prefs(runner: Any = None, vielotus_cfg: Path | None = None) ->
     prefs: dict[str, Any] = {
         "nido_shell_enabled": True,
         "color_scheme": "prefer-dark",
+        "accent_palette": "jade",
+        "text_tone": "default",
         "bar_style": "floating-pills",
         "bottom_bar_style": "stage-capsule",
         "enable-blur": False,
@@ -599,6 +774,12 @@ def read_shell_ui_prefs(runner: Any = None, vielotus_cfg: Path | None = None) ->
                     prefs["color_scheme"] = cs
                 s_nido = _gio_settings_if_available(NIDO_SHELL_SCHEMA)
                 if s_nido is not None:
+                    schema_obj = s_nido.get_property("settings-schema") if hasattr(s_nido, "get_property") else None
+                    has_key = (lambda kn: schema_obj is None or schema_obj.has_key(kn))
+                    if has_key("accent-palette"):
+                        prefs["accent_palette"] = normalize_accent_palette(s_nido.get_string("accent-palette"))
+                    if has_key("text-tone"):
+                        prefs["text_tone"] = normalize_text_tone(s_nido.get_string("text-tone"))
                     bs = str(s_nido.get_string("bar-style") or "").strip("'\"")
                     if bs in {"floating-pills", "solid"}:
                         prefs["bar_style"] = bs
@@ -633,6 +814,12 @@ def read_shell_ui_prefs(runner: Any = None, vielotus_cfg: Path | None = None) ->
     cs = _get("org.gnome.desktop.interface", "color-scheme").strip("'\"")
     if cs in {"prefer-dark", "default", "prefer-light"}:
         prefs["color_scheme"] = cs
+    ap = _get(NIDO_SHELL_SCHEMA, "accent-palette").strip("'\"")
+    if ap in THEME_ACCENT_PALETTES:
+        prefs["accent_palette"] = ap
+    tt = _get(NIDO_SHELL_SCHEMA, "text-tone").strip("'\"")
+    if tt in THEME_TEXT_TONES:
+        prefs["text_tone"] = tt
     bs = _get(NIDO_SHELL_SCHEMA, "bar-style").strip("'\"")
     if bs in {"floating-pills", "solid"}:
         prefs["bar_style"] = bs
@@ -660,8 +847,9 @@ def apply_shell_ui_pref(
     value: Any,
     runner: Any = None,
     vielotus_cfg: Path | None = None,
+    config_dir: Path | None = None,
 ) -> bool:
-    """Persist a single Nido Shell, color-scheme, or SenBoard preference."""
+    """Persist a single Nido Shell, color-scheme, accent, text-tone, or SenBoard preference."""
     if key == "nido_shell_enabled":
         return set_nido_shell_enabled(bool(value), runner=runner)
     if key == "senboard_lang":
@@ -694,7 +882,43 @@ def apply_shell_ui_pref(
     cmd: list[str]
     if key == "color_scheme":
         scheme = "prefer-dark" if str(value) == "prefer-dark" else "default"
-        cmd = [gs, "set", "org.gnome.desktop.interface", "color-scheme", scheme]
+        rc_ap, out_ap = _gsettings_run([gs, "get", NIDO_SHELL_SCHEMA, "accent-palette"], runner=runner)
+        accent_key = normalize_accent_palette(out_ap if rc_ap == 0 else "jade")
+        rc_tt, out_tt = _gsettings_run([gs, "get", NIDO_SHELL_SCHEMA, "text-tone"], runner=runner)
+        tone_key = normalize_text_tone(out_tt if rc_tt == 0 else "default")
+        tok = resolve_theme_colors(scheme, accent_key, tone_key)
+        rc_cs, _ = _gsettings_run([gs, "set", "org.gnome.desktop.interface", "color-scheme", scheme], runner=runner)
+        _gsettings_run([gs, "set", "org.gnome.desktop.interface", "gtk-theme", tok["yaru_theme"]], runner=runner)
+        _gsettings_run([gs, "set", "org.gnome.desktop.interface", "icon-theme", tok["yaru_theme"]], runner=runner)
+        if config_dir is not None or runner is None:
+            sync_user_gtk_theme_css(scheme, accent_key, tone_key, config_dir=config_dir)
+        return rc_cs == 0
+    if key in {"accent-palette", "accent_palette"}:
+        accent_key = normalize_accent_palette(value)
+        rc_cs, out_cs = _gsettings_run([gs, "get", "org.gnome.desktop.interface", "color-scheme"], runner=runner)
+        scheme_raw = (out_cs if rc_cs == 0 else "prefer-dark").strip("'\"")
+        scheme = "prefer-dark" if scheme_raw == "prefer-dark" else "default"
+        rc_tt, out_tt = _gsettings_run([gs, "get", NIDO_SHELL_SCHEMA, "text-tone"], runner=runner)
+        tone_key = normalize_text_tone(out_tt if rc_tt == 0 else "default")
+        tok = resolve_theme_colors(scheme, accent_key, tone_key)
+        rc_ap, _ = _gsettings_run([gs, "set", NIDO_SHELL_SCHEMA, "accent-palette", accent_key], runner=runner)
+        _gsettings_run([gs, "set", "org.gnome.desktop.interface", "accent-color", tok["gnome_accent"]], runner=runner)
+        _gsettings_run([gs, "set", "org.gnome.desktop.interface", "gtk-theme", tok["yaru_theme"]], runner=runner)
+        _gsettings_run([gs, "set", "org.gnome.desktop.interface", "icon-theme", tok["yaru_theme"]], runner=runner)
+        if config_dir is not None or runner is None:
+            sync_user_gtk_theme_css(scheme, accent_key, tone_key, config_dir=config_dir)
+        return rc_ap == 0
+    if key in {"text-tone", "text_tone"}:
+        tone_key = normalize_text_tone(value)
+        rc_cs, out_cs = _gsettings_run([gs, "get", "org.gnome.desktop.interface", "color-scheme"], runner=runner)
+        scheme_raw = (out_cs if rc_cs == 0 else "prefer-dark").strip("'\"")
+        scheme = "prefer-dark" if scheme_raw == "prefer-dark" else "default"
+        rc_ap, out_ap = _gsettings_run([gs, "get", NIDO_SHELL_SCHEMA, "accent-palette"], runner=runner)
+        accent_key = normalize_accent_palette(out_ap if rc_ap == 0 else "jade")
+        rc_tt, _ = _gsettings_run([gs, "set", NIDO_SHELL_SCHEMA, "text-tone", tone_key], runner=runner)
+        if config_dir is not None or runner is None:
+            sync_user_gtk_theme_css(scheme, accent_key, tone_key, config_dir=config_dir)
+        return rc_tt == 0
     elif key == "bar-style":
         style = "solid" if str(value) == "solid" else "floating-pills"
         cmd = [gs, "set", NIDO_SHELL_SCHEMA, "bar-style", style]
@@ -824,10 +1048,21 @@ CORE_UNREPLACEABLE_LOCAL_PACKAGES = frozenset(
         "dpkg",
         "init",
         "libc6",
+        "nido-browser-companion",
+        "nido-desktop",
+        "nido-desktop-settings",
+        "nido-hub",
+        "nido-ime-bridge",
+        "nidoagent-cli",
+        "nidoai-gateway",
+        "nidobox",
+        "nidooffice-cli",
+        "nidooffice-desktop",
         "polkitd",
         "sudo",
         "systemd",
         "systemd-sysv",
+        "vielotus",
     }
 )
 
@@ -1010,8 +1245,8 @@ NIDO_HUB_CSS = """
     padding-top: 10px;
 }
 .nido-chat-user {
-    background-color: alpha(#0D9488, 0.16);
-    border: 1px solid alpha(#0D9488, 0.28);
+    background-color: alpha(@accent_bg_color, 0.16);
+    border: 1px solid alpha(@accent_bg_color, 0.30);
     border-radius: 14px;
     padding: 10px 14px;
 }
@@ -1025,8 +1260,8 @@ NIDO_HUB_CSS = """
     background-color: transparent;
 }
 .nido-action-card {
-    background-color: alpha(#0D9488, 0.09);
-    border: 1px solid alpha(#0D9488, 0.24);
+    background-color: alpha(@accent_bg_color, 0.09);
+    border: 1px solid alpha(@accent_bg_color, 0.26);
     border-radius: 10px;
     padding: 8px 12px;
 }
@@ -1054,8 +1289,8 @@ NIDO_HUB_CSS = """
     padding: 10px 12px;
 }
 .nido-slot-card {
-    background-color: alpha(#0D9488, 0.08);
-    border: 1px solid alpha(#0D9488, 0.28);
+    background-color: alpha(@accent_bg_color, 0.08);
+    border: 1px solid alpha(@accent_bg_color, 0.28);
     border-radius: 12px;
     padding: 10px 12px;
 }
@@ -1090,9 +1325,9 @@ NIDO_HUB_CSS = """
     border-radius: 999px;
 }
 .nido-cat-pill-active {
-    background-color: alpha(#0D9488, 0.20);
-    border: 1px solid alpha(#10B981, 0.45);
-    color: #34D399;
+    background-color: alpha(@accent_bg_color, 0.20);
+    border: 1px solid alpha(@accent_color, 0.48);
+    color: @accent_color;
 }
 .nido-step-pill {
     font-size: 0.84em;
@@ -1103,9 +1338,9 @@ NIDO_HUB_CSS = """
     color: alpha(@window_fg_color, 0.72);
 }
 .nido-step-pill-active {
-    background-color: alpha(#0D9488, 0.20);
-    border: 1px solid alpha(#10B981, 0.42);
-    color: #34D399;
+    background-color: alpha(@accent_bg_color, 0.20);
+    border: 1px solid alpha(@accent_color, 0.45);
+    color: @accent_color;
 }
 .nido-step-pill-done {
     background-color: alpha(#10B981, 0.16);
@@ -1119,17 +1354,26 @@ NIDO_HUB_CSS = """
     background-color: @card_bg_color;
     border: 1px solid alpha(@window_fg_color, 0.09);
     border-radius: 12px;
-    padding: 10px 14px;
+    padding: 8px 12px;
     font-weight: 600;
 }
 .nido-choice-tile:hover {
-    border-color: alpha(#14B8A6, 0.35);
+    border-color: alpha(@accent_color, 0.40);
 }
 .nido-choice-tile-active {
-    background-color: alpha(#0D9488, 0.20);
-    border: 1px solid alpha(#14B8A6, 0.55);
-    color: #2DD4BF;
+    background-color: alpha(@accent_bg_color, 0.20);
+    border: 1px solid alpha(@accent_color, 0.58);
+    color: @accent_color;
 }
+.nido-swatch-dot {
+    min-width: 11px;
+    min-height: 11px;
+    border-radius: 999px;
+    border: 1px solid alpha(@window_fg_color, 0.22);
+}
+.nido-swatch-jade { background-color: #14B8A6; }
+.nido-swatch-amber { background-color: #F59E0B; }
+.nido-swatch-slate { background-color: #94A3B8; }
 .nido-eco-tile {
     background-color: @card_bg_color;
     border: 1px solid alpha(@window_fg_color, 0.09);
@@ -1137,7 +1381,7 @@ NIDO_HUB_CSS = """
     padding: 12px 14px;
 }
 .nido-eco-tile:hover {
-    border-color: alpha(#14B8A6, 0.42);
+    border-color: alpha(@accent_color, 0.45);
 }
 .nido-quick-pick-bar {
     background-color: @card_bg_color;
@@ -2519,6 +2763,7 @@ class NidoHubBackend(NidoCoreEngine):
             raw_reply,
             user_text,
             home_dir=self.home_dir,
+            untrusted_context_present=bool((web_context or "").strip() or (extra_context or "").strip() or files),
         )
         return {
             "ok": True,
@@ -2985,19 +3230,46 @@ def run_gtk_app(
     gi.require_version("Adw", "1")
     from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # type: ignore
 
+    _theme_css_provider: list[Any] = [None]
+
+    def _load_provider_css(prov: Any, css_text: str) -> None:
+        if hasattr(prov, "load_from_string"):
+            prov.load_from_string(css_text)
+        else:
+            prov.load_from_data(css_text.encode("utf-8"))
+
+    def _apply_hub_theme_css(prefs_override: dict[str, Any] | None = None) -> None:
+        try:
+            display = Gdk.Display.get_default()
+            if display is None:
+                return
+            cur_p = prefs_override if prefs_override is not None else read_shell_ui_prefs()
+            dyn_css = build_user_theme_css(
+                str(cur_p.get("color_scheme") or "prefer-dark"),
+                str(cur_p.get("accent_palette") or "jade"),
+                str(cur_p.get("text_tone") or "default"),
+            )
+            if _theme_css_provider[0] is None:
+                tprov = Gtk.CssProvider()
+                Gtk.StyleContext.add_provider_for_display(
+                    display, tprov, Gtk.STYLE_PROVIDER_PRIORITY_USER
+                )
+                _theme_css_provider[0] = tprov
+            _load_provider_css(_theme_css_provider[0], dyn_css)
+        except Exception:
+            pass
+
     def _install_css() -> None:
         try:
             display = Gdk.Display.get_default()
             if display is None:
                 return
             provider = Gtk.CssProvider()
-            if hasattr(provider, "load_from_string"):
-                provider.load_from_string(NIDO_HUB_CSS)
-            else:
-                provider.load_from_data(NIDO_HUB_CSS.encode("utf-8"))
+            _load_provider_css(provider, NIDO_HUB_CSS)
             Gtk.StyleContext.add_provider_for_display(
                 display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
             )
+            _apply_hub_theme_css()
         except Exception:
             pass
 
@@ -6603,6 +6875,74 @@ def run_gtk_app(
                 theme_row.add_suffix(theme_btn_box)
                 style_grp.add(theme_row)
 
+                accent_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Màu chủ đạo",
+                    "Áp dụng cho cả chế độ Tối và Sáng theo bảng màu logo NidoOS",
+                )
+                accent_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+                accent_buttons: dict[str, Any] = {}
+                for acc_key, acc_label in (
+                    ("jade", tr("Ngọc bích")),
+                    ("amber", tr("Hổ phách")),
+                    ("slate", tr("Khói bạc")),
+                ):
+                    abtn = Gtk.Button()
+                    abtn.add_css_class("nido-choice-tile")
+                    abox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+                    adot = Gtk.Box(valign=Gtk.Align.CENTER)
+                    adot.add_css_class("nido-swatch-dot")
+                    adot.add_css_class(f"nido-swatch-{acc_key}")
+                    albl = Gtk.Label(label=acc_label)
+                    abox.append(adot)
+                    abox.append(albl)
+                    abtn.set_child(abox)
+                    accent_btn_box.append(abtn)
+                    accent_buttons[acc_key] = abtn
+                accent_row.add_suffix(accent_btn_box)
+                style_grp.add(accent_row)
+
+                text_tone_row = Adw.PreferencesRow()
+                text_tone_row.set_activatable(False)
+                text_tone_col = Gtk.Box(
+                    orientation=Gtk.Orientation.VERTICAL,
+                    spacing=8,
+                    margin_top=12,
+                    margin_bottom=12,
+                    margin_start=14,
+                    margin_end=14,
+                )
+                tt_title = Gtk.Label(label=tr("Màu chữ giao diện"), xalign=0.0)
+                tt_title.add_css_class("heading")
+                tt_sub = Gtk.Label(
+                    label=tr("Tùy chỉnh sắc độ chữ tối ưu độ đọc trên thanh menu và ứng dụng"),
+                    xalign=0.0,
+                    wrap=True,
+                )
+                tt_sub.add_css_class("dim-label")
+                tt_sub.add_css_class("caption")
+                text_tone_box = Gtk.Box(
+                    orientation=Gtk.Orientation.HORIZONTAL,
+                    spacing=6,
+                    homogeneous=True,
+                )
+                text_tone_buttons: dict[str, Any] = {}
+                for tone_key, tone_label in (
+                    ("default", tr("Dịu mắt")),
+                    ("crisp", tr("Sắc nét")),
+                    ("warm", tr("Ấm áp")),
+                    ("tinted", tr("Theo màu nhấn")),
+                ):
+                    tbtn = Gtk.Button(label=tone_label)
+                    tbtn.add_css_class("nido-choice-tile")
+                    text_tone_box.append(tbtn)
+                    text_tone_buttons[tone_key] = tbtn
+                text_tone_col.append(tt_title)
+                text_tone_col.append(tt_sub)
+                text_tone_col.append(text_tone_box)
+                text_tone_row.set_child(text_tone_col)
+                style_grp.add(text_tone_row)
+
                 bar_row = _make_plain_row(Adw.ActionRow(), "Kiểu thanh menu")
                 bar_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
                 btn_bar_pills = Gtk.Button(label=tr("Nổi 3 cụm"))
@@ -6679,11 +7019,15 @@ def run_gtk_app(
                     try:
                         cur = read_shell_ui_prefs()
                         is_dark = cur["color_scheme"] == "prefer-dark"
+                        cur_accent = normalize_accent_palette(cur.get("accent_palette", "jade"))
+                        cur_tone = normalize_text_tone(cur.get("text_tone", "default"))
                         is_pills = cur["bar_style"] != "solid"
                         cur_bottom = cur.get("bottom_bar_style", "stage-capsule")
                         for btn_w, active in (
                             (btn_theme_dark, is_dark),
                             (btn_theme_light, not is_dark),
+                            *((accent_buttons[ak], cur_accent == ak) for ak in ("jade", "amber", "slate")),
+                            *((text_tone_buttons[tk], cur_tone == tk) for tk in ("default", "crisp", "warm", "tinted")),
                             (btn_bar_pills, is_pills),
                             (btn_bar_solid, not is_pills),
                             (btn_bottom_capsule, cur_bottom == "stage-capsule"),
@@ -6696,11 +7040,20 @@ def run_gtk_app(
                                 btn_w.remove_css_class("nido-choice-tile-active")
                         for sk, sw_w in shell_switches.items():
                             sw_w.set_active(bool(cur.get(sk, False)))
+                        _apply_hub_theme_css(cur)
                     finally:
                         _shell_prefs_syncing[0] = False
 
                 def _set_theme(val: str) -> None:
                     apply_shell_ui_pref("color_scheme", val)
+                    _refresh_appearance_panel()
+
+                def _set_accent(val: str) -> None:
+                    apply_shell_ui_pref("accent-palette", val)
+                    _refresh_appearance_panel()
+
+                def _set_text_tone(val: str) -> None:
+                    apply_shell_ui_pref("text-tone", val)
                     _refresh_appearance_panel()
 
                 def _set_bar(val: str) -> None:
@@ -6713,6 +7066,10 @@ def run_gtk_app(
 
                 btn_theme_dark.connect("clicked", lambda _b: _set_theme("prefer-dark"))
                 btn_theme_light.connect("clicked", lambda _b: _set_theme("default"))
+                for ak, abtn_w in accent_buttons.items():
+                    abtn_w.connect("clicked", lambda _b, v=ak: _set_accent(v))
+                for tk, tbtn_w in text_tone_buttons.items():
+                    tbtn_w.connect("clicked", lambda _b, v=tk: _set_text_tone(v))
                 btn_bar_pills.connect("clicked", lambda _b: _set_bar("floating-pills"))
                 btn_bar_solid.connect("clicked", lambda _b: _set_bar("solid"))
                 btn_bottom_capsule.connect("clicked", lambda _b: _set_bottom_bar("stage-capsule"))

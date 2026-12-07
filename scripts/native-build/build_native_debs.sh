@@ -63,7 +63,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     python3 "${SCRIPT_DIR}/compile_hub_cython.py" \
       --arch "$a" \
       --target all \
-      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.17_${a}.deb" \
+      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.18_${a}.deb" \
       --dry-run
     bash "${SCRIPT_DIR}/build_gateway_sea.sh" "$a" "${REPO_ROOT}/packages/dist/native/${a}" --dry-run
   done
@@ -125,14 +125,17 @@ assemble_native_debs() {
     ver_args=(--version-suffix "$DEB_VERSION_SUFFIX")
   fi
 
-  # 1. Native nido-hub_<ver>_<arch>.deb (all 13 Cython .so modules + thin shims, zero raw Python)
+  # 1. Native nido-hub_<ver>_<arch>.deb (all 17 Cython .so modules + thin shims + hardened pkg-helper)
   local hub_work="${work_tmp}/nido-hub"
   local hub_extra="${work_tmp}/nido-hub-extra"
   cp -R "${REPO_ROOT}/packages/nido-hub" "$hub_work"
   cp -R "$hub_stage" "$hub_extra"
   rm -f "${hub_extra}/.python-abi"
   rm -rf "${hub_work}/stage" "${hub_work}/files/usr/lib/nido-hub"
-  mkdir -p "${hub_work}/files/usr/lib/nido-hub"
+  mkdir -p "${hub_work}/files/usr/lib/nido-hub" "${hub_extra}/usr/libexec/nido-hub"
+  cp "${REPO_ROOT}/packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper" "${hub_extra}/usr/libexec/nido-hub/nido-pkg-helper"
+  python3 "${REPO_ROOT}/scripts/harden_dist.py" "${hub_extra}/usr/libexec/nido-hub/nido-pkg-helper"
+  chmod 755 "${hub_extra}/usr/libexec/nido-hub/nido-pkg-helper"
   pin_python_arch_control "$hub_work/DEBIAN/control" "$arch" "$py_abi" "$py_next"
   python3 "${REPO_ROOT}/scripts/build_deb_portable.py" \
     --source-dir "$hub_work" \
@@ -140,7 +143,7 @@ assemble_native_debs() {
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-hub_0.3.17${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-hub_0.3.18${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 2. Native nidoai-gateway_<ver>_<arch>.deb (Sealed V8 bytecode + AES-256-GCM SEA ELF, zero raw JS)
   local gw_work="${work_tmp}/nidoai-gateway"
@@ -184,7 +187,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoagent-cli_0.2.14${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoagent-cli_0.2.15${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 4. Native nido-fleet-agent_<ver>_<arch>.deb (all 6 Cython .so modules + thin shims)
   local fl_work="${work_tmp}/nido-fleet-agent"
@@ -260,9 +263,38 @@ PY
       printf '[Desktop Entry]\nType=Application\nHidden=true\nNoDisplay=true\n' \
         > "${st_extra}/usr/local/share/applications/${hidden_desktop}"
     done
-    cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/bin/nido-telemetry" "${st_extra}/usr/bin/nido-telemetry"
-    cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray"
-    python3 "${REPO_ROOT}/scripts/harden_dist.py" "${st_extra}/usr/bin/nido-telemetry" "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray"
+    local _st_py_bin _st_py_lex
+    for _st_py_bin in nido-doctor nido-recovery nido-snapshot nido-security-verify nido-telemetry nido-update-check; do
+      cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/bin/${_st_py_bin}" "${st_extra}/usr/bin/${_st_py_bin}"
+    done
+    for _st_py_lex in nidobox-tray nido-core-dpkg-guard; do
+      cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/${_st_py_lex}" "${st_extra}/usr/libexec/ubuntu-nido/${_st_py_lex}"
+    done
+    python3 "${REPO_ROOT}/scripts/harden_dist.py" \
+      "${st_extra}/usr/bin/nido-doctor" \
+      "${st_extra}/usr/bin/nido-recovery" \
+      "${st_extra}/usr/bin/nido-snapshot" \
+      "${st_extra}/usr/bin/nido-security-verify" \
+      "${st_extra}/usr/bin/nido-telemetry" \
+      "${st_extra}/usr/bin/nido-update-check" \
+      "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray" \
+      "${st_extra}/usr/libexec/ubuntu-nido/nido-core-dpkg-guard"
+    chmod 755 \
+      "${st_extra}/usr/bin/nido-doctor" \
+      "${st_extra}/usr/bin/nido-recovery" \
+      "${st_extra}/usr/bin/nido-snapshot" \
+      "${st_extra}/usr/bin/nido-security-verify" \
+      "${st_extra}/usr/bin/nido-telemetry" \
+      "${st_extra}/usr/bin/nido-update-check" \
+      "${st_extra}/usr/libexec/ubuntu-nido/nidobox-tray" \
+      "${st_extra}/usr/libexec/ubuntu-nido/nido-core-dpkg-guard"
+    mkdir -p "${st_extra}/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com"
+    cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/"*.js \
+      "${st_extra}/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/"
+    if command -v node >/dev/null 2>&1; then
+      node "${REPO_ROOT}/scripts/harden_js.mjs" \
+        "${st_extra}/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/"*.js
+    fi
   fi
   rm -rf "${st_work}/files/usr/lib/nido-agent" "${st_extra}/usr/lib/nido-agent"
   mkdir -p "${st_work}/files/usr/lib/nido-agent" "${st_extra}/usr/lib/nido-agent"
@@ -274,7 +306,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.63${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.64${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 6. Native nidooffice-cli_<ver>_<arch>.deb (Cython _engine_native.so + thin shim)
   local oc_work="${work_tmp}/nidooffice-cli"

@@ -39,6 +39,8 @@ favorite-apps=@as []
 enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'nido-shell@nidoholdings.com']
 
 [org/nidoholdings/shell]
+accent-palette='jade'
+text-tone='default'
 bar-style='floating-pills'
 bottom-bar-style='stage-capsule'
 enable-blur=false

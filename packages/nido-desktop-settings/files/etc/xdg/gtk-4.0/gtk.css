@@ -1,9 +1,11 @@
-/* NidoOS — Subtle GTK4 / Libadwaita hairline & Jade accent polish.
- * Preserves native light/dark switching, contrast, and focus accessibility.
+/* NidoOS — Subtle GTK4 / Libadwaita hairline & dynamic accent polish.
+ * Honors user-selected NidoOS accent palette & text tone via ~/.config/gtk-4.0/nido-theme.css
+ * while keeping Jade (#0d9488) as default fallback with crisp light/dark contrast.
  */
 
 @define-color accent_bg_color #0d9488;
 @define-color accent_fg_color #ffffff;
+@define-color accent_color #14b8a6;
 
 window.background {
     font-family: "Be Vietnam Pro", sans-serif;
@@ -22,16 +24,16 @@ popover.background > contents {
 }
 
 button.suggested-action {
-    background-color: #0d9488;
-    color: #ffffff;
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
 }
 
 button.suggested-action:hover {
-    background-color: #14b8a6;
+    background-color: mix(@accent_bg_color, #ffffff, 0.12);
 }
 
 switch:checked {
-    background-color: #0d9488;
+    background-color: @accent_bg_color;
 }
 
 scrollbar slider {

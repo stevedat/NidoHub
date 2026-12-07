@@ -70,6 +70,17 @@
 | `text.primary` | `#0E1A1E` | Primary ink |
 | `text.secondary` | `#4D6466` | Secondary ink |
 
+### Multi-Accent Logo Palettes & Text Tones (`org.nidoholdings.shell`)
+
+Synced live across GNOME Shell (`nido-shell@nidoholdings.com`), GNOME `accent-color` / `Yaru-*` themes, `~/.config/gtk-{3,4}.0/nido-theme.css`, and NidoHub **Giao diện** settings (`Code Ready` / `Test Verified` WCAG AAA `>= 7.0:1`):
+
+- **3 bảng màu logo (`accent-palette`):**
+  - `jade` (**Ngọc bích**, mặc định): `#14B8A6` / `#0D9488` (`Yaru-prussiangreen`, `accent-color='teal'`).
+  - `amber` (**Hổ phách**, vạch chéo & điểm sáng logo — không dùng cam Ubuntu `#E95420`): `#FBBF24` / `#D97706` (`Yaru-yellow`, `accent-color='yellow'`).
+  - `slate` (**Khói bạc**, trụ phải & nền logo): `#CBD5E1` / `#475569` (`Yaru-blue`, `accent-color='slate'`).
+- **4 sắc độ màu chữ (`text-tone`):** `default` (**Dịu mắt**), `crisp` (**Sắc nét**, `#FFFFFF` / `#020617`), `warm` (**Ấm áp**, `#F5EFE4` / `#292218`), `tinted` (**Theo màu nhấn** — `#D6F5F0`/`#0B3330`, `#FDECC8`/`#3B2308`, `#E2E8F0`/`#1E293B`).
+- **GRUB2 `Monolith Horizon`:** Bố cục bất đối xứng Swiss editorial không viền hộp trên nền đen OLED (`#04070B` khớp Plymouth `#000000`), thanh chọn viền trái `3px` lục bảo→hổ phách, thanh đếm ngược mảnh `3px` sát đáy (`show_text = false`), timeout `2s` (máy cài) / `4s` (Live ISO).
+
 ---
 
 ## 3. Typography & Khả năng truy cập (Accessibility)

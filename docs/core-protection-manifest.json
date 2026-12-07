@@ -55,12 +55,12 @@
       },
       "ubuntuDeps": {
         "noble": [
-          "nidoagent-cli (>= 0.2.13)",
-          "nido-hub (>= 0.3.10)"
+          "nidoagent-cli (>= 0.2.15)",
+          "nido-hub (>= 0.3.18)"
         ],
         "resolute": [
-          "nidoagent-cli (>= 0.2.13)",
-          "nido-hub (>= 0.3.10)"
+          "nidoagent-cli (>= 0.2.15)",
+          "nido-hub (>= 0.3.18)"
         ],
         "sharedAlternatives": []
       },
@@ -304,7 +304,7 @@
         "sharedAlternatives": []
       },
       "knownGaps": [
-        "Upstream universal Linux .deb omits 'Protected: yes' so generic Linux installations remain removable; NidoOS enforces prerm guard conditionally when /etc/nido-release is present alongside 50-nidoos-never-autoremove and nido-desktop Depends."
+        "Upstream universal Linux .deb omits 'Protected: yes' so generic Linux installations remain removable; NidoOS enforces prerm guard conditionally when /etc/nido-release is present alongside 50-nidoos-never-autoremove, APT DPkg::Pre-Install-Pkgs guard (nido-core-dpkg-guard), nido-pkg-helper CORE_UNREPLACEABLE_PACKAGES, and nido-desktop Depends."
       ],
       "verifyCommand": "dpkg-query -W -f='${Package}\\t${Version}\\t${Architecture}\\t${Status}\\n' nidobox",
       "repairCommand": "sudo dpkg --configure -a && sudo apt-get install -f -y && sudo apt-get install --reinstall -y nidobox"
@@ -342,7 +342,7 @@
         ]
       },
       "knownGaps": [
-        "Upstream vendor .deb lacks 'Protected: yes' and DEBIAN/prerm NIDOOS_FORCE_REMOVE_CORE guard; direct 'sudo dpkg --remove --force-depends vielotus' is not blocked by vielotus itself and relies on 50-nidoos-never-autoremove, nido-pkg-helper PROTECTED_PACKAGES, and reverse-Depends from nido-desktop and nido-ime-bridge."
+        "Upstream vendor .deb lacks 'Protected: yes' and DEBIAN/prerm NIDOOS_FORCE_REMOVE_CORE guard; APT removals are blocked by nido-core-dpkg-guard (DPkg::Pre-Install-Pkgs v2), 50-nidoos-never-autoremove, nido-pkg-helper CORE_UNREPLACEABLE_PACKAGES, and reverse-Depends, while direct 'sudo dpkg --remove --force-depends vielotus' is detected by nido-security-verify --verify."
       ],
       "verifyCommand": "dpkg-query -W -f='${Package}\\t${Version}\\t${Architecture}\\t${Status}\\n' vielotus",
       "repairCommand": "sudo dpkg --configure -a && sudo apt-get install -f -y && sudo apt-get install --reinstall -y vielotus"

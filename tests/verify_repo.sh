@@ -147,12 +147,12 @@ from pathlib import Path
 dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.12_all.deb",
-    "nidoagent-cli_0.2.14_all.deb",
-    "nido-desktop-settings_0.2.63_all.deb",
-    "nido-hub_0.3.17_all.deb",
+    "nidoagent-cli_0.2.15_all.deb",
+    "nido-desktop-settings_0.2.64_all.deb",
+    "nido-hub_0.3.18_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
-    "nido-desktop_0.2.75_all.deb",
+    "nido-desktop_0.2.76_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -220,7 +220,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.63_all.deb":
+        elif fname == "nido-desktop-settings_0.2.64_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot",
@@ -313,6 +313,7 @@ for fname in expected:
                 "./usr/share/nido-app-contract/host.json",
                 "./usr/libexec/ubuntu-nido/bind-installer-fonts",
                 "./usr/libexec/ubuntu-nido/configure-firewall",
+                "./usr/libexec/ubuntu-nido/nido-core-dpkg-guard",
                 "./usr/libexec/ubuntu-nido/ensure-apt-mirrors",
                 "./usr/libexec/ubuntu-nido/ensure-vietnamese-ime",
                 "./usr/libexec/ubuntu-nido/nidobox-tray",
@@ -373,7 +374,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.3.17_all.deb":
+        elif fname == "nido-hub_0.3.18_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/i18n.py",
                 "./usr/lib/nido-hub/agent_accounts.py",
@@ -419,7 +420,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.75_all.deb":
+        elif fname == "nido-desktop_0.2.76_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -433,7 +434,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.63)", "nido-hub (>= 0.3.17)", "nidoagent-cli (>= 0.2.14)", "nidoai-gateway (>= 0.2.12)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard4)", "nido-ime-bridge (>= 0.2.15)", "nidobox (>= 1.5.17+nido3)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.64)", "nido-hub (>= 0.3.18)", "nidoagent-cli (>= 0.2.15)", "nidoai-gateway (>= 0.2.12)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard4)", "nido-ime-bridge (>= 0.2.15)", "nidobox (>= 1.5.17+nido3)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -622,7 +623,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.3.17+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.3.18+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -631,9 +632,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.3.17\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.17"
+assert "Version: 0.3.18\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.18"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.3.17+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.3.18+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -664,9 +665,9 @@ extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
     "nidoai-gateway_0.2.12_all.deb",
-    "nidoagent-cli_0.2.14_all.deb",
-    "nido-desktop-settings_0.2.63_all.deb",
-    "nido-hub_0.3.17_all.deb",
+    "nidoagent-cli_0.2.15_all.deb",
+    "nido-desktop-settings_0.2.64_all.deb",
+    "nido-hub_0.3.18_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
 ):
@@ -1619,8 +1620,12 @@ test -f "${BOOT_TMP}/custom/boot/grub/themes/nidoos/theme.txt"
 test -f "${BOOT_TMP}/custom/boot/grub/themes/nidoos/background.png"
 test -f "${BOOT_TMP}/custom/boot/grub/themes/nidoos/logo.png"
 test -f "${BOOT_TMP}/custom/boot/grub/themes/nidoos/select_c.png"
+test -f "${BOOT_TMP}/custom/boot/grub/themes/nidoos/terminal_c.png"
+grep -Fq 'Monolith Horizon' "${BOOT_TMP}/custom/boot/grub/themes/nidoos/theme.txt"
+grep -Fq 'show_text = false' "${BOOT_TMP}/custom/boot/grub/themes/nidoos/theme.txt"
 grep -Fq 'set theme=/boot/grub/themes/nidoos/theme.txt' "${BOOT_TMP}/custom/boot/grub/grub.cfg"
-grep -Fq 'set timeout=8' "${BOOT_TMP}/custom/boot/grub/grub.cfg"
+grep -Fq 'set timeout=4' "${BOOT_TMP}/custom/boot/grub/grub.cfg"
+grep -Fq 'loglevel=3' "${BOOT_TMP}/custom/boot/grub/grub.cfg"
 grep -Fq 'menuentry "Start NidoOS 0.2.1"' "${BOOT_TMP}/custom/boot/grub/grub.cfg"
 grep -Fq 'menuentry "NidoOS (Safe Graphics)"' "${BOOT_TMP}/custom/boot/grub/grub.cfg"
 ! grep -Fq 'OEM install' "${BOOT_TMP}/custom/boot/grub/grub.cfg"
@@ -2275,7 +2280,10 @@ assert "Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 100" in pin_
 assert "Package: firefox firefox-l10n-*\nPin: origin packages.mozilla.org\nPin-Priority: 1000" in pin_txt
 assert "Package: firefox\nPin: release o=Ubuntu*\nPin-Priority: -1" in pin_txt
 assert (fake_root / "etc/apt/keyrings/nido-vendor-mozilla.gpg").is_file()
-helper_src = helper.read_text(encoding="utf-8")
+helper_pkg_txt = helper.read_text(encoding="utf-8")
+assert "_b.b85decode(_P)" in helper_pkg_txt, "Packaged nido-pkg-helper must be AST/zlib hardened"
+repo_root_dir = Path(sys.argv[3]).resolve().parents[2]
+helper_src = (repo_root_dir / "packages/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper").read_text(encoding="utf-8")
 assert "--allow-downgrades" in helper_src, "nido-pkg-helper must pass --allow-downgrades for pinPriority >= 1000 vendors (e.g. Mozilla DEB replacing Ubuntu 1:1snap1)"
 pol_src = (helper.parents[2] / "share/polkit-1/actions/com.nidoholdings.nidohub.pkg.policy").read_text(encoding="utf-8")
 assert "<allow_active>auth_admin</allow_active>" in pol_src and "auth_admin_keep" not in pol_src, "Polkit policy must enforce auth_admin"
@@ -3451,6 +3459,10 @@ pass "Nido Recovery standalone CLI, encrypted vault & Hub integration E2E passed
 python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/bin/nido-snapshot" --self-test
 python3 "${ROOT_DIR}/tests/test_btrfs_snapshot_pilot.py"
 pass "Btrfs snapshot pilot CLI, APT hook safety & post-rollback reconciliation passed"
+
+python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-core-dpkg-guard" --self-test
+python3 "${ROOT_DIR}/packages/nido-desktop-settings/files/usr/bin/nido-security-verify" --self-test
+pass "APT Pre-Install-Pkgs v2 anti-removal guard & 11-package core integrity audit passed"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/packages/nido-hub/files/usr/lib/nido-hub/core_api.py" --self-test
 PYTHONDONTWRITEBYTECODE=1 python3 "${ROOT_DIR}/scripts/export_nido_core_bundle.py" --self-test

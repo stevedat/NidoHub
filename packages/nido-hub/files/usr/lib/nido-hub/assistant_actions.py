@@ -419,6 +419,13 @@ def _unique_dest_path(target: Path) -> Path:
 # PACKAGE 1: INSTANT SYSTEM CONTROLS & DIAGNOSTICS (< 50ms, 0 AI RAM)
 # =====================================================================
 
+_YARU_THEME_BY_ACCENT: dict[str, str] = {
+    "jade": "Yaru-prussiangreen",
+    "amber": "Yaru-yellow",
+    "slate": "Yaru-blue",
+}
+
+
 def set_color_scheme(mode: str, runner: Callable[..., ActionExecResult] | None = None) -> dict[str, Any]:
     run = runner or _default_runner
     gset = shutil.which("gsettings") if runner is None else "gsettings"
@@ -426,7 +433,15 @@ def set_color_scheme(mode: str, runner: Callable[..., ActionExecResult] | None =
         return {"ok": False, "reply": tx("Không thể đổi giao diện NidoOS lúc này.", "Could not change NidoOS appearance right now.")}
     is_dark = (mode or "").strip().lower() in {"dark", "toi", "tối"}
     scheme = "prefer-dark" if is_dark else "default"
-    theme = "Yaru-prussiangreen-dark" if is_dark else "Yaru-prussiangreen"
+    accent_key = "jade"
+    if runner is None:
+        cur_res = run([gset, "get", "org.nidoholdings.shell", "accent-palette"], None, 2.0)
+        if cur_res.returncode == 0:
+            cand = (cur_res.stdout or "").strip().strip("'\"")
+            if cand in _YARU_THEME_BY_ACCENT:
+                accent_key = cand
+    yaru_base = _YARU_THEME_BY_ACCENT[accent_key]
+    theme = f"{yaru_base}-dark" if is_dark else yaru_base
     cmds = [
         [gset, "set", "org.gnome.desktop.interface", "color-scheme", scheme],
         [gset, "set", "org.gnome.desktop.interface", "gtk-theme", theme],
@@ -442,6 +457,13 @@ def set_color_scheme(mode: str, runner: Callable[..., ActionExecResult] | None =
                     f"Failed to change appearance: {res.stderr.strip() or res.stdout.strip()}",
                 ),
             }
+    if runner is None:
+        try:
+            import app as _hub_app
+            cur_prefs = _hub_app.read_shell_ui_prefs()
+            _hub_app.sync_user_gtk_theme_css(scheme, accent_key, cur_prefs.get("text_tone", "default"))
+        except Exception:
+            pass
     label = tx("Tối (Dark)", "Dark") if is_dark else tx("Sáng (Light)", "Light")
     return {
         "ok": True,

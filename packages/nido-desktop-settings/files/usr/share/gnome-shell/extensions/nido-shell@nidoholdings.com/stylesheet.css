@@ -994,3 +994,652 @@
     color: #8fa5a3;
     padding: 2px 6px 0 6px;
 }
+
+/* =====================================================================
+ * Light Mode Surfaces (.nido-light on uiGroup & #panel)
+ * Crisp Mist/Paper glass with dark slate ink (>= 12:1 contrast ratio).
+ * ===================================================================== */
+#panel.nido-floating-bar.nido-light #panelLeft,
+#panel.nido-floating-bar.nido-light #panelCenter,
+#panel.nido-floating-bar.nido-light #panelRight {
+    background-color: rgba(244, 248, 247, 0.88);
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.10);
+}
+
+#panel.nido-floating-bar.nido-light.nido-blur #panelLeft,
+#panel.nido-floating-bar.nido-light.nido-blur #panelCenter,
+#panel.nido-floating-bar.nido-light.nido-blur #panelRight {
+    background-color: rgba(244, 248, 247, 0.76);
+}
+
+#panel.nido-solid-bar.nido-light,
+#panel.nido-floating-bar.nido-maximized.nido-light {
+    background-color: #eff4f3;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.10);
+}
+
+#panel.nido-floating-bar.nido-light .panel-button,
+#panel.nido-solid-bar.nido-light .panel-button {
+    color: #0f172a;
+}
+
+#panel.nido-floating-bar.nido-light .panel-button:hover,
+#panel.nido-solid-bar.nido-light .panel-button:hover {
+    background-color: rgba(15, 23, 42, 0.08);
+}
+
+#panel.nido-floating-bar.nido-light .panel-button:active,
+#panel.nido-floating-bar.nido-light .panel-button:checked,
+#panel.nido-solid-bar.nido-light .panel-button:active,
+#panel.nido-solid-bar.nido-light .panel-button:checked {
+    background-color: rgba(13, 148, 136, 0.18);
+    color: #0f172a;
+}
+
+.nido-light .nido-brand-glyph,
+.nido-light .nido-tile-icon,
+.nido-light .nido-menu-allapps-icon,
+.nido-light .nido-quickbar-lead-icon,
+.nido-light .nido-qb-icon,
+.nido-light .nido-stage-idle-icon,
+.nido-light .nido-shelf-new-icon,
+.nido-light .nido-ai-dot-on,
+.nido-light .nido-ai-dot-managed {
+    color: #0d9488;
+}
+
+.nido-light .nido-ws-dot {
+    background-color: rgba(15, 23, 42, 0.24);
+}
+
+.nido-light .nido-ws-dot:hover {
+    background-color: rgba(15, 23, 42, 0.48);
+}
+
+.nido-light .nido-ws-dot-active,
+.nido-light .nido-live-dot,
+.nido-light .nido-stage-dot-active,
+.nido-light .nido-shelf-dot-active,
+.nido-light.nido-compact-dock #dashtodockContainer .app-well-app-running-dot {
+    background-color: #0d9488;
+}
+
+.nido-light .nido-search-glyph,
+.nido-light .nido-menu-brand-tag,
+.nido-light .nido-quickbar-kbd,
+.nido-light .nido-qb-tag,
+.nido-light .nido-stage-chip-sub,
+.nido-light .nido-stage-fallback-icon,
+.nido-light .nido-stage-idle-inline-label,
+.nido-light .nido-stage-tooltip-sub,
+.nido-light .nido-shelf-win-min,
+.nido-light .nido-shelf-ws-badge,
+.nido-light .nido-shelf-close-icon,
+.nido-light .nido-stage-closeall-icon,
+.nido-light .nido-shelf-sub,
+.nido-light .nido-shelf-action-hint,
+.nido-light .nido-shelf-note {
+    color: #475569;
+}
+
+.nido-light .nido-quickbar-trigger:hover .nido-search-glyph {
+    color: #0f172a;
+}
+
+.nido-light .nido-senboard-chip {
+    color: #0f172a;
+    background-color: rgba(15, 23, 42, 0.07);
+    border: 1px solid rgba(15, 23, 42, 0.12);
+}
+
+.nido-light .popup-menu-content.nido-popover,
+.nido-light .nido-popover,
+.nido-light .nido-quickbar-dialog,
+.nido-light .nido-stage-shelf,
+.nido-light .nido-stage-tooltip {
+    background-color: rgba(248, 251, 250, 0.96);
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
+}
+
+.nido-light .nido-tile,
+.nido-light .nido-mini-chip {
+    background-color: rgba(227, 236, 234, 0.78);
+    border: 1px solid rgba(15, 23, 42, 0.09);
+    color: #0f172a;
+}
+
+.nido-light .nido-tile:hover,
+.nido-light .nido-tile:focus {
+    background-color: rgba(214, 229, 226, 0.96);
+    border-color: rgba(13, 148, 136, 0.55);
+}
+
+.nido-light .nido-tile-accent {
+    background-color: rgba(13, 148, 136, 0.14);
+    border-color: rgba(13, 148, 136, 0.36);
+}
+
+.nido-light .nido-tile-label,
+.nido-light .nido-mini-chip-label,
+.nido-light .nido-menu-allapps-label,
+.nido-light .nido-quickbar-entry,
+.nido-light .nido-qb-title,
+.nido-light .nido-stage-idle-whisper,
+.nido-light .nido-stage-chip-label,
+.nido-light .nido-stage-tooltip-title,
+.nido-light .nido-shelf-title,
+.nido-light .nido-shelf-win-title,
+.nido-light .nido-shelf-action-title {
+    color: #0f172a;
+}
+
+.nido-light .nido-menu-footer,
+.nido-light .nido-shelf-header {
+    border-color: rgba(15, 23, 42, 0.10);
+}
+
+.nido-light .nido-menu-allapps-btn,
+.nido-light .nido-shelf-new-btn,
+.nido-light .nido-shelf-action-btn,
+.nido-light .nido-stage-idle-inline,
+.nido-light .nido-stage-ghost {
+    background-color: rgba(15, 23, 42, 0.05);
+    border-color: rgba(15, 23, 42, 0.10);
+}
+
+.nido-light .nido-quickbar-input-row {
+    background-color: #ffffff;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+}
+
+.nido-light .nido-quickbar-kbd,
+.nido-light .nido-qb-tag,
+.nido-light .nido-shelf-ws-badge,
+.nido-light .nido-stage-count {
+    background-color: rgba(15, 23, 42, 0.07);
+    color: #334155;
+}
+
+.nido-light.nido-compact-dock #dashtodockContainer.bottom #dash .dash-background,
+.nido-light .nido-stage-capsule,
+.nido-light .nido-stage-capsule-rail {
+    background-color: rgba(244, 248, 247, 0.92);
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+}
+
+.nido-light .nido-stage-idle-btn.nido-stage-idle-expanded,
+.nido-light .nido-stage-idle-btn:focus {
+    background-color: rgba(244, 248, 247, 0.90);
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+}
+
+.nido-light .nido-stage-breath-bar {
+    background-color: rgba(15, 23, 42, 0.36);
+    border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.nido-light .nido-stage-chip:hover,
+.nido-light .nido-shelf-row:hover {
+    background-color: rgba(15, 23, 42, 0.07);
+}
+
+.nido-light .nido-stage-dot {
+    background-color: rgba(15, 23, 42, 0.32);
+}
+
+.nido-light .nido-stage-divider,
+.nido-light .nido-shelf-sep {
+    background-color: rgba(15, 23, 42, 0.12);
+}
+
+.nido-light .nido-stage-ws-tag {
+    color: #334155;
+    background-color: rgba(226, 232, 240, 0.85);
+}
+
+.nido-light .nido-stage-count-active {
+    background-color: rgba(13, 148, 136, 0.20);
+    color: #0f172a;
+}
+
+.nido-light .nido-shelf-danger-title {
+    color: #b91c1c;
+}
+
+/* =====================================================================
+ * Nido Logo Accent Palette 2: Amber Gold (.nido-accent-amber)
+ * Derived from logo diagonal & spark (#FBBF24 / #D97706 — zero Ubuntu orange).
+ * ===================================================================== */
+.nido-accent-amber .nido-brand-glyph,
+.nido-accent-amber .nido-tile-icon,
+.nido-accent-amber .nido-menu-allapps-icon,
+.nido-accent-amber .nido-quickbar-lead-icon,
+.nido-accent-amber .nido-qb-icon,
+.nido-accent-amber .nido-stage-idle-icon,
+.nido-accent-amber .nido-shelf-new-icon,
+.nido-accent-amber .nido-ai-dot-on,
+.nido-accent-amber .nido-ai-dot-managed {
+    color: #fbbf24;
+}
+
+.nido-light.nido-accent-amber .nido-brand-glyph,
+.nido-light.nido-accent-amber .nido-tile-icon,
+.nido-light.nido-accent-amber .nido-menu-allapps-icon,
+.nido-light.nido-accent-amber .nido-quickbar-lead-icon,
+.nido-light.nido-accent-amber .nido-qb-icon,
+.nido-light.nido-accent-amber .nido-stage-idle-icon,
+.nido-light.nido-accent-amber .nido-shelf-new-icon,
+.nido-light.nido-accent-amber .nido-ai-dot-on,
+.nido-light.nido-accent-amber .nido-ai-dot-managed {
+    color: #b45309;
+}
+
+.nido-accent-amber .nido-ws-dot-active,
+.nido-accent-amber .nido-live-dot,
+.nido-accent-amber .nido-stage-dot-active,
+.nido-accent-amber .nido-shelf-dot-active,
+.nido-accent-amber.nido-compact-dock #dashtodockContainer .app-well-app-running-dot {
+    background-color: #fbbf24;
+}
+
+.nido-light.nido-accent-amber .nido-ws-dot-active,
+.nido-light.nido-accent-amber .nido-live-dot,
+.nido-light.nido-accent-amber .nido-stage-dot-active,
+.nido-light.nido-accent-amber .nido-shelf-dot-active,
+.nido-light.nido-accent-amber.nido-compact-dock #dashtodockContainer .app-well-app-running-dot {
+    background-color: #d97706;
+}
+
+#panel.nido-floating-bar.nido-accent-amber .panel-button:active,
+#panel.nido-floating-bar.nido-accent-amber .panel-button:checked,
+#panel.nido-solid-bar.nido-accent-amber .panel-button:active,
+#panel.nido-solid-bar.nido-accent-amber .panel-button:checked,
+.nido-accent-amber .nido-tile-accent,
+.nido-accent-amber .nido-stage-chip-active,
+.nido-accent-amber .nido-mini-chip:hover,
+.nido-accent-amber .nido-menu-allapps-btn:hover,
+.nido-accent-amber .nido-menu-allapps-btn:focus,
+.nido-accent-amber .nido-qb-row:hover,
+.nido-accent-amber .nido-qb-row-active,
+.nido-accent-amber .nido-stage-idle-inline:hover,
+.nido-accent-amber .nido-stage-idle-inline:focus,
+.nido-accent-amber .nido-shelf-row-active,
+.nido-accent-amber .nido-shelf-action-primary,
+.nido-accent-amber .nido-shelf-new-btn:hover {
+    background-color: rgba(217, 119, 6, 0.22);
+    border-color: rgba(251, 191, 36, 0.50);
+}
+
+.nido-accent-amber .nido-tile-accent:hover,
+.nido-accent-amber .nido-stage-chip-active:hover,
+.nido-accent-amber .nido-shelf-action-primary:hover {
+    background-color: rgba(217, 119, 6, 0.32);
+    border-color: rgba(251, 191, 36, 0.66);
+}
+
+.nido-accent-amber .nido-tile:hover,
+.nido-accent-amber .nido-tile:focus,
+.nido-accent-amber .nido-stage-ghost:hover,
+.nido-accent-amber .nido-stage-dodged .nido-stage-capsule {
+    border-color: rgba(251, 191, 36, 0.52);
+}
+
+.nido-accent-amber .nido-stage-count-active {
+    background-color: rgba(217, 119, 6, 0.34);
+}
+
+.nido-accent-amber .quick-toggle-has-menu.nido-ai-quick-toggle:checked,
+.nido-accent-amber .quick-menu-toggle.nido-ai-quick-toggle:checked,
+.nido-accent-amber .quick-toggle.nido-ai-quick-toggle:checked {
+    background-color: #d97706;
+    color: #ffffff;
+}
+
+.nido-accent-amber .quick-toggle-has-menu.nido-ai-quick-toggle:checked:hover,
+.nido-accent-amber .quick-menu-toggle.nido-ai-quick-toggle:checked:hover,
+.nido-accent-amber .quick-toggle.nido-ai-quick-toggle:checked:hover {
+    background-color: #b45309;
+}
+
+#panel.nido-floating-bar.nido-accent-amber .panel-button:focus,
+#panel.nido-solid-bar.nido-accent-amber .panel-button:focus,
+.nido-accent-amber .nido-tile:focus,
+.nido-accent-amber .nido-mini-chip:focus,
+.nido-accent-amber .nido-ws-dot:focus,
+.nido-accent-amber .nido-qb-row:focus,
+.nido-accent-amber .nido-menu-allapps-btn:focus,
+.nido-accent-amber .nido-stage-idle-btn:focus,
+.nido-accent-amber .nido-stage-idle-inline:focus,
+.nido-accent-amber .nido-stage-chip:focus,
+.nido-accent-amber .nido-stage-ghost:focus,
+.nido-accent-amber .nido-stage-closeall-btn:focus,
+.nido-accent-amber .nido-shelf-row-btn:focus,
+.nido-accent-amber .nido-shelf-close-btn:focus,
+.nido-accent-amber .nido-shelf-new-btn:focus,
+.nido-accent-amber .nido-shelf-action-btn:focus,
+.nido-accent-amber .nido-shelf-danger-btn:focus {
+    box-shadow: inset 0 0 0 2px #f59e0b;
+}
+
+/* =====================================================================
+ * Nido Logo Accent Palette 3: Silver Slate (.nido-accent-slate)
+ * Derived from logo right silver pillar & badge (#E2E8F0 / #94A3B8 / #475569).
+ * ===================================================================== */
+.nido-accent-slate .nido-brand-glyph,
+.nido-accent-slate .nido-tile-icon,
+.nido-accent-slate .nido-menu-allapps-icon,
+.nido-accent-slate .nido-quickbar-lead-icon,
+.nido-accent-slate .nido-qb-icon,
+.nido-accent-slate .nido-stage-idle-icon,
+.nido-accent-slate .nido-shelf-new-icon,
+.nido-accent-slate .nido-ai-dot-on,
+.nido-accent-slate .nido-ai-dot-managed {
+    color: #cbd5e1;
+}
+
+.nido-light.nido-accent-slate .nido-brand-glyph,
+.nido-light.nido-accent-slate .nido-tile-icon,
+.nido-light.nido-accent-slate .nido-menu-allapps-icon,
+.nido-light.nido-accent-slate .nido-quickbar-lead-icon,
+.nido-light.nido-accent-slate .nido-qb-icon,
+.nido-light.nido-accent-slate .nido-stage-idle-icon,
+.nido-light.nido-accent-slate .nido-shelf-new-icon,
+.nido-light.nido-accent-slate .nido-ai-dot-on,
+.nido-light.nido-accent-slate .nido-ai-dot-managed {
+    color: #334155;
+}
+
+.nido-accent-slate .nido-ws-dot-active,
+.nido-accent-slate .nido-live-dot,
+.nido-accent-slate .nido-stage-dot-active,
+.nido-accent-slate .nido-shelf-dot-active,
+.nido-accent-slate.nido-compact-dock #dashtodockContainer .app-well-app-running-dot {
+    background-color: #cbd5e1;
+}
+
+.nido-light.nido-accent-slate .nido-ws-dot-active,
+.nido-light.nido-accent-slate .nido-live-dot,
+.nido-light.nido-accent-slate .nido-stage-dot-active,
+.nido-light.nido-accent-slate .nido-shelf-dot-active,
+.nido-light.nido-accent-slate.nido-compact-dock #dashtodockContainer .app-well-app-running-dot {
+    background-color: #475569;
+}
+
+#panel.nido-floating-bar.nido-accent-slate .panel-button:active,
+#panel.nido-floating-bar.nido-accent-slate .panel-button:checked,
+#panel.nido-solid-bar.nido-accent-slate .panel-button:active,
+#panel.nido-solid-bar.nido-accent-slate .panel-button:checked,
+.nido-accent-slate .nido-tile-accent,
+.nido-accent-slate .nido-stage-chip-active,
+.nido-accent-slate .nido-mini-chip:hover,
+.nido-accent-slate .nido-menu-allapps-btn:hover,
+.nido-accent-slate .nido-menu-allapps-btn:focus,
+.nido-accent-slate .nido-qb-row:hover,
+.nido-accent-slate .nido-qb-row-active,
+.nido-accent-slate .nido-stage-idle-inline:hover,
+.nido-accent-slate .nido-stage-idle-inline:focus,
+.nido-accent-slate .nido-shelf-row-active,
+.nido-accent-slate .nido-shelf-action-primary,
+.nido-accent-slate .nido-shelf-new-btn:hover {
+    background-color: rgba(148, 163, 184, 0.22);
+    border-color: rgba(203, 213, 225, 0.48);
+}
+
+.nido-light.nido-accent-slate .nido-tile-accent,
+.nido-light.nido-accent-slate .nido-stage-chip-active,
+.nido-light.nido-accent-slate .nido-mini-chip:hover,
+.nido-light.nido-accent-slate .nido-qb-row:hover,
+.nido-light.nido-accent-slate .nido-qb-row-active,
+.nido-light.nido-accent-slate .nido-shelf-row-active,
+.nido-light.nido-accent-slate .nido-shelf-action-primary {
+    background-color: rgba(71, 85, 105, 0.14);
+    border-color: rgba(71, 85, 105, 0.40);
+}
+
+.nido-accent-slate .nido-tile-accent:hover,
+.nido-accent-slate .nido-stage-chip-active:hover,
+.nido-accent-slate .nido-shelf-action-primary:hover {
+    background-color: rgba(148, 163, 184, 0.32);
+    border-color: rgba(226, 232, 240, 0.62);
+}
+
+.nido-accent-slate .nido-tile:hover,
+.nido-accent-slate .nido-tile:focus,
+.nido-accent-slate .nido-stage-ghost:hover,
+.nido-accent-slate .nido-stage-dodged .nido-stage-capsule {
+    border-color: rgba(148, 163, 184, 0.55);
+}
+
+.nido-accent-slate .nido-stage-count-active {
+    background-color: rgba(148, 163, 184, 0.34);
+}
+
+.nido-accent-slate .quick-toggle-has-menu.nido-ai-quick-toggle:checked,
+.nido-accent-slate .quick-menu-toggle.nido-ai-quick-toggle:checked,
+.nido-accent-slate .quick-toggle.nido-ai-quick-toggle:checked {
+    background-color: #475569;
+    color: #f8fafc;
+}
+
+.nido-accent-slate .quick-toggle-has-menu.nido-ai-quick-toggle:checked:hover,
+.nido-accent-slate .quick-menu-toggle.nido-ai-quick-toggle:checked:hover,
+.nido-accent-slate .quick-toggle.nido-ai-quick-toggle:checked:hover {
+    background-color: #64748b;
+}
+
+#panel.nido-floating-bar.nido-accent-slate .panel-button:focus,
+#panel.nido-solid-bar.nido-accent-slate .panel-button:focus,
+.nido-accent-slate .nido-tile:focus,
+.nido-accent-slate .nido-mini-chip:focus,
+.nido-accent-slate .nido-ws-dot:focus,
+.nido-accent-slate .nido-qb-row:focus,
+.nido-accent-slate .nido-menu-allapps-btn:focus,
+.nido-accent-slate .nido-stage-idle-btn:focus,
+.nido-accent-slate .nido-stage-idle-inline:focus,
+.nido-accent-slate .nido-stage-chip:focus,
+.nido-accent-slate .nido-stage-ghost:focus,
+.nido-accent-slate .nido-stage-closeall-btn:focus,
+.nido-accent-slate .nido-shelf-row-btn:focus,
+.nido-accent-slate .nido-shelf-close-btn:focus,
+.nido-accent-slate .nido-shelf-new-btn:focus,
+.nido-accent-slate .nido-shelf-action-btn:focus,
+.nido-accent-slate .nido-shelf-danger-btn:focus {
+    box-shadow: inset 0 0 0 2px #94a3b8;
+}
+
+/* =====================================================================
+ * Theme Text Tones (.nido-text-crisp | .nido-text-warm | .nido-text-tinted)
+ * All primary text pairs satisfy WCAG AAA (>= 7:1) contrast on Dark & Light.
+ * ===================================================================== */
+#panel.nido-text-crisp .panel-button,
+.nido-text-crisp .nido-senboard-chip,
+.nido-text-crisp .nido-tile-label,
+.nido-text-crisp .nido-mini-chip-label,
+.nido-text-crisp .nido-menu-allapps-label,
+.nido-text-crisp .nido-quickbar-entry,
+.nido-text-crisp .nido-qb-title,
+.nido-text-crisp .nido-stage-idle-whisper,
+.nido-text-crisp .nido-stage-chip-label,
+.nido-text-crisp .nido-stage-tooltip-title,
+.nido-text-crisp .nido-shelf-title,
+.nido-text-crisp .nido-shelf-win-title,
+.nido-text-crisp .nido-shelf-action-title {
+    color: #ffffff;
+}
+
+.nido-text-crisp .nido-menu-brand-tag,
+.nido-text-crisp .nido-qb-tag,
+.nido-text-crisp .nido-stage-chip-sub,
+.nido-text-crisp .nido-stage-tooltip-sub,
+.nido-text-crisp .nido-shelf-sub,
+.nido-text-crisp .nido-shelf-action-hint,
+.nido-text-crisp .nido-shelf-note {
+    color: #cbd5e1;
+}
+
+#panel.nido-light.nido-text-crisp .panel-button,
+.nido-light.nido-text-crisp .nido-senboard-chip,
+.nido-light.nido-text-crisp .nido-tile-label,
+.nido-light.nido-text-crisp .nido-mini-chip-label,
+.nido-light.nido-text-crisp .nido-menu-allapps-label,
+.nido-light.nido-text-crisp .nido-quickbar-entry,
+.nido-light.nido-text-crisp .nido-qb-title,
+.nido-light.nido-text-crisp .nido-stage-idle-whisper,
+.nido-light.nido-text-crisp .nido-stage-chip-label,
+.nido-light.nido-text-crisp .nido-stage-tooltip-title,
+.nido-light.nido-text-crisp .nido-shelf-title,
+.nido-light.nido-text-crisp .nido-shelf-win-title,
+.nido-light.nido-text-crisp .nido-shelf-action-title {
+    color: #020617;
+}
+
+.nido-light.nido-text-crisp .nido-menu-brand-tag,
+.nido-light.nido-text-crisp .nido-qb-tag,
+.nido-light.nido-text-crisp .nido-stage-chip-sub,
+.nido-light.nido-text-crisp .nido-stage-tooltip-sub,
+.nido-light.nido-text-crisp .nido-shelf-sub,
+.nido-light.nido-text-crisp .nido-shelf-action-hint,
+.nido-light.nido-text-crisp .nido-shelf-note {
+    color: #1e293b;
+}
+
+#panel.nido-text-warm .panel-button,
+.nido-text-warm .nido-senboard-chip,
+.nido-text-warm .nido-tile-label,
+.nido-text-warm .nido-mini-chip-label,
+.nido-text-warm .nido-menu-allapps-label,
+.nido-text-warm .nido-quickbar-entry,
+.nido-text-warm .nido-qb-title,
+.nido-text-warm .nido-stage-idle-whisper,
+.nido-text-warm .nido-stage-chip-label,
+.nido-text-warm .nido-stage-tooltip-title,
+.nido-text-warm .nido-shelf-title,
+.nido-text-warm .nido-shelf-win-title,
+.nido-text-warm .nido-shelf-action-title {
+    color: #f5efe4;
+}
+
+.nido-text-warm .nido-menu-brand-tag,
+.nido-text-warm .nido-qb-tag,
+.nido-text-warm .nido-stage-chip-sub,
+.nido-text-warm .nido-stage-tooltip-sub,
+.nido-text-warm .nido-shelf-sub,
+.nido-text-warm .nido-shelf-action-hint,
+.nido-text-warm .nido-shelf-note {
+    color: #c8bca8;
+}
+
+#panel.nido-light.nido-text-warm .panel-button,
+.nido-light.nido-text-warm .nido-senboard-chip,
+.nido-light.nido-text-warm .nido-tile-label,
+.nido-light.nido-text-warm .nido-mini-chip-label,
+.nido-light.nido-text-warm .nido-menu-allapps-label,
+.nido-light.nido-text-warm .nido-quickbar-entry,
+.nido-light.nido-text-warm .nido-qb-title,
+.nido-light.nido-text-warm .nido-stage-idle-whisper,
+.nido-light.nido-text-warm .nido-stage-chip-label,
+.nido-light.nido-text-warm .nido-stage-tooltip-title,
+.nido-light.nido-text-warm .nido-shelf-title,
+.nido-light.nido-text-warm .nido-shelf-win-title,
+.nido-light.nido-text-warm .nido-shelf-action-title {
+    color: #292218;
+}
+
+.nido-light.nido-text-warm .nido-menu-brand-tag,
+.nido-light.nido-text-warm .nido-qb-tag,
+.nido-light.nido-text-warm .nido-stage-chip-sub,
+.nido-light.nido-text-warm .nido-stage-tooltip-sub,
+.nido-light.nido-text-warm .nido-shelf-sub,
+.nido-light.nido-text-warm .nido-shelf-action-hint,
+.nido-light.nido-text-warm .nido-shelf-note {
+    color: #574d3e;
+}
+
+/* Accent-tinted text tone */
+#panel.nido-accent-jade.nido-text-tinted .panel-button,
+.nido-accent-jade.nido-text-tinted .nido-tile-label,
+.nido-accent-jade.nido-text-tinted .nido-mini-chip-label,
+.nido-accent-jade.nido-text-tinted .nido-menu-allapps-label,
+.nido-accent-jade.nido-text-tinted .nido-quickbar-entry,
+.nido-accent-jade.nido-text-tinted .nido-qb-title,
+.nido-accent-jade.nido-text-tinted .nido-stage-chip-label,
+.nido-accent-jade.nido-text-tinted .nido-stage-tooltip-title,
+.nido-accent-jade.nido-text-tinted .nido-shelf-title,
+.nido-accent-jade.nido-text-tinted .nido-shelf-win-title,
+.nido-accent-jade.nido-text-tinted .nido-shelf-action-title {
+    color: #d6f5f0;
+}
+
+#panel.nido-light.nido-accent-jade.nido-text-tinted .panel-button,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-tile-label,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-mini-chip-label,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-menu-allapps-label,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-quickbar-entry,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-qb-title,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-stage-chip-label,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-stage-tooltip-title,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-shelf-title,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-shelf-win-title,
+.nido-light.nido-accent-jade.nido-text-tinted .nido-shelf-action-title {
+    color: #0b3330;
+}
+
+#panel.nido-accent-amber.nido-text-tinted .panel-button,
+.nido-accent-amber.nido-text-tinted .nido-tile-label,
+.nido-accent-amber.nido-text-tinted .nido-mini-chip-label,
+.nido-accent-amber.nido-text-tinted .nido-menu-allapps-label,
+.nido-accent-amber.nido-text-tinted .nido-quickbar-entry,
+.nido-accent-amber.nido-text-tinted .nido-qb-title,
+.nido-accent-amber.nido-text-tinted .nido-stage-chip-label,
+.nido-accent-amber.nido-text-tinted .nido-stage-tooltip-title,
+.nido-accent-amber.nido-text-tinted .nido-shelf-title,
+.nido-accent-amber.nido-text-tinted .nido-shelf-win-title,
+.nido-accent-amber.nido-text-tinted .nido-shelf-action-title {
+    color: #fdecc8;
+}
+
+#panel.nido-light.nido-accent-amber.nido-text-tinted .panel-button,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-tile-label,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-mini-chip-label,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-menu-allapps-label,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-quickbar-entry,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-qb-title,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-stage-chip-label,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-stage-tooltip-title,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-shelf-title,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-shelf-win-title,
+.nido-light.nido-accent-amber.nido-text-tinted .nido-shelf-action-title {
+    color: #3b2308;
+}
+
+#panel.nido-accent-slate.nido-text-tinted .panel-button,
+.nido-accent-slate.nido-text-tinted .nido-tile-label,
+.nido-accent-slate.nido-text-tinted .nido-mini-chip-label,
+.nido-accent-slate.nido-text-tinted .nido-menu-allapps-label,
+.nido-accent-slate.nido-text-tinted .nido-quickbar-entry,
+.nido-accent-slate.nido-text-tinted .nido-qb-title,
+.nido-accent-slate.nido-text-tinted .nido-stage-chip-label,
+.nido-accent-slate.nido-text-tinted .nido-stage-tooltip-title,
+.nido-accent-slate.nido-text-tinted .nido-shelf-title,
+.nido-accent-slate.nido-text-tinted .nido-shelf-win-title,
+.nido-accent-slate.nido-text-tinted .nido-shelf-action-title {
+    color: #e2e8f0;
+}
+
+#panel.nido-light.nido-accent-slate.nido-text-tinted .panel-button,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-tile-label,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-mini-chip-label,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-menu-allapps-label,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-quickbar-entry,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-qb-title,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-stage-chip-label,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-stage-tooltip-title,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-shelf-title,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-shelf-win-title,
+.nido-light.nido-accent-slate.nido-text-tinted .nido-shelf-action-title {
+    color: #1e293b;
+}

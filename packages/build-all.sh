@@ -145,6 +145,7 @@ chmod 755 \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-apt-pre-snapshot" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-box-uri-open" \
+  "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-core-dpkg-guard" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-host-bridge" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/local/bin/nido-welcome" \
   "${SCRIPT_DIR}/nido-desktop-settings/files/usr/local/bin/nidoagent-quicklaunch" \
@@ -206,23 +207,39 @@ cp "${ROOT_DIR}/fleet/deploy/nido_deploy_gen.py" "${ROOT_DIR}/fleet/deploy/nido_
 find "${FLEET_SERVER_STAGE_DIR}" -name '__pycache__' -exec rm -rf {} +
 
 # Stage 1 Distribution Hardening (obfuscate/minify staged copies only; raw Git sources stay untouched)
+mkdir -p "${NIDOHUB_STAGE_DIR}/usr/libexec/nido-hub"
 cp -R "${SCRIPT_DIR}/nido-hub/files/usr/lib/nido-hub/." "${NIDOHUB_STAGE_DIR}/usr/lib/nido-hub/"
+cp "${SCRIPT_DIR}/nido-hub/files/usr/libexec/nido-hub/nido-pkg-helper" "${NIDOHUB_STAGE_DIR}/usr/libexec/nido-hub/nido-pkg-helper"
 cp "${SCRIPT_DIR}/nidoagent-cli/files/usr/lib/nidoagent-cli/cli.mjs" "${NIDOAGENT_STAGE_DIR}/usr/lib/nidoagent-cli/cli.mjs"
 cp "${SCRIPT_DIR}/nidooffice-cli/files/usr/lib/nidooffice-cli/engine.py" "${NIDOOFFICE_CLI_STAGE_DIR}/usr/lib/nidooffice-cli/engine.py"
 mkdir -p "${FLEET_STAGE_DIR}/usr/lib/nido-fleet-agent" \
   "${SETTINGS_STAGE_DIR}/usr/lib/nido-agent" \
   "${SETTINGS_STAGE_DIR}/usr/bin" \
-  "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido"
+  "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido" \
+  "${SETTINGS_STAGE_DIR}/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com"
 cp -R "${SCRIPT_DIR}/nido-fleet-agent/files/usr/lib/nido-fleet-agent/." "${FLEET_STAGE_DIR}/usr/lib/nido-fleet-agent/"
 cp "${SCRIPT_DIR}/nido-desktop-settings/files/usr/lib/nido-agent/nido_kb.py" "${SETTINGS_STAGE_DIR}/usr/lib/nido-agent/nido_kb.py"
-cp "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/nido-telemetry" "${SETTINGS_STAGE_DIR}/usr/bin/nido-telemetry"
-cp "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nidobox-tray" "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido/nidobox-tray"
+for _st_py_bin in nido-doctor nido-recovery nido-snapshot nido-security-verify nido-telemetry nido-update-check; do
+  cp "${SCRIPT_DIR}/nido-desktop-settings/files/usr/bin/${_st_py_bin}" "${SETTINGS_STAGE_DIR}/usr/bin/${_st_py_bin}"
+done
+for _st_py_lex in nidobox-tray nido-core-dpkg-guard; do
+  cp "${SCRIPT_DIR}/nido-desktop-settings/files/usr/libexec/ubuntu-nido/${_st_py_lex}" "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido/${_st_py_lex}"
+done
+cp "${SCRIPT_DIR}/nido-desktop-settings/files/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/"*.js \
+  "${SETTINGS_STAGE_DIR}/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/"
 chmod 755 "${NIDOAGENT_STAGE_DIR}/usr/lib/nidoagent-cli/cli.mjs" \
+  "${NIDOHUB_STAGE_DIR}/usr/libexec/nido-hub/nido-pkg-helper" \
   "${NIDOOFFICE_CLI_STAGE_DIR}/usr/lib/nidooffice-cli/engine.py" \
   "${FLEET_STAGE_DIR}/usr/lib/nido-fleet-agent/cli.py" \
   "${SETTINGS_STAGE_DIR}/usr/lib/nido-agent/nido_kb.py" \
+  "${SETTINGS_STAGE_DIR}/usr/bin/nido-doctor" \
+  "${SETTINGS_STAGE_DIR}/usr/bin/nido-recovery" \
+  "${SETTINGS_STAGE_DIR}/usr/bin/nido-snapshot" \
+  "${SETTINGS_STAGE_DIR}/usr/bin/nido-security-verify" \
   "${SETTINGS_STAGE_DIR}/usr/bin/nido-telemetry" \
-  "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido/nidobox-tray"
+  "${SETTINGS_STAGE_DIR}/usr/bin/nido-update-check" \
+  "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido/nidobox-tray" \
+  "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido/nido-core-dpkg-guard"
 
 if [[ "$NIDO_HARDEN_DIST" == "1" ]]; then
   echo "==> Applying Stage 1 distribution hardening (AST/zlib Python + lexical JS compaction)..."
@@ -238,15 +255,26 @@ if [[ "$NIDO_HARDEN_DIST" == "1" ]]; then
     "${SETTINGS_STAGE_DIR}/usr/lib/nido-agent" \
     -name '*.py' | sort)
   PY_TARGETS+=(
+    "${NIDOHUB_STAGE_DIR}/usr/libexec/nido-hub/nido-pkg-helper"
+    "${SETTINGS_STAGE_DIR}/usr/bin/nido-doctor"
+    "${SETTINGS_STAGE_DIR}/usr/bin/nido-recovery"
+    "${SETTINGS_STAGE_DIR}/usr/bin/nido-snapshot"
+    "${SETTINGS_STAGE_DIR}/usr/bin/nido-security-verify"
     "${SETTINGS_STAGE_DIR}/usr/bin/nido-telemetry"
+    "${SETTINGS_STAGE_DIR}/usr/bin/nido-update-check"
     "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido/nidobox-tray"
+    "${SETTINGS_STAGE_DIR}/usr/libexec/ubuntu-nido/nido-core-dpkg-guard"
   )
   python3 "${ROOT_DIR}/scripts/harden_dist.py" "${PY_TARGETS[@]}"
 
   JS_TARGETS=()
   while IFS= read -r jsf; do
     JS_TARGETS+=("$jsf")
-  done < <(find "${STAGE_DIR}/usr/lib/nidoai/src" "${NIDOAGENT_STAGE_DIR}/usr/lib/nidoagent-cli" \( -name '*.js' -o -name '*.mjs' \) | sort)
+  done < <(find \
+    "${STAGE_DIR}/usr/lib/nidoai/src" \
+    "${NIDOAGENT_STAGE_DIR}/usr/lib/nidoagent-cli" \
+    "${SETTINGS_STAGE_DIR}/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com" \
+    \( -name '*.js' -o -name '*.mjs' \) | sort)
   node "${ROOT_DIR}/scripts/harden_js.mjs" "${JS_TARGETS[@]}"
 fi
 
@@ -273,21 +301,21 @@ python3 "$DEB_BUILDER" \
   --extra-files "$NIDOAGENT_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoagent-cli_0.2.14${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoagent-cli_0.2.15${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop-settings" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.63${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.64${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.3.17${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.3.18${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
@@ -312,7 +340,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.75${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.76${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \
