@@ -15,17 +15,62 @@ Works cleanly on BOTH Live ISO sessions and installed NidoOS systems:
 
 from __future__ import annotations
 
+import os
+import sys
+
+# Ultra-fast login exit BEFORE importing heavy stdlib modules (zero subprocess forks)
+# when dock migration stamp, IME ready marker, and TYPING_LANGUAGE= are all settled
+# on an installed (non-Live) system.
+if __name__ == "__main__" and "--self-test" not in sys.argv and "--force" not in sys.argv:
+    _fast_override = (os.environ.get("NIDO_TEST_LIVE_SESSION") or "").strip()
+    if _fast_override != "1":
+        _fast_home = os.environ.get("HOME") or ""
+        if _fast_home:
+            _fast_nido = os.path.join(_fast_home, ".config", "ubuntu-nido")
+            _fast_stamp = os.path.join(_fast_nido, "dock-active-only-v3.stamp")
+            _fast_marker = os.path.join(_fast_nido, "ime-telex-vni-ready")
+            _fast_cfg = os.path.join(_fast_home, ".config", "vielotus", "config.env")
+            _fast_live = False
+            if _fast_override != "0":
+                if (
+                    os.path.isdir("/run/casper")
+                    or os.path.isfile("/etc/casper.conf")
+                    or os.path.isdir("/cdrom/casper")
+                    or os.path.isdir("/snap/ubuntu-desktop-bootstrap")
+                    or os.path.isfile("/usr/libexec/nido-installer/bundle/ubuntu_bootstrap")
+                ):
+                    _fast_live = True
+                else:
+                    try:
+                        with open("/proc/cmdline", "r", encoding="utf-8", errors="replace") as _fh:
+                            if " boot=casper " in f" {_fh.read().strip()} ":
+                                _fast_live = True
+                    except OSError:
+                        pass
+            if not _fast_live and os.path.isfile(_fast_stamp) and os.path.isfile(_fast_marker) and os.path.isfile(_fast_cfg):
+                try:
+                    with open(_fast_marker, "r", encoding="utf-8") as _mf:
+                        _mval = _mf.read().strip()
+                    if _mval == "v4:nido-vielotus-zero-underline":
+                        with open(_fast_cfg, "r", encoding="utf-8", errors="replace") as _cf:
+                            for _ln in _cf:
+                                _st = _ln.strip()
+                                if _st.startswith("TYPING_LANGUAGE="):
+                                    _tv = _st.split("=", 1)[1].strip().strip("'\"")
+                                    if _tv:
+                                        sys.exit(0)
+                except OSError:
+                    pass
+
 import argparse
 import ast
 import datetime
 import fcntl
 import glob
-import os
 import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -275,11 +320,12 @@ def is_live_session(env: dict[str, str] | None = None) -> bool:
     ):
         return True
 
-    pgrep = shutil.which("pgrep")
-    if pgrep:
-        res = _run([pgrep, "-f", "ubuntu-desktop-bootstrap"], dict(check_env), timeout=2.0)
-        if res.returncode == 0:
-            return True
+    if Path("/usr/libexec/nido-installer/bundle/ubuntu_bootstrap").is_file():
+        pgrep = shutil.which("pgrep")
+        if pgrep:
+            res = _run([pgrep, "-f", "ubuntu-desktop-bootstrap"], dict(check_env), timeout=2.0)
+            if res.returncode == 0:
+                return True
     return False
 
 

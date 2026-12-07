@@ -421,3 +421,24 @@ export function collectSafeCloseTargets(windows, options = {}) {
 
     return {targets, skipped};
 }
+
+/**
+ * Compute a compact visual fingerprint for a rendered Stage Capsule / Focus Rail
+ * so consecutive GNOME signals that produce no visible change skip tearing down
+ * and recreating Clutter actors / app icon textures.
+ */
+export function computeStageSignature(snapshot, opts = {}) {
+    if (!snapshot || typeof snapshot !== 'object')
+        return '';
+    const style = String(opts.style || 'stage-capsule');
+    const compact = opts.compact ? '1' : '0';
+    const hint = opts.showContextHint ? '1' : '0';
+    const closeAll = shouldShowCloseAllButton(snapshot) ? `1:${snapshot.totalWindows || 0}` : '0';
+    const cur = (snapshot.currentApps || []).map(e =>
+        `${e.appId}|${e.displayName || e.appName}|${e.windowCount}|${e.isFocused ? 1 : 0}|${e.allMinimized ? 1 : 0}|${e.hasUrgent ? 1 : 0}|${e.isFocused && opts.showContextHint ? (e.contextHint || '') : ''}`
+    ).join(';');
+    const oth = (snapshot.otherWorkspaceApps || []).map(e =>
+        `${e.appId}|${e.workspaceIndex}|${e.windowCount}|${e.hasUrgent ? 1 : 0}`
+    ).join(';');
+    return `${style}|${compact}|${hint}|${opts.maxCapsuleW || 0}|${snapshot.mode}|${closeAll}#${cur}#${oth}`;
+}

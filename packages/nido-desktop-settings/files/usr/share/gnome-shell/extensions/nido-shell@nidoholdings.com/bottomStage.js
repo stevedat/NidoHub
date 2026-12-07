@@ -20,6 +20,7 @@ import {
     collectSafeCloseTargets,
     computeCycleTargetId,
     computePopoverX,
+    computeStageSignature,
     doesWindowOverlapStage,
     normalizeBottomBarStyle,
     shouldShowCloseAllButton,
@@ -28,6 +29,7 @@ import {
 const BOTTOM_MARGIN_PX = 12;
 const REBUILD_DEBOUNCE_MS = 35;
 const DODGE_HIDE_DELAY_MS = 420;
+const LIVE_DODGE_THROTTLE_MS = 60;
 const SCROLL_DEBOUNCE_US = 140000;
 const CLOSE_ALL_SHELF_ID = '__nido_close_all__';
 const CLOSE_GRACEFUL_STEP_MS = 30;
@@ -97,8 +99,10 @@ export class NidoBottomStage {
 
         this._rebuildTimerId = 0;
         this._dodgeTimerId = 0;
+        this._liveDodgeId = 0;
         this._hoverShowId = 0;
         this._closeBatchId = 0;
+        this._lastStageSig = '';
         this._dockIdleIds = new Set();
         this._lastScrollUs = 0;
         this._pointerInside = false;
@@ -231,7 +235,7 @@ export class NidoBottomStage {
         this._signals.push([wm, wm.connect('destroy', queue)]);
         this._signals.push([wm, wm.connect('minimize', queue)]);
         this._signals.push([wm, wm.connect('unminimize', queue)]);
-        this._signals.push([wm, wm.connect('size-changed', () => this._updateDodgeState())]);
+        this._signals.push([wm, wm.connect('size-changed', () => this._scheduleLiveDodgeCheck())]);
         this._signals.push([wsm, wsm.connect('active-workspace-changed', () => {
             this._closeShelf();
             queue();
@@ -247,6 +251,7 @@ export class NidoBottomStage {
             this._signals.push([tracker, tracker.connect('tracked-windows-changed', queue)]);
         this._signals.push([lm, lm.connect('monitors-changed', () => {
             this._closeShelf();
+            this._lastStageSig = '';
             this._syncDockSuppression();
             this._scheduleDockSuppression(0);
             this._scheduleDockSuppression(180);
@@ -362,6 +367,7 @@ export class NidoBottomStage {
         this._syncDockSuppression();
         this._closeShelf();
         this._hideTooltip();
+        this._lastStageSig = '';
 
         if (!this._isCustomStageEnabled()) {
             this._wrapper.visible = false;
@@ -433,13 +439,21 @@ export class NidoBottomStage {
             this._restoreSuppressedDocks();
             return;
         }
-        uiGroup.add_style_class_name('nido-stage-active');
+        const hadClass = uiGroup.has_style_class_name?.('nido-stage-active');
+        if (!hadClass)
+            uiGroup.add_style_class_name('nido-stage-active');
+        let changed = !hadClass;
         try {
             for (const child of uiGroup.get_children()) {
-                if (child && child.name === 'dashtodockContainer' && child.get_stage?.())
+                if (child && child.name === 'dashtodockContainer' && child.get_stage?.()) {
+                    const isNew = !this._suppressedDocks.has(child);
                     this._suppressDockActor(child);
+                    if (isNew)
+                        changed = true;
+                }
             }
-            Main.layoutManager._queueUpdateRegions?.();
+            if (changed)
+                Main.layoutManager._queueUpdateRegions?.();
         } catch {
             // Safe ignore
         }
@@ -486,8 +500,8 @@ export class NidoBottomStage {
             try {
                 ids.push(win.connect('notify::title', () => this._scheduleRebuild()));
                 ids.push(win.connect('workspace-changed', () => this._scheduleRebuild()));
-                ids.push(win.connect('position-changed', () => this._updateDodgeState()));
-                ids.push(win.connect('size-changed', () => this._updateDodgeState()));
+                ids.push(win.connect('position-changed', () => this._scheduleLiveDodgeCheck()));
+                ids.push(win.connect('size-changed', () => this._scheduleLiveDodgeCheck()));
             } catch {
                 // Safe ignore on signal variations
             }
@@ -565,6 +579,32 @@ export class NidoBottomStage {
         const snap = buildStageSnapshot(normalized, activeWs, focusId, this._orderMap);
         this._snapshot = snap;
 
+        const isRail = this._style === 'focus-rail';
+        const maxCapsuleW = Math.max(260, mon.width - 36);
+        const showContextHint = !isRail && mon.width >= 1100 && snap.currentApps.length <= 5;
+        const stageSig = computeStageSignature(snap, {
+            style: this._style,
+            compact: this._compact,
+            showContextHint,
+            maxCapsuleW,
+        });
+
+        if (stageSig === this._lastStageSig && this._capsule.get_n_children() > 0) {
+            this._updateVisibility();
+            this._updateDodgeState();
+            if (this._shelfAppId === CLOSE_ALL_SHELF_ID) {
+                if (!shouldShowCloseAllButton(snap))
+                    this._closeShelf();
+            } else if (this._shelfAppId) {
+                const stillOpen = [...snap.currentApps, ...snap.otherWorkspaceApps]
+                    .find(e => e.appId === this._shelfAppId);
+                if (!stillOpen)
+                    this._closeShelf();
+            }
+            return;
+        }
+        this._lastStageSig = stageSig;
+
         this._hideTooltip();
         this._closeAllBtn = null;
         this._capsule.destroy_all_children();
@@ -572,13 +612,11 @@ export class NidoBottomStage {
         this._capsule.remove_style_class_name('nido-stage-capsule-rail');
         this._capsule.remove_style_class_name('nido-stage-capsule-compact');
 
-        const isRail = this._style === 'focus-rail';
         if (isRail)
             this._capsule.add_style_class_name('nido-stage-capsule-rail');
         if (this._compact)
             this._capsule.add_style_class_name('nido-stage-capsule-compact');
 
-        const maxCapsuleW = Math.max(260, mon.width - 36);
         this._capsule.set_style(`max-width: ${maxCapsuleW}px;`);
 
         if (snap.mode === 'empty') {
@@ -590,7 +628,6 @@ export class NidoBottomStage {
             for (const entry of snap.otherWorkspaceApps)
                 this._capsule.add_child(this._buildGhostChip(entry, isRail));
         } else {
-            const showContextHint = !isRail && mon.width >= 1100 && snap.currentApps.length <= 5;
             const iconSize = isRail ? 16 : (this._compact ? 22 : 26);
 
             for (const entry of snap.currentApps)
@@ -1576,7 +1613,21 @@ export class NidoBottomStage {
         });
     }
 
+    _scheduleLiveDodgeCheck() {
+        if (this._destroyed || !this._isCustomStageEnabled() || this._liveDodgeId)
+            return;
+        this._liveDodgeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LIVE_DODGE_THROTTLE_MS, () => {
+            this._liveDodgeId = 0;
+            this._updateDodgeState();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _updateDodgeState() {
+        if (this._liveDodgeId) {
+            GLib.source_remove(this._liveDodgeId);
+            this._liveDodgeId = 0;
+        }
         if (this._destroyed || !this._isCustomStageEnabled())
             return;
         this._setDodged(this._shouldDodge());
@@ -1608,7 +1659,12 @@ export class NidoBottomStage {
             this._rebuildTimerId = 0;
         }
         this._cancelDodgeTimer();
+        if (this._liveDodgeId) {
+            GLib.source_remove(this._liveDodgeId);
+            this._liveDodgeId = 0;
+        }
         this._cancelCloseBatch();
+        this._lastStageSig = '';
         if (this._hoverShowId) {
             GLib.source_remove(this._hoverShowId);
             this._hoverShowId = 0;

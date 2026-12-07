@@ -13,16 +13,25 @@ if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
 fi
 
 is_live_session() {
-  if [[ "${NIDO_TEST_LIVE_SESSION:-0}" == "1" ]]; then
+  if [[ "${NIDO_TEST_LIVE_SESSION:-}" == "1" ]]; then
     return 0
   fi
-  if [[ -r /proc/cmdline ]] && grep -qw 'boot=casper' /proc/cmdline 2>/dev/null; then
-    return 0
+  if [[ "${NIDO_TEST_LIVE_SESSION:-}" == "0" ]]; then
+    return 1
+  fi
+  if [[ -r /proc/cmdline ]]; then
+    local cmdline=""
+    cmdline="$(< /proc/cmdline)" || cmdline=""
+    case " ${cmdline} " in
+      *" boot=casper "*) return 0 ;;
+    esac
   fi
   if [[ -d /run/casper || -f /etc/casper.conf || -d /cdrom/casper || -d /snap/ubuntu-desktop-bootstrap ]]; then
     return 0
   fi
-  if command -v pgrep >/dev/null 2>&1 && pgrep -f 'ubuntu-desktop-bootstrap' >/dev/null 2>&1; then
+  if [[ -x /usr/libexec/nido-installer/bundle/ubuntu_bootstrap ]] \
+    && command -v pgrep >/dev/null 2>&1 \
+    && pgrep -f 'ubuntu-desktop-bootstrap' >/dev/null 2>&1; then
     return 0
   fi
   return 1
@@ -115,32 +124,13 @@ fi
 
 MANAGED_SKIP_ONBOARDING=0
 MANAGED_AI_OFF=0
+SETUP_DONE=0
+USER_AI_OFF=0
 if [[ -f /etc/ubuntu-nido/ai-disabled ]]; then
   MANAGED_AI_OFF=1
 fi
-if [[ -f "$SYS_MANAGED_POLICY" ]] && command -v python3 >/dev/null 2>&1; then
-  _mp_flags="$(
-    python3 - "$SYS_MANAGED_POLICY" <<'PY' 2>/dev/null || true
-import json, sys
-try:
-    d = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    d = {}
-if isinstance(d, dict) and d.get("managed"):
-    exam = bool((d.get("examMode") or {}).get("active", False))
-    ai_mode = str((d.get("ai") or {}).get("mode") or "user-managed").lower()
-    skip = bool(d.get("skipOnboarding", False)) or exam or ai_mode in {"disabled", "managed-proxy"}
-    ai_off = exam or (ai_mode == "disabled")
-    print(f"{1 if skip else 0}|{1 if ai_off else 0}")
-PY
-  )"
-  if [[ -n "$_mp_flags" ]]; then
-    MANAGED_SKIP_ONBOARDING="${_mp_flags%%|*}"
-    MANAGED_AI_OFF="${_mp_flags#*|}"
-  fi
-fi
 
-# Live ISO: fix installer shortcuts and exit (NidoHub onboarding is deferred to installed system)
+# Live ISO: fix installer shortcuts and exit before spawning python3
 if is_live_session; then
   fix_live_installer_shortcuts
   if [[ "$FORCE" -eq 0 ]]; then
@@ -148,54 +138,71 @@ if is_live_session; then
   fi
 fi
 
-policy_json_bool_eq() {
-  local file="$1"
-  local key="$2"
-  local want="$3"
-  [[ -f "$file" ]] || return 1
+# Single python3 invocation parses both managed-policy.json and user ai-policy.json strictly
+if { [[ -f "$SYS_MANAGED_POLICY" ]] || [[ -f "$POLICY_FILE" ]]; }; then
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$file" "$key" "$want" <<'PYJSON' >/dev/null 2>&1
-import json, sys
-path, key, want = sys.argv[1], sys.argv[2], sys.argv[3].lower() == "true"
-try:
-    data = json.loads(open(path, "r", encoding="utf-8").read())
-except Exception:
-    sys.exit(1)
-sys.exit(0 if isinstance(data, dict) and data.get(key) is want else 1)
-PYJSON
-    return $?
-  fi
-  grep -Eq "\"${key}\"[[:space:]]*:[[:space:]]*${want}([^A-Za-z0-9_]|$)" "$file" 2>/dev/null
-}
+    _pol_flags="$(
+      python3 - "$SYS_MANAGED_POLICY" "$POLICY_FILE" <<'PY' 2>/dev/null || true
+import json, os, sys
 
-# Sync NidoAgent skills in background (once, on first login)
+def load_obj(path):
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+mp = load_obj(sys.argv[1])
+up = load_obj(sys.argv[2])
+m_skip = 0
+m_off = 0
+if mp and mp.get("managed"):
+    exam = bool((mp.get("examMode") or {}).get("active", False))
+    ai_mode = str((mp.get("ai") or {}).get("mode") or "user-managed").lower()
+    m_skip = 1 if (bool(mp.get("skipOnboarding", False)) or exam or ai_mode in {"disabled", "managed-proxy"}) else 0
+    m_off = 1 if (exam or ai_mode == "disabled") else 0
+u_done = 1 if (up is not None and up.get("setupCompleted") is True) else 0
+u_off = 1 if (up is not None and up.get("aiEnabled") is False) else 0
+print(f"{m_skip}|{m_off}|{u_done}|{u_off}")
+PY
+    )"
+    if [[ -n "$_pol_flags" ]]; then
+      IFS='|' read -r _ms _mo _ud _uo <<< "$_pol_flags"
+      [[ "${_ms:-0}" == "1" ]] && MANAGED_SKIP_ONBOARDING=1
+      [[ "${_mo:-0}" == "1" ]] && MANAGED_AI_OFF=1
+      [[ "${_ud:-0}" == "1" ]] && SETUP_DONE=1
+      [[ "${_uo:-0}" == "1" ]] && USER_AI_OFF=1
+    fi
+  elif [[ -f "$POLICY_FILE" ]]; then
+    grep -Eq '"setupCompleted"[[:space:]]*:[[:space:]]*true([^A-Za-z0-9_]|$)' "$POLICY_FILE" 2>/dev/null && SETUP_DONE=1
+    grep -Eq '"aiEnabled"[[:space:]]*:[[:space:]]*false([^A-Za-z0-9_]|$)' "$POLICY_FILE" 2>/dev/null && USER_AI_OFF=1
+  fi
+fi
+
+# Sync NidoAgent skills in background (once, on first login; check stamp before invoking)
 SKILLS_SRC="${NIDO_SKILLS_SRC:-/usr/share/ubuntu-nido/skills}"
 SKILLS_STAMP="${CONFIG_DIR}/skills-synced.stamp"
-if [[ "$MANAGED_AI_OFF" -eq 0 ]] && command -v nidoagent >/dev/null 2>&1 \
-  && ! policy_json_bool_eq "$POLICY_FILE" "aiEnabled" "false"; then
-  if [[ ! -f "$SKILLS_STAMP" ]] || { [[ -d "$SKILLS_SRC" ]] && [[ "$SKILLS_SRC" -nt "$SKILLS_STAMP" ]]; }; then
-    (
-      if command -v timeout >/dev/null 2>&1; then
-        timeout 30s nidoagent skills sync >/dev/null 2>&1
-      else
-        nidoagent skills sync >/dev/null 2>&1
-      fi
-      rc_sync=$?
-      if [[ "$rc_sync" -eq 0 ]]; then
-        mkdir -p "$CONFIG_DIR" && touch "$SKILLS_STAMP"
-      fi
-    ) &
-  fi
+if [[ "$MANAGED_AI_OFF" -eq 0 && "$USER_AI_OFF" -eq 0 ]] \
+  && { [[ ! -f "$SKILLS_STAMP" ]] || { [[ -d "$SKILLS_SRC" ]] && [[ "$SKILLS_SRC" -nt "$SKILLS_STAMP" ]]; }; } \
+  && command -v nidoagent >/dev/null 2>&1; then
+  (
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 30s nidoagent skills sync >/dev/null 2>&1
+    else
+      nidoagent skills sync >/dev/null 2>&1
+    fi
+    rc_sync=$?
+    if [[ "$rc_sync" -eq 0 ]]; then
+      mkdir -p "$CONFIG_DIR" && touch "$SKILLS_STAMP"
+    fi
+  ) &
 fi
 
 if [[ "$FORCE" -eq 0 && "$MANAGED_SKIP_ONBOARDING" -eq 1 ]]; then
   exit 0
-fi
-
-# Check if onboarding already completed (strict JSON boolean, ignores nested/string false positives)
-SETUP_DONE=0
-if policy_json_bool_eq "$POLICY_FILE" "setupCompleted" "true"; then
-  SETUP_DONE=1
 fi
 
 if [[ "$FORCE" -eq 0 && "$SETUP_DONE" -eq 1 ]]; then

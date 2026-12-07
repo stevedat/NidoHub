@@ -13,11 +13,30 @@ PRIVACY_TOML="${XDG_CFG}/hylki/privacy.toml"
 
 ENSURE_ONLY=0
 FROM_AUTOSTART=0
-if [ "${1:-}" = "--ensure-config-only" ]; then
-  ENSURE_ONLY=1
-elif [ "${1:-}" = "--autostart" ]; then
-  FROM_AUTOSTART=1
-fi
+STATUS_ONLY=0
+case "${1:-}" in
+  "")
+    ;;
+  --ensure-config-only)
+    ENSURE_ONLY=1
+    ;;
+  --autostart)
+    FROM_AUTOSTART=1
+    ;;
+  --status)
+    STATUS_ONLY=1
+    ;;
+  --self-test)
+    ;;
+  -h|--help)
+    printf 'Usage: %s [--autostart|--ensure-config-only|--status|--self-test]\n' "$0"
+    exit 0
+    ;;
+  *)
+    printf 'ERROR: Unknown option: %s\nUsage: %s [--autostart|--ensure-config-only|--status|--self-test]\n' "$1" "$0" >&2
+    exit 2
+    ;;
+esac
 
 has_configured_hylki_account() {
   [ -f "$ACCOUNTS_TOML" ] && grep -qsE '^[[:space:]]*\[\[accounts\]\]' "$ACCOUNTS_TOML" 2>/dev/null
@@ -143,6 +162,9 @@ PY
 
 mcp_socket_active() {
   [ -n "$XDG_RT" ] || return 1
+  if [ ! -S "${XDG_RT}/hylki/mcp.sock" ] && [ ! -S "${XDG_RT}/app/co.hyprlab.Hylki/mcp.sock" ]; then
+    return 1
+  fi
   python3 - "$XDG_RT" <<'PY'
 import socket, sys
 from pathlib import Path
@@ -213,6 +235,15 @@ EOF
     [ -z "$out" ] || { echo "Expected skip when flock is held, got: $out" >&2; return 1; }
   fi
 
+  # 6. --status must be read-only (never spawn hylki or touch privacy.toml)
+  out="$(HOME="${tmp_dir}/active" XDG_CONFIG_HOME="${tmp_dir}/active/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt-empty" NIDO_HYLKI_BIN="$fake_hylki" bash "$0" --status || true)"
+  [ "$out" = "inactive" ] || { echo "Expected inactive from --status, got: $out" >&2; return 1; }
+
+  # 7. Unknown option must fail with exit 2 and never spawn hylki
+  local rc_bad=0
+  out="$(HOME="${tmp_dir}/active" XDG_CONFIG_HOME="${tmp_dir}/active/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt-empty" NIDO_HYLKI_BIN="$fake_hylki" bash "$0" --bogus 2>/dev/null)" || rc_bad=$?
+  [ "$rc_bad" -eq 2 ] && [ -z "$out" ] || { echo "Expected exit 2 & no launch on --bogus, got rc=$rc_bad out=$out" >&2; return 1; }
+
   echo "hylki-mcp-service self-test passed."
 }
 
@@ -221,8 +252,26 @@ if [ "${1:-}" = "--self-test" ]; then
   exit 0
 fi
 
+if [ "$STATUS_ONLY" -eq 1 ]; then
+  if mcp_socket_active; then
+    echo "active"
+    exit 0
+  fi
+  echo "inactive"
+  exit 1
+fi
+
 if [ -f "$DISABLED_MARKER" ]; then
   exit 0
+fi
+
+# When triggered via XDG autostart, defer to systemd user unit BEFORE running python3
+# config normalization so only a single instance executes on desktop login.
+if [ "$FROM_AUTOSTART" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+  if systemctl --user is-active --quiet nido-hylki-mcp.service 2>/dev/null \
+     || systemctl --user is-enabled --quiet nido-hylki-mcp.service 2>/dev/null; then
+    exit 0
+  fi
 fi
 
 if ! has_configured_hylki_account; then
@@ -233,15 +282,6 @@ ensure_hylki_privacy_defaults
 
 if [ "$ENSURE_ONLY" -eq 1 ]; then
   exit 0
-fi
-
-# When triggered via XDG autostart, defer to systemd user unit if already enabled/active
-# so only a single Hylki --gapplication-service instance owns D-Bus co.hyprlab.Hylki.
-if [ "$FROM_AUTOSTART" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
-  if systemctl --user is-active --quiet nido-hylki-mcp.service 2>/dev/null \
-     || systemctl --user is-enabled --quiet nido-hylki-mcp.service 2>/dev/null; then
-    exit 0
-  fi
 fi
 
 # Atomic per-user lock held across exec so concurrent triggers never spawn duplicate daemons

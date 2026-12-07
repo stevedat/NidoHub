@@ -273,7 +273,10 @@ def test_metadata_and_js_contracts() -> None:
         "dashtodockContainer",
         "GLib.source_remove(this._rebuildTimerId)",
         "GLib.source_remove(this._dodgeTimerId)",
+        "GLib.source_remove(this._liveDodgeId)",
         "GLib.source_remove(this._closeBatchId)",
+        "computeStageSignature",
+        "_scheduleLiveDodgeCheck",
         "nido-stage-shelf",
         "nido-stage-closeall-btn",
         "nido-shelf-danger-confirm",
@@ -311,6 +314,7 @@ import {
   collectSafeCloseTargets,
   computeCycleTargetId,
   computePopoverX,
+  computeStageSignature,
   doesWindowOverlapStage,
   extractContextSubtitle,
   isProtectedProcessName,
@@ -430,6 +434,16 @@ assert.deepEqual(fAll.skipped, [
   {id: 'w5', reason: 'invalid_pid'},
   {id: 'w6', reason: 'protected_system'},
 ]);
+
+// Visual stage signature stability & sensitivity
+const sigOpts = {style: 'stage-capsule', compact: true, showContextHint: true, maxCapsuleW: 1244};
+const sigA = computeStageSignature(s1, sigOpts);
+const sigB = computeStageSignature(buildStageSnapshot(wins, 0, 1, new Map(order)), sigOpts);
+const sigFocus = computeStageSignature(s2, sigOpts);
+const sigRail = computeStageSignature(s1, {...sigOpts, style: 'focus-rail'});
+assert.equal(sigA, sigB);
+assert.notEqual(sigA, sigFocus);
+assert.notEqual(sigA, sigRail);
 console.log('stageModel OK');
 """,
                 encoding="utf-8",

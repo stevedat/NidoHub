@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.15"
+NIDO_HUB_VERSION = "0.3.16"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -375,8 +375,30 @@ def _gsettings_run(cmd: list[str], runner: Any = None) -> tuple[int, str]:
         return 1, ""
 
 
+def _gio_settings_if_available(schema: str) -> Any:
+    """Return a ``Gio.Settings`` instance when GI Gio is available and schema exists, else ``None``."""
+    try:
+        from gi.repository import Gio as _Gio  # type: ignore
+
+        src = _Gio.SettingsSchemaSource.get_default()
+        if src is None or src.lookup(schema, True) is None:
+            return None
+        return _Gio.Settings.new(schema)
+    except Exception:
+        return None
+
+
 def read_nido_shell_enabled(runner: Any = None) -> bool:
     """Return True only when nido-shell@nidoholdings.com is enabled and not disabled in GNOME Shell."""
+    if runner is None:
+        s_shell = _gio_settings_if_available("org.gnome.shell")
+        if s_shell is not None:
+            try:
+                enabled_list = list(s_shell.get_strv("enabled-extensions") or [])
+                disabled_list = list(s_shell.get_strv("disabled-extensions") or [])
+                return NIDO_SHELL_UUID in enabled_list and NIDO_SHELL_UUID not in disabled_list
+            except Exception:
+                pass
     gs = shutil.which("gsettings") if runner is None else "gsettings"
     if not gs:
         return False
@@ -567,6 +589,37 @@ def read_shell_ui_prefs(runner: Any = None, vielotus_cfg: Path | None = None) ->
         "senboard_mode": "vni" if raw_im == "vni" else "telex",
         "senboard_lang": default_lang,
     }
+    if runner is None:
+        s_iface = _gio_settings_if_available("org.gnome.desktop.interface")
+        if s_iface is not None:
+            try:
+                prefs["nido_shell_enabled"] = read_nido_shell_enabled(runner=None)
+                cs = str(s_iface.get_string("color-scheme") or "").strip("'\"")
+                if cs in {"prefer-dark", "default", "prefer-light"}:
+                    prefs["color_scheme"] = cs
+                s_nido = _gio_settings_if_available(NIDO_SHELL_SCHEMA)
+                if s_nido is not None:
+                    bs = str(s_nido.get_string("bar-style") or "").strip("'\"")
+                    if bs in {"floating-pills", "solid"}:
+                        prefs["bar_style"] = bs
+                    bbs = str(s_nido.get_string("bottom-bar-style") or "").strip("'\"")
+                    if bbs in {"stage-capsule", "focus-rail", "classic-dock"}:
+                        prefs["bottom_bar_style"] = bbs
+                    for k in _SHELL_BOOL_KEYS:
+                        prefs[k] = bool(s_nido.get_boolean(k))
+                s_inp = _gio_settings_if_available("org.gnome.desktop.input-sources")
+                if s_inp is not None:
+                    mru_raw = s_inp.get_value("mru-sources").unpack() or s_inp.get_value("sources").unpack() or []
+                    for item in mru_raw:
+                        if isinstance(item, (list, tuple)) and len(item) == 2:
+                            low_id = str(item[1]).lower()
+                            if "vielotus" in low_id:
+                                prefs["senboard_mode"] = "vni" if "vni" in low_id else "telex"
+                                break
+                return prefs
+            except Exception:
+                pass
+
     gs = shutil.which("gsettings") if runner is None else "gsettings"
     if not gs:
         return prefs
