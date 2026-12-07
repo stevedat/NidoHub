@@ -261,6 +261,17 @@
     font-size: 8.5pt;
     font-weight: 600;
     color: #edf3f2;
+    transition-duration: 130ms;
+}
+
+.nido-mini-chip-inner {
+    spacing: 5px;
+}
+
+.nido-mini-chip-label {
+    font-size: 8.4pt;
+    font-weight: 600;
+    color: #edf3f2;
 }
 
 .nido-mini-chip:hover {
@@ -272,7 +283,7 @@
     border-top: 1px solid rgba(215, 234, 230, 0.08);
     padding-top: 8px;
     margin-top: 2px;
-    spacing: 4px;
+    spacing: 6px;
 }
 
 .nido-menu-brand-tag {
@@ -280,6 +291,34 @@
     font-weight: 600;
     color: #8fa5a3;
     padding-left: 4px;
+}
+
+.nido-menu-allapps-btn {
+    border-radius: 999px;
+    padding: 4px 10px;
+    background-color: rgba(215, 234, 230, 0.06);
+    border: 1px solid rgba(215, 234, 230, 0.09);
+    transition-duration: 130ms;
+}
+
+.nido-menu-allapps-btn:hover,
+.nido-menu-allapps-btn:focus {
+    background-color: rgba(20, 184, 166, 0.18);
+    border-color: rgba(20, 184, 166, 0.42);
+}
+
+.nido-menu-allapps-btn:focus {
+    box-shadow: inset 0 0 0 2px #14b8a6;
+}
+
+.nido-menu-allapps-icon {
+    color: #14b8a6;
+}
+
+.nido-menu-allapps-label {
+    font-size: 8.2pt;
+    font-weight: 600;
+    color: #dce7e5;
 }
 
 /* ===== Quick Settings Tiles (GNOME 46–50 compatible selectors) ===== */
@@ -380,7 +419,7 @@
     padding: 2px 8px;
 }
 
-/* ===== Compact Floating Bottom Dock Polish ===== */
+/* ===== Compact Floating Bottom Dock Polish (classic-dock fallback) ===== */
 .nido-compact-dock #dashtodockContainer.bottom #dash .dash-background {
     background-color: rgba(18, 27, 36, 0.78);
     border: 1px solid rgba(215, 234, 230, 0.10);
@@ -393,4 +432,442 @@
     width: 5px;
     height: 5px;
     border-radius: 999px;
+}
+
+.nido-stage-active #dashtodockContainer {
+    opacity: 0;
+}
+
+/* ===== Nido Stage Capsule & Focus Rail (Active-Only Bottom Bar) ===== */
+.nido-stage-sensor {
+    background-color: transparent;
+}
+
+.nido-stage-wrapper {
+    font-family: "Be Vietnam Pro", sans-serif;
+    font-size: 9pt;
+    font-feature-settings: "tnum" 1;
+}
+
+.nido-stage-capsule {
+    background-color: rgba(14, 22, 30, 0.84);
+    border: 1px solid rgba(215, 234, 230, 0.13);
+    border-radius: 999px;
+    padding: 5px 8px;
+    spacing: 4px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+
+.nido-stage-capsule-compact {
+    padding: 4px 7px;
+    spacing: 3px;
+}
+
+.nido-stage-capsule-rail {
+    background-color: rgba(12, 19, 27, 0.82);
+    border: 1px solid rgba(215, 234, 230, 0.11);
+    padding: 3px 6px;
+    spacing: 3px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
+}
+
+.nido-stage-capsule-empty {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+
+.nido-stage-dodged .nido-stage-capsule {
+    border-color: rgba(20, 184, 166, 0.45);
+}
+
+/* Zero-state serene breathing handle */
+.nido-stage-idle-btn {
+    border-radius: 999px;
+    padding: 8px 18px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    transition-duration: 180ms;
+}
+
+.nido-stage-idle-btn.nido-stage-idle-expanded,
+.nido-stage-idle-btn:focus {
+    background-color: rgba(14, 22, 30, 0.82);
+    border: 1px solid rgba(215, 234, 230, 0.14);
+    padding: 5px 14px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
+}
+
+.nido-stage-idle-btn:focus {
+    box-shadow: inset 0 0 0 2px #14b8a6;
+}
+
+.nido-stage-idle-stack {
+    spacing: 6px;
+}
+
+.nido-stage-breath-bar {
+    width: 96px;
+    height: 4px;
+    border-radius: 999px;
+    background-color: rgba(226, 240, 238, 0.42);
+    border: 1px solid rgba(11, 17, 23, 0.25);
+}
+
+.nido-stage-idle-whisper {
+    font-size: 8.3pt;
+    font-weight: 600;
+    color: #dce7e5;
+}
+
+.nido-stage-idle-inline {
+    border-radius: 999px;
+    padding: 5px 10px;
+    background-color: rgba(215, 234, 230, 0.06);
+    border: 1px solid transparent;
+    transition-duration: 140ms;
+}
+
+.nido-stage-idle-inline:hover,
+.nido-stage-idle-inline:focus {
+    background-color: rgba(20, 184, 166, 0.18);
+    border-color: rgba(20, 184, 166, 0.38);
+}
+
+.nido-stage-idle-inline:focus {
+    box-shadow: inset 0 0 0 2px #14b8a6;
+}
+
+.nido-stage-idle-inline-box {
+    spacing: 5px;
+}
+
+.nido-stage-idle-icon {
+    color: #14b8a6;
+}
+
+.nido-stage-idle-inline-label {
+    font-size: 8.2pt;
+    font-weight: 600;
+    color: #9cb3b0;
+}
+
+/* Active Context Pill & Orbital Chips */
+.nido-stage-chip {
+    border-radius: 999px;
+    padding: 4px 8px 3px 8px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    transition-duration: 160ms;
+}
+
+.nido-stage-chip-rail {
+    padding: 3px 6px 2px 6px;
+}
+
+.nido-stage-chip:hover {
+    background-color: rgba(215, 234, 230, 0.10);
+    border-color: rgba(215, 234, 230, 0.11);
+}
+
+.nido-stage-chip-active {
+    background-color: rgba(20, 184, 166, 0.20);
+    border: 1px solid rgba(20, 184, 166, 0.46);
+    padding: 4px 12px 3px 10px;
+}
+
+.nido-stage-chip-rail.nido-stage-chip-active {
+    padding: 3px 10px 2px 8px;
+}
+
+.nido-stage-chip-active:hover {
+    background-color: rgba(20, 184, 166, 0.28);
+    border-color: rgba(20, 184, 166, 0.62);
+}
+
+.nido-stage-chip-urgent {
+    border-color: rgba(251, 191, 36, 0.50);
+}
+
+.nido-stage-chip:focus,
+.nido-stage-ghost:focus,
+.nido-shelf-row-btn:focus,
+.nido-shelf-close-btn:focus,
+.nido-shelf-new-btn:focus {
+    box-shadow: inset 0 0 0 2px #14b8a6;
+}
+
+.nido-stage-chip-outer {
+    spacing: 2px;
+}
+
+.nido-stage-chip-row {
+    spacing: 7px;
+}
+
+.nido-stage-active-labels {
+    spacing: 5px;
+    max-width: 240px;
+}
+
+.nido-stage-chip-label {
+    font-size: 9pt;
+    font-weight: 600;
+    color: #edf3f2;
+    max-width: 132px;
+}
+
+.nido-stage-chip-label-rail {
+    font-size: 8.3pt;
+    max-width: 112px;
+}
+
+.nido-stage-chip-sub {
+    font-size: 8.2pt;
+    font-weight: 400;
+    color: #a9c1be;
+    max-width: 118px;
+}
+
+.nido-stage-icon-dim {
+    opacity: 0.58;
+}
+
+.nido-stage-fallback-icon {
+    color: #a9c1be;
+}
+
+.nido-stage-count {
+    font-size: 7.4pt;
+    font-weight: 700;
+    color: #dce7e5;
+    background-color: rgba(215, 234, 230, 0.14);
+    border-radius: 999px;
+    padding: 0 5px;
+}
+
+.nido-stage-count-active {
+    background-color: rgba(20, 184, 166, 0.34);
+    color: #edf3f2;
+}
+
+.nido-stage-dot {
+    width: 4px;
+    height: 3px;
+    border-radius: 999px;
+    background-color: rgba(237, 243, 242, 0.45);
+}
+
+.nido-stage-dot-active {
+    width: 18px;
+    height: 2px;
+    background-color: #14b8a6;
+}
+
+.nido-stage-dot-min {
+    width: 8px;
+    height: 2px;
+    background-color: rgba(143, 165, 163, 0.36);
+}
+
+.nido-stage-dot-urgent {
+    width: 7px;
+    height: 3px;
+    background-color: #fbbf24;
+}
+
+/* Cross-workspace hairline divider & ghost chips */
+.nido-stage-divider {
+    width: 1px;
+    height: 20px;
+    margin: 0 4px;
+    background-color: rgba(215, 234, 230, 0.14);
+}
+
+.nido-stage-ghost {
+    border-radius: 999px;
+    padding: 4px 7px;
+    background-color: rgba(215, 234, 230, 0.04);
+    border: 1px solid rgba(215, 234, 230, 0.06);
+    transition-duration: 140ms;
+}
+
+.nido-stage-ghost-rail {
+    padding: 2px 6px;
+}
+
+.nido-stage-ghost:hover {
+    background-color: rgba(215, 234, 230, 0.12);
+    border-color: rgba(20, 184, 166, 0.36);
+}
+
+.nido-stage-ghost-row {
+    spacing: 4px;
+}
+
+.nido-stage-ws-tag {
+    font-size: 7.2pt;
+    font-weight: 700;
+    color: #9cb3b0;
+    background-color: rgba(11, 17, 23, 0.55);
+    border-radius: 999px;
+    padding: 0 4px;
+}
+
+.nido-stage-ws-tag-urgent {
+    color: #0b1117;
+    background-color: #fbbf24;
+}
+
+/* Hover peek tooltip pill */
+.nido-stage-tooltip {
+    background-color: rgba(14, 22, 30, 0.94);
+    border: 1px solid rgba(215, 234, 230, 0.14);
+    border-radius: 11px;
+    padding: 5px 10px;
+    spacing: 1px;
+    max-width: 280px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.44);
+    font-family: "Be Vietnam Pro", sans-serif;
+}
+
+.nido-stage-tooltip-title {
+    font-size: 8.6pt;
+    font-weight: 600;
+    color: #edf3f2;
+}
+
+.nido-stage-tooltip-sub {
+    font-size: 7.8pt;
+    color: #9cb3b0;
+}
+
+/* Inline floating Window Shelf (multi-window fan & context switcher) */
+.nido-stage-shelf {
+    background-color: rgba(16, 24, 33, 0.96);
+    border: 1px solid rgba(215, 234, 230, 0.14);
+    border-radius: 16px;
+    padding: 8px;
+    spacing: 6px;
+    max-width: 360px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+    font-family: "Be Vietnam Pro", sans-serif;
+}
+
+.nido-shelf-header {
+    padding: 2px 6px 6px 6px;
+    spacing: 8px;
+    border-bottom: 1px solid rgba(215, 234, 230, 0.08);
+}
+
+.nido-shelf-title {
+    font-size: 9pt;
+    font-weight: 700;
+    color: #edf3f2;
+}
+
+.nido-shelf-new-btn {
+    border-radius: 999px;
+    padding: 4px;
+    background-color: rgba(215, 234, 230, 0.07);
+    border: 1px solid rgba(215, 234, 230, 0.10);
+    transition-duration: 120ms;
+}
+
+.nido-shelf-new-btn:hover {
+    background-color: rgba(20, 184, 166, 0.24);
+    border-color: rgba(20, 184, 166, 0.48);
+}
+
+.nido-shelf-new-icon {
+    color: #14b8a6;
+}
+
+.nido-shelf-list {
+    spacing: 3px;
+}
+
+.nido-shelf-row {
+    border-radius: 10px;
+    padding: 2px 4px 2px 2px;
+    spacing: 4px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    transition-duration: 120ms;
+}
+
+.nido-shelf-row:hover {
+    background-color: rgba(215, 234, 230, 0.08);
+}
+
+.nido-shelf-row-active {
+    background-color: rgba(20, 184, 166, 0.15);
+    border-color: rgba(20, 184, 166, 0.34);
+}
+
+.nido-shelf-row-btn {
+    border-radius: 8px;
+    padding: 6px 8px;
+}
+
+.nido-shelf-row-inner {
+    spacing: 8px;
+}
+
+.nido-shelf-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: rgba(237, 243, 242, 0.42);
+}
+
+.nido-shelf-dot-active {
+    background-color: #14b8a6;
+}
+
+.nido-shelf-dot-min {
+    background-color: rgba(143, 165, 163, 0.30);
+}
+
+.nido-shelf-dot-urgent {
+    background-color: #fbbf24;
+}
+
+.nido-shelf-win-title {
+    font-size: 8.8pt;
+    font-weight: 500;
+    color: #edf3f2;
+}
+
+.nido-shelf-win-min {
+    color: #8fa5a3;
+}
+
+.nido-shelf-ws-badge {
+    font-size: 7.4pt;
+    font-weight: 700;
+    color: #9cb3b0;
+    background-color: rgba(215, 234, 230, 0.09);
+    border-radius: 999px;
+    padding: 1px 6px;
+}
+
+.nido-shelf-close-btn {
+    border-radius: 999px;
+    padding: 4px;
+    background-color: transparent;
+    transition-duration: 120ms;
+}
+
+.nido-shelf-close-btn:hover {
+    background-color: rgba(248, 113, 113, 0.22);
+}
+
+.nido-shelf-close-icon {
+    color: #9cb3b0;
+}
+
+.nido-shelf-close-btn:hover .nido-shelf-close-icon {
+    color: #f87171;
 }

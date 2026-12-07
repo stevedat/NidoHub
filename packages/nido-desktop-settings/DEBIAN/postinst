@@ -28,6 +28,163 @@ if [ -x /usr/libexec/ubuntu-nido/ensure-apt-mirrors ]; then
   fi
 fi
 
+# --- NIDO_DIVERT_HELPERS_BEGIN ---
+# Locale-independent, fail-safe dpkg-divert helpers (POSIX sh; no `local`).
+# Never delete or overwrite a target file unless dpkg-divert succeeds, points to
+# an expected NidoOS diversion path (not a conflicting third-party diversion),
+# and preserves a verified recovery backup when an original file existed.
+_nido_ensure_divert_for_replace() {
+  _nr_dst="$1"
+  _nr_div="$2"
+  _nr_alt_div="${3:-}"
+  _nr_existed=0
+  _nr_was_undiverted=0
+  _nr_cur=""
+  _nr_err=""
+
+  if ! command -v dpkg-divert >/dev/null 2>&1; then
+    printf 'WARNING: NidoOS preserved %s because dpkg-divert is unavailable.\n' "$_nr_dst" >&2
+    unset _nr_dst _nr_div _nr_alt_div _nr_existed _nr_was_undiverted _nr_cur _nr_err
+    return 1
+  fi
+
+  if [ -e "$_nr_dst" ] || [ -L "$_nr_dst" ]; then
+    _nr_existed=1
+  fi
+
+  _nr_cur="$(dpkg-divert --truename "$_nr_dst" 2>/dev/null || true)"
+  if [ -z "$_nr_cur" ]; then
+    printf 'WARNING: NidoOS preserved %s because dpkg-divert --truename returned empty.\n' "$_nr_dst" >&2
+    unset _nr_dst _nr_div _nr_alt_div _nr_existed _nr_was_undiverted _nr_cur _nr_err
+    return 1
+  fi
+
+  if [ "$_nr_cur" = "$_nr_dst" ]; then
+    _nr_was_undiverted=1
+    mkdir -p "$(dirname "$_nr_div")"
+    if [ "$_nr_existed" -eq 1 ]; then
+      if ! _nr_err="$(dpkg-divert --local --rename --divert "$_nr_div" --add "$_nr_dst" 2>&1)"; then
+        printf 'WARNING: NidoOS preserved %s because dpkg-divert failed: %s\n' "$_nr_dst" "$_nr_err" >&2
+        unset _nr_dst _nr_div _nr_alt_div _nr_existed _nr_was_undiverted _nr_cur _nr_err
+        return 1
+      fi
+    else
+      if ! _nr_err="$(dpkg-divert --local --no-rename --divert "$_nr_div" --add "$_nr_dst" 2>&1)"; then
+        printf 'WARNING: NidoOS preserved %s because dpkg-divert failed: %s\n' "$_nr_dst" "$_nr_err" >&2
+        unset _nr_dst _nr_div _nr_alt_div _nr_existed _nr_was_undiverted _nr_cur _nr_err
+        return 1
+      fi
+    fi
+    _nr_cur="$(dpkg-divert --truename "$_nr_dst" 2>/dev/null || true)"
+  fi
+
+  if [ "$_nr_cur" != "$_nr_div" ] && { [ -z "$_nr_alt_div" ] || [ "$_nr_cur" != "$_nr_alt_div" ]; }; then
+    printf 'WARNING: NidoOS preserved %s due to conflicting dpkg-divert target (%s != %s).\n' "$_nr_dst" "${_nr_cur:-<empty>}" "$_nr_div" >&2
+    unset _nr_dst _nr_div _nr_alt_div _nr_existed _nr_was_undiverted _nr_cur _nr_err
+    return 1
+  fi
+
+  if [ "$_nr_was_undiverted" -eq 1 ]; then
+    if [ "$_nr_existed" -eq 1 ] && [ ! -e "$_nr_cur" ] && [ ! -L "$_nr_cur" ]; then
+      printf 'WARNING: NidoOS preserved %s because diverted backup %s is missing after rename.\n' "$_nr_dst" "$_nr_cur" >&2
+      unset _nr_dst _nr_div _nr_alt_div _nr_existed _nr_was_undiverted _nr_cur _nr_err
+      return 1
+    fi
+    if [ "$_nr_existed" -eq 0 ] && [ ! -e "$_nr_cur" ] && [ ! -L "$_nr_cur" ]; then
+      case "$_nr_div" in
+        "${NIDO_DISABLED_DIR:-/var/lib/ubuntu-nido/disabled}"/*)
+          : > "${_nr_div}.absent" 2>/dev/null || true
+          ;;
+      esac
+    fi
+  elif [ -e "$_nr_cur" ] || [ -L "$_nr_cur" ]; then
+    rm -f "${_nr_div}.absent" 2>/dev/null || true
+  fi
+
+  _NIDO_DIVERT_ACTIVE_BACKUP="$_nr_cur"
+  unset _nr_dst _nr_div _nr_alt_div _nr_existed _nr_was_undiverted _nr_cur _nr_err
+  return 0
+}
+
+_nido_divert_disable() {
+  _nd_dst="$1"
+  _nd_div="$2"
+  _nd_always="${3:-0}"
+
+  if [ "$_nd_always" != "1" ] && [ ! -e "$_nd_dst" ] && [ ! -L "$_nd_dst" ]; then
+    unset _nd_dst _nd_div _nd_always
+    return 0
+  fi
+
+  if ! _nido_ensure_divert_for_replace "$_nd_dst" "$_nd_div" ""; then
+    unset _nd_dst _nd_div _nd_always
+    return 1
+  fi
+
+  if [ -e "$_nd_dst" ] || [ -L "$_nd_dst" ]; then
+    if [ -e "$_NIDO_DIVERT_ACTIVE_BACKUP" ] || [ -L "$_NIDO_DIVERT_ACTIVE_BACKUP" ]; then
+      rm -f "$_nd_dst"
+    else
+      printf 'WARNING: NidoOS refused to delete %s because backup %s is missing.\n' "$_nd_dst" "$_NIDO_DIVERT_ACTIVE_BACKUP" >&2
+      unset _nd_dst _nd_div _nd_always
+      return 1
+    fi
+  fi
+
+  unset _nd_dst _nd_div _nd_always
+  return 0
+}
+
+_nido_divert_brand() {
+  _nb_src="$1"
+  _nb_dst="$2"
+  _nb_tag="$3"
+  _nb_always="${4:-0}"
+  _nb_div_root="${NIDO_DISABLED_DIR:-/var/lib/ubuntu-nido/disabled}"
+  _nb_div="${_nb_div_root}/brand-${_nb_tag}"
+  _nb_alt="${_nb_dst}.distrib"
+
+  [ -f "$_nb_src" ] || {
+    unset _nb_src _nb_dst _nb_tag _nb_always _nb_div_root _nb_div _nb_alt
+    return 0
+  }
+  if [ "$_nb_always" != "1" ] && [ ! -e "$_nb_dst" ] && [ ! -L "$_nb_dst" ]; then
+    unset _nb_src _nb_dst _nb_tag _nb_always _nb_div_root _nb_div _nb_alt
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$_nb_dst")" "$_nb_div_root"
+  if ! _nido_ensure_divert_for_replace "$_nb_dst" "$_nb_div" "$_nb_alt"; then
+    unset _nb_src _nb_dst _nb_tag _nb_always _nb_div_root _nb_div _nb_alt
+    return 1
+  fi
+
+  if { [ -e "$_nb_dst" ] || [ -L "$_nb_dst" ]; } \
+    && [ ! -e "$_NIDO_DIVERT_ACTIVE_BACKUP" ] && [ ! -L "$_NIDO_DIVERT_ACTIVE_BACKUP" ]; then
+    if [ -f "$_nb_dst" ] && [ ! -L "$_nb_dst" ] && cmp -s "$_nb_src" "$_nb_dst"; then
+      : > "${_nb_div}.absent" 2>/dev/null || true
+      unset _nb_src _nb_dst _nb_tag _nb_always _nb_div_root _nb_div _nb_alt
+      return 0
+    fi
+    if [ ! -f "${_nb_div}.absent" ]; then
+      printf 'WARNING: NidoOS refused to replace %s because backup %s is missing.\n' "$_nb_dst" "$_NIDO_DIVERT_ACTIVE_BACKUP" >&2
+      unset _nb_src _nb_dst _nb_tag _nb_always _nb_div_root _nb_div _nb_alt
+      return 1
+    fi
+  fi
+
+  _nb_tmp="${_nb_dst}.nido-tmp.$$"
+  if cp -f "$_nb_src" "$_nb_tmp" && chmod 0644 "$_nb_tmp" && mv -f "$_nb_tmp" "$_nb_dst"; then
+    unset _nb_src _nb_dst _nb_tag _nb_always _nb_div_root _nb_div _nb_alt _nb_tmp
+    return 0
+  fi
+  rm -f "$_nb_tmp"
+  printf 'WARNING: NidoOS failed to install brand file %s (backup preserved at %s).\n' "$_nb_dst" "$_NIDO_DIVERT_ACTIVE_BACKUP" >&2
+  unset _nb_src _nb_dst _nb_tag _nb_always _nb_div_root _nb_div _nb_alt _nb_tmp
+  return 1
+}
+# --- NIDO_DIVERT_HELPERS_END ---
+
 if [ -f /etc/nido-release ]; then
   NIDO_VER="0.2.1"
   NIDO_CODENAME="resolute"
@@ -59,24 +216,15 @@ if [ -f /etc/nido-release ]; then
     fi
   done
 
-  if ! dpkg-divert --list /usr/lib/os-release 2>/dev/null | grep -q '/usr/lib/os-release.ubuntu'; then
-    if [ -e /usr/lib/os-release ]; then
-      dpkg-divert --local --rename --divert /usr/lib/os-release.ubuntu --add /usr/lib/os-release >/dev/null 2>&1 || true
-    else
-      dpkg-divert --local --no-rename --divert /usr/lib/os-release.ubuntu --add /usr/lib/os-release >/dev/null 2>&1 || true
-    fi
-  fi
-  if ! dpkg-divert --list /etc/lsb-release 2>/dev/null | grep -q '/etc/lsb-release.ubuntu'; then
-    if [ -e /etc/lsb-release ]; then
-      dpkg-divert --local --rename --divert /etc/lsb-release.ubuntu --add /etc/lsb-release >/dev/null 2>&1 || true
-    else
-      dpkg-divert --local --no-rename --divert /etc/lsb-release.ubuntu --add /etc/lsb-release >/dev/null 2>&1 || true
-    fi
-  fi
-
   mkdir -p /usr/lib
-  if [ ! -f /usr/lib/os-release ] || ! grep -qs '^NAME="NidoOS"$' /usr/lib/os-release 2>/dev/null; then
-    cat > /usr/lib/os-release <<OSREL
+  if _nido_ensure_divert_for_replace /usr/lib/os-release /usr/lib/os-release.ubuntu ""; then
+    if [ ! -f /usr/lib/os-release ] \
+      || ! grep -qs '^NAME="NidoOS"$' /usr/lib/os-release 2>/dev/null \
+      || ! grep -qs '^LOGO=nidoos-logo$' /usr/lib/os-release 2>/dev/null \
+      || ! grep -qs '^PRETTY_NAME="NidoOS ' /usr/lib/os-release 2>/dev/null \
+      || grep -qs '^PRETTY_NAME=.*[Uu]buntu' /usr/lib/os-release 2>/dev/null; then
+      if [ ! -e /usr/lib/os-release ] || [ -e /usr/lib/os-release.ubuntu ] || [ -L /usr/lib/os-release.ubuntu ] || grep -qs '^NAME="NidoOS"$' /usr/lib/os-release 2>/dev/null; then
+        cat > /usr/lib/os-release <<OSREL
 PRETTY_NAME="NidoOS ${NIDO_VER} LTS"
 NAME="NidoOS"
 VERSION_ID="${UBUNTU_VER}"
@@ -84,69 +232,137 @@ VERSION="${NIDO_VER} LTS"
 VERSION_CODENAME=${NIDO_CODENAME}
 ID=nidoos
 ID_LIKE="ubuntu debian"
+ANSI_COLOR="0;36"
+VENDOR_NAME="Nido Holdings"
+VENDOR_URL="https://nido-holdings.com"
 HOME_URL="https://nido-holdings.com"
 SUPPORT_URL="https://nido-holdings.com"
 BUG_REPORT_URL="https://github.com/stevedat/NidoHub/issues"
 UBUNTU_CODENAME=${NIDO_CODENAME}
 LOGO=nidoos-logo
 OSREL
-    ln -sf ../usr/lib/os-release /etc/os-release
+      else
+        echo "WARNING: NidoOS refused to overwrite /usr/lib/os-release because backup /usr/lib/os-release.ubuntu is missing." >&2
+      fi
+    fi
+  fi
+  if [ ! -L /etc/os-release ] || ! grep -qs '^NAME="NidoOS"$' /etc/os-release 2>/dev/null; then
+    _etc_osr_ok=1
+    if [ -e /etc/os-release ] && [ ! -L /etc/os-release ]; then
+      if ! _nido_ensure_divert_for_replace /etc/os-release /etc/os-release.ubuntu ""; then
+        _etc_osr_ok=0
+      elif [ -e /etc/os-release ] && [ ! -e /etc/os-release.ubuntu ] && [ ! -L /etc/os-release.ubuntu ]; then
+        echo "WARNING: NidoOS refused to replace /etc/os-release because backup /etc/os-release.ubuntu is missing." >&2
+        _etc_osr_ok=0
+      fi
+    fi
+    if [ "$_etc_osr_ok" -eq 1 ]; then
+      ln -snf ../usr/lib/os-release /etc/os-release
+    fi
+    unset _etc_osr_ok
   fi
 
-  if [ ! -f /etc/lsb-release ] || ! grep -qs '^DISTRIB_ID=NidoOS$' /etc/lsb-release 2>/dev/null; then
-    cat > /etc/lsb-release <<LSBREL
+  if _nido_ensure_divert_for_replace /etc/lsb-release /etc/lsb-release.ubuntu ""; then
+    if [ ! -f /etc/lsb-release ] || ! grep -qs '^DISTRIB_ID=NidoOS$' /etc/lsb-release 2>/dev/null; then
+      if [ ! -e /etc/lsb-release ] || [ -e /etc/lsb-release.ubuntu ] || [ -L /etc/lsb-release.ubuntu ]; then
+        cat > /etc/lsb-release <<LSBREL
 DISTRIB_ID=NidoOS
 DISTRIB_RELEASE=${NIDO_VER}
 DISTRIB_CODENAME=${NIDO_CODENAME}
 DISTRIB_DESCRIPTION="NidoOS ${NIDO_VER} LTS"
 LSBREL
-  fi
-
-  for _iss in /etc/issue /etc/issue.net; do
-    _iss_div="${_iss}.ubuntu"
-    if ! dpkg-divert --list "$_iss" 2>/dev/null | grep -Fq "$_iss_div"; then
-      if [ -e "$_iss" ]; then
-        dpkg-divert --local --rename --divert "$_iss_div" --add "$_iss" >/dev/null 2>&1 || true
       else
-        dpkg-divert --local --no-rename --divert "$_iss_div" --add "$_iss" >/dev/null 2>&1 || true
+        echo "WARNING: NidoOS refused to overwrite /etc/lsb-release because backup /etc/lsb-release.ubuntu is missing." >&2
       fi
     fi
-  done
-  unset _iss _iss_div
-  if [ ! -f /etc/issue ] || ! grep -qs "^NidoOS ${NIDO_VER} " /etc/issue 2>/dev/null; then
-    printf 'NidoOS %s LTS \\n \\l\n\n' "${NIDO_VER}" > /etc/issue
   fi
-  if [ ! -f /etc/issue.net ] || ! grep -qs "^NidoOS ${NIDO_VER} " /etc/issue.net 2>/dev/null; then
-    printf 'NidoOS %s LTS\n' "${NIDO_VER}" > /etc/issue.net
+
+  if _nido_ensure_divert_for_replace /etc/issue /etc/issue.ubuntu ""; then
+    if [ ! -f /etc/issue ] || ! grep -qs "^NidoOS ${NIDO_VER} " /etc/issue 2>/dev/null; then
+      if [ ! -e /etc/issue ] || [ -e /etc/issue.ubuntu ] || [ -L /etc/issue.ubuntu ] || grep -qs '^NidoOS ' /etc/issue 2>/dev/null; then
+        printf 'NidoOS %s LTS \\n \\l\n\n' "${NIDO_VER}" > /etc/issue
+      else
+        echo "WARNING: NidoOS refused to overwrite /etc/issue because backup /etc/issue.ubuntu is missing." >&2
+      fi
+    fi
+  fi
+  if _nido_ensure_divert_for_replace /etc/issue.net /etc/issue.net.ubuntu ""; then
+    if [ ! -f /etc/issue.net ] || ! grep -qs "^NidoOS ${NIDO_VER} " /etc/issue.net 2>/dev/null; then
+      if [ ! -e /etc/issue.net ] || [ -e /etc/issue.net.ubuntu ] || [ -L /etc/issue.net.ubuntu ] || grep -qs '^NidoOS ' /etc/issue.net 2>/dev/null; then
+        printf 'NidoOS %s LTS\n' "${NIDO_VER}" > /etc/issue.net
+      else
+        echo "WARNING: NidoOS refused to overwrite /etc/issue.net because backup /etc/issue.net.ubuntu is missing." >&2
+      fi
+    fi
   fi
 fi
 
 # Hide stock Ubuntu/GNOME wallpaper catalogs cleanly via dpkg-divert
 # (gnome-shell hard-Depends on ubuntu-wallpapers, so never purge the package).
 mkdir -p /var/lib/ubuntu-nido/disabled
-if [ -d /usr/share/gnome-background-properties ] && command -v dpkg-divert >/dev/null 2>&1; then
+if [ -d /usr/share/gnome-background-properties ]; then
   for _bg_xml in /usr/share/gnome-background-properties/*.xml; do
-    [ -e "$_bg_xml" ] || continue
+    [ -e "$_bg_xml" ] || [ -L "$_bg_xml" ] || continue
     _bg_base="$(basename "$_bg_xml")"
     [ "$_bg_base" = "nidoos-wallpapers.xml" ] && continue
     _bg_div="/var/lib/ubuntu-nido/disabled/bg-${_bg_base}"
-    if ! dpkg-divert --list "$_bg_xml" 2>/dev/null | grep -Fq "$_bg_div"; then
-      dpkg-divert --local --rename --divert "$_bg_div" --add "$_bg_xml" >/dev/null 2>&1 || true
-    fi
-    rm -f "$_bg_xml"
+    _nido_divert_disable "$_bg_xml" "$_bg_div" || true
   done
   unset _bg_xml _bg_base _bg_div
 fi
 
-# Ensure stock "Ubuntu Desktop" GNOME Settings panel stays hidden on upgraded installs too
-if [ -e /usr/share/applications/gnome-ubuntu-panel.desktop ] && command -v dpkg-divert >/dev/null 2>&1; then
-  if ! dpkg-divert --list /usr/share/applications/gnome-ubuntu-panel.desktop 2>/dev/null | grep -q gnome-ubuntu-panel.desktop; then
-    dpkg-divert --local --rename \
-      --divert /usr/share/applications/gnome-ubuntu-panel.desktop.nido-disabled \
-      --add /usr/share/applications/gnome-ubuntu-panel.desktop >/dev/null 2>&1 || true
-  fi
-  rm -f /usr/share/applications/gnome-ubuntu-panel.desktop
+# Replace GNOME Settings -> System -> About distributor logos (.svg on Ubuntu 26.04
+# resolute, .png on Ubuntu 24.04 noble) and Yaru distributor icons cleanly via
+# dpkg-divert so upgraded installs & future upstream package updates show NidoOS.
+
+_nido_wm_light_svg="/usr/share/pixmaps/nidoos-logo-text.svg"
+_nido_wm_dark_svg="/usr/share/pixmaps/nidoos-logo-text-dark.svg"
+[ -f "$_nido_wm_light_svg" ] || _nido_wm_light_svg="/usr/share/desktop-provision/images/nidoos-logo-light.svg"
+[ -f "$_nido_wm_dark_svg" ] || _nido_wm_dark_svg="/usr/share/desktop-provision/images/nidoos-logo-dark.svg"
+_nido_wm_light_png="/usr/share/pixmaps/nidoos-logo-text.png"
+_nido_wm_dark_png="/usr/share/pixmaps/nidoos-logo-text-dark.png"
+[ -f "$_nido_wm_light_png" ] || _nido_wm_light_png="/usr/share/pixmaps/nidoos-logo.png"
+[ -f "$_nido_wm_dark_png" ] || _nido_wm_dark_png="/usr/share/pixmaps/nidoos-logo.png"
+_nido_logo_png="/usr/share/pixmaps/nidoos-logo.png"
+_nido_logo_svg="/usr/share/icons/hicolor/scalable/apps/nidoos-logo.svg"
+_nido_sym_svg="/usr/share/icons/hicolor/scalable/apps/nidoos-symbolic.svg"
+
+if [ -d /usr/share/pixmaps ]; then
+  _nido_divert_brand "$_nido_wm_light_svg" "/usr/share/pixmaps/ubuntu-logo-text.svg" "ubuntu-logo-text.svg" 1 || true
+  _nido_divert_brand "$_nido_wm_dark_svg" "/usr/share/pixmaps/ubuntu-logo-text-dark.svg" "ubuntu-logo-text-dark.svg" 1 || true
+  _nido_divert_brand "$_nido_wm_light_png" "/usr/share/pixmaps/ubuntu-logo-text.png" "ubuntu-logo-text.png" 1 || true
+  _nido_divert_brand "$_nido_wm_dark_png" "/usr/share/pixmaps/ubuntu-logo-text-dark.png" "ubuntu-logo-text-dark.png" 1 || true
+  _nido_divert_brand "$_nido_wm_light_png" "/usr/share/pixmaps/ubuntu-logo-text-scale-2.png" "ubuntu-logo-text-scale-2.png" 0 || true
+  _nido_divert_brand "$_nido_wm_dark_png" "/usr/share/pixmaps/ubuntu-logo-text-dark-scale-2.png" "ubuntu-logo-text-dark-scale-2.png" 0 || true
+  _nido_divert_brand "$_nido_logo_svg" "/usr/share/pixmaps/ubuntu-logo.svg" "ubuntu-logo.svg" 0 || true
+  _nido_divert_brand "$_nido_logo_svg" "/usr/share/pixmaps/ubuntu-logo-dark.svg" "ubuntu-logo-dark.svg" 0 || true
+  _nido_divert_brand "$_nido_logo_png" "/usr/share/pixmaps/ubuntu-logo.png" "ubuntu-logo.png" 0 || true
+  _nido_divert_brand "$_nido_logo_png" "/usr/share/pixmaps/ubuntu-logo-dark.png" "ubuntu-logo-dark.png" 0 || true
+  _nido_divert_brand "$_nido_logo_png" "/usr/share/pixmaps/ubuntu-logo-icon.png" "ubuntu-logo-icon.png" 0 || true
+  _nido_divert_brand "$_nido_logo_png" "/usr/share/pixmaps/ubuntu-logo-scale-2.png" "ubuntu-logo-scale-2.png" 0 || true
 fi
+_nido_divert_brand "$_nido_logo_png" "/usr/share/plymouth/ubuntu-logo.png" "plymouth-ubuntu-logo.png" 0 || true
+_nido_divert_brand "$_nido_logo_svg" "/usr/share/icons/vendor/scalable/emblems/emblem-vendor.svg" "emblem-vendor.svg" 0 || true
+for _yaru_theme in Yaru Yaru-dark Yaru-prussiangreen Yaru-prussiangreen-dark; do
+  _yaru_apps="/usr/share/icons/${_yaru_theme}/scalable/apps"
+  if [ -d "$_yaru_apps" ]; then
+    _nido_divert_brand "$_nido_logo_svg" "${_yaru_apps}/distributor-logo.svg" "${_yaru_theme}-distributor-logo.svg" 1 || true
+    _nido_divert_brand "$_nido_logo_svg" "${_yaru_apps}/ubuntu-logo.svg" "${_yaru_theme}-ubuntu-logo.svg" 0 || true
+    _nido_divert_brand "$_nido_logo_svg" "${_yaru_apps}/ubuntu-logo-icon.svg" "${_yaru_theme}-ubuntu-logo-icon.svg" 0 || true
+  fi
+done
+_nido_divert_brand "$_nido_sym_svg" "/usr/share/icons/Yaru/scalable/places/distributor-logo-symbolic.svg" "Yaru-distributor-logo-symbolic.svg" 0 || true
+unset _nido_wm_light_svg _nido_wm_dark_svg \
+  _nido_wm_light_png _nido_wm_dark_png _nido_logo_png _nido_logo_svg _nido_sym_svg \
+  _yaru_theme _yaru_apps
+
+# Ensure stock "Ubuntu Desktop" & "Ubuntu Certified" GNOME Settings panels stay hidden on upgraded installs too
+for _ub_panel in \
+  /usr/share/applications/gnome-ubuntu-panel.desktop \
+  /usr/share/applications/gnome-ubuntu-certified-panel.desktop; do
+  _nido_divert_disable "$_ub_panel" "${_ub_panel}.nido-disabled" || true
+done
+unset _ub_panel
 
 # Silence Ubuntu-branded SSH/TTY MOTD promo & upgrade nag scripts (keeps 00-header reading NidoOS os-release)
 for _motd_script in \
@@ -180,28 +396,17 @@ if command -v ibus >/dev/null 2>&1; then
 fi
 
 # Disable vendor vielotus-onboard autostart so only NidoOS ensure-vietnamese-ime binds GNOME sources cleanly
-if [ -e /etc/xdg/autostart/vielotus-onboard.desktop ]; then
-  if ! dpkg-divert --list /etc/xdg/autostart/vielotus-onboard.desktop 2>/dev/null | grep -q vielotus-onboard.desktop; then
-    dpkg-divert --local --rename \
-      --divert /etc/xdg/autostart/vielotus-onboard.desktop.nido-disabled \
-      --add /etc/xdg/autostart/vielotus-onboard.desktop >/dev/null 2>&1 || true
-  fi
-  rm -f /etc/xdg/autostart/vielotus-onboard.desktop
-fi
+_nido_divert_disable \
+  /etc/xdg/autostart/vielotus-onboard.desktop \
+  /etc/xdg/autostart/vielotus-onboard.desktop.nido-disabled || true
 
 # Replace unconditional Evolution alarm autostart with on-demand conditional launcher
 # (nido-evolution-alarm-notify.desktop -> evolution-alarm-if-configured) so calendar
 # reminders still work for users with Google/M365/Nextcloud accounts or local events,
-# while saving ~150-220 MB idle RAM on sessions without configured calendars.
-if [ -e /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop ]; then
-  if ! dpkg-divert --list /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop 2>/dev/null \
-    | grep -q '/etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop.nido-disabled'; then
-    dpkg-divert --local --rename \
-      --divert /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop.nido-disabled \
-      --add /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop >/dev/null 2>&1 || true
-  fi
-  rm -f /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop
-fi
+# while avoiding idle Evolution background daemons on sessions without configured calendars.
+_nido_divert_disable \
+  /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop \
+  /etc/xdg/autostart/org.gnome.Evolution-alarm-notify.desktop.nido-disabled || true
 
 if [ -f /usr/lib/systemd/system/nido-installer-fonts.service ]; then
   mkdir -p /etc/systemd/system/graphical.target.wants
@@ -271,32 +476,23 @@ for sys_unit in \
 done
 # Divert PackageKit D-Bus activation & APT post-invoke hook so apt-get update never emits
 # "GDBus.Error:org.freedesktop.systemd1.UnitMasked: Unit packagekit.service is masked."
-if [ -e /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service ]; then
-  if ! dpkg-divert --list /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service 2>/dev/null | grep -q org.freedesktop.PackageKit.service; then
-    dpkg-divert --local --rename \
-      --divert /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service.nido-disabled \
-      --add /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service >/dev/null 2>&1 || true
-  fi
-  rm -f /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service
-fi
+_nido_divert_disable \
+  /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service \
+  /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service.nido-disabled || true
 # Divert 20packagekit OUTSIDE /etc/apt/apt.conf.d/ so APT never prints invalid-extension Notice warnings
 mkdir -p /var/lib/ubuntu-nido/disabled
-if dpkg-divert --list /etc/apt/apt.conf.d/20packagekit 2>/dev/null | grep -q '/etc/apt/apt.conf.d/20packagekit.nido-disabled'; then
-  dpkg-divert --local --rename --remove /etc/apt/apt.conf.d/20packagekit >/dev/null 2>&1 || true
-fi
-rm -f /etc/apt/apt.conf.d/20packagekit.nido-disabled
-if ! dpkg-divert --list /etc/apt/apt.conf.d/20packagekit 2>/dev/null | grep -q '/var/lib/ubuntu-nido/disabled/20packagekit'; then
-  if [ -e /etc/apt/apt.conf.d/20packagekit ]; then
-    dpkg-divert --local --rename \
-      --divert /var/lib/ubuntu-nido/disabled/20packagekit \
-      --add /etc/apt/apt.conf.d/20packagekit >/dev/null 2>&1 || true
-  else
-    dpkg-divert --local --no-rename \
-      --divert /var/lib/ubuntu-nido/disabled/20packagekit \
-      --add /etc/apt/apt.conf.d/20packagekit >/dev/null 2>&1 || true
+if command -v dpkg-divert >/dev/null 2>&1; then
+  _pk_cur="$(dpkg-divert --truename /etc/apt/apt.conf.d/20packagekit 2>/dev/null || true)"
+  if [ "$_pk_cur" = "/etc/apt/apt.conf.d/20packagekit.nido-disabled" ]; then
+    if dpkg-divert --local --rename --remove /etc/apt/apt.conf.d/20packagekit >/dev/null 2>&1; then
+      rm -f /etc/apt/apt.conf.d/20packagekit.nido-disabled
+    else
+      echo "WARNING: NidoOS could not remove legacy 20packagekit diversion; keeping existing diversion intact." >&2
+    fi
   fi
+  unset _pk_cur
 fi
-rm -f /etc/apt/apt.conf.d/20packagekit
+_nido_divert_disable /etc/apt/apt.conf.d/20packagekit /var/lib/ubuntu-nido/disabled/20packagekit 1 || true
 for usr_unit in \
   localsearch-3.service \
   localsearch-control-3.service \
@@ -330,8 +526,11 @@ if command -v fc-cache >/dev/null 2>&1; then
   fc-cache -rf >/dev/null 2>&1 || true
 fi
 
-if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
-  gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  for _ic_dir in /usr/share/icons/hicolor /usr/share/icons/Yaru /usr/share/icons/Yaru-dark /usr/share/icons/Yaru-prussiangreen /usr/share/icons/Yaru-prussiangreen-dark; do
+    [ -d "$_ic_dir" ] && gtk-update-icon-cache -f -t "$_ic_dir" >/dev/null 2>&1 || true
+  done
+  unset _ic_dir
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/share/applications ]; then
@@ -450,6 +649,7 @@ if [ "${1:-}" = "configure" ]; then
   fi
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl try-reload-or-restart systemd-journald.service >/dev/null 2>&1 || true
+    systemctl try-restart systemd-hostnamed.service >/dev/null 2>&1 || true
   fi
 fi
 

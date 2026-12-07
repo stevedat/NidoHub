@@ -1,0 +1,268 @@
+/**
+ * Pure zero-GI state model for Nido Stage Capsule / Focus Rail bottom bar.
+ * Kept free of GNOME runtime imports so automated tests can execute it directly.
+ */
+
+export const VALID_BOTTOM_BAR_STYLES = Object.freeze([
+    'stage-capsule',
+    'focus-rail',
+    'classic-dock',
+]);
+
+export function normalizeBottomBarStyle(raw) {
+    const val = String(raw || '').trim().toLowerCase();
+    return VALID_BOTTOM_BAR_STYLES.includes(val) ? val : 'stage-capsule';
+}
+
+export function clipLabel(text, maxChars = 22) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean)
+        return '';
+    const limit = Math.max(4, Number(maxChars) || 22);
+    const chars = Array.from(clean);
+    if (chars.length <= limit)
+        return clean;
+    return `${chars.slice(0, limit - 1).join('').trimEnd()}\u2026`;
+}
+
+/**
+ * Trim descriptive taglines from .desktop app names (e.g. "NidoHub — Trung tâm điều khiển" -> "NidoHub")
+ * so active Stage Capsule pills stay crisp and never truncate mid-tagline.
+ */
+export function shortAppName(appName, maxChars = 18) {
+    let name = String(appName || '').replace(/\s+/g, ' ').trim();
+    if (!name)
+        return '';
+    for (const sep of [' — ', ' – ', ' | ']) {
+        const idx = name.indexOf(sep);
+        if (idx >= 2) {
+            name = name.slice(0, idx).trim();
+            break;
+        }
+    }
+    return clipLabel(name, maxChars);
+}
+
+/**
+ * Extract a concise document/tab hint from a window title without repeating the app name.
+ * Example: ("NidoOffice", "Bao-cao-Q4.docx — NidoOffice") -> "Bao-cao-Q4.docx".
+ * Example: ("NidoHub — Trung tâm điều khiển", "NidoHub") -> "".
+ */
+export function extractContextSubtitle(appName, windowTitle, maxChars = 22) {
+    const rawApp = String(appName || '').replace(/\s+/g, ' ').trim();
+    const baseApp = shortAppName(rawApp, 64);
+    let title = String(windowTitle || '').replace(/\s+/g, ' ').trim();
+    if (!title)
+        return '';
+    const candidates = [rawApp, baseApp].filter(Boolean);
+    for (const app of candidates) {
+        const lowerApp = app.toLowerCase();
+        const lowerTitle = title.toLowerCase();
+        if (lowerTitle === lowerApp || lowerApp.startsWith(`${lowerTitle} `) || lowerApp === lowerTitle)
+            return '';
+        for (const sep of [' — ', ' – ', ' - ', ' · ', ' | ']) {
+            const idx = title.lastIndexOf(sep);
+            if (idx > 0) {
+                const tail = title.slice(idx + sep.length).trim().toLowerCase();
+                if (tail === lowerApp || tail.includes(lowerApp) || lowerApp.includes(tail)) {
+                    title = title.slice(0, idx).trim();
+                    break;
+                }
+            }
+        }
+    }
+    const finalLow = title.toLowerCase();
+    if (!title || candidates.some(c => c.toLowerCase() === finalLow))
+        return '';
+    return clipLabel(title, maxChars);
+}
+
+/**
+ * Group normalized open windows into stable, focus-aware Stage Capsule entries.
+ *
+ * Keeps chip order stable via `orderMap` (mutated in-place when provided) so focusing
+ * an app expands it in place instead of shuffling chips under the user's cursor.
+ */
+export function buildStageSnapshot(windows, activeWorkspaceIndex, focusedWindowId, orderMap = null) {
+    const list = Array.isArray(windows) ? windows : [];
+    const activeWs = Number.isInteger(activeWorkspaceIndex) ? activeWorkspaceIndex : 0;
+    const focusKey = focusedWindowId === null || focusedWindowId === undefined ? null : String(focusedWindowId);
+
+    const eligible = list.filter(w => w && w.isNormal !== false && !w.skipTaskbar);
+    const currentMap = new Map();
+    const otherMap = new Map();
+
+    const activeAppIds = new Set();
+    let nextOrder = 0;
+    if (orderMap instanceof Map) {
+        for (const v of orderMap.values()) {
+            if (v >= nextOrder)
+                nextOrder = v + 1;
+        }
+    }
+
+    const getOrder = appId => {
+        if (!(orderMap instanceof Map))
+            return 0;
+        if (!orderMap.has(appId)) {
+            orderMap.set(appId, nextOrder);
+            nextOrder += 1;
+        }
+        return orderMap.get(appId);
+    };
+
+    for (const win of eligible) {
+        const appId = String(win.appId || `win:${win.id}`);
+        const appName = String(win.appName || appId).trim() || 'App';
+        const winId = String(win.id);
+        const onCurrent = Boolean(win.isSticky) || win.workspaceIndex === activeWs;
+        const target = onCurrent ? currentMap : otherMap;
+        activeAppIds.add(appId);
+
+        let bucket = target.get(appId);
+        if (!bucket) {
+            bucket = {
+                appId,
+                appName,
+                order: getOrder(appId),
+                windows: [],
+                isFocused: false,
+                hasUrgent: false,
+                allMinimized: true,
+                workspaceIndex: onCurrent ? activeWs : (Number.isInteger(win.workspaceIndex) ? win.workspaceIndex : 0),
+            };
+            target.set(appId, bucket);
+        }
+
+        const isFocusedWin = focusKey !== null && winId === focusKey;
+        bucket.windows.push({
+            id: winId,
+            raw: win.raw ?? null,
+            appId,
+            appName,
+            title: String(win.title || appName).trim() || appName,
+            workspaceIndex: Number.isInteger(win.workspaceIndex) ? win.workspaceIndex : activeWs,
+            isSticky: Boolean(win.isSticky),
+            minimized: Boolean(win.minimized),
+            urgent: Boolean(win.urgent),
+            userTime: Number(win.userTime) || 0,
+            isFocused: isFocusedWin,
+        });
+        if (isFocusedWin)
+            bucket.isFocused = true;
+        if (win.urgent)
+            bucket.hasUrgent = true;
+        if (!win.minimized)
+            bucket.allMinimized = false;
+        if (!onCurrent && Number.isInteger(win.workspaceIndex) && win.workspaceIndex < bucket.workspaceIndex)
+            bucket.workspaceIndex = win.workspaceIndex;
+    }
+
+    // Prune closed apps from persistent orderMap so re-opened apps append cleanly at the right
+    if (orderMap instanceof Map) {
+        for (const existingId of Array.from(orderMap.keys())) {
+            if (!activeAppIds.has(existingId))
+                orderMap.delete(existingId);
+        }
+    }
+
+    const finalizeBucket = bucket => {
+        bucket.windows.sort((a, b) => {
+            if (a.isFocused !== b.isFocused)
+                return a.isFocused ? -1 : 1;
+            if (a.minimized !== b.minimized)
+                return a.minimized ? 1 : -1;
+            return b.userTime - a.userTime;
+        });
+        const primary = bucket.windows[0];
+        return {
+            appId: bucket.appId,
+            appName: bucket.appName,
+            displayName: shortAppName(bucket.appName, 24) || bucket.appName,
+            order: bucket.order,
+            windows: bucket.windows,
+            windowCount: bucket.windows.length,
+            isFocused: bucket.isFocused,
+            hasUrgent: bucket.hasUrgent,
+            allMinimized: bucket.allMinimized,
+            workspaceIndex: bucket.workspaceIndex,
+            primaryWindow: primary,
+            contextHint: extractContextSubtitle(bucket.appName, primary?.title || '', 20),
+        };
+    };
+
+    const currentApps = Array.from(currentMap.values())
+        .map(finalizeBucket)
+        .sort((a, b) => (a.order - b.order) || a.appName.localeCompare(b.appName));
+
+    // Only list apps in the Ghost section if they have ZERO windows on the active workspace
+    const otherWorkspaceApps = Array.from(otherMap.values())
+        .filter(b => !currentMap.has(b.appId))
+        .map(finalizeBucket)
+        .sort((a, b) => (a.workspaceIndex - b.workspaceIndex) || (a.order - b.order) || a.appName.localeCompare(b.appName));
+
+    const cycleWindowIds = [];
+    for (const entry of currentApps) {
+        for (const w of entry.windows)
+            cycleWindowIds.push(w.id);
+    }
+
+    let mode = 'empty';
+    if (currentApps.length > 0)
+        mode = 'active';
+    else if (otherWorkspaceApps.length > 0)
+        mode = 'ghost-only';
+
+    return {
+        mode,
+        activeWorkspaceIndex: activeWs,
+        totalWindows: eligible.length,
+        currentApps,
+        otherWorkspaceApps,
+        cycleWindowIds,
+    };
+}
+
+/**
+ * Compute next/previous window ID when scrolling across the bottom stage capsule.
+ */
+export function computeCycleTargetId(cycleWindowIds, currentFocusedId, direction) {
+    const ids = Array.isArray(cycleWindowIds) ? cycleWindowIds : [];
+    if (ids.length === 0)
+        return null;
+    if (ids.length === 1)
+        return ids[0];
+    const step = direction < 0 ? -1 : 1;
+    const focusKey = currentFocusedId === null || currentFocusedId === undefined ? null : String(currentFocusedId);
+    const idx = focusKey === null ? -1 : ids.indexOf(focusKey);
+    if (idx < 0)
+        return step > 0 ? ids[0] : ids[ids.length - 1];
+    return ids[(idx + step + ids.length) % ids.length];
+}
+
+/**
+ * Pure AABB overlap test for adaptive window dodging.
+ */
+export function doesWindowOverlapStage(winRect, stageRect, pad = 6) {
+    if (!winRect || !stageRect)
+        return false;
+    if (winRect.width <= 0 || winRect.height <= 0 || stageRect.width <= 0 || stageRect.height <= 0)
+        return false;
+    const p = Math.max(0, Number(pad) || 0);
+    return !(
+        winRect.x + winRect.width <= stageRect.x - p ||
+        winRect.x >= stageRect.x + stageRect.width + p ||
+        winRect.y + winRect.height <= stageRect.y - p ||
+        winRect.y >= stageRect.y + stageRect.height + p
+    );
+}
+
+/**
+ * Clamp floating popover / hover tooltip horizontally within a monitor bounds in pixels.
+ */
+export function computePopoverX(anchorCenterX, popoverWidth, monitorX, monitorWidth, margin = 12) {
+    const minX = monitorX + margin;
+    const maxX = Math.max(minX, monitorX + monitorWidth - popoverWidth - margin);
+    const ideal = Math.round(anchorCenterX - popoverWidth / 2);
+    return Math.min(maxX, Math.max(minX, ideal));
+}

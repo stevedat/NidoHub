@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.13"
+NIDO_HUB_VERSION = "0.3.14"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -437,6 +437,7 @@ def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
         "nido_shell_enabled": True,
         "color_scheme": "prefer-dark",
         "bar_style": "floating-pills",
+        "bottom_bar_style": "stage-capsule",
         "enable-blur": False,
         "show-workspace-dots": True,
         "show-quick-bar-button": True,
@@ -463,6 +464,9 @@ def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
     bs = _get(NIDO_SHELL_SCHEMA, "bar-style").strip("'\"")
     if bs in {"floating-pills", "solid"}:
         prefs["bar_style"] = bs
+    bbs = _get(NIDO_SHELL_SCHEMA, "bottom-bar-style").strip("'\"")
+    if bbs in {"stage-capsule", "focus-rail", "classic-dock"}:
+        prefs["bottom_bar_style"] = bbs
     for k in _SHELL_BOOL_KEYS:
         val = _get(NIDO_SHELL_SCHEMA, k).lower()
         if val in {"true", "false"}:
@@ -493,6 +497,10 @@ def apply_shell_ui_pref(key: str, value: Any, runner: Any = None) -> bool:
     elif key == "bar-style":
         style = "solid" if str(value) == "solid" else "floating-pills"
         cmd = [gs, "set", NIDO_SHELL_SCHEMA, "bar-style", style]
+    elif key in {"bottom-bar-style", "bottom_bar_style"}:
+        raw_bbs = str(value).strip()
+        bstyle = raw_bbs if raw_bbs in {"stage-capsule", "focus-rail", "classic-dock"} else "stage-capsule"
+        cmd = [gs, "set", NIDO_SHELL_SCHEMA, "bottom-bar-style", bstyle]
     elif key in _SHELL_BOOL_KEYS:
         cmd = [gs, "set", NIDO_SHELL_SCHEMA, key, "true" if bool(value) else "false"]
     elif key == "senboard_mode":
@@ -6382,6 +6390,21 @@ def run_gtk_app(
                     bar_btn_box.append(b_m)
                 bar_row.add_suffix(bar_btn_box)
                 style_grp.add(bar_row)
+
+                bottom_bar_row = _make_plain_row(
+                    Adw.ActionRow(),
+                    "Thanh tác vụ dưới",
+                    "Chỉ hiện ứng dụng đang mở; mở ứng dụng mới từ góc trái hoặc Super+K",
+                )
+                bottom_bar_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+                btn_bottom_capsule = Gtk.Button(label=tr("Viên nang"))
+                btn_bottom_rail = Gtk.Button(label=tr("Dải mảnh"))
+                btn_bottom_classic = Gtk.Button(label=tr("Dock gọn"))
+                for b_bot in (btn_bottom_capsule, btn_bottom_rail, btn_bottom_classic):
+                    b_bot.add_css_class("nido-choice-tile")
+                    bottom_bar_box.append(b_bot)
+                bottom_bar_row.add_suffix(bottom_bar_box)
+                style_grp.add(bottom_bar_row)
                 app_ui_box.append(style_grp)
 
                 bar_items_grp = _make_group(title="Thành phần thanh menu")
@@ -6435,11 +6458,15 @@ def run_gtk_app(
                         cur = read_shell_ui_prefs()
                         is_dark = cur["color_scheme"] == "prefer-dark"
                         is_pills = cur["bar_style"] != "solid"
+                        cur_bottom = cur.get("bottom_bar_style", "stage-capsule")
                         for btn_w, active in (
                             (btn_theme_dark, is_dark),
                             (btn_theme_light, not is_dark),
                             (btn_bar_pills, is_pills),
                             (btn_bar_solid, not is_pills),
+                            (btn_bottom_capsule, cur_bottom == "stage-capsule"),
+                            (btn_bottom_rail, cur_bottom == "focus-rail"),
+                            (btn_bottom_classic, cur_bottom == "classic-dock"),
                         ):
                             if active:
                                 btn_w.add_css_class("nido-choice-tile-active")
@@ -6458,10 +6485,17 @@ def run_gtk_app(
                     apply_shell_ui_pref("bar-style", val)
                     _refresh_appearance_panel()
 
+                def _set_bottom_bar(val: str) -> None:
+                    apply_shell_ui_pref("bottom-bar-style", val)
+                    _refresh_appearance_panel()
+
                 btn_theme_dark.connect("clicked", lambda _b: _set_theme("prefer-dark"))
                 btn_theme_light.connect("clicked", lambda _b: _set_theme("default"))
                 btn_bar_pills.connect("clicked", lambda _b: _set_bar("floating-pills"))
                 btn_bar_solid.connect("clicked", lambda _b: _set_bar("solid"))
+                btn_bottom_capsule.connect("clicked", lambda _b: _set_bottom_bar("stage-capsule"))
+                btn_bottom_rail.connect("clicked", lambda _b: _set_bottom_bar("focus-rail"))
+                btn_bottom_classic.connect("clicked", lambda _b: _set_bottom_bar("classic-dock"))
                 _refresh_appearance_panel()
 
                 def focus_appearance_section() -> None:

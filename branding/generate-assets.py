@@ -10,11 +10,19 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import shutil
 import struct
 import zlib
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+NATURE_WALLPAPERS_DIR = ROOT_DIR / "branding" / "wallpapers"
+NATURE_WALLPAPER_FILES = (
+    "wallpaper-halong.jpg",
+    "wallpaper-halong-light.jpg",
+    "wallpaper-highlands.jpg",
+    "wallpaper-highlands-light.jpg",
+)
 OUT_DIR = (
     ROOT_DIR
     / "iso-builder"
@@ -550,6 +558,229 @@ def render_nidoos_badge_rgba(size: int) -> bytearray:
     return _apply_squircle_badge_rgba(rgb, size)
 
 
+def _blend_rgba_px(buf: bytearray, w: int, h: int, x: int, y: int, rgb: tuple[int, int, int], alpha: float) -> None:
+    if alpha <= 0.0 or x < 0 or y < 0 or x >= w or y >= h:
+        return
+    a_src = 1.0 if alpha >= 1.0 else alpha
+    off = (y * w + x) * 4
+    a_dst = buf[off + 3] / 255.0
+    a_out = a_src + a_dst * (1.0 - a_src)
+    if a_out <= 1e-6:
+        return
+    sr, sg, sb = rgb
+    dr, dg, db = buf[off], buf[off + 1], buf[off + 2]
+    buf[off] = int(round((sr * a_src + dr * a_dst * (1.0 - a_src)) / a_out))
+    buf[off + 1] = int(round((sg * a_src + dg * a_dst * (1.0 - a_src)) / a_out))
+    buf[off + 2] = int(round((sb * a_src + db * a_dst * (1.0 - a_src)) / a_out))
+    buf[off + 3] = int(round(a_out * 255.0))
+
+
+def _stroke_seg_rgba(
+    buf: bytearray,
+    w: int,
+    h: int,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    radius: float,
+    color: tuple[int, int, int],
+) -> None:
+    pad = radius + 1.5
+    xmin = max(0, int(math.floor(min(x0, x1) - pad)))
+    xmax = min(w - 1, int(math.ceil(max(x0, x1) + pad)))
+    ymin = max(0, int(math.floor(min(y0, y1) - pad)))
+    ymax = min(h - 1, int(math.ceil(max(y0, y1) + pad)))
+    dx, dy = x1 - x0, y1 - y0
+    l2 = dx * dx + dy * dy
+    for y in range(ymin, ymax + 1):
+        py = y + 0.5
+        for x in range(xmin, xmax + 1):
+            px = x + 0.5
+            if l2 <= 1e-9:
+                dist = math.hypot(px - x0, py - y0)
+            else:
+                t = max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / l2))
+                dist = math.hypot(px - (x0 + t * dx), py - (y0 + t * dy))
+            cov = max(0.0, min(1.0, radius + 0.5 - dist))
+            if cov > 0.0:
+                _blend_rgba_px(buf, w, h, x, y, color, cov)
+
+
+def _stroke_ring_rgba(
+    buf: bytearray,
+    w: int,
+    h: int,
+    cx: float,
+    cy: float,
+    r: float,
+    half_w: float,
+    color: tuple[int, int, int],
+) -> None:
+    pad = r + half_w + 1.5
+    xmin = max(0, int(math.floor(cx - pad)))
+    xmax = min(w - 1, int(math.ceil(cx + pad)))
+    ymin = max(0, int(math.floor(cy - pad)))
+    ymax = min(h - 1, int(math.ceil(cy + pad)))
+    for y in range(ymin, ymax + 1):
+        dy = (y + 0.5) - cy
+        for x in range(xmin, xmax + 1):
+            dx = (x + 0.5) - cx
+            dist = abs(math.hypot(dx, dy) - r)
+            cov = max(0.0, min(1.0, half_w + 0.5 - dist))
+            if cov > 0.0:
+                _blend_rgba_px(buf, w, h, x, y, color, cov)
+
+
+def _stroke_cubic_rgba(
+    buf: bytearray,
+    w: int,
+    h: int,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    p3: tuple[float, float],
+    radius: float,
+    color: tuple[int, int, int],
+    steps: int = 24,
+) -> None:
+    pts: list[tuple[float, float]] = []
+    for i in range(steps + 1):
+        t = i / steps
+        mt = 1.0 - t
+        x = mt**3 * p0[0] + 3 * mt**2 * t * p1[0] + 3 * mt * t**2 * p2[0] + t**3 * p3[0]
+        y = mt**3 * p0[1] + 3 * mt**2 * t * p1[1] + 3 * mt * t**2 * p2[1] + t**3 * p3[1]
+        pts.append((x, y))
+    # Render using exact minimum distance across sampled polyline to avoid double-blending overlaps
+    pad = radius + 1.5
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    xmin = max(0, int(math.floor(min(xs) - pad)))
+    xmax = min(w - 1, int(math.ceil(max(xs) + pad)))
+    ymin = max(0, int(math.floor(min(ys) - pad)))
+    ymax = min(h - 1, int(math.ceil(max(ys) + pad)))
+    segs = []
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        dx, dy = bx - ax, by - ay
+        segs.append((ax, ay, dx, dy, dx * dx + dy * dy))
+    for y in range(ymin, ymax + 1):
+        py = y + 0.5
+        for x in range(xmin, xmax + 1):
+            px = x + 0.5
+            best_d2 = 1e9
+            for ax, ay, dx, dy, l2 in segs:
+                t = 0.0 if l2 <= 1e-9 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+                qx = px - (ax + t * dx)
+                qy = py - (ay + t * dy)
+                d2 = qx * qx + qy * qy
+                if d2 < best_d2:
+                    best_d2 = d2
+            cov = max(0.0, min(1.0, radius + 0.5 - math.sqrt(best_d2)))
+            if cov > 0.0:
+                _blend_rgba_px(buf, w, h, x, y, color, cov)
+
+
+def render_nidoos_wordmark_rgba(dark: bool = True, scale: int = 2) -> tuple[int, int, bytearray]:
+    """Render pure-stdlib antialiased RGBA32 NidoOS crest + geometric wordmark PNG.
+
+    Matches ``_nidoos_wordmark_svg(dark)`` (360x120 base viewBox, scaled by ``scale``
+    for crisp HiDPI rendering in GNOME Settings -> About on Ubuntu 24.04 noble).
+    """
+    w, h = 360 * scale, 120 * scale
+    buf = bytearray(w * h * 4)
+    badge_px = 100 * scale
+    badge = render_nidoos_badge_rgba(badge_px)
+    bx0, by0 = 8 * scale, 10 * scale
+    for y in range(badge_px):
+        for x in range(badge_px):
+            so = (y * badge_px + x) * 4
+            a = badge[so + 3] / 255.0
+            if a > 0.0:
+                _blend_rgba_px(buf, w, h, bx0 + x, by0 + y, (badge[so], badge[so + 1], badge[so + 2]), a)
+
+    fg = (248, 250, 252) if dark else (15, 23, 42)
+    accent = (16, 185, 129) if dark else (13, 148, 136)
+    hw_fg = 3.25 * scale
+    hw_ac = 3.4 * scale
+
+    # N (exact polyline distance to keep vertex joins seamless)
+    _stroke_seg_rgba(buf, w, h, 128 * scale, 82 * scale, 128 * scale, 38 * scale, hw_fg, fg)
+    _stroke_seg_rgba(buf, w, h, 128 * scale, 38 * scale, 156 * scale, 82 * scale, hw_fg, fg)
+    _stroke_seg_rgba(buf, w, h, 156 * scale, 82 * scale, 156 * scale, 38 * scale, hw_fg, fg)
+    # i stem + emerald dot
+    _stroke_seg_rgba(buf, w, h, 174 * scale, 52 * scale, 174 * scale, 82 * scale, hw_fg, fg)
+    _stroke_seg_rgba(buf, w, h, 174 * scale, 40 * scale, 174 * scale, 40 * scale, 4.2 * scale, accent)
+    # d stem + bowl
+    _stroke_seg_rgba(buf, w, h, 214 * scale, 38 * scale, 214 * scale, 82 * scale, hw_fg, fg)
+    _stroke_ring_rgba(buf, w, h, 201 * scale, 67 * scale, 13.5 * scale, hw_fg, fg)
+    # o
+    _stroke_ring_rgba(buf, w, h, 238 * scale, 67 * scale, 13.5 * scale, hw_fg, fg)
+    # O
+    _stroke_ring_rgba(buf, w, h, 282 * scale, 60 * scale, 21.0 * scale, hw_ac, accent)
+    # S (three cubic segments matching SVG path)
+    _stroke_cubic_rgba(
+        buf, w, h,
+        (342 * scale, 46 * scale), (339 * scale, 40 * scale),
+        (331 * scale, 38 * scale), (323 * scale, 39 * scale),
+        hw_ac, accent, steps=14,
+    )
+    _stroke_cubic_rgba(
+        buf, w, h,
+        (323 * scale, 39 * scale), (315 * scale, 40 * scale),
+        (311 * scale, 45 * scale), (312 * scale, 51 * scale),
+        hw_ac, accent, steps=14,
+    )
+    _stroke_cubic_rgba(
+        buf, w, h,
+        (312 * scale, 51 * scale), (313 * scale, 57 * scale),
+        (320 * scale, 59 * scale), (329 * scale, 61 * scale),
+        hw_ac, accent, steps=14,
+    )
+    _stroke_cubic_rgba(
+        buf, w, h,
+        (329 * scale, 61 * scale), (338 * scale, 63 * scale),
+        (344 * scale, 66 * scale), (344 * scale, 73 * scale),
+        hw_ac, accent, steps=14,
+    )
+    _stroke_cubic_rgba(
+        buf, w, h,
+        (344 * scale, 73 * scale), (344 * scale, 80 * scale),
+        (336 * scale, 83 * scale), (326 * scale, 83 * scale),
+        hw_ac, accent, steps=14,
+    )
+    _stroke_cubic_rgba(
+        buf, w, h,
+        (326 * scale, 83 * scale), (317 * scale, 83 * scale),
+        (311 * scale, 79 * scale), (309 * scale, 74 * scale),
+        hw_ac, accent, steps=14,
+    )
+    return w, h, buf
+
+
+def generate_desktop_pixmaps(pixmaps_dir: Path) -> list[Path]:
+    """Generate NidoOS pixmap logos & light/dark wordmarks for GNOME Settings -> About & GDM."""
+    pixmaps_dir.mkdir(parents=True, exist_ok=True)
+    generated: list[Path] = []
+    p_badge = pixmaps_dir / "nidoos-logo.png"
+    write_rgba_png(p_badge, 160, 160, render_nidoos_badge_rgba(160))
+    generated.append(p_badge)
+
+    p_svg_light = pixmaps_dir / "nidoos-logo-text.svg"
+    p_svg_dark = pixmaps_dir / "nidoos-logo-text-dark.svg"
+    p_svg_light.write_text(_nidoos_wordmark_svg(dark=False), encoding="utf-8")
+    p_svg_dark.write_text(_nidoos_wordmark_svg(dark=True), encoding="utf-8")
+    generated.extend([p_svg_light, p_svg_dark])
+
+    wl, hl, rgba_l = render_nidoos_wordmark_rgba(dark=False, scale=1)
+    wd, hd, rgba_d = render_nidoos_wordmark_rgba(dark=True, scale=1)
+    p_png_light = pixmaps_dir / "nidoos-logo-text.png"
+    p_png_dark = pixmaps_dir / "nidoos-logo-text-dark.png"
+    write_rgba_png(p_png_light, wl, hl, rgba_l)
+    write_rgba_png(p_png_dark, wd, hd, rgba_d)
+    generated.extend([p_png_light, p_png_dark])
+    return generated
+
+
 def render_nidofleet_badge_rgba(size: int) -> bytearray:
     """Render a transparent RGBA32 rounded squircle NidoOS Fleet shield & mesh nodes icon."""
     w = h = size
@@ -790,6 +1021,18 @@ def generate_all(out_dir: Path = OUT_DIR) -> list[Path]:
     p_wp_slate_light = out_dir / "wallpaper-slate-light.png"
     write_rgb_png(p_wp_slate_light, w, h, render_calm_silk_wallpaper(w, h, dark=False, palette="slate"))
     generated.append(p_wp_slate_light)
+
+    # 3b. Curated high-resolution (2560x1440 QHD) optimized nature adaptive wallpaper pairs
+    for nat_name in NATURE_WALLPAPER_FILES:
+        src_nat = NATURE_WALLPAPERS_DIR / nat_name
+        if not src_nat.is_file():
+            raise FileNotFoundError(
+                f"Missing required nature wallpaper asset: {src_nat} "
+                "(check git checkout of branding/wallpapers/*.jpg)"
+            )
+        dst_nat = out_dir / nat_name
+        shutil.copy2(src_nat, dst_nat)
+        generated.append(dst_nat)
 
     # 4. Transparent RGBA32 NidoOS logo (160x160) for initrd Plymouth overlay, GDM & About
     p_logo = out_dir / "nidoos-logo.png"
@@ -1076,10 +1319,14 @@ def generate_hub_icons(hicolor_dir: Path) -> list[Path]:
 
     sym_path = hicolor_dir / "scalable" / "apps" / "nidoos-symbolic.svg"
     sym_path.write_text(NIDOOS_SYMBOLIC_SVG, encoding="utf-8")
+    wm_light_path = hicolor_dir / "scalable" / "apps" / "nidoos-logo-text.svg"
+    wm_dark_path = hicolor_dir / "scalable" / "apps" / "nidoos-logo-text-dark.svg"
+    wm_light_path.write_text(_nidoos_wordmark_svg(dark=False), encoding="utf-8")
+    wm_dark_path.write_text(_nidoos_wordmark_svg(dark=True), encoding="utf-8")
     grid_path = hicolor_dir / "scalable" / "actions" / "nidoos-app-grid-symbolic.svg"
     grid_path.parent.mkdir(parents=True, exist_ok=True)
     grid_path.write_text(NIDOOS_APP_GRID_SYMBOLIC_SVG, encoding="utf-8")
-    generated.extend([sym_path, grid_path])
+    generated.extend([sym_path, wm_light_path, wm_dark_path, grid_path])
     return generated
 
 
@@ -1184,6 +1431,12 @@ def main() -> None:
         help="Optional GRUB2 theme destination directory (writes NidoOS Teal-Slate theme.txt + PNG slices).",
     )
     parser.add_argument(
+        "--pixmaps-dir",
+        type=Path,
+        default=None,
+        help="Optional /usr/share/pixmaps staging dir for NidoOS About/GDM logos & wordmarks.",
+    )
+    parser.add_argument(
         "--grub-version",
         type=str,
         default="",
@@ -1195,6 +1448,8 @@ def main() -> None:
         files = generate_hub_icons(args.hub_icon_dir)
     elif args.desktop_icon_dir is not None:
         files = generate_desktop_icons(args.desktop_icon_dir)
+    elif args.pixmaps_dir is not None:
+        files = generate_desktop_pixmaps(args.pixmaps_dir)
     elif args.fleet_icon_dir is not None:
         files = generate_fleet_icons(args.fleet_icon_dir)
     elif args.desktop_provision_dir is not None:

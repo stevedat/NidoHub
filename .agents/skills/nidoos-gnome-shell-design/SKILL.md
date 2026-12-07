@@ -31,9 +31,10 @@ Canonical spec & maturity status: `docs/DESIGN_SYSTEM.md`.
    - Keep `read_nido_shell_enabled()` / `set_nido_shell_enabled()` in NidoHub preserving every other user extension in `org.gnome.shell enabled-extensions` / `disabled-extensions`, while keeping the normal NidoHub `Giao diện` UI clean (no `(Thử nghiệm)` switches or duplicate keyboard toggles).
 5. **No Guessed App CLI Flags / Zero Duplicate Controls:**
    - Never invoke unverified app flags (like guessed `--new document` on `nidooffice-desktop`).
-   - De-duplicate UI roles strictly: Nido Menu owns core Nido destinations only (`NidoHub`, `NidoOffice`, `NidoBox`, `Ứng dụng`, `Giao diện`, `Kiểm tra & khôi phục` — NEVER duplicate Lock/Logout/Power/System Settings); Quick Bar (`Super+K`) searches; Quick Settings owns Lock/Power/Settings gear + quick `NidoAI` toggle; NidoHub owns full config.
-6. **Clean NidoOS Branding & Wallpaper Catalog:**
+   - De-duplicate UI roles strictly: Nido Menu owns hero `NidoHub` + 2×2 everyday launches (`NidoOffice`, `Email`, `Trình duyệt`, `Tệp`), `Ứng dụng`, `Giao diện`, `Khôi phục`, `Tất cả ứng dụng` — NEVER duplicate `NidoBox` (already in right top bar) or Lock/Logout/Power/System Settings; bottom bar (`Nido Stage Capsule` / `Focus Rail`) strictly holds open/active apps only (`favorite-apps=@as []` — never bare `[]` in dconf keyfiles, `show-favorites=false`, `dock-fixed=false`); Quick Bar (`Super+K`) searches and closes on outside click; Quick Settings owns Lock/Power/Settings gear + quick `NidoAI` toggle; NidoHub owns full config.
+6. **Clean NidoOS Branding, Settings About Logo & Wallpaper Catalog:**
    - **NEVER** `apt-get purge ubuntu-wallpapers` (`gnome-shell` hard-`Depends:` on it). Hide non-NidoOS `/usr/share/gnome-background-properties/*.xml` files via `dpkg-divert` into `/var/lib/ubuntu-nido/disabled/bg-*` and ship `nidoos-wallpapers.xml`.
+   - Ubuntu compiles `gnome-control-center` with hardcoded `-Ddistributor_logo` / `-Ddark_mode_distributor_logo` (`.svg` on 26.04 `resolute`, `.png` on 24.04 `noble`), bypassing `os-release` `LOGO=`. Always divert & replace `/usr/share/pixmaps/ubuntu-logo-text{,-dark}.{svg,png}` in both `0900-nido-plymouth.hook.chroot` and `nido-desktop-settings/DEBIAN/postinst`.
 
 ---
 

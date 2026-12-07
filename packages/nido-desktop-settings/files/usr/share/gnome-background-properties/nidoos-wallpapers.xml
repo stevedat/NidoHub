@@ -21,4 +21,24 @@
     <pcolor>#0B1018</pcolor>
     <scolor>#1A2738</scolor>
   </wallpaper>
+  <wallpaper deleted="false">
+    <name>Ha Long Jade</name>
+    <name xml:lang="vi">Vịnh Ngọc Hạ Long</name>
+    <filename>/usr/share/backgrounds/ubuntu-nido/wallpaper-halong-light.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/ubuntu-nido/wallpaper-halong.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0D1B22</pcolor>
+    <scolor>#1A4447</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Highland Pines</name>
+    <name xml:lang="vi">Rừng Thông Sương</name>
+    <filename>/usr/share/backgrounds/ubuntu-nido/wallpaper-highlands-light.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/ubuntu-nido/wallpaper-highlands.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0B1416</pcolor>
+    <scolor>#1C3540</scolor>
+  </wallpaper>
 </wallpapers>

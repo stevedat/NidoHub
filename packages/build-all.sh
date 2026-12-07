@@ -44,17 +44,20 @@ python3 "${ROOT_DIR}/branding/generate-assets.py"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --hub-icon-dir "${NIDOHUB_STAGE_DIR}/usr/share/icons/hicolor"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --desktop-provision-dir "${SETTINGS_STAGE_DIR}/usr/share/desktop-provision"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --desktop-icon-dir "${SETTINGS_STAGE_DIR}/usr/share/icons/hicolor"
+python3 "${ROOT_DIR}/branding/generate-assets.py" --pixmaps-dir "${SETTINGS_STAGE_DIR}/usr/share/pixmaps"
 python3 "${ROOT_DIR}/branding/generate-assets.py" --fleet-icon-dir "${FLEET_STAGE_DIR}/usr/share/icons/hicolor"
-cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper.png" \
-  "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper.png"
-cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png" \
-  "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper-light.png"
-cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-slate.png" \
-  "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper-slate.png"
-cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/wallpaper-slate-light.png" \
-  "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/wallpaper-slate-light.png"
-cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/nidoos-logo.png" \
-  "${SETTINGS_STAGE_DIR}/usr/share/pixmaps/nidoos-logo.png"
+for wp_file in \
+  wallpaper.png \
+  wallpaper-light.png \
+  wallpaper-slate.png \
+  wallpaper-slate-light.png \
+  wallpaper-halong.jpg \
+  wallpaper-halong-light.jpg \
+  wallpaper-highlands.jpg \
+  wallpaper-highlands-light.jpg; do
+  cp "${ROOT_DIR}/iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/${wp_file}" \
+    "${SETTINGS_STAGE_DIR}/usr/share/backgrounds/ubuntu-nido/${wp_file}"
+done
 python3 "${ROOT_DIR}/branding/generate-assets.py" --grub-theme-dir "${SETTINGS_STAGE_DIR}/usr/share/grub/themes/nidoos"
 
 # Hide unwanted Snap/Ubuntu/duplicate clutter in /usr/local/share/applications
@@ -273,14 +276,14 @@ python3 "$DEB_BUILDER" \
   --extra-files "$SETTINGS_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop-settings_0.2.52${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop-settings_0.2.55${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-hub" \
   --extra-files "$NIDOHUB_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-hub_0.3.13${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-hub_0.3.14${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidooffice-cli" \
@@ -305,7 +308,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.62${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.65${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \

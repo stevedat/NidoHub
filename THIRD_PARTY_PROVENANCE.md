@@ -23,6 +23,17 @@ This ledger records every upstream base system, first-party external package, bu
 | Noto Sans & Liberation Fonts | Ubuntu archive | `https://fonts.google.com/noto` / `https://github.com/liberationfonts/liberation-fonts` | SIL OFL 1.1 | Ubuntu APT signed packages + Vietnamese cmap audit (`customize.sh`, `bind-installer-fonts`) |
 | Bibata Modern Classic Cursor | `v2.0.6` | `https://github.com/ful1e5/Bibata_Cursor` | GPL-3.0 | Version-pinned GitHub Release tarball (`0100-nido-gnome-setup.hook.chroot`) |
 
+## 2b. First-Party Curated Nature Wallpapers (`branding/wallpapers/`)
+
+Tracked directly in Git (`1.44 MiB` total, progressive RGB JPEG `quality=90`) so every clean checkout is reproducible. `branding/generate-assets.py` fails fast with `FileNotFoundError` if any asset is missing. All four files are original NidoOS generative artwork (no third-party stock photography) generated at native `1376x768` (16:9), center-cropped to exact 16:9, and mastered to `2560x1440` QHD via Lanczos resampling with mild unsharp masking (`radius=1.0, percent=32, threshold=4`).
+
+| File | Adaptive Pair / Name | License / Origin | Resolution | SHA-256 |
+| --- | --- | --- | --- | --- |
+| `branding/wallpapers/wallpaper-halong.jpg` | Vịnh Ngọc Hạ Long (`Ha Long Jade` — Dark) | Nido Holdings original generative artwork (`All Rights Reserved`) | `2560x1440` | `78f0f3ec944e34f1099d69182ac53838f0459ce5deb6af35c8c41d7f2d692196` |
+| `branding/wallpapers/wallpaper-halong-light.jpg` | Vịnh Ngọc Hạ Long (`Ha Long Jade` — Light) | Nido Holdings original generative artwork (`All Rights Reserved`) | `2560x1440` | `7f23d35114e0931fe0ce304c9293ff066c1febffaaefbc7741b9147c9d23af3c` |
+| `branding/wallpapers/wallpaper-highlands.jpg` | Rừng Thông Sương (`Highland Pines` — Dark) | Nido Holdings original generative artwork (`All Rights Reserved`) | `2560x1440` | `ca52d76ca5eb1f82e979f1ec314be191961035fd6b635d03db701b41e88fb912` |
+| `branding/wallpapers/wallpaper-highlands-light.jpg` | Rừng Thông Sương (`Highland Pines` — Light) | Nido Holdings original generative artwork (`All Rights Reserved`) | `2560x1440` | `024f2e7d8e23e5e09b88eacb3a0c83a5c039d8dd919994f22fd6df5a3e952fbe` |
+
 ## 3. Curated Vendor Repositories (`vendors.json` & Flatpak)
 
 All third-party APT vendors configured through `nido-hub` (`packages/nido-hub/files/usr/share/nido-hub/vendors.json`) require explicit OpenPGP fingerprint pinning and APT package allowlist pinning:

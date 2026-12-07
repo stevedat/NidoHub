@@ -4,6 +4,7 @@ import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {NidoBottomStage} from './bottomStage.js';
 import {isSoftwareRenderer, isWindowMaximized, releaseNidoBoxOwnership} from './compat.js';
 import {NidoBoxIndicator, SenBoardIndicator} from './ecosystemIndicators.js';
 import {NidoMenuButton, WorkspaceDotsIndicator} from './nidoMenu.js';
@@ -37,6 +38,8 @@ export default class NidoShellExtension extends Extension {
         const qs = Main.panel.statusArea.quickSettings;
         if (qs && typeof qs.addExternalIndicator === 'function')
             qs.addExternalIndicator(this._qsIndicator);
+
+        this._bottomStage = new NidoBottomStage(this._settings, () => this._toggleQuickBar());
 
         this._bindKeybinding();
         this._connectSettings();
@@ -155,6 +158,7 @@ export default class NidoShellExtension extends Extension {
 
         this._nidoMenu?.syncSettings();
         this._qsIndicator?.syncSettings();
+        this._bottomStage?.syncSettings();
     }
 
     _updateMaximizedState() {
@@ -213,6 +217,8 @@ export default class NidoShellExtension extends Extension {
         this._senboardIndicator = null;
         this._qsIndicator?.destroy();
         this._qsIndicator = null;
+        this._bottomStage?.destroy();
+        this._bottomStage = null;
 
         releaseNidoBoxOwnership();
         this._settings = null;

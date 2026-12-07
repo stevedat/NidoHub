@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 export const SYSTEM_MANAGED_POLICY = '/etc/ubuntu-nido/managed-policy.json';
@@ -106,22 +107,101 @@ export function spawnDetached(argv) {
     }
 }
 
+export const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
+
 /**
  * Non-blocking subprocess call expecting JSON on stdout.
- * Always passes parsed JSON (even on non-zero exit codes like policy lock rejections).
+ * Always passes parsed JSON (even on non-zero exit codes like policy lock rejections),
+ * enforces a hard timeout (default 5s) with force_exit(), and settles at most once.
  */
-export function runJsonCommandAsync(argv, callback, cancellable = null) {
+export function runJsonCommandAsync(argv, callback, cancellable = null, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS) {
     if (!Array.isArray(argv) || argv.length === 0) {
         callback({ok: false, exitCode: 2, data: null, error: 'invalid_argv'});
         return;
     }
+    if (cancellable?.is_cancelled?.()) {
+        callback({ok: false, exitCode: 1, data: null, error: 'cancelled'});
+        return;
+    }
+
+    let settled = false;
+    let timedOut = false;
+    let timeoutId = 0;
+    let parentSig = 0;
+    let proc = null;
+    const childCancellable = new Gio.Cancellable();
+
+    const cleanup = () => {
+        if (timeoutId) {
+            try {
+                GLib.source_remove(timeoutId);
+            } catch {
+                // Ignore
+            }
+            timeoutId = 0;
+        }
+        if (parentSig && cancellable) {
+            try {
+                cancellable.disconnect(parentSig);
+            } catch {
+                // Ignore
+            }
+            parentSig = 0;
+        }
+    };
+
+    const finish = payload => {
+        if (settled)
+            return;
+        settled = true;
+        cleanup();
+        callback(payload);
+    };
+
+    if (cancellable) {
+        try {
+            parentSig = cancellable.connect(() => {
+                try {
+                    childCancellable.cancel();
+                } catch {
+                    // Ignore
+                }
+                try {
+                    proc?.force_exit?.();
+                } catch {
+                    // Ignore
+                }
+            });
+        } catch {
+            parentSig = 0;
+        }
+    }
+
     try {
-        const proc = new Gio.Subprocess({
+        proc = new Gio.Subprocess({
             argv: argv.map(s => String(s)),
             flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
         });
-        proc.init(cancellable);
-        proc.communicate_utf8_async(null, cancellable, (sub, res) => {
+        proc.init(childCancellable);
+        if (timeoutMs > 0) {
+            timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
+                timeoutId = 0;
+                timedOut = true;
+                try {
+                    childCancellable.cancel();
+                } catch {
+                    // Ignore
+                }
+                try {
+                    proc?.force_exit?.();
+                } catch {
+                    // Ignore
+                }
+                finish({ok: false, exitCode: 124, data: null, error: `timeout after ${timeoutMs}ms`});
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        proc.communicate_utf8_async(null, childCancellable, (sub, res) => {
             try {
                 const [, stdout, stderr] = sub.communicate_utf8_finish(res);
                 const exitCode = sub.get_successful() ? 0 : sub.get_exit_status();
@@ -134,18 +214,23 @@ export function runJsonCommandAsync(argv, callback, cancellable = null) {
                         data = null;
                     }
                 }
-                callback({
+                finish({
                     ok: exitCode === 0 && Boolean(data),
                     exitCode,
                     data,
                     error: (stderr || '').trim(),
                 });
             } catch (err) {
-                callback({ok: false, exitCode: 1, data: null, error: String(err)});
+                finish({
+                    ok: false,
+                    exitCode: timedOut ? 124 : 1,
+                    data: null,
+                    error: timedOut ? `timeout after ${timeoutMs}ms` : String(err),
+                });
             }
         });
     } catch (err) {
-        callback({ok: false, exitCode: 1, data: null, error: String(err)});
+        finish({ok: false, exitCode: 1, data: null, error: String(err)});
     }
 }
 
@@ -195,15 +280,15 @@ export function setAiEnabledAsync(enabled, callback, cancellable = null) {
     }, cancellable);
 }
 
-export function queryNidoBoxStatusAsync(callback, cancellable = null) {
+export function queryNidoBoxStatusAsync(callback, cancellable = null, timeoutMs = 4000) {
     const bin = hasBinary(NIDOBOX_TRAY_BIN) ? NIDOBOX_TRAY_BIN : 'nidobox-tray';
     runJsonCommandAsync([bin, '--status-json'], res => {
         if (res.data && typeof res.data === 'object') {
             callback(res.data);
             return;
         }
-        callback({ok: false, active: false, drop: {running: false}, kvm: {running: false}});
-    }, cancellable);
+        callback({ok: false, active: false, drop: {running: false}, kvm: {running: false}, error: res.error || ''});
+    }, cancellable, timeoutMs);
 }
 
 export function runNidoBoxTrayAction(actionName, callback = null, cancellable = null) {
@@ -267,6 +352,41 @@ export function launchNidoOffice() {
     if (hasBinary('/usr/bin/nidooffice-desktop'))
         return spawnDetached(['/usr/bin/nidooffice-desktop']);
     return spawnDetached(['nidooffice-desktop']);
+}
+
+/**
+ * Launch an installed desktop app by verified .desktop ID via Shell.AppSystem,
+ * falling back to default URI-scheme handler or bare executable (zero guessed flags).
+ */
+export function launchDesktopApp(desktopIds = [], fallbackBins = [], uriScheme = null) {
+    try {
+        const appSys = Shell.AppSystem.get_default();
+        for (const id of desktopIds) {
+            const app = appSys.lookup_app(id);
+            if (app) {
+                app.activate();
+                return true;
+            }
+        }
+    } catch {
+        // Fall through to Gio / binary fallback
+    }
+    if (uriScheme) {
+        try {
+            const handler = Gio.AppInfo.get_default_for_uri_scheme(uriScheme);
+            if (handler) {
+                handler.launch([], null);
+                return true;
+            }
+        } catch {
+            // Fall through to binary fallback
+        }
+    }
+    for (const bin of fallbackBins) {
+        if (hasBinary(bin))
+            return spawnDetached([bin]);
+    }
+    return false;
 }
 
 export function openNidoHub(uriOrArg) {

@@ -594,7 +594,7 @@ def _write_diag_log(
 
 
 def compute_migrated_favorite_apps(current: list[str]) -> list[str] | None:
-    """Strip legacy default Terminal pin from dock without altering customized docks."""
+    """Clear uncustomized legacy default dock pins without altering customized docks."""
     core_dock = [
         "firefox.desktop",
         "org.gnome.Nautilus.desktop",
@@ -604,17 +604,18 @@ def compute_migrated_favorite_apps(current: list[str]) -> list[str] | None:
         "com.nidoholdings.NidoBox.desktop",
     ]
     legacy_defaults = (
+        core_dock,
         [*core_dock, "org.gnome.Ptyxis.desktop"],
         [*core_dock, "org.gnome.Terminal.desktop"],
     )
     if current in legacy_defaults:
-        return list(core_dock)
+        return []
     return None
 
 
 def migrate_legacy_dock_and_folders(home_dir: Path) -> None:
-    """One-time migration removing legacy Terminal dock pin & resetting unlocalized folder names."""
-    stamp = home_dir / ".config" / "ubuntu-nido" / "dock-no-terminal-v2.stamp"
+    """One-time migration clearing legacy default dock pins & resetting unlocalized folder names."""
+    stamp = home_dir / ".config" / "ubuntu-nido" / "dock-active-only-v3.stamp"
     if stamp.is_file():
         return
     env = dict(os.environ)
@@ -639,15 +640,37 @@ def migrate_legacy_dock_and_folders(home_dir: Path) -> None:
                             env,
                             timeout=4.0,
                         )
-                        after_out = res_after.stdout or ""
-                        if res_after.returncode == 0 and (
-                            "org.gnome.Ptyxis.desktop" in after_out
-                            or "org.gnome.Terminal.desktop" in after_out
-                        ):
-                            fmt = "[" + ", ".join(f"'{x}'" for x in migrated) + "]"
+                        after_out = (res_after.stdout or "").strip()
+                        if res_after.returncode == 0 and after_out not in ("[]", "@as []"):
+                            fmt = "@as []" if not migrated else "[" + ", ".join(f"'{x}'" for x in migrated) + "]"
                             _run([gsettings_bin, "set", "org.gnome.shell", "favorite-apps", fmt], env, timeout=4.0)
     except Exception:
         reads_ok = False
+
+    # Reset exact legacy NidoOS dash-to-dock defaults when stamped into user dconf
+    # so upgraded installs inherit dock-fixed=false / autohide=true / show-favorites=false
+    # without leaving an invisible bottom strut under Stage Capsule.
+    legacy_dock_keys = {
+        "/org/gnome/shell/extensions/dash-to-dock/dock-fixed": "true",
+        "/org/gnome/shell/extensions/dash-to-dock/autohide": "false",
+        "/org/gnome/shell/extensions/dash-to-dock/intellihide": "false",
+        "/org/gnome/shell/extensions/dash-to-dock/intellihide-mode": "'MAXIMIZED_WINDOWS'",
+    }
+    dock_vals: dict[str, str] = {}
+    for dkey in legacy_dock_keys:
+        res_dk = _run([dconf_bin, "read", dkey], env, timeout=4.0)
+        if res_dk.returncode != 0:
+            reads_ok = False
+        else:
+            dock_vals[dkey] = (res_dk.stdout or "").strip()
+    if (
+        dock_vals.get("/org/gnome/shell/extensions/dash-to-dock/dock-fixed") == "true"
+        and dock_vals.get("/org/gnome/shell/extensions/dash-to-dock/autohide") in ("false", "")
+        and dock_vals.get("/org/gnome/shell/extensions/dash-to-dock/intellihide") in ("false", "")
+    ):
+        for dkey, old_val in legacy_dock_keys.items():
+            if dock_vals.get(dkey) == old_val:
+                _run([dconf_bin, "reset", dkey], env, timeout=4.0)
 
     legacy_folder_names = {
         "System": "'Hệ thống'",
@@ -665,7 +688,7 @@ def migrate_legacy_dock_and_folders(home_dir: Path) -> None:
     if reads_ok:
         try:
             stamp.parent.mkdir(parents=True, exist_ok=True)
-            stamp.write_text("v2\n", encoding="utf-8")
+            stamp.write_text("v3\n", encoding="utf-8")
         except OSError:
             pass
 
@@ -983,6 +1006,15 @@ def run_self_test() -> int:
         marker.write_text(MARKER_VALUE, encoding="utf-8")
         assert is_marker_current(marker) is True
 
+    migrated_core = compute_migrated_favorite_apps([
+        "firefox.desktop",
+        "org.gnome.Nautilus.desktop",
+        "org.gnome.Geary.desktop",
+        "nidooffice.desktop",
+        "com.nidoholdings.NidoHub.desktop",
+        "com.nidoholdings.NidoBox.desktop",
+    ])
+    assert migrated_core == [], migrated_core
     migrated_ptyxis = compute_migrated_favorite_apps([
         "firefox.desktop",
         "org.gnome.Nautilus.desktop",
@@ -992,14 +1024,7 @@ def run_self_test() -> int:
         "com.nidoholdings.NidoBox.desktop",
         "org.gnome.Ptyxis.desktop",
     ])
-    assert migrated_ptyxis == [
-        "firefox.desktop",
-        "org.gnome.Nautilus.desktop",
-        "org.gnome.Geary.desktop",
-        "nidooffice.desktop",
-        "com.nidoholdings.NidoHub.desktop",
-        "com.nidoholdings.NidoBox.desktop",
-    ], migrated_ptyxis
+    assert migrated_ptyxis == [], migrated_ptyxis
     migrated_term = compute_migrated_favorite_apps([
         "firefox.desktop",
         "org.gnome.Nautilus.desktop",
@@ -1009,7 +1034,7 @@ def run_self_test() -> int:
         "com.nidoholdings.NidoBox.desktop",
         "org.gnome.Terminal.desktop",
     ])
-    assert migrated_term == migrated_ptyxis, migrated_term
+    assert migrated_term == [], migrated_term
     assert compute_migrated_favorite_apps([
         "firefox.desktop",
         "org.gnome.Ptyxis.desktop",
@@ -1033,6 +1058,14 @@ def run_self_test() -> int:
             "log.close()\n"
             "if sys.argv[1:3] == ['read', '/org/gnome/shell/favorite-apps']:\n"
             "    print(\"['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop', 'org.gnome.Ptyxis.desktop']\")\n"
+            "elif sys.argv[1:3] == ['read', '/org/gnome/shell/extensions/dash-to-dock/dock-fixed']:\n"
+            "    print('true')\n"
+            "elif sys.argv[1:3] == ['read', '/org/gnome/shell/extensions/dash-to-dock/autohide']:\n"
+            "    print('false')\n"
+            "elif sys.argv[1:3] == ['read', '/org/gnome/shell/extensions/dash-to-dock/intellihide']:\n"
+            "    print('false')\n"
+            "elif sys.argv[1:3] == ['read', '/org/gnome/shell/extensions/dash-to-dock/intellihide-mode']:\n"
+            "    print(\"'MAXIMIZED_WINDOWS'\")\n"
             "elif sys.argv[1:3] == ['read', '/org/gnome/desktop/app-folders/folders/System/name']:\n"
             "    print(\"'Hệ thống'\")\n"
             "elif sys.argv[1:3] == ['read', '/org/gnome/desktop/app-folders/folders/Utilities/name']:\n"
@@ -1050,7 +1083,7 @@ def run_self_test() -> int:
             "log.write('gsettings ' + ' '.join(sys.argv[1:]) + '\\n')\n"
             "log.close()\n"
             "if sys.argv[1:4] == ['get', 'org.gnome.shell', 'favorite-apps']:\n"
-            "    print(\"['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop']\")\n",
+            "    print(\"@as []\")\n",
             encoding="utf-8",
         )
         gsettings_stub.chmod(0o755)
@@ -1061,12 +1094,16 @@ def run_self_test() -> int:
             migrate_legacy_dock_and_folders(mig_home)
             logged = log_file.read_text(encoding="utf-8").splitlines()
             assert "dconf reset /org/gnome/shell/favorite-apps" in logged, logged
+            assert "dconf reset /org/gnome/shell/extensions/dash-to-dock/dock-fixed" in logged, logged
+            assert "dconf reset /org/gnome/shell/extensions/dash-to-dock/autohide" in logged, logged
+            assert "dconf reset /org/gnome/shell/extensions/dash-to-dock/intellihide" in logged, logged
+            assert "dconf reset /org/gnome/shell/extensions/dash-to-dock/intellihide-mode" in logged, logged
             assert "dconf reset /org/gnome/desktop/app-folders/folders/System/name" in logged, logged
             assert "dconf reset /org/gnome/desktop/app-folders/folders/Utilities/name" in logged, logged
             assert "dconf reset /org/gnome/desktop/app-folders/folders/Media/name" in logged, logged
             assert not any(ln.startswith("gsettings set ") for ln in logged), logged
-            stamp_v2 = mig_home / ".config" / "ubuntu-nido" / "dock-no-terminal-v2.stamp"
-            assert stamp_v2.is_file()
+            stamp_v3 = mig_home / ".config" / "ubuntu-nido" / "dock-active-only-v3.stamp"
+            assert stamp_v3.is_file()
             count_before = len(logged)
             migrate_legacy_dock_and_folders(mig_home)
             count_after = len(log_file.read_text(encoding="utf-8").splitlines())

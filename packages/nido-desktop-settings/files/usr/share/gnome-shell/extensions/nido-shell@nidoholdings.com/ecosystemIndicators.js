@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as Keyboard from 'resource:///org/gnome/shell/ui/status/keyboard.js';
@@ -135,6 +136,24 @@ class SenBoardIndicator extends PanelMenu.Button {
     }
 });
 
+const NIDOBOX_POLL_ACTIVE_SEC = 5;
+const NIDOBOX_POLL_IDLE_SEC = 30;
+const NIDOBOX_POLL_BACKOFF_SEC = 60;
+const NIDOBOX_STATUS_TIMEOUT_MS = 4000;
+
+function _statusSignature(st) {
+    const drop = st?.drop || {};
+    const kvm = st?.kvm || {};
+    return JSON.stringify([
+        Boolean(st?.active),
+        Boolean(drop.running),
+        String(drop.castUrl || ''),
+        String(drop.liveMode || ''),
+        String(drop.baseUrl || ''),
+        Boolean(kvm.running),
+    ]);
+}
+
 export const NidoBoxIndicator = GObject.registerClass(
 class NidoBoxIndicator extends PanelMenu.Button {
     _init() {
@@ -160,30 +179,214 @@ class NidoBoxIndicator extends PanelMenu.Button {
         this._cancellable = new Gio.Cancellable();
         this._destroyed = false;
         this._status = {ok: false, active: false, drop: {running: false}, kvm: {running: false}};
+        this._lastStatusKey = _statusSignature(this._status);
+        this._refreshInFlight = false;
+        this._pendingRefresh = false;
+        this._consecutiveFailures = 0;
+        this._pollId = 0;
+        this._suppressedSni = new Map();
+        this._suppressingSni = false;
+        this._sniIdleIds = new Set();
+        this._rightBoxSig = 0;
 
         this._buildMenu();
         claimNidoBoxOwnership();
+        this._watchDuplicateAppIndicators();
+        this._suppressDuplicateAppIndicators();
         this._refreshStatus();
 
         this._openSig = this.menu.connect('open-state-changed', (_m, isOpen) => {
             if (isOpen)
-                this._refreshStatus();
-        });
-        this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
-            if (this._destroyed)
-                return GLib.SOURCE_REMOVE;
-            this._refreshStatus();
-            return GLib.SOURCE_CONTINUE;
+                this._refreshStatus(true);
+            else
+                this._scheduleNextPoll();
         });
     }
 
-    _refreshStatus() {
+    _nextPollIntervalSec() {
+        if (this._destroyed)
+            return 0;
+        const active = Boolean(
+            this.menu?.isOpen ||
+            this._status?.active ||
+            this._status?.drop?.running ||
+            this._status?.kvm?.running
+        );
+        if (active)
+            return NIDOBOX_POLL_ACTIVE_SEC;
+        if (this._consecutiveFailures >= 2)
+            return NIDOBOX_POLL_BACKOFF_SEC;
+        return NIDOBOX_POLL_IDLE_SEC;
+    }
+
+    _scheduleNextPoll() {
+        if (this._pollId) {
+            try {
+                GLib.source_remove(this._pollId);
+            } catch {
+                // Ignore
+            }
+            this._pollId = 0;
+        }
         if (this._destroyed)
             return;
+        const delaySec = this._nextPollIntervalSec();
+        if (delaySec <= 0)
+            return;
+        this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, delaySec, () => {
+            this._pollId = 0;
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
+            this._suppressDuplicateAppIndicators();
+            this._refreshStatus();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _isDuplicateNidoBoxIndicator(key, actor) {
+        if (!actor || actor === this)
+            return false;
+        if (!String(key || '').startsWith('appindicator-'))
+            return false;
+        const ind = actor._indicator || null;
+        const rawId = String(ind?.id ?? ind?._id ?? '').toLowerCase();
+        if (rawId === 'com.nidoholdings.nidobox' || rawId === 'com.nidoholdings.nidoboxtray' || rawId === 'nidobox')
+            return true;
+        const uid = String(actor.uniqueId ?? ind?.uniqueId ?? key ?? '').toLowerCase();
+        if (uid.includes('com.nidoholdings.nidobox'))
+            return true;
+        const iconName = String(ind?.iconName ?? ind?._iconName ?? '').toLowerCase();
+        if (iconName === 'com.nidoholdings.nidobox-symbolic' || iconName === 'nidobox-symbolic')
+            return true;
+        const acc = String(actor.get_accessible_name?.() ?? actor.accessible_name ?? ind?.accessibleName ?? ind?.title ?? '').trim().toLowerCase();
+        if (acc === 'nidobox')
+            return true;
+        return false;
+    }
+
+    _hideSniActor(actor) {
+        if (!actor || this._suppressedSni.has(actor))
+            return;
+        const container = actor.container || null;
+        const targets = container && container !== actor ? [actor, container] : [actor];
+        const sigs = [];
+        const keepHidden = target => {
+            if (this._suppressingSni || this._destroyed)
+                return;
+            if (target.visible) {
+                this._suppressingSni = true;
+                try {
+                    target.hide();
+                } finally {
+                    this._suppressingSni = false;
+                }
+            }
+        };
+        for (const t of targets) {
+            try {
+                sigs.push([t, t.connect('notify::visible', () => keepHidden(t))]);
+            } catch {
+                // Ignore
+            }
+        }
+        try {
+            sigs.push([actor, actor.connect('destroy', () => {
+                this._suppressedSni.delete(actor);
+            })]);
+        } catch {
+            // Ignore
+        }
+        this._suppressedSni.set(actor, {targets, sigs});
+        this._suppressingSni = true;
+        try {
+            for (const t of targets)
+                t.hide();
+        } finally {
+            this._suppressingSni = false;
+        }
+    }
+
+    _suppressDuplicateAppIndicators() {
+        if (this._destroyed || !Main.panel?.statusArea)
+            return;
+        for (const [key, actor] of Object.entries(Main.panel.statusArea)) {
+            if (this._isDuplicateNidoBoxIndicator(key, actor))
+                this._hideSniActor(actor);
+        }
+    }
+
+    _watchDuplicateAppIndicators() {
+        const rightBox = Main.panel?._rightBox;
+        if (!rightBox)
+            return;
+        const sigName = Clutter.Container !== undefined ? 'actor-added' : 'child-added';
+        const scheduleScan = delayMs => {
+            const id = delayMs > 0
+                ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+                    this._sniIdleIds.delete(id);
+                    this._suppressDuplicateAppIndicators();
+                    return GLib.SOURCE_REMOVE;
+                })
+                : GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    this._sniIdleIds.delete(id);
+                    this._suppressDuplicateAppIndicators();
+                    return GLib.SOURCE_REMOVE;
+                });
+            this._sniIdleIds.add(id);
+        };
+        try {
+            this._rightBoxSig = rightBox.connect(sigName, () => {
+                scheduleScan(0);
+                scheduleScan(350);
+            });
+        } catch {
+            this._rightBoxSig = 0;
+        }
+        // Catch async SNI property population during initial login startup
+        scheduleScan(600);
+        scheduleScan(2000);
+    }
+
+    _restoreSuppressedAppIndicators() {
+        for (const {targets, sigs} of this._suppressedSni.values()) {
+            for (const [obj, sid] of sigs) {
+                try {
+                    obj.disconnect(sid);
+                } catch {
+                    // Ignore
+                }
+            }
+            for (const t of targets) {
+                try {
+                    t.show();
+                } catch {
+                    // Ignore destroyed actor
+                }
+            }
+        }
+        this._suppressedSni.clear();
+    }
+
+    _refreshStatus(forceQueue = false) {
+        if (this._destroyed)
+            return;
+        if (this._refreshInFlight) {
+            if (forceQueue)
+                this._pendingRefresh = true;
+            return;
+        }
+        this._refreshInFlight = true;
+        this._pendingRefresh = false;
         queryNidoBoxStatusAsync(st => {
+            this._refreshInFlight = false;
             if (this._destroyed)
                 return;
-            this._status = st || {ok: false, active: false};
+            const nextStatus = st && typeof st === 'object'
+                ? st
+                : {ok: false, active: false, drop: {running: false}, kvm: {running: false}};
+            const ok = nextStatus.ok !== false && !nextStatus.error;
+            this._consecutiveFailures = ok ? 0 : Math.min(this._consecutiveFailures + 1, 10);
+            this._status = nextStatus;
             const active = Boolean(this._status.active);
             this._liveDot.visible = active;
             if (active)
@@ -193,8 +396,18 @@ class NidoBoxIndicator extends PanelMenu.Button {
             this.accessible_name = active
                 ? tr('NidoBox (đang hoạt động)', 'NidoBox (active)')
                 : 'NidoBox';
-            this._buildMenu();
-        }, this._cancellable);
+            const nextKey = _statusSignature(this._status);
+            if (nextKey !== this._lastStatusKey) {
+                this._lastStatusKey = nextKey;
+                this._buildMenu();
+            }
+            if (this._pendingRefresh) {
+                this._pendingRefresh = false;
+                this._refreshStatus();
+            } else {
+                this._scheduleNextPoll();
+            }
+        }, this._cancellable, NIDOBOX_STATUS_TIMEOUT_MS);
     }
 
     _makeActionTile(iconName, fallback, label, onClick) {
@@ -228,7 +441,7 @@ class NidoBoxIndicator extends PanelMenu.Button {
     _addDynamicActionRow(label, iconName, actionName) {
         const item = new PopupMenu.PopupImageMenuItem(label, iconName);
         item.connect('activate', () => {
-            runNidoBoxTrayAction(actionName, () => this._refreshStatus(), this._cancellable);
+            runNidoBoxTrayAction(actionName, () => this._refreshStatus(true), this._cancellable);
         });
         this.menu.addMenuItem(item);
     }
@@ -311,6 +524,23 @@ class NidoBoxIndicator extends PanelMenu.Button {
             }
             this._openSig = 0;
         }
+        if (this._rightBoxSig && Main.panel?._rightBox) {
+            try {
+                Main.panel._rightBox.disconnect(this._rightBoxSig);
+            } catch {
+                // Ignore
+            }
+            this._rightBoxSig = 0;
+        }
+        for (const sid of this._sniIdleIds) {
+            try {
+                GLib.source_remove(sid);
+            } catch {
+                // Ignore
+            }
+        }
+        this._sniIdleIds.clear();
+        this._restoreSuppressedAppIndicators();
         try {
             this._cancellable.cancel();
         } catch {

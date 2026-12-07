@@ -37,11 +37,12 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
         super._init({
             styleClass: 'nido-quickbar-dialog',
             destroyOnClose: false,
-            shellReactive: true,
+            shellReactive: false,
         });
 
         this._items = [];
         this._selectedIndex = 0;
+        this._outsideClickSig = 0;
 
         const container = new St.BoxLayout(vBoxProps({style_class: 'nido-quickbar-box'}));
         this._container = container;
@@ -74,6 +75,66 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
         const ct = this._entry.clutter_text;
         ct.connect('text-changed', () => this._refreshResults());
         ct.connect('key-press-event', (_actor, event) => this._onKeyPress(event));
+
+        this.connect('button-press-event', (_actor, event) => this._handleBackdropClick(event));
+        this.connect('closed', () => this._disconnectOutsideClick());
+    }
+
+    _isPointInsideDialog(px, py) {
+        const card = this.dialogLayout || this._container;
+        if (!card)
+            return false;
+        try {
+            const [lx, ly] = card.get_transformed_position();
+            const [lw, lh] = card.get_transformed_size();
+            if (lw <= 0 || lh <= 0)
+                return true;
+            return px >= lx && px <= lx + lw && py >= ly && py <= ly + lh;
+        } catch {
+            return false;
+        }
+    }
+
+    _handleBackdropClick(event) {
+        if (!event || !this.visible)
+            return Clutter.EVENT_PROPAGATE;
+        const [px, py] = event.get_coords();
+        if (!this._isPointInsideDialog(px, py)) {
+            this.close();
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _connectOutsideClick() {
+        this._disconnectOutsideClick();
+        try {
+            this._outsideClickSig = global.stage.connect('captured-event', (_stage, event) => {
+                if (!this.visible)
+                    return Clutter.EVENT_PROPAGATE;
+                const etype = event.type();
+                if (etype === Clutter.EventType.BUTTON_PRESS)
+                    return this._handleBackdropClick(event);
+                if (etype === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
+                    this.close();
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+        } catch {
+            this._outsideClickSig = 0;
+        }
+    }
+
+    _disconnectOutsideClick() {
+        if (this._outsideClickSig) {
+            try {
+                global.stage.disconnect(this._outsideClickSig);
+            } catch {
+                // Ignore
+            }
+            this._outsideClickSig = 0;
+        }
     }
 
     _coreActions() {
@@ -219,6 +280,17 @@ class NidoQuickBarDialog extends ModalDialog.ModalDialog {
         this._entry.set_text('');
         this._refreshResults();
         this.open(global.get_current_time());
+        this._connectOutsideClick();
         this._entry.grab_key_focus();
+    }
+
+    close(timestamp) {
+        this._disconnectOutsideClick();
+        super.close(timestamp ?? global.get_current_time());
+    }
+
+    destroy() {
+        this._disconnectOutsideClick();
+        super.destroy();
     }
 });

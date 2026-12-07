@@ -35,11 +35,12 @@ picture-uri='file:///usr/share/backgrounds/ubuntu-nido/wallpaper.png'
 picture-options='zoom'
 
 [org/gnome/shell]
-favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Geary.desktop', 'nidooffice.desktop', 'com.nidoholdings.NidoHub.desktop', 'com.nidoholdings.NidoBox.desktop']
+favorite-apps=@as []
 enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'nido-shell@nidoholdings.com']
 
 [org/nidoholdings/shell]
 bar-style='floating-pills'
+bottom-bar-style='stage-capsule'
 enable-blur=false
 show-workspace-dots=true
 show-quick-bar-button=true
@@ -71,11 +72,14 @@ apps=['org.gnome.Showtime.desktop', 'org.gnome.Totem.desktop', 'org.gnome.Loupe.
 [org/gnome/shell/extensions/dash-to-dock]
 dock-position='BOTTOM'
 extend-height=false
-dock-fixed=true
-autohide=false
+dock-fixed=false
+autohide=true
 autohide-in-fullscreen=true
-intellihide=false
-intellihide-mode='MAXIMIZED_WINDOWS'
+intellihide=true
+intellihide-mode='ALL_WINDOWS'
+show-favorites=false
+show-running=true
+show-show-apps-button=true
 dash-max-icon-size=40
 transparency-mode='FIXED'
 custom-background-color=true

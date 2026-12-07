@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import os
@@ -104,18 +105,22 @@ BG_XML = (
 SETTINGS_POSTINST = ROOT / "packages" / "nido-desktop-settings" / "DEBIAN" / "postinst"
 HOOK_0100 = ROOT / "iso-builder" / "config" / "hooks" / "live" / "0100-nido-gnome-setup.hook.chroot"
 HOOK_0110 = ROOT / "iso-builder" / "config" / "hooks" / "live" / "0110-nido-minimal-prune.hook.chroot"
+HOOK_0900 = ROOT / "iso-builder" / "config" / "hooks" / "live" / "0900-nido-plymouth.hook.chroot"
 
 EXPECTED_JS_FILES = {
     "aiStateModel.js",
+    "bottomStage.js",
     "compat.js",
     "ecosystemIndicators.js",
     "extension.js",
     "nidoMenu.js",
     "quickBar.js",
     "quickSettings.js",
+    "stageModel.js",
 }
 EXPECTED_SCHEMA_KEYS = {
     "bar-style",
+    "bottom-bar-style",
     "enable-blur",
     "show-workspace-dots",
     "show-quick-bar-button",
@@ -215,6 +220,7 @@ def test_metadata_and_js_contracts() -> None:
         "removeKeybinding",
         "quickbar-shortcut",
         "addExternalIndicator",
+        "NidoBottomStage",
         "releaseNidoBoxOwnership()",
     ):
         assert token in ext_src, f"extension.js missing expected contract token: {token}"
@@ -232,6 +238,8 @@ def test_metadata_and_js_contracts() -> None:
         "NidoBoxIndicator must dispatch verified nidobox-tray actions, not guessed CLI flags"
     )
     assert "GLib.source_remove(this._pollId)" in ind_src, "NidoBoxIndicator must clean up poll timer"
+    for req_dedup in ("com.nidoholdings.nidobox", "_suppressDuplicateAppIndicators", "_restoreSuppressedAppIndicators"):
+        assert req_dedup in ind_src, f"NidoBoxIndicator must suppress/restore duplicate vendor SNI icon ({req_dedup})"
 
     qs_src = (EXT_DIR / "quickSettings.js").read_text(encoding="utf-8")
     assert "mapAiStateToUi" in qs_src and "queryAiStateAsync" in qs_src and "setAiEnabledAsync" in qs_src
@@ -243,17 +251,132 @@ def test_metadata_and_js_contracts() -> None:
             f"nidoMenu.js must NOT duplicate Quick Settings control: {forbidden_dup}"
         )
     assert "openNidoHub('apps')" in menu_src
+    for forbidden_box in ("nidobox-symbolic", "runNidoBoxTrayAction", "'NidoBox'"):
+        assert forbidden_box not in menu_src, (
+            f"nidoMenu.js must NOT duplicate top-bar NidoBox indicator: {forbidden_box}"
+        )
+    for req_app in ("org.gnome.Geary.desktop", "firefox.desktop", "org.gnome.Nautilus.desktop"):
+        assert req_app in menu_src, f"nidoMenu.js must launch {req_app} since bottom bar is unpinned"
+    assert "showApps" in menu_src, "nidoMenu.js footer must expose All Apps grid launcher"
+
+    bs_src = (EXT_DIR / "bottomStage.js").read_text(encoding="utf-8")
+    for req_tok in (
+        "buildStageSnapshot",
+        "computeCycleTargetId",
+        "computePopoverX",
+        "doesWindowOverlapStage",
+        "addChrome",
+        "removeChrome",
+        "dashtodockContainer",
+        "GLib.source_remove(this._rebuildTimerId)",
+        "GLib.source_remove(this._dodgeTimerId)",
+        "nido-stage-shelf",
+    ):
+        assert req_tok in bs_src, f"bottomStage.js missing required contract token: {req_tok}"
 
     qb_src = (EXT_DIR / "quickBar.js").read_text(encoding="utf-8")
     assert "primaryMonitor" in qb_src and "set_style(" in qb_src, (
         "quickBar.js must compute dynamic px width from primaryMonitor instead of CSS percentages"
     )
+    assert "captured-event" in qb_src and "_disconnectOutsideClick" in qb_src, (
+        "quickBar.js must close when clicking outside dialogLayout and clean up stage captured-event"
+    )
+    assert "shellReactive: false" in qb_src, "quickBar.js ModalDialog should use shellReactive: false for backdrop dismiss"
 
     # Accessibility: accessible_name across interactive widgets
-    for fname in ("nidoMenu.js", "quickBar.js", "ecosystemIndicators.js", "quickSettings.js"):
+    for fname in ("nidoMenu.js", "quickBar.js", "ecosystemIndicators.js", "quickSettings.js", "bottomStage.js"):
         assert "accessible_name" in (EXT_DIR / fname).read_text(encoding="utf-8"), (
             f"{fname} missing accessible_name on interactive controls"
         )
+
+    # Functional Node.js ESM verification of pure stageModel.js
+    if node_bin:
+        with tempfile.TemporaryDirectory(prefix="nido-stage-model-") as td:
+            mjs_path = Path(td) / "stageModel.mjs"
+            mjs_path.write_text((EXT_DIR / "stageModel.js").read_text(encoding="utf-8"), encoding="utf-8")
+            driver = Path(td) / "run.mjs"
+            driver.write_text(
+                """
+import assert from 'node:assert/strict';
+import {
+  buildStageSnapshot,
+  clipLabel,
+  computeCycleTargetId,
+  computePopoverX,
+  doesWindowOverlapStage,
+  extractContextSubtitle,
+  normalizeBottomBarStyle,
+  shortAppName,
+} from './stageModel.mjs';
+
+assert.equal(normalizeBottomBarStyle('stage-capsule'), 'stage-capsule');
+assert.equal(normalizeBottomBarStyle('focus-rail'), 'focus-rail');
+assert.equal(normalizeBottomBarStyle('classic-dock'), 'classic-dock');
+assert.equal(normalizeBottomBarStyle('unknown'), 'stage-capsule');
+
+assert.equal(clipLabel('Short', 10), 'Short');
+assert.equal(clipLabel('Very long title text here', 10).length <= 10, true);
+assert.equal(shortAppName('NidoHub — Trung tâm điều khiển', 18), 'NidoHub');
+assert.equal(extractContextSubtitle('NidoHub — Trung tâm điều khiển', 'NidoHub', 24), '');
+assert.equal(extractContextSubtitle('NidoOffice', 'Bao-cao-Q4.docx — NidoOffice', 24), 'Bao-cao-Q4.docx');
+assert.equal(extractContextSubtitle('Firefox', 'Firefox', 24), '');
+
+// Empty state
+const empty = buildStageSnapshot([], 0, null, new Map());
+assert.equal(empty.mode, 'empty');
+assert.equal(empty.currentApps.length, 0);
+assert.equal(empty.otherWorkspaceApps.length, 0);
+
+// Stable order across focus switches + multi-window grouping + cross-workspace ghosts + skipTaskbar filter
+const order = new Map();
+const wins = [
+  {id: 1, appId: 'firefox.desktop', appName: 'Firefox', title: 'Docs — Firefox', workspaceIndex: 0, minimized: false, urgent: false, userTime: 100, isNormal: true},
+  {id: 2, appId: 'org.gnome.Geary.desktop', appName: 'Geary', title: 'Inbox — Geary', workspaceIndex: 0, minimized: true, urgent: false, userTime: 90, isNormal: true},
+  {id: 3, appId: 'firefox.desktop', appName: 'Firefox', title: 'NidoOS — Firefox', workspaceIndex: 0, minimized: false, urgent: false, userTime: 120, isNormal: true},
+  {id: 4, appId: 'nidooffice.desktop', appName: 'NidoOffice', title: 'Plan.docx — NidoOffice', workspaceIndex: 1, minimized: false, urgent: true, userTime: 80, isNormal: true},
+  {id: 5, appId: 'firefox.desktop', appName: 'Firefox', title: 'Other WS — Firefox', workspaceIndex: 2, minimized: false, urgent: false, userTime: 50, isNormal: true},
+  {id: 6, appId: 'skip.desktop', appName: 'Skip', title: 'Overlay', workspaceIndex: 0, minimized: false, urgent: false, userTime: 200, isNormal: true, skipTaskbar: true},
+];
+const s1 = buildStageSnapshot(wins, 0, 1, order);
+assert.equal(s1.mode, 'active');
+assert.deepEqual(s1.currentApps.map(a => a.appId), ['firefox.desktop', 'org.gnome.Geary.desktop']);
+assert.equal(s1.currentApps[0].windowCount, 2);
+assert.equal(s1.currentApps[0].isFocused, true);
+assert.equal(s1.currentApps[0].contextHint, 'Docs');
+assert.equal(s1.currentApps[1].allMinimized, true);
+// Firefox already on active WS must not duplicate in ghost list; only NidoOffice appears
+assert.deepEqual(s1.otherWorkspaceApps.map(a => a.appId), ['nidooffice.desktop']);
+assert.equal(s1.otherWorkspaceApps[0].workspaceIndex, 1);
+assert.equal(s1.otherWorkspaceApps[0].hasUrgent, true);
+
+// Changing focus to Geary keeps chip order stable (no jumping!)
+const s2 = buildStageSnapshot(wins, 0, 2, order);
+assert.deepEqual(s2.currentApps.map(a => a.appId), ['firefox.desktop', 'org.gnome.Geary.desktop']);
+assert.equal(s2.currentApps[1].isFocused, true);
+
+// Ghost-only workspace
+const sGhost = buildStageSnapshot([wins[3]], 0, null, order);
+assert.equal(sGhost.mode, 'ghost-only');
+assert.equal(sGhost.otherWorkspaceApps.length, 1);
+
+// Scroll cycling wraps cleanly
+assert.equal(computeCycleTargetId(['1', '3', '2'], '1', 1), '3');
+assert.equal(computeCycleTargetId(['1', '3', '2'], '1', -1), '2');
+assert.equal(computeCycleTargetId(['1', '3', '2'], '2', 1), '1');
+assert.equal(computeCycleTargetId([], '1', 1), null);
+
+// Overlap detection & horizontal popover clamp
+assert.equal(doesWindowOverlapStage({x: 400, y: 500, width: 400, height: 220}, {x: 500, y: 670, width: 280, height: 48}), true);
+assert.equal(doesWindowOverlapStage({x: 100, y: 100, width: 400, height: 300}, {x: 500, y: 670, width: 280, height: 48}), false);
+assert.equal(computePopoverX(20, 300, 0, 1280, 12), 12);
+assert.equal(computePopoverX(1270, 300, 0, 1280, 12), 968);
+assert.equal(computePopoverX(640, 300, 0, 1280, 12), 490);
+console.log('stageModel OK');
+""",
+                encoding="utf-8",
+            )
+            res = subprocess.run([node_bin, str(driver)], capture_output=True, text=True, check=False)
+            assert res.returncode == 0, f"stageModel unit tests failed:\n{res.stderr or res.stdout}"
 
 
 def test_gsettings_schema_and_defaults() -> None:
@@ -269,6 +392,9 @@ def test_gsettings_schema_and_defaults() -> None:
     for el in schema_el.findall("key"):
         key_defaults[el.attrib.get("name")] = (el.findtext("default") or "").strip()
     assert set(key_defaults.keys()) == EXPECTED_SCHEMA_KEYS, key_defaults
+    assert key_defaults["bottom-bar-style"] == "'stage-capsule'", (
+        f"bottom-bar-style must default to 'stage-capsule', got {key_defaults['bottom-bar-style']}"
+    )
     assert key_defaults["show-nidobox-pill"] == "true", "show-nidobox-pill must default true (unified indicator)"
     assert key_defaults["show-senboard-chip"] == "false", "show-senboard-chip must default false (single keyboard indicator)"
 
@@ -297,6 +423,27 @@ def test_gsettings_schema_and_defaults() -> None:
                 )
     assert "show-nidobox-pill=true" in dconf_txt
     assert "show-senboard-chip=false" in dconf_txt
+    assert "bottom-bar-style='stage-capsule'" in dconf_txt
+    assert "favorite-apps=@as []" in dconf_txt
+    assert not re.search(r"^\s*[a-zA-Z0-9_-]+\s*=\s*\[\s*\]\s*$", dconf_txt, re.MULTILINE), (
+        "dconf keyfiles require typed GVariant empty arrays (e.g. @as []), never bare []"
+    )
+    dconf_bin = shutil.which("dconf")
+    if dconf_bin:
+        with tempfile.TemporaryDirectory(prefix="nido-dconf-") as td_dc:
+            res_dc = subprocess.run(
+                [dconf_bin, "compile", str(Path(td_dc) / "local"), str(DCONF_DEFAULTS.parent)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert res_dc.returncode == 0, f"dconf compile failed:\n{res_dc.stderr or res_dc.stdout}"
+    assert "show-favorites=false" in dconf_txt
+    assert "show-running=true" in dconf_txt
+    assert "show-show-apps-button=true" in dconf_txt, (
+        "Fallback dash-to-dock must keep show-show-apps-button=true so disabling nido-shell keeps App Grid reachable"
+    )
+    assert "dock-fixed=false" in dconf_txt
     assert "wallpaper-light.png" in dconf_txt
     assert "wallpaper.png" in dconf_txt
 
@@ -404,6 +551,7 @@ def test_nidohub_appearance_and_extension_preservation() -> None:
         ("org.gnome.shell", "disabled-extensions"): "['nido-shell@nidoholdings.com', 'old@other.org']",
         ("org.gnome.desktop.interface", "color-scheme"): "'default'",
         ("org.nidoholdings.shell", "bar-style"): "'solid'",
+        ("org.nidoholdings.shell", "bottom-bar-style"): "'focus-rail'",
         ("org.nidoholdings.shell", "enable-blur"): "true",
         ("org.nidoholdings.shell", "show-workspace-dots"): "false",
         ("org.gnome.desktop.input-sources", "mru-sources"): "[('ibus', 'nido-vielotus-vni'), ('ibus', 'nido-vielotus'), ('xkb', 'us')]",
@@ -436,6 +584,7 @@ def test_nidohub_appearance_and_extension_preservation() -> None:
     prefs = mod.read_shell_ui_prefs(runner=fake_runner)
     assert prefs["color_scheme"] == "default"
     assert prefs["bar_style"] == "solid"
+    assert prefs["bottom_bar_style"] == "focus-rail"
     assert prefs["enable-blur"] is True
     assert prefs["show-workspace-dots"] is False
     assert prefs["show-nidobox-pill"] is True
@@ -447,6 +596,11 @@ def test_nidohub_appearance_and_extension_preservation() -> None:
         "NidoHub Appearance UI must not expose experimental Shell opt-in / duplicate restore controls"
     )
     assert "(Thử nghiệm)" not in app_src, "Remove stale experimental labels from NidoHub Appearance UI"
+
+    assert mod.apply_shell_ui_pref("bottom-bar-style", "classic-dock", runner=fake_runner) is True
+    assert store[("org.nidoholdings.shell", "bottom-bar-style")] == "classic-dock"
+    assert mod.apply_shell_ui_pref("bottom-bar-style", "invalid", runner=fake_runner) is True
+    assert store[("org.nidoholdings.shell", "bottom-bar-style")] == "stage-capsule"
 
     assert mod.apply_shell_ui_pref("senboard_mode", "telex", runner=fake_runner) is True
     new_mru = store[("org.gnome.desktop.input-sources", "mru-sources")]
@@ -477,13 +631,36 @@ def test_wallpapers_and_symbolic_icons() -> None:
 
     assert dark_path.read_bytes() != slate_dark_path.read_bytes(), "Slate wallpaper must differ from Jade"
 
+    # Validate 2 curated QHD (2560x1440) adaptive nature wallpaper pairs (optimized progressive JPEG)
+    halong_dark = BG_DIR / "wallpaper-halong.jpg"
+    halong_light = BG_DIR / "wallpaper-halong-light.jpg"
+    highlands_dark = BG_DIR / "wallpaper-highlands.jpg"
+    highlands_light = BG_DIR / "wallpaper-highlands-light.jpg"
+    for d_p, l_p in ((halong_dark, halong_light), (highlands_dark, highlands_light)):
+        assert d_p.is_file(), f"Missing nature dark wallpaper {d_p}"
+        assert l_p.is_file(), f"Missing nature light wallpaper {l_p}"
+        assert d_p.stat().st_size < 700_000, f"{d_p.name} not optimized ({d_p.stat().st_size} bytes)"
+        assert l_p.stat().st_size < 700_000, f"{l_p.name} not optimized ({l_p.stat().st_size} bytes)"
+        with Image.open(d_p) as d_img:
+            assert d_img.size == (2560, 1440) and d_img.mode == "RGB"
+            assert d_img.info.get("progressive") is not None, f"{d_p.name} should be progressive JPEG"
+            d_luma = ImageStat.Stat(d_img.convert("L")).mean[0]
+            d_top = ImageStat.Stat(d_img.crop((0, 0, 2560, 96)).convert("L")).mean[0]
+        with Image.open(l_p) as l_img:
+            assert l_img.size == (2560, 1440) and l_img.mode == "RGB"
+            assert l_img.info.get("progressive") is not None, f"{l_p.name} should be progressive JPEG"
+            l_luma = ImageStat.Stat(l_img.convert("L")).mean[0]
+        assert d_luma < 95 and d_top < 85, f"{d_p.name} dark tone too bright (mean={d_luma:.1f}, top={d_top:.1f})"
+        assert l_luma > 145, f"{l_p.name} light tone too dark (mean={l_luma:.1f})"
+        assert l_luma - d_luma > 70, f"{d_p.name}/{l_p.name} day-night contrast too narrow"
+
     # Validate NidoOS-only GNOME background properties XML catalog
     assert BG_XML.is_file(), f"Missing {BG_XML}"
     xml_tree = ET.parse(BG_XML)
     xml_root = xml_tree.getroot()
     assert xml_root.tag == "wallpapers"
     wp_entries = xml_root.findall("wallpaper")
-    assert len(wp_entries) == 2, f"Expected 2 adaptive NidoOS wallpapers, got {len(wp_entries)}"
+    assert len(wp_entries) == 4, f"Expected 4 adaptive NidoOS wallpapers (2 silk + 2 nature), got {len(wp_entries)}"
     referenced = set()
     for wp in wp_entries:
         fn = (wp.findtext("filename") or "").strip()
@@ -497,16 +674,33 @@ def test_wallpapers_and_symbolic_icons() -> None:
         "wallpaper-light.png",
         "wallpaper-slate.png",
         "wallpaper-slate-light.png",
+        "wallpaper-halong.jpg",
+        "wallpaper-halong-light.jpg",
+        "wallpaper-highlands.jpg",
+        "wallpaper-highlands-light.jpg",
     }, referenced
 
-    # Ensure Ubuntu wallpaper catalogs & /etc/issue are diverted cleanly (never purge ubuntu-wallpapers!)
+    # Ensure Ubuntu wallpaper catalogs, /etc/issue & Settings -> About distributor logos (.svg/.png) are diverted cleanly
     postinst_txt = SETTINGS_POSTINST.read_text(encoding="utf-8")
     h0100_txt = HOOK_0100.read_text(encoding="utf-8")
     h0110_txt = HOOK_0110.read_text(encoding="utf-8")
+    h0900_txt = HOOK_0900.read_text(encoding="utf-8")
     assert "nidoos-wallpapers.xml" in postinst_txt and "/var/lib/ubuntu-nido/disabled/bg-" in postinst_txt
     assert "nidoos-wallpapers.xml" in h0110_txt and "/var/lib/ubuntu-nido/disabled/bg-" in h0110_txt
     assert "/etc/issue" in postinst_txt and "/etc/issue.net" in postinst_txt
     assert "/etc/issue" in h0100_txt and "/etc/issue.net" in h0100_txt
+    for about_logo in (
+        "/usr/share/pixmaps/ubuntu-logo-text.svg",
+        "/usr/share/pixmaps/ubuntu-logo-text-dark.svg",
+        "/usr/share/pixmaps/ubuntu-logo-text.png",
+        "/usr/share/pixmaps/ubuntu-logo-text-dark.png",
+        "distributor-logo.svg",
+    ):
+        assert about_logo in postinst_txt, f"postinst missing Settings -> About logo diversion for {about_logo}"
+        assert about_logo in h0900_txt, f"0900 hook missing Settings -> About logo diversion for {about_logo}"
+    assert "gnome-ubuntu-certified-panel.desktop" in postinst_txt
+    assert "gnome-ubuntu-certified-panel.desktop" in h0110_txt
+    assert "systemd-hostnamed.service" in postinst_txt
     assert "'ubuntu-wallpapers'" not in h0110_txt, (
         "NEVER purge ubuntu-wallpapers in 0110 (gnome-shell hard-Depends on it)"
     )
@@ -528,6 +722,266 @@ def test_wallpapers_and_symbolic_icons() -> None:
             for p in (hicolor / "scalable" / subdir).glob("*.svg"):
                 txt = p.read_text(encoding="utf-8")
                 assert "<svg" in txt and "</svg>" in txt, f"Invalid SVG: {p}"
+        pix = Path(td) / "pixmaps"
+        pix_written = gen_mod.generate_desktop_pixmaps(pix)
+        assert {p.name for p in pix_written} == {
+            "nidoos-logo.png",
+            "nidoos-logo-text.svg",
+            "nidoos-logo-text-dark.svg",
+            "nidoos-logo-text.png",
+            "nidoos-logo-text-dark.png",
+        }
+        with Image.open(pix / "nidoos-logo-text-dark.png") as wm_im:
+            assert wm_im.size == (360, 120) and wm_im.mode == "RGBA"
+        with Image.open(pix / "nidoos-logo-text.png") as wm_l:
+            assert wm_l.size == (360, 120) and wm_l.mode == "RGBA"
+
+
+def _extract_postinst_divert_helpers() -> str:
+    txt = SETTINGS_POSTINST.read_text(encoding="utf-8")
+    begin = "# --- NIDO_DIVERT_HELPERS_BEGIN ---"
+    end = "# --- NIDO_DIVERT_HELPERS_END ---"
+    assert begin in txt and end in txt, "postinst missing NIDO_DIVERT_HELPERS markers"
+    return txt[txt.index(begin) : txt.index(end) + len(end)]
+
+
+def test_postinst_dpkg_divert_safety() -> None:
+    """P1 regression: never delete or overwrite originals when dpkg-divert fails, conflicts, or lacks a backup."""
+    helpers = _extract_postinst_divert_helpers()
+    for hook in (
+        ROOT / "iso-builder/config/hooks/live/0100-nido-gnome-setup.hook.chroot",
+        HOOK_0110,
+        ROOT / "iso-builder/config/hooks/live/0150-vielotus-im.hook.chroot",
+        HOOK_0900,
+    ):
+        htxt = hook.read_text(encoding="utf-8")
+        assert "dpkg-divert --truename" in htxt, f"{hook.name} must use locale-independent dpkg-divert --truename"
+        assert "dpkg-divert --local --rename --add" not in htxt or "if ! err=" in htxt, (
+            f"{hook.name} must check dpkg-divert exit status"
+        )
+        assert not re.search(r"dpkg-divert[^\n]*(--add|--remove)[^\n]*\|\|\s*true", htxt), (
+            f"{hook.name} must never swallow dpkg-divert --add/--remove failures with || true"
+        )
+
+    postinst_txt = SETTINGS_POSTINST.read_text(encoding="utf-8")
+    assert "dpkg-divert --truename" in postinst_txt
+    assert not re.search(r"dpkg-divert[^\n]*(--add|--remove)[^\n]*\|\|\s*true", postinst_txt), (
+        "postinst must never ignore dpkg-divert --add/--remove errors with || true"
+    )
+
+    # Stateful stub dpkg-divert supporting normal add/rename/no-rename, forced failure,
+    # broken silent no-op rename, and conflicting third-party diversion lookup.
+    stub_src = """#!/usr/bin/env python3
+import json, os, shutil, sys
+from pathlib import Path
+
+db_path = Path(os.environ["STUB_DIVERT_DB"])
+mode = os.environ.get("STUB_DIVERT_MODE", "ok")
+db = json.loads(db_path.read_text()) if db_path.exists() else {}
+args = sys.argv[1:]
+
+if "--truename" in args:
+    if mode == "empty_truename":
+        sys.exit(1)
+    dst = args[args.index("--truename") + 1]
+    print(db.get(dst, dst))
+    sys.exit(0)
+
+if "--add" in args:
+    if mode == "fail_add":
+        print("dpkg-divert: error: simulated lock/permission failure", file=sys.stderr)
+        sys.exit(2)
+    dst = args[args.index("--add") + 1]
+    div = args[args.index("--divert") + 1] if "--divert" in args else f"{dst}.distrib"
+    if dst in db and db[dst] != div:
+        print(f"dpkg-divert: error: '{dst}' clashes with '{db[dst]}'", file=sys.stderr)
+        sys.exit(2)
+    rename = "--rename" in args and "--no-rename" not in args
+    if rename and mode != "broken_rename" and (os.path.lexists(dst)):
+        if os.path.lexists(div):
+            print(f"dpkg-divert: error: target '{div}' already exists", file=sys.stderr)
+            sys.exit(2)
+        os.makedirs(os.path.dirname(div), exist_ok=True)
+        shutil.move(dst, div)
+    db[dst] = div
+    db_path.write_text(json.dumps(db))
+    sys.exit(0)
+
+if "--remove" in args:
+    dst = args[args.index("--remove") + 1]
+    div = db.pop(dst, None)
+    if div and "--rename" in args and os.path.lexists(div) and not os.path.lexists(dst):
+        shutil.move(div, dst)
+    db_path.write_text(json.dumps(db))
+    sys.exit(0)
+
+sys.exit(1)
+"""
+    with tempfile.TemporaryDirectory(prefix="nido-divert-test-") as td:
+        tdir = Path(td)
+        bin_dir = tdir / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "dpkg-divert"
+        stub.write_text(stub_src, encoding="utf-8")
+        stub.chmod(0o755)
+        helper_sh = tdir / "helpers.sh"
+        helper_sh.write_text(helpers + "\n", encoding="utf-8")
+        db_file = tdir / "diverts.json"
+        disabled_dir = tdir / "disabled"
+        disabled_dir.mkdir()
+
+        def run_sh(cmd: str, mode: str = "ok") -> subprocess.CompletedProcess[str]:
+            env = os.environ.copy()
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            env["STUB_DIVERT_DB"] = str(db_file)
+            env["STUB_DIVERT_MODE"] = mode
+            env["NIDO_DISABLED_DIR"] = str(disabled_dir)
+            return subprocess.run(
+                ["sh", "-eu", "-c", f'. "{helper_sh}"\n{cmd}'],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        # 1. Normal _nido_divert_disable moves original to backup and hides target
+        cat_ok = tdir / "ubuntu-wallpapers.xml"
+        cat_ok.write_text("<wallpapers>orig</wallpapers>", encoding="utf-8")
+        cat_ok_div = disabled_dir / "bg-ubuntu-wallpapers.xml"
+        r1 = run_sh(f'_nido_divert_disable "{cat_ok}" "{cat_ok_div}"')
+        assert r1.returncode == 0, r1.stderr
+        assert not cat_ok.exists()
+        assert cat_ok_div.read_text(encoding="utf-8") == "<wallpapers>orig</wallpapers>"
+
+        # 2. Failed dpkg-divert --add MUST preserve original wallpaper catalog untouched
+        cat_fail = tdir / "jammy-wallpapers.xml"
+        cat_fail.write_text("<wallpapers>keep-me</wallpapers>", encoding="utf-8")
+        cat_fail_div = disabled_dir / "bg-jammy-wallpapers.xml"
+        r2 = run_sh(f'_nido_divert_disable "{cat_fail}" "{cat_fail_div}"', mode="fail_add")
+        assert r2.returncode != 0
+        assert cat_fail.read_text(encoding="utf-8") == "<wallpapers>keep-me</wallpapers>"
+        assert "WARNING:" in r2.stderr and "dpkg-divert failed" in r2.stderr
+
+        # 3. Conflicting foreign diversion MUST preserve original wallpaper catalog untouched
+        cat_conf = tdir / "resolute-wallpapers.xml"
+        cat_conf.write_text("<wallpapers>foreign</wallpapers>", encoding="utf-8")
+        db_data = json.loads(db_file.read_text())
+        db_data[str(cat_conf)] = str(tdir / "other-pkg.xml.divert")
+        db_file.write_text(json.dumps(db_data))
+        r3 = run_sh(f'_nido_divert_disable "{cat_conf}" "{disabled_dir / "bg-resolute.xml"}"')
+        assert r3.returncode != 0
+        assert cat_conf.read_text(encoding="utf-8") == "<wallpapers>foreign</wallpapers>"
+        assert "conflicting dpkg-divert target" in r3.stderr
+
+        # 4. Broken silent rename (diversion recorded, backup missing) MUST NOT rm -f original
+        cat_brk = tdir / "broken-wallpapers.xml"
+        cat_brk.write_text("<wallpapers>must-survive</wallpapers>", encoding="utf-8")
+        r4 = run_sh(f'_nido_divert_disable "{cat_brk}" "{disabled_dir / "bg-broken.xml"}"', mode="broken_rename")
+        assert r4.returncode != 0
+        assert cat_brk.read_text(encoding="utf-8") == "<wallpapers>must-survive</wallpapers>"
+        assert "missing after rename" in r4.stderr
+
+        # 5. _nido_divert_brand failure preserves original logo; success replaces atomically with backup
+        nido_logo = tdir / "nidoos-logo-text.svg"
+        nido_logo.write_text("<svg>NidoOS</svg>", encoding="utf-8")
+        ub_logo = tdir / "ubuntu-logo-text.svg"
+        ub_logo.write_text("<svg>Ubuntu</svg>", encoding="utf-8")
+        r5a = run_sh(f'_nido_divert_brand "{nido_logo}" "{ub_logo}" "ubuntu-logo-text.svg" 1', mode="fail_add")
+        assert r5a.returncode != 0
+        assert ub_logo.read_text(encoding="utf-8") == "<svg>Ubuntu</svg>"
+        r5b = run_sh(f'_nido_divert_brand "{nido_logo}" "{ub_logo}" "ubuntu-logo-text.svg" 1', mode="ok")
+        assert r5b.returncode == 0, r5b.stderr
+        assert ub_logo.read_text(encoding="utf-8") == "<svg>NidoOS</svg>"
+        assert (disabled_dir / "brand-ubuntu-logo-text.svg").read_text(encoding="utf-8") == "<svg>Ubuntu</svg>"
+
+        # 6. _nido_divert_brand honors existing ISO-hook `.distrib` diversion & updates cleanly
+        ub_ply = tdir / "plymouth-ubuntu-logo.png"
+        ub_ply_dist = tdir / "plymouth-ubuntu-logo.png.distrib"
+        ub_ply_dist.write_bytes(b"ORIG_PNG")
+        ub_ply.write_bytes(b"OLD_NIDO_PNG")
+        db_data = json.loads(db_file.read_text())
+        db_data[str(ub_ply)] = str(ub_ply_dist)
+        db_file.write_text(json.dumps(db_data))
+        r6 = run_sh(f'_nido_divert_brand "{nido_logo}" "{ub_ply}" "plymouth-ubuntu-logo.png" 1')
+        assert r6.returncode == 0, r6.stderr
+        assert ub_ply.read_text(encoding="utf-8") == "<svg>NidoOS</svg>"
+        assert ub_ply_dist.read_bytes() == b"ORIG_PNG"
+
+        # 7. _nido_divert_brand refuses to overwrite when foreign third-party diversion exists
+        ub_for = tdir / "foreign-logo.svg"
+        ub_for.write_text("<svg>Vendor</svg>", encoding="utf-8")
+        db_data = json.loads(db_file.read_text())
+        db_data[str(ub_for)] = str(tdir / "vendor.svg.keep")
+        db_file.write_text(json.dumps(db_data))
+        r7 = run_sh(f'_nido_divert_brand "{nido_logo}" "{ub_for}" "foreign-logo.svg" 1')
+        assert r7.returncode != 0
+        assert ub_for.read_text(encoding="utf-8") == "<svg>Vendor</svg>"
+
+        # 8. _nido_divert_brand with always=1 when upstream absent originally: records .absent & allows upgrade
+        ub_abs = tdir / "ubuntu-logo-text.png"
+        r8a = run_sh(f'_nido_divert_brand "{nido_logo}" "{ub_abs}" "ubuntu-logo-text.png" 1')
+        assert r8a.returncode == 0, r8a.stderr
+        assert ub_abs.read_text(encoding="utf-8") == "<svg>NidoOS</svg>"
+        assert (disabled_dir / "brand-ubuntu-logo-text.png.absent").is_file()
+        nido_logo_v2 = tdir / "nidoos-logo-text-v2.svg"
+        nido_logo_v2.write_text("<svg>NidoOS-v2</svg>", encoding="utf-8")
+        r8b = run_sh(f'_nido_divert_brand "{nido_logo_v2}" "{ub_abs}" "ubuntu-logo-text.png" 1')
+        assert r8b.returncode == 0, r8b.stderr
+        assert ub_abs.read_text(encoding="utf-8") == "<svg>NidoOS-v2</svg>"
+
+
+def test_polling_backoff_and_timeout_contracts() -> None:
+    """Verify compat.js enforces subprocess timeout + force_exit and NidoBoxIndicator avoids fixed 5s polling."""
+    compat_txt = (EXT_DIR / "compat.js").read_text(encoding="utf-8")
+    assert "DEFAULT_COMMAND_TIMEOUT_MS" in compat_txt
+    assert "timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS" in compat_txt
+    assert "force_exit" in compat_txt
+    assert "childCancellable" in compat_txt
+    assert "GLib.source_remove(timeoutId)" in compat_txt
+    assert "exitCode: 124" in compat_txt
+
+    eco_txt = (EXT_DIR / "ecosystemIndicators.js").read_text(encoding="utf-8")
+    assert "NIDOBOX_POLL_ACTIVE_SEC = 5" in eco_txt
+    assert "NIDOBOX_POLL_IDLE_SEC = 30" in eco_txt
+    assert "NIDOBOX_POLL_BACKOFF_SEC = 60" in eco_txt
+    assert "this._refreshInFlight" in eco_txt
+    assert "this._consecutiveFailures" in eco_txt
+    assert "this._scheduleNextPoll()" in eco_txt
+    assert "_statusSignature(" in eco_txt
+    assert "timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5," not in eco_txt, (
+        "NidoBoxIndicator must use adaptive polling instead of unconditional 5s GLib.SOURCE_CONTINUE timer"
+    )
+
+
+def test_wallpaper_provenance_and_fail_fast() -> None:
+    """Verify all 4 QHD nature wallpapers are recorded with matching SHA-256 digests and fail fast when missing."""
+    prov_txt = (ROOT / "THIRD_PARTY_PROVENANCE.md").read_text(encoding="utf-8")
+    gen_script = ROOT / "branding" / "generate-assets.py"
+    spec = importlib.util.spec_from_file_location("nido_gen_assets_prov", gen_script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    wp_dir = ROOT / "branding" / "wallpapers"
+    for fname in mod.NATURE_WALLPAPER_FILES:
+        fpath = wp_dir / fname
+        assert fpath.is_file(), f"Missing tracked wallpaper source: {fpath}"
+        digest = hashlib.sha256(fpath.read_bytes()).hexdigest()
+        assert f"branding/wallpapers/{fname}" in prov_txt, f"THIRD_PARTY_PROVENANCE.md missing {fname}"
+        assert digest in prov_txt, f"THIRD_PARTY_PROVENANCE.md SHA-256 mismatch for {fname}: expected {digest}"
+
+    orig_dir = mod.NATURE_WALLPAPERS_DIR
+    with tempfile.TemporaryDirectory(prefix="nido-wp-missing-") as td:
+        mod.NATURE_WALLPAPERS_DIR = Path(td)
+        try:
+            raised = False
+            try:
+                mod.generate_all(Path(td) / "out")
+            except FileNotFoundError:
+                raised = True
+            assert raised, "generate_all() must raise FileNotFoundError when branding/wallpapers/*.jpg is missing"
+        finally:
+            mod.NATURE_WALLPAPERS_DIR = orig_dir
 
 
 def main() -> int:
@@ -537,7 +991,10 @@ def main() -> int:
     test_nidobox_tray_contract_and_recovery()
     test_nidohub_appearance_and_extension_preservation()
     test_wallpapers_and_symbolic_icons()
-    print("OK: Nido Calm Shell contracts, default-on layout, zero-% CSS, deduplication, tray handover, NidoOS wallpapers & branding hygiene verified.")
+    test_postinst_dpkg_divert_safety()
+    test_polling_backoff_and_timeout_contracts()
+    test_wallpaper_provenance_and_fail_fast()
+    print("OK: Nido Calm Shell contracts, dpkg-divert P1 safety, adaptive polling, wallpaper provenance, default-on layout, zero-% CSS, deduplication, tray handover & branding hygiene verified.")
     return 0
 
 

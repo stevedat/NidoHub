@@ -10,6 +10,16 @@
       <summary>Top bar visual layout</summary>
       <description>Render the top bar as three floating frosted pills or a unified solid bar.</description>
     </key>
+    <key name="bottom-bar-style" type="s">
+      <choices>
+        <choice value="stage-capsule"/>
+        <choice value="focus-rail"/>
+        <choice value="classic-dock"/>
+      </choices>
+      <default>'stage-capsule'</default>
+      <summary>Bottom active-app bar layout</summary>
+      <description>Render open/active apps as a morphing Stage Capsule (default, hides to a slim handle when empty), an ultra-slim Focus Rail, or the classic unpinned dock.</description>
+    </key>
     <key name="enable-blur" type="b">
       <default>false</default>
       <summary>Enable frosted backdrop blur</summary>

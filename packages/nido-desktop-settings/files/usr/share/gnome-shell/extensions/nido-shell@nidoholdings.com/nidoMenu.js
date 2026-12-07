@@ -2,14 +2,15 @@ import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
     createSymbolicIcon,
+    launchDesktopApp,
     launchNidoOffice,
     openNidoHub,
-    runNidoBoxTrayAction,
     tr,
     vBoxProps,
 } from './compat.js';
@@ -58,6 +59,47 @@ class NidoMenuButton extends PanelMenu.Button {
         return btn;
     }
 
+    _makeChip(iconName, fallback, label, accessibleLabel, onClick) {
+        const btn = new St.Button({
+            style_class: 'nido-mini-chip',
+            can_focus: true,
+            x_expand: true,
+            accessible_name: accessibleLabel || label,
+        });
+        const box = new St.BoxLayout({
+            style_class: 'nido-mini-chip-inner',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const ico = createSymbolicIcon(iconName, fallback, 14, 'nido-tile-icon');
+        ico.set_y_align(Clutter.ActorAlign.CENTER);
+        const lbl = new St.Label({
+            text: label,
+            style_class: 'nido-mini-chip-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        box.add_child(ico);
+        box.add_child(lbl);
+        btn.set_child(box);
+        btn.connect('clicked', () => {
+            this.menu.close();
+            onClick();
+        });
+        return btn;
+    }
+
+    _openAllAppsGrid() {
+        try {
+            if (typeof Main.overview.showApps === 'function') {
+                Main.overview.showApps();
+                return;
+            }
+            Main.overview.show();
+        } catch {
+            openNidoHub('apps');
+        }
+    }
+
     _buildMenu() {
         this.menu.removeAll();
 
@@ -69,24 +111,57 @@ class NidoMenuButton extends PanelMenu.Button {
 
         const root = new St.BoxLayout(vBoxProps({style_class: 'nido-menu-root'}));
 
-        // Nido Menu owns core Nido apps & workspace destinations only.
-        // System Settings, Lock, Log out, and Power stay solely in GNOME Quick Settings (zero duplication).
-        const tiles = [
-            ['nidoos-symbolic', 'preferences-desktop-apps-symbolic', 'NidoHub', () => openNidoHub('assistant'), true],
+        // Top-left Nido Menu owns core everyday app launches so the bottom bar stays
+        // strictly unpinned (open/active apps only). NidoBox already lives in the right
+        // top bar, and System Settings / Lock / Log out / Power stay solely in GNOME Quick Settings.
+        const heroRow = new St.BoxLayout({style_class: 'nido-tile-row'});
+        heroRow.add_child(this._makeTile(
+            'nidoos-symbolic',
+            'preferences-desktop-apps-symbolic',
+            'NidoHub',
+            () => openNidoHub('assistant'),
+            true
+        ));
+        root.add_child(heroRow);
+
+        const appTiles = [
             ['nidooffice-symbolic', 'x-office-document-symbolic', 'NidoOffice', () => launchNidoOffice(), false],
-            ['nidobox-symbolic', 'applets-screenshooter-symbolic', 'NidoBox', () => runNidoBoxTrayAction('open_nidobox'), false],
-            ['view-app-grid-symbolic', 'system-software-install-symbolic', tr('Ứng dụng', 'Apps'), () => openNidoHub('apps'), false],
-            ['preferences-desktop-appearance-symbolic', 'preferences-desktop-theme-symbolic', tr('Giao diện', 'Appearance'), () => openNidoHub('nidohub://appearance'), false],
-            ['document-revert-symbolic', 'edit-undo-symbolic', tr('Kiểm tra & khôi phục', 'Recovery'), () => openNidoHub('nidohub://recovery'), false],
+            ['mail-unread-symbolic', 'mail-send-receive-symbolic', 'Email', () => launchDesktopApp(['org.gnome.Geary.desktop'], ['geary'], 'mailto'), false],
+            ['web-browser-symbolic', 'network-workgroup-symbolic', tr('Trình duyệt', 'Browser'), () => launchDesktopApp(['firefox.desktop'], ['firefox'], 'https'), false],
+            ['system-file-manager-symbolic', 'folder-symbolic', tr('Tệp', 'Files'), () => launchDesktopApp(['org.gnome.Nautilus.desktop'], ['nautilus']), false],
         ];
 
-        for (let i = 0; i < tiles.length; i += 2) {
+        for (let i = 0; i < appTiles.length; i += 2) {
             const row = new St.BoxLayout({style_class: 'nido-tile-row'});
-            row.add_child(this._makeTile(...tiles[i]));
-            if (tiles[i + 1])
-                row.add_child(this._makeTile(...tiles[i + 1]));
+            row.add_child(this._makeTile(...appTiles[i]));
+            if (appTiles[i + 1])
+                row.add_child(this._makeTile(...appTiles[i + 1]));
             root.add_child(row);
         }
+
+        const chipRow = new St.BoxLayout({style_class: 'nido-chip-row'});
+        chipRow.add_child(this._makeChip(
+            'system-software-install-symbolic',
+            'view-app-grid-symbolic',
+            tr('Ứng dụng', 'Apps'),
+            tr('Ứng dụng', 'Apps'),
+            () => openNidoHub('apps')
+        ));
+        chipRow.add_child(this._makeChip(
+            'preferences-desktop-appearance-symbolic',
+            'preferences-desktop-theme-symbolic',
+            tr('Giao diện', 'Appearance'),
+            tr('Giao diện', 'Appearance'),
+            () => openNidoHub('nidohub://appearance')
+        ));
+        chipRow.add_child(this._makeChip(
+            'document-revert-symbolic',
+            'edit-undo-symbolic',
+            tr('Khôi phục', 'Recovery'),
+            tr('Kiểm tra & khôi phục', 'Recovery'),
+            () => openNidoHub('nidohub://recovery')
+        ));
+        root.add_child(chipRow);
 
         const footer = new St.BoxLayout({style_class: 'nido-menu-footer'});
         const brand = new St.Label({
@@ -96,6 +171,28 @@ class NidoMenuButton extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
         footer.add_child(brand);
+
+        const allAppsBtn = new St.Button({
+            style_class: 'nido-menu-allapps-btn',
+            can_focus: true,
+            accessible_name: tr('Tất cả ứng dụng', 'All apps'),
+        });
+        const allAppsBox = new St.BoxLayout({
+            style_class: 'nido-mini-chip-inner',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        allAppsBox.add_child(createSymbolicIcon('nidoos-app-grid-symbolic', 'view-app-grid-symbolic', 13, 'nido-menu-allapps-icon'));
+        allAppsBox.add_child(new St.Label({
+            text: tr('Tất cả ứng dụng', 'All apps'),
+            style_class: 'nido-menu-allapps-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        allAppsBtn.set_child(allAppsBox);
+        allAppsBtn.connect('clicked', () => {
+            this.menu.close();
+            this._openAllAppsGrid();
+        });
+        footer.add_child(allAppsBtn);
         root.add_child(footer);
 
         item.add_child(root);

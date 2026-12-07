@@ -34,8 +34,9 @@ apt-repo/
 *.pem
 *.key
 
-# Generated Local Branding PNGs & Checksums
+# Generated Local Branding Assets & Checksums
 iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/*.png
+iso-builder/config/includes.chroot/usr/share/backgrounds/ubuntu-nido/*.jpg
 iso-builder/config/includes.chroot/usr/share/grub/themes/nidoos/
 *.log
 SHA256SUMS
