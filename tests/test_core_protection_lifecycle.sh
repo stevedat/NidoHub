@@ -44,7 +44,7 @@ CORE_DEBS=(
   "${DIST_DIR}/nidoai-gateway_0.2.11_all.deb"
   "${DIST_DIR}/nidoagent-cli_0.2.13_all.deb"
   "${DIST_DIR}/nido-hub_0.3.14_all.deb"
-  "${DIST_DIR}/nido-desktop-settings_0.2.55_all.deb"
+  "${DIST_DIR}/nido-desktop-settings_0.2.56_all.deb"
   "${DIST_DIR}/nidooffice-cli_0.2.4_all.deb"
   "${VENDOR_DIR}/nido-browser-companion_0.1.5_${ARCH}.deb"
 )
@@ -62,7 +62,7 @@ echo "[PASS] 1/5 Fresh install succeeded for all 6 testable core packages (${ARC
 
 # 2. Upgrade / reinstall test (prerm MUST NOT block upgrade/reinstall)
 echo "[2/5] Reinstall / in-place upgrade test..."
-dpkg -i "${DIST_DIR}/nido-hub_0.3.14_all.deb" "${DIST_DIR}/nido-desktop-settings_0.2.55_all.deb" >/dev/null
+dpkg -i "${DIST_DIR}/nido-hub_0.3.14_all.deb" "${DIST_DIR}/nido-desktop-settings_0.2.56_all.deb" >/dev/null
 st_hub="$(dpkg-query -W -f='${Status}\n' nido-hub)"
 st_set="$(dpkg-query -W -f='${Status}\n' nido-desktop-settings)"
 if [ "$st_hub" != "install ok installed" ] || [ "$st_set" != "install ok installed" ]; then

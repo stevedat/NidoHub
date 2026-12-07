@@ -886,6 +886,70 @@ def run_nidobox_action(
     return (False, f"unknown_action:{act}")
 
 
+def _acquire_tray_lock(runtime_dir: Path | str | None = None) -> tuple[int | None, bool]:
+    """Acquire a non-blocking per-session single-instance flock for the resident tray daemon.
+
+    Uses O_CLOEXEC so GUI apps spawned by the tray never inherit the lock descriptor,
+    and avoids unlinking the lockfile on exit so concurrent openers synchronize on one inode.
+    Returns (fd, acquired). If no runtime dir exists, returns (None, True) to degrade gracefully.
+    """
+    rt_raw = str(runtime_dir) if runtime_dir is not None else (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    if not rt_raw:
+        return (None, True)
+    rt_path = Path(rt_raw)
+    if not rt_path.is_dir():
+        return (None, True)
+    lock_path = rt_path / "nidobox-tray.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
+    fd: int | None = None
+    try:
+        import errno
+        import fcntl
+
+        fd = os.open(str(lock_path), flags, 0o600)
+        try:
+            os.set_inheritable(fd, False)
+        except OSError:
+            pass
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                os.close(fd)
+                return (None, False)
+            raise
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        except OSError:
+            pass
+        return (fd, True)
+    except OSError:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        return (None, True)
+
+
+def _release_tray_lock(fd: int | None) -> None:
+    """Release the single-instance flock file descriptor without unlinking the shared inode."""
+    if fd is None:
+        return
+    try:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
 def run_tray(*, force: bool = False) -> int:
     """Start GLib D-Bus main loop and keep NidoBox resident on GNOME Top Bar."""
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
@@ -893,9 +957,14 @@ def run_tray(*, force: bool = False) -> int:
     if not _find_binary("nidobox", ("/usr/bin/nidobox", "/usr/local/bin/nidobox")):
         return 0
 
+    lock_fd, acquired = _acquire_tray_lock()
+    if not acquired:
+        return 0
+
     try:
         from gi.repository import Gio, GLib
     except Exception as exc:
+        _release_tray_lock(lock_fd)
         print(f"nidobox-tray: GLib/Gio unavailable: {exc}", file=sys.stderr)
         return 0
 
@@ -1533,6 +1602,7 @@ def run_tray(*, force: bool = False) -> int:
             except Exception:
                 pass
         _unadvertise_sni()
+        _release_tray_lock(lock_fd)
     return 0
 
 
@@ -1758,6 +1828,19 @@ def run_self_test() -> int:
         owner_file.unlink()
         assert _is_owned_by_nido_shell(rdir) is False
         assert _should_advertise_sni(_is_owned_by_nido_shell(rdir)) is True
+
+        # Verify single-instance flock prevents duplicate resident nidobox-tray daemons
+        lfd1, lok1 = _acquire_tray_lock(rdir)
+        assert lok1 is True and lfd1 is not None
+        assert os.get_inheritable(lfd1) is False, "nidobox-tray lock fd must be non-inheritable (O_CLOEXEC)"
+        try:
+            lfd2, lok2 = _acquire_tray_lock(rdir)
+            assert lok2 is False and lfd2 is None, "second concurrent nidobox-tray lock must fail non-blocking"
+        finally:
+            _release_tray_lock(lfd1)
+        lfd3, lok3 = _acquire_tray_lock(rdir)
+        assert lok3 is True and lfd3 is not None, "lock must be re-acquirable after release"
+        _release_tray_lock(lfd3)
 
     print("nidobox-tray self-test passed.")
     return 0
