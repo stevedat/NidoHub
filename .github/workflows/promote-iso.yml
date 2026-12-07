@@ -1,0 +1,344 @@
+name: Promote NidoOS ISO
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_mode:
+        description: "Source of verified dual-arch ISOs"
+        required: true
+        default: "github_run"
+        type: choice
+        options:
+          - "github_run"
+          - "staging_prefix"
+      run_id:
+        description: "Build NidoOS ISO workflow run ID (required when source_mode=github_run)"
+        required: false
+        default: ""
+        type: string
+      staging_prefix:
+        description: "Immutable staging CDN prefix e.g. staging/run-12345-1455c9f (required when source_mode=staging_prefix)"
+        required: false
+        default: ""
+        type: string
+      release_id:
+        description: "Immutable target release ID under releases/<release_id>/ (e.g. v0.2.1-20261207-1455c9f)"
+        required: true
+        type: string
+      allow_overwrite_release:
+        description: "Allow overwriting an existing releases/<release_id>/ prefix (default false)"
+        required: false
+        default: false
+        type: boolean
+      sync_legacy_latest_files:
+        description: "Legacy compatibility: also copy latest/*.iso and latest/SHA256SUMS.txt (non-atomic multi-object copy; latest.json is always atomic)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_MODE: ${{ inputs.source_mode }}
+      RUN_ID: ${{ inputs.run_id }}
+      STAGING_PREFIX: ${{ inputs.staging_prefix }}
+      RELEASE_ID: ${{ inputs.release_id }}
+      ALLOW_OVERWRITE: ${{ inputs.allow_overwrite_release }}
+      SYNC_LEGACY: ${{ inputs.sync_legacy_latest_files }}
+      CDN_BUCKET: ${{ vars.CDN_BUCKET || 'nidoos-releases' }}
+      CDN_PUBLIC_URL: ${{ vars.CDN_PUBLIC_URL }}
+      RCLONE_CONFIG_CDN_TYPE: s3
+      RCLONE_CONFIG_CDN_PROVIDER: Other
+      RCLONE_CONFIG_CDN_REGION: auto
+      RCLONE_CONFIG_CDN_ENDPOINT: ${{ secrets.CDN_S3_ENDPOINT }}
+      RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_CDN_ACL: private
+      RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"
+    steps:
+      - name: Checkout manifest tools
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/iso_release_manifest.py
+          sparse-checkout-cone-mode: false
+
+      - name: Validate inputs and S3 CDN credentials
+        run: |
+          set -euo pipefail
+          python3 scripts/iso_release_manifest.py validate-id "${RELEASE_ID}"
+          if [ -z "${CDN_PUBLIC_URL:-}" ] || [ -z "${RCLONE_CONFIG_CDN_ENDPOINT:-}" ] || [ -z "${RCLONE_CONFIG_CDN_ACCESS_KEY_ID:-}" ] || [ -z "${RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY:-}" ]; then
+            echo "ERROR: Missing CDN_PUBLIC_URL or CDN S3 secrets." >&2
+            exit 1
+          fi
+          if [ "${SOURCE_MODE}" = "github_run" ]; then
+            if [[ ! "${RUN_ID}" =~ ^[0-9]+$ ]]; then
+              echo "ERROR: Valid numeric run_id is required when source_mode=github_run." >&2
+              exit 1
+            fi
+          elif [ "${SOURCE_MODE}" = "staging_prefix" ]; then
+            CLEAN_STAGING="${STAGING_PREFIX#/}"
+            CLEAN_STAGING="${CLEAN_STAGING%/}"
+            if [[ ! "$CLEAN_STAGING" =~ ^staging/[A-Za-z0-9._-]+$ ]] || [[ "$CLEAN_STAGING" == *".."* ]]; then
+              echo "ERROR: staging_prefix must be staging/<candidate-dir> without traversal, got: ${STAGING_PREFIX}" >&2
+              exit 1
+            fi
+          else
+            echo "ERROR: Unsupported source_mode: ${SOURCE_MODE}" >&2
+            exit 1
+          fi
+
+      - name: Free runner disk space & install rclone
+        run: |
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL &
+          wait
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rclone jq curl
+          df -h /
+
+      - name: Enforce release immutability on S3 CDN
+        run: |
+          set -euo pipefail
+          TARGET_PREFIX="releases/${RELEASE_ID}"
+          existing="$(rclone lsf "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/release-manifest.json" --s3-no-check-bucket 2>/dev/null || true)"
+          if [ -n "$existing" ] && [ "${ALLOW_OVERWRITE}" != "true" ]; then
+            echo "ERROR: cdn:${CDN_BUCKET}/${TARGET_PREFIX}/ already exists. Set allow_overwrite_release=true only for intentional recovery." >&2
+            exit 1
+          fi
+
+      - name: Verify dual-arch source and publish immutable release + atomic latest.json
+        run: |
+          set -euo pipefail
+          TARGET_PREFIX="releases/${RELEASE_ID}"
+          PUB_BASE="${CDN_PUBLIC_URL%/}"
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+          META_DIR="${WORK_DIR}/meta"
+          mkdir -p "$META_DIR"
+
+          if [ "${SOURCE_MODE}" = "github_run" ]; then
+            run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"
+            wf_path="$(printf '%s' "$run_json" | jq -r '.path // ""')"
+            run_status="$(printf '%s' "$run_json" | jq -r '.status // ""')"
+            run_conc="$(printf '%s' "$run_json" | jq -r '.conclusion // ""')"
+            commit_sha="$(printf '%s' "$run_json" | jq -r '.head_sha // ""')"
+            if [[ "$wf_path" != *"/build-iso.yml" ]]; then
+              echo "ERROR: Run ${RUN_ID} belongs to '${wf_path}', expected build-iso.yml." >&2
+              exit 1
+            fi
+            if [ "$run_status" != "completed" ] || [ "$run_conc" != "success" ]; then
+              echo "ERROR: Run ${RUN_ID} is not completed/success (status=${run_status}, conclusion=${run_conc})." >&2
+              exit 1
+            fi
+            build_run_id="${RUN_ID}"
+            nido_version="${RELEASE_ID#v}"
+            ubuntu_version="26.04"
+            if [ -f "${WORK_DIR}/none" ]; then true; fi
+            if gh run download "${RUN_ID}" -R "${GITHUB_REPOSITORY}" -n "nidoos-release-manifest" -D "${WORK_DIR}/cand-manifest" 2>/dev/null; then
+              if [ -f "${WORK_DIR}/cand-manifest/release-manifest.json" ]; then
+                nido_version="$(jq -r '.version // "0.2.1"' "${WORK_DIR}/cand-manifest/release-manifest.json")"
+                ubuntu_version="$(jq -r '.ubuntu_version // "26.04"' "${WORK_DIR}/cand-manifest/release-manifest.json")"
+              fi
+            fi
+
+            for arch in amd64 arm64; do
+              ISO_NAME="NidoOS-desktop-${arch}.iso"
+              ART_DIR="${WORK_DIR}/${arch}"
+              mkdir -p "$ART_DIR"
+              gh run download "${RUN_ID}" -R "${GITHUB_REPOSITORY}" -n "nidoos-sha256-${arch}" -D "$ART_DIR"
+              gh run download "${RUN_ID}" -R "${GITHUB_REPOSITORY}" -n "nidoos-iso-${arch}" -D "$ART_DIR"
+              ISO_PATH="${ART_DIR}/${ISO_NAME}"
+              SHA_PATH="${ART_DIR}/NidoOS-desktop-${arch}.sha256"
+              test -s "$ISO_PATH"
+              test -s "$SHA_PATH"
+              expected_sha="$(awk '{print $1}' "$SHA_PATH")"
+              actual_sha="$(sha256sum "$ISO_PATH" | cut -d' ' -f1)"
+              if [ "$actual_sha" != "$expected_sha" ]; then
+                echo "ERROR: Artifact ${ISO_NAME} SHA-256 mismatch (${actual_sha} != ${expected_sha})." >&2
+                exit 1
+              fi
+              size_bytes="$(stat -c%s "$ISO_PATH")"
+              python3 - "$arch" "$actual_sha" "$size_bytes" "${META_DIR}/NidoOS-desktop-${arch}.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          Path(sys.argv[4]).write_text(json.dumps({
+              "arch": sys.argv[1],
+              "filename": f"NidoOS-desktop-{sys.argv[1]}.iso",
+              "sha256": sys.argv[2],
+              "size_bytes": int(sys.argv[3]),
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
+            done
+
+            for arch in amd64 arm64; do
+              ISO_NAME="NidoOS-desktop-${arch}.iso"
+              ISO_PATH="${WORK_DIR}/${arch}/${ISO_NAME}"
+              SHA_PATH="${WORK_DIR}/${arch}/NidoOS-desktop-${arch}.sha256"
+              rclone copyto "$ISO_PATH" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/${ISO_NAME}" \
+                --s3-chunk-size 64M \
+                --s3-upload-concurrency 8 \
+                --s3-no-check-bucket \
+                --header-upload "Content-Type: application/octet-stream" \
+                --header-upload "Content-Disposition: attachment; filename=\"${ISO_NAME}\"" \
+                --header-upload "Cache-Control: public, max-age=31536000, immutable" \
+                --stats 10s \
+                --stats-one-line
+              rclone copyto "$SHA_PATH" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/NidoOS-desktop-${arch}.sha256" \
+                --s3-no-check-bucket \
+                --header-upload "Content-Type: text/plain; charset=utf-8" \
+                --header-upload "Cache-Control: public, max-age=31536000, immutable"
+            done
+          else
+            CLEAN_STAGING="${STAGING_PREFIX#/}"
+            CLEAN_STAGING="${CLEAN_STAGING%/}"
+            STG_DIR="${WORK_DIR}/staging"
+            mkdir -p "$STG_DIR"
+            rclone copyto "cdn:${CDN_BUCKET}/${CLEAN_STAGING}/release-manifest.json" "${STG_DIR}/release-manifest.json" --s3-no-check-bucket
+            rclone copyto "cdn:${CDN_BUCKET}/${CLEAN_STAGING}/SHA256SUMS.txt" "${STG_DIR}/SHA256SUMS.txt" --s3-no-check-bucket
+            python3 scripts/iso_release_manifest.py verify-sums \
+              --sums "${STG_DIR}/SHA256SUMS.txt" \
+              --manifest "${STG_DIR}/release-manifest.json" \
+              --require-dual-arch
+
+            commit_sha="$(jq -r '.commit_sha' "${STG_DIR}/release-manifest.json")"
+            build_run_id="$(jq -r '.build_run_id' "${STG_DIR}/release-manifest.json")"
+            nido_version="$(jq -r '.version' "${STG_DIR}/release-manifest.json")"
+            ubuntu_version="$(jq -r '.ubuntu_version' "${STG_DIR}/release-manifest.json")"
+
+            rclone lsjson "cdn:${CDN_BUCKET}/${CLEAN_STAGING}/" --s3-no-check-bucket > "${STG_DIR}/remote.json"
+            for arch in amd64 arm64; do
+              ISO_NAME="NidoOS-desktop-${arch}.iso"
+              expected_sha="$(jq -r --arg a "$arch" '.artifacts[$a].sha256' "${STG_DIR}/release-manifest.json")"
+              expected_bytes="$(jq -r --arg a "$arch" '.artifacts[$a].size_bytes' "${STG_DIR}/release-manifest.json")"
+              actual_bytes="$(jq -r --arg n "$ISO_NAME" 'map(select(.Name == $n)) | .[0].Size // -1' "${STG_DIR}/remote.json")"
+              if [ "$actual_bytes" != "$expected_bytes" ]; then
+                echo "ERROR: Staging ${ISO_NAME} size mismatch (${actual_bytes} != ${expected_bytes})." >&2
+                exit 1
+              fi
+              echo "==> Streaming SHA-256 verification of ${CLEAN_STAGING}/${ISO_NAME}..."
+              streamed_sha="$(rclone cat "cdn:${CDN_BUCKET}/${CLEAN_STAGING}/${ISO_NAME}" --s3-no-check-bucket | sha256sum | cut -d' ' -f1)"
+              if [ "$streamed_sha" != "$expected_sha" ]; then
+                echo "ERROR: Staging ${ISO_NAME} SHA-256 mismatch (${streamed_sha} != ${expected_sha})." >&2
+                exit 1
+              fi
+              python3 - "$arch" "$streamed_sha" "$expected_bytes" "${META_DIR}/NidoOS-desktop-${arch}.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          Path(sys.argv[4]).write_text(json.dumps({
+              "arch": sys.argv[1],
+              "filename": f"NidoOS-desktop-{sys.argv[1]}.iso",
+              "sha256": sys.argv[2],
+              "size_bytes": int(sys.argv[3]),
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
+              printf '%s  %s\n' "$streamed_sha" "$ISO_NAME" > "${STG_DIR}/NidoOS-desktop-${arch}.sha256"
+            done
+
+            for arch in amd64 arm64; do
+              ISO_NAME="NidoOS-desktop-${arch}.iso"
+              rclone copyto "cdn:${CDN_BUCKET}/${CLEAN_STAGING}/${ISO_NAME}" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/${ISO_NAME}" \
+                --s3-no-check-bucket \
+                --header-upload "Content-Type: application/octet-stream" \
+                --header-upload "Content-Disposition: attachment; filename=\"${ISO_NAME}\"" \
+                --header-upload "Cache-Control: public, max-age=31536000, immutable"
+              rclone copyto "${STG_DIR}/NidoOS-desktop-${arch}.sha256" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/NidoOS-desktop-${arch}.sha256" \
+                --s3-no-check-bucket \
+                --header-upload "Content-Type: text/plain; charset=utf-8" \
+                --header-upload "Cache-Control: public, max-age=31536000, immutable"
+            done
+          fi
+
+          # Generate and verify final immutable release-manifest.json & SHA256SUMS.txt
+          python3 scripts/iso_release_manifest.py build-manifest \
+            --release-id "${RELEASE_ID}" \
+            --version "${nido_version}" \
+            --ubuntu-version "${ubuntu_version}" \
+            --commit-sha "${commit_sha}" \
+            --run-id "${build_run_id}" \
+            --prefix "${TARGET_PREFIX}" \
+            --public-base "${PUB_BASE}" \
+            --meta-dir "${META_DIR}" \
+            --out-manifest "${WORK_DIR}/release-manifest.json" \
+            --out-sums "${WORK_DIR}/SHA256SUMS.txt" \
+            --require-dual-arch
+          python3 scripts/iso_release_manifest.py verify-sums \
+            --sums "${WORK_DIR}/SHA256SUMS.txt" \
+            --manifest "${WORK_DIR}/release-manifest.json" \
+            --require-dual-arch
+
+          rclone copyto "${WORK_DIR}/SHA256SUMS.txt" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/SHA256SUMS.txt" \
+            --s3-no-check-bucket \
+            --header-upload "Content-Type: text/plain; charset=utf-8" \
+            --header-upload "Cache-Control: no-cache"
+          rclone copyto "${WORK_DIR}/release-manifest.json" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/release-manifest.json" \
+            --s3-no-check-bucket \
+            --header-upload "Content-Type: application/json; charset=utf-8" \
+            --header-upload "Cache-Control: no-cache"
+
+          # Post-upload remote size verification before flipping latest.json
+          rclone lsjson "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/" --s3-no-check-bucket > "${WORK_DIR}/target-remote.json"
+          python3 - "${WORK_DIR}/release-manifest.json" "${WORK_DIR}/target-remote.json" <<'PY'
+          import json, sys
+          manifest = json.loads(open(sys.argv[1], encoding="utf-8").read())
+          remote = {item["Name"]: item["Size"] for item in json.loads(open(sys.argv[2], encoding="utf-8").read())}
+          for arch, art in manifest["artifacts"].items():
+              name = art["filename"]
+              if remote.get(name) != art["size_bytes"]:
+                  raise SystemExit(f"ERROR: Post-upload mismatch for {name}: {remote.get(name)!r} != {art['size_bytes']!r}")
+          for meta_name in ("SHA256SUMS.txt", "release-manifest.json"):
+              if remote.get(meta_name, 0) <= 0:
+                  raise SystemExit(f"ERROR: Missing or empty {meta_name} under target release prefix")
+          print("Post-upload remote release objects verified cleanly.")
+          PY
+
+          # Build and upload ONE single atomic pointer object: latest.json
+          PREV_FLAG=()
+          if rclone copyto "cdn:${CDN_BUCKET}/latest.json" "${WORK_DIR}/prev-latest.json" --s3-no-check-bucket 2>/dev/null; then
+            PREV_FLAG=(--previous-pointer "${WORK_DIR}/prev-latest.json")
+          fi
+          python3 scripts/iso_release_manifest.py build-pointer \
+            --manifest "${WORK_DIR}/release-manifest.json" \
+            --out-pointer "${WORK_DIR}/latest.json" \
+            --public-base "${PUB_BASE}" \
+            "${PREV_FLAG[@]}"
+          rclone copyto "${WORK_DIR}/latest.json" "cdn:${CDN_BUCKET}/latest.json" \
+            --s3-no-check-bucket \
+            --header-upload "Content-Type: application/json; charset=utf-8" \
+            --header-upload "Cache-Control: no-cache, max-age=0, must-revalidate"
+
+          if [ "${SYNC_LEGACY}" = "true" ]; then
+            echo "==> Legacy compatibility: copying releases/${RELEASE_ID}/* -> latest/ (ISOs first, SHA256SUMS.txt last)..."
+            for arch in amd64 arm64; do
+              ISO_NAME="NidoOS-desktop-${arch}.iso"
+              rclone copyto "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/${ISO_NAME}" "cdn:${CDN_BUCKET}/latest/${ISO_NAME}" \
+                --s3-no-check-bucket \
+                --header-upload "Content-Type: application/octet-stream" \
+                --header-upload "Content-Disposition: attachment; filename=\"${ISO_NAME}\"" \
+                --header-upload "Cache-Control: public, max-age=3600"
+              rclone copyto "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/NidoOS-desktop-${arch}.sha256" "cdn:${CDN_BUCKET}/latest/NidoOS-desktop-${arch}.sha256" \
+                --s3-no-check-bucket \
+                --header-upload "Content-Type: text/plain; charset=utf-8" \
+                --header-upload "Cache-Control: no-cache"
+            done
+            rclone copyto "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/SHA256SUMS.txt" "cdn:${CDN_BUCKET}/latest/SHA256SUMS.txt" \
+              --s3-no-check-bucket \
+              --header-upload "Content-Type: text/plain; charset=utf-8" \
+              --header-upload "Cache-Control: no-cache"
+          fi
+
+          {
+            echo "### Promoted NidoOS ISO (\`${RELEASE_ID}\`)"
+            echo "- Immutable Release: \`${TARGET_PREFIX}\`"
+            echo "- Atomic Pointer: [latest.json](${PUB_BASE}/latest.json)"
+            echo "- Manifest: [release-manifest.json](${PUB_BASE}/${TARGET_PREFIX}/release-manifest.json)"
+            echo "- Checksums: [SHA256SUMS.txt](${PUB_BASE}/${TARGET_PREFIX}/SHA256SUMS.txt)"
+            echo "- Legacy \`latest/\` copy: \`${SYNC_LEGACY}\` (note: only \`latest.json\` is a single-object atomic switch; \`latest/*.iso\` + \`latest/SHA256SUMS.txt\` are multiple objects)"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -17,12 +17,17 @@ on:
       arch:
         description: "Target architecture"
         required: true
-        default: "amd64"
+        default: "both"
         type: choice
         options:
           - "amd64"
           - "arm64"
           - "both"
+      upload_staging:
+        description: "Upload verified ISO(s) to immutable staging/run-<id>-<sha>/ prefix on S3 CDN (never touches latest/)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -32,20 +37,54 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      arch_mode: ${{ steps.set-matrix.outputs.arch_mode }}
+      short_sha: ${{ steps.set-matrix.outputs.short_sha }}
+      immutable_prefix: ${{ steps.set-matrix.outputs.immutable_prefix }}
+      release_id: ${{ steps.set-matrix.outputs.release_id }}
+      nido_version: ${{ steps.set-matrix.outputs.nido_version }}
+      ubuntu_version: ${{ steps.set-matrix.outputs.ubuntu_version }}
     steps:
       - id: set-matrix
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_ARCH: ${{ inputs.arch || 'both' }}
+          INPUT_UBUNTU: ${{ inputs.ubuntu_version || '26.04' }}
         run: |
-          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$INPUT_ARCH" = "both" ]; then
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            ARCH_MODE="both"
+            UBUNTU_VER="26.04"
+          else
+            ARCH_MODE="$INPUT_ARCH"
+            UBUNTU_VER="$INPUT_UBUNTU"
+          fi
+          if [ "$ARCH_MODE" = "both" ]; then
             MATRIX='{"include":[{"arch":"amd64","runner":"ubuntu-24.04"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]}'
-          elif [ "$INPUT_ARCH" = "arm64" ]; then
+          elif [ "$ARCH_MODE" = "arm64" ]; then
             MATRIX='{"include":[{"arch":"arm64","runner":"ubuntu-24.04-arm"}]}'
           else
             MATRIX='{"include":[{"arch":"amd64","runner":"ubuntu-24.04"}]}'
           fi
-          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          NIDO_VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$NIDO_VER" =~ ^[0-9]+\.[0-9]+ ]]; then
+            NIDO_VER="0.2.1"
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            IMMUTABLE_PREFIX="releases/${GITHUB_REF_NAME}"
+            RELEASE_ID="${GITHUB_REF_NAME}"
+          else
+            IMMUTABLE_PREFIX="staging/run-${GITHUB_RUN_ID}-${SHORT_SHA}"
+            RELEASE_ID="run-${GITHUB_RUN_ID}-${SHORT_SHA}"
+          fi
+          {
+            echo "matrix=$MATRIX"
+            echo "arch_mode=$ARCH_MODE"
+            echo "short_sha=$SHORT_SHA"
+            echo "immutable_prefix=$IMMUTABLE_PREFIX"
+            echo "release_id=$RELEASE_ID"
+            echo "nido_version=$NIDO_VER"
+            echo "ubuntu_version=$UBUNTU_VER"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -55,7 +94,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       TARGET_ARCH: ${{ matrix.arch }}
-      UBUNTU_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.ubuntu_version || '26.04' }}
+      UBUNTU_VERSION: ${{ needs.prepare.outputs.ubuntu_version }}
 
     steps:
       - name: Checkout
@@ -119,10 +158,7 @@ jobs:
       - name: Build NidoOS ISO
         run: |
           cd iso-builder
-          NIDO_VERSION="${GITHUB_REF_NAME#v}"
-          if [[ ! "$NIDO_VERSION" =~ ^[0-9]+\.[0-9]+ ]]; then
-            NIDO_VERSION="0.2.1"
-          fi
+          NIDO_VERSION="${{ needs.prepare.outputs.nido_version }}"
           export NIDO_INSTALLER_VI_DIR="${GITHUB_WORKSPACE}/iso-builder/work/installer-vi-bundle"
           if [[ "${GITHUB_REF}" == refs/tags/v* || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             sudo -E NIDO_VERSION="$NIDO_VERSION" ./build.sh --release
@@ -309,22 +345,36 @@ jobs:
             echo "- Result: Passed (default layered Casper stack -> Multi-User System)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Record ISO checksum
+      - name: Record ISO checksum & metadata
         run: |
           ISO_PATH="iso-builder/NidoOS-desktop-${{ matrix.arch }}.iso"
           ISO_SIZE="$(du -h "$ISO_PATH" | cut -f1)"
+          ISO_BYTES="$(stat -c%s "$ISO_PATH")"
           ISO_SHA="$(sha256sum "$ISO_PATH" | cut -d' ' -f1)"
           mkdir -p iso-builder/checksums
           printf '%s  NidoOS-desktop-%s.iso\n' "$ISO_SHA" "${{ matrix.arch }}" > "iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.sha256"
+          python3 - "${{ matrix.arch }}" "$ISO_SHA" "$ISO_BYTES" "iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          arch, sha, size_bytes, out_path = sys.argv[1], sys.argv[2], int(sys.argv[3]), Path(sys.argv[4])
+          out_path.write_text(json.dumps({
+              "arch": arch,
+              "filename": f"NidoOS-desktop-{arch}.iso",
+              "sha256": sha,
+              "size_bytes": size_bytes,
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
           {
             echo "### NidoOS ISO (${{ matrix.arch }})"
             echo "- File: \`NidoOS-desktop-${{ matrix.arch }}.iso\`"
-            echo "- Size: \`${ISO_SIZE}\`"
+            echo "- Size: \`${ISO_SIZE}\` (${ISO_BYTES} bytes)"
             echo "- SHA256: \`${ISO_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload ISO to S3 CDN (if secrets configured)
+      - name: Upload ISO to immutable CDN prefix (staging or tag only; never touches latest/)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.upload_staging)
         env:
+          IMMUTABLE_PREFIX: ${{ needs.prepare.outputs.immutable_prefix }}
           CDN_BUCKET: ${{ vars.CDN_BUCKET || 'nidoos-releases' }}
           CDN_PUBLIC_URL: ${{ vars.CDN_PUBLIC_URL }}
           RCLONE_CONFIG_CDN_TYPE: s3
@@ -338,44 +388,45 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${RCLONE_CONFIG_CDN_ACCESS_KEY_ID:-}" ] || [ -z "${RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY:-}" ] || [ -z "${RCLONE_CONFIG_CDN_ENDPOINT:-}" ]; then
-            echo "CDN credentials not configured; skipping S3 CDN upload."
+            echo "CDN credentials not configured; skipping immutable S3 CDN upload."
             exit 0
           fi
           if ! command -v rclone >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rclone
           fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            existing_manifest="$(rclone lsf "cdn:${CDN_BUCKET}/${IMMUTABLE_PREFIX}/release-manifest.json" --s3-no-check-bucket 2>/dev/null || true)"
+            if [ -n "$existing_manifest" ]; then
+              echo "ERROR: Immutable release ${IMMUTABLE_PREFIX} is already finalized; refusing to overwrite." >&2
+              exit 1
+            fi
+          fi
           ISO_NAME="NidoOS-desktop-${{ matrix.arch }}.iso"
           ISO_PATH="iso-builder/${ISO_NAME}"
           SHA_PATH="iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.sha256"
           PUB_BASE="${CDN_PUBLIC_URL%/}"
-          TARGETS=("latest")
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TARGETS+=("${GITHUB_REF_NAME}")
+          rclone copyto "$ISO_PATH" "cdn:${CDN_BUCKET}/${IMMUTABLE_PREFIX}/${ISO_NAME}" \
+            --s3-chunk-size 64M \
+            --s3-upload-concurrency 8 \
+            --s3-no-check-bucket \
+            --header-upload "Content-Type: application/octet-stream" \
+            --header-upload "Content-Disposition: attachment; filename=\"${ISO_NAME}\"" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable" \
+            --stats 10s \
+            --stats-one-line
+          rclone copyto "$SHA_PATH" "cdn:${CDN_BUCKET}/${IMMUTABLE_PREFIX}/NidoOS-desktop-${{ matrix.arch }}.sha256" \
+            --s3-no-check-bucket \
+            --header-upload "Content-Type: text/plain; charset=utf-8" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+          if [ -n "$PUB_BASE" ]; then
+            echo "- Immutable Staging/Release CDN (${IMMUTABLE_PREFIX}): [${ISO_NAME}](${PUB_BASE}/${IMMUTABLE_PREFIX}/${ISO_NAME})" >> "$GITHUB_STEP_SUMMARY"
           fi
-          for prefix in "${TARGETS[@]}"; do
-            rclone copyto "$ISO_PATH" "cdn:${CDN_BUCKET}/${prefix}/${ISO_NAME}" \
-              --s3-chunk-size 64M \
-              --s3-upload-concurrency 8 \
-              --s3-no-check-bucket \
-              --header-upload "Content-Type: application/octet-stream" \
-              --header-upload "Content-Disposition: attachment; filename=\"${ISO_NAME}\"" \
-              --header-upload "Cache-Control: public, max-age=3600" \
-              --stats 10s \
-              --stats-one-line
-            rclone copyto "$SHA_PATH" "cdn:${CDN_BUCKET}/${prefix}/NidoOS-desktop-${{ matrix.arch }}.sha256" \
-              --s3-no-check-bucket \
-              --header-upload "Content-Type: text/plain; charset=utf-8" \
-              --header-upload "Cache-Control: no-cache"
-            if [ -n "$PUB_BASE" ]; then
-              echo "- Fast CDN (${prefix}): [${ISO_NAME}](${PUB_BASE}/${prefix}/${ISO_NAME})" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
 
-      - name: Upload ISO checksum artifact
+      - name: Upload ISO checksum & metadata artifact
         uses: actions/upload-artifact@v4
         with:
           name: nidoos-sha256-${{ matrix.arch }}
-          path: iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.sha256
+          path: iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.*
           retention-days: 7
 
       - name: Upload ISO artifact
@@ -393,11 +444,17 @@ jobs:
           path: apt-repo/**
           retention-days: 7
 
-  sync-cdn-checksums:
-    needs: build
-    if: always() && needs.build.result == 'success'
+  finalize-candidate:
+    needs: [prepare, build]
+    if: needs.build.result == 'success'
     runs-on: ubuntu-24.04
     env:
+      ARCH_MODE: ${{ needs.prepare.outputs.arch_mode }}
+      IMMUTABLE_PREFIX: ${{ needs.prepare.outputs.immutable_prefix }}
+      RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+      NIDO_VERSION: ${{ needs.prepare.outputs.nido_version }}
+      UBUNTU_VERSION: ${{ needs.prepare.outputs.ubuntu_version }}
+      UPLOAD_STAGING: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_staging || false }}
       CDN_BUCKET: ${{ vars.CDN_BUCKET || 'nidoos-releases' }}
       CDN_PUBLIC_URL: ${{ vars.CDN_PUBLIC_URL }}
       RCLONE_CONFIG_CDN_TYPE: s3
@@ -409,110 +466,143 @@ jobs:
       RCLONE_CONFIG_CDN_ACL: private
       RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"
     steps:
-      - name: Download ISO checksums
+      - name: Checkout manifest tools
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/iso_release_manifest.py
+          sparse-checkout-cone-mode: false
+
+      - name: Download ISO checksums & metadata
         uses: actions/download-artifact@v4
         with:
           pattern: nidoos-sha256-*
           path: cdn-checksums
           merge-multiple: true
 
-      - name: Merge & upload latest/SHA256SUMS.txt to S3 CDN
+      - name: Build & verify release-manifest.json and SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "${ARCH_MODE}" = "both" ]; then
+            EXTRA_ARGS+=(--require-dual-arch)
+          fi
+          python3 scripts/iso_release_manifest.py build-manifest \
+            --release-id "${RELEASE_ID}" \
+            --version "${NIDO_VERSION}" \
+            --ubuntu-version "${UBUNTU_VERSION}" \
+            --commit-sha "${GITHUB_SHA}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --prefix "${IMMUTABLE_PREFIX}" \
+            --public-base "${CDN_PUBLIC_URL:-}" \
+            --meta-dir cdn-checksums \
+            --out-manifest cdn-checksums/release-manifest.json \
+            --out-sums cdn-checksums/SHA256SUMS.txt \
+            "${EXTRA_ARGS[@]}"
+          python3 scripts/iso_release_manifest.py verify-sums \
+            --sums cdn-checksums/SHA256SUMS.txt \
+            --manifest cdn-checksums/release-manifest.json \
+            "${EXTRA_ARGS[@]}"
+          cat cdn-checksums/SHA256SUMS.txt
+          cat cdn-checksums/release-manifest.json
+
+      - name: Upload candidate manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nidoos-release-manifest
+          path: |
+            cdn-checksums/SHA256SUMS.txt
+            cdn-checksums/release-manifest.json
+          retention-days: 7
+
+      - name: Verify uploaded ISOs & publish manifest to immutable CDN prefix (never touches latest/)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.upload_staging)
         run: |
           set -euo pipefail
           if [ -z "${RCLONE_CONFIG_CDN_ACCESS_KEY_ID:-}" ] || [ -z "${RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY:-}" ] || [ -z "${RCLONE_CONFIG_CDN_ENDPOINT:-}" ]; then
-            echo "CDN credentials not configured; skipping latest/SHA256SUMS.txt sync."
+            echo "CDN credentials not configured; skipping immutable manifest upload."
             exit 0
           fi
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rclone
-          cd cdn-checksums
-          # Seed with any existing remote latest/SHA256SUMS.txt so single-arch builds preserve the other arch
-          if rclone copyto "cdn:${CDN_BUCKET}/latest/SHA256SUMS.txt" remote-existing.txt --s3-no-check-bucket 2>/dev/null; then
-            true
-          elif [ -n "${CDN_PUBLIC_URL:-}" ] && curl -fsSL "${CDN_PUBLIC_URL%/}/latest/SHA256SUMS.txt" -o remote-existing.txt 2>/dev/null; then
-            true
-          else
-            : > remote-existing.txt
-          fi
-          python3 - <<'PY'
-          from pathlib import Path
-          entries: dict[str, str] = {}
-          existing = Path("remote-existing.txt")
-          if existing.is_file():
-              for ln in existing.read_text(encoding="utf-8", errors="replace").splitlines():
-                  parts = ln.split()
-                  if len(parts) >= 2 and parts[1].endswith(".iso"):
-                      entries[parts[1]] = f"{parts[0]}  {parts[1]}"
-          for sha_file in sorted(Path(".").glob("NidoOS-desktop-*.sha256")):
-              for ln in sha_file.read_text(encoding="utf-8", errors="replace").splitlines():
-                  parts = ln.split()
-                  if len(parts) >= 2:
-                      entries[parts[1]] = f"{parts[0]}  {parts[1]}"
-          out = "\n".join(entries[k] for k in sorted(entries)) + ("\n" if entries else "")
-          Path("SHA256SUMS.txt").write_text(out, encoding="utf-8")
+          rclone lsjson "cdn:${CDN_BUCKET}/${IMMUTABLE_PREFIX}/" --s3-no-check-bucket > cdn-checksums/remote.json
+          python3 - cdn-checksums/release-manifest.json cdn-checksums/remote.json <<'PY'
+          import json, sys
+          manifest = json.loads(open(sys.argv[1], encoding="utf-8").read())
+          remote = {item["Name"]: item["Size"] for item in json.loads(open(sys.argv[2], encoding="utf-8").read())}
+          for arch, art in manifest["artifacts"].items():
+              name = art["filename"]
+              expected = art["size_bytes"]
+              actual = remote.get(name)
+              if actual != expected:
+                  raise SystemExit(f"ERROR: Remote {name} size mismatch ({actual!r} != {expected!r})")
+              print(f"Verified remote object {name}: {actual} bytes")
           PY
-          test -s SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          rclone copyto SHA256SUMS.txt "cdn:${CDN_BUCKET}/latest/SHA256SUMS.txt" \
+          rclone copyto cdn-checksums/SHA256SUMS.txt "cdn:${CDN_BUCKET}/${IMMUTABLE_PREFIX}/SHA256SUMS.txt" \
             --s3-no-check-bucket \
             --header-upload "Content-Type: text/plain; charset=utf-8" \
             --header-upload "Cache-Control: no-cache"
+          rclone copyto cdn-checksums/release-manifest.json "cdn:${CDN_BUCKET}/${IMMUTABLE_PREFIX}/release-manifest.json" \
+            --s3-no-check-bucket \
+            --header-upload "Content-Type: application/json; charset=utf-8" \
+            --header-upload "Cache-Control: no-cache"
+
+      - name: Candidate Summary (latest/ untouched)
+        run: |
+          {
+            echo "### Candidate ISO Summary"
+            echo "- Run ID: \`${GITHUB_RUN_ID}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Architecture mode: \`${ARCH_MODE}\`"
+            echo "- Production \`latest/\` and \`latest.json\`: **UNTOUCHED** (candidate only)"
+            if [ "${UPLOAD_STAGING}" = "true" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "- Immutable CDN prefix: \`${IMMUTABLE_PREFIX}\`"
+              echo "- To promote after VM verification, run \`promote-iso.yml\` with \`source_mode=staging_prefix\` (\`staging_prefix=${IMMUTABLE_PREFIX}\`) or \`source_mode=github_run\` (\`run_id=${GITHUB_RUN_ID}\`)."
+            else
+              echo "- Artifacts only (`upload_staging=false`). After VM verification, run \`promote-iso.yml\` with \`source_mode=github_run\`, \`run_id=${GITHUB_RUN_ID}\`, and an immutable \`release_id\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [prepare, build, finalize-candidate]
     runs-on: ubuntu-24.04
     env:
-      CDN_BUCKET: ${{ vars.CDN_BUCKET || 'nidoos-releases' }}
       CDN_PUBLIC_URL: ${{ vars.CDN_PUBLIC_URL }}
-      RCLONE_CONFIG_CDN_TYPE: s3
-      RCLONE_CONFIG_CDN_PROVIDER: Other
-      RCLONE_CONFIG_CDN_REGION: auto
-      RCLONE_CONFIG_CDN_ENDPOINT: ${{ secrets.CDN_S3_ENDPOINT }}
-      RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
-      RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
-      RCLONE_CONFIG_CDN_ACL: private
-      RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"
+      IMMUTABLE_PREFIX: ${{ needs.prepare.outputs.immutable_prefix }}
     steps:
-      - name: Download ISO checksums
+      - name: Download release manifest & checksums
         uses: actions/download-artifact@v4
         with:
-          pattern: nidoos-sha256-*
+          name: nidoos-release-manifest
           path: release-assets
-          merge-multiple: true
 
-      - name: Assemble SHA256SUMS.txt & publish to S3 CDN
+      - name: Prepare GitHub Release body (immutable prefix only)
         run: |
           set -euo pipefail
           cd release-assets
-          cat NidoOS-desktop-*.sha256 | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          if [ -n "${RCLONE_CONFIG_CDN_ACCESS_KEY_ID:-}" ] && [ -n "${RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY:-}" ] && [ -n "${RCLONE_CONFIG_CDN_ENDPOINT:-}" ]; then
-            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rclone
-            for prefix in "latest" "${GITHUB_REF_NAME}"; do
-              rclone copyto SHA256SUMS.txt "cdn:${CDN_BUCKET}/${prefix}/SHA256SUMS.txt" \
-                --s3-no-check-bucket \
-                --header-upload "Content-Type: text/plain; charset=utf-8" \
-                --header-upload "Cache-Control: no-cache"
-            done
-          fi
           PUB_BASE="${CDN_PUBLIC_URL%/}"
           cat > RELEASE_BODY.md <<EOF
-          ## NidoOS ${GITHUB_REF_NAME} (Ubuntu 26.04 LTS Base)
+          ## NidoOS ${GITHUB_REF_NAME} (Ubuntu ${UBUNTU_VER:-26.04} LTS Base)
 
-          Direct high-speed CDN downloads (GitHub Releases enforces a 2 GiB per-asset limit):
+          Immutable release downloads (GitHub Releases enforces a 2 GiB per-asset limit):
 
-          - **amd64 (x86_64 PC/Laptop):** [NidoOS-desktop-amd64.iso](${PUB_BASE}/${GITHUB_REF_NAME}/NidoOS-desktop-amd64.iso)
-          - **arm64 (Apple Silicon VM / ARM64):** [NidoOS-desktop-arm64.iso](${PUB_BASE}/${GITHUB_REF_NAME}/NidoOS-desktop-arm64.iso)
-          - **Checksums:** [SHA256SUMS.txt](${PUB_BASE}/${GITHUB_REF_NAME}/SHA256SUMS.txt)
+          - **amd64 (x86_64 PC/Laptop):** [NidoOS-desktop-amd64.iso](${PUB_BASE}/${IMMUTABLE_PREFIX}/NidoOS-desktop-amd64.iso)
+          - **arm64 (Apple Silicon VM / ARM64):** [NidoOS-desktop-arm64.iso](${PUB_BASE}/${IMMUTABLE_PREFIX}/NidoOS-desktop-arm64.iso)
+          - **Checksums:** [SHA256SUMS.txt](${PUB_BASE}/${IMMUTABLE_PREFIX}/SHA256SUMS.txt)
+          - **Manifest:** [release-manifest.json](${PUB_BASE}/${IMMUTABLE_PREFIX}/release-manifest.json)
+
+          > Note: Publishing a tag does not overwrite \`latest.json\`. Run \`Promote NidoOS ISO\` after VM/hardware verification to flip \`latest.json\` atomically.
 
           \`\`\`sh
           sha256sum -c SHA256SUMS.txt
           \`\`\`
           EOF
 
-      - name: Publish GitHub Release (SHA256SUMS + CDN links)
+      - name: Publish GitHub Release (SHA256SUMS + release-manifest + immutable CDN links)
         uses: softprops/action-gh-release@v2
         with:
           body_path: release-assets/RELEASE_BODY.md
           files: |
             release-assets/SHA256SUMS.txt
+            release-assets/release-manifest.json

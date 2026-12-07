@@ -1,0 +1,161 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import iso_release_manifest as irm  # noqa: E402
+
+
+AMD64_SHA = "a" * 64
+ARM64_SHA = "b" * 64
+
+
+def _write_meta(meta_dir: Path, arch: str, sha: str, size_bytes: int = 2_000_000_000) -> None:
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "arch": arch,
+        "filename": f"NidoOS-desktop-{arch}.iso",
+        "sha256": sha,
+        "size_bytes": size_bytes,
+    }
+    (meta_dir / f"NidoOS-desktop-{arch}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+class IsoReleaseManifestTest(unittest.TestCase):
+    def test_validate_release_id_rejects_reserved_and_unsafe(self) -> None:
+        for bad in ("", "latest", "Latest", "staging", "candidates", "../escape", "a/b", "foo..bar", "-bad"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    irm.validate_release_id(bad)
+
+        for good in ("v0.2.1", "v0.2.1-20261207-1455c9f", "2026.12.07_rc1"):
+            with self.subTest(good=good):
+                self.assertEqual(irm.validate_release_id(good), good)
+
+    def test_require_dual_arch_rejects_partial_builds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "meta"
+            _write_meta(meta, "arm64", ARM64_SHA)
+            with self.assertRaises(ValueError):
+                irm.build_manifest(
+                    release_id="v0.2.1-rc1",
+                    version="0.2.1",
+                    ubuntu_version="26.04",
+                    commit_sha="1455c9f",
+                    build_run_id="999",
+                    prefix="releases/v0.2.1-rc1",
+                    public_base="https://cdn.example.test",
+                    meta_dir=meta,
+                    out_manifest=root / "release-manifest.json",
+                    out_sums=root / "SHA256SUMS.txt",
+                    require_dual_arch=True,
+                )
+
+    def test_dual_arch_manifest_pointer_and_verify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "meta"
+            _write_meta(meta, "arm64", ARM64_SHA, 2_100_000_001)
+            _write_meta(meta, "amd64", AMD64_SHA, 2_200_000_002)
+
+            manifest_path = root / "release-manifest.json"
+            sums_path = root / "SHA256SUMS.txt"
+            manifest = irm.build_manifest(
+                release_id="v0.2.1-20261207-1455c9f",
+                version="0.2.1",
+                ubuntu_version="26.04",
+                commit_sha="1455c9f4c65b",
+                build_run_id="47760271999",
+                prefix="releases/v0.2.1-20261207-1455c9f",
+                public_base="https://cdn.example.test/",
+                meta_dir=meta,
+                out_manifest=manifest_path,
+                out_sums=sums_path,
+                require_dual_arch=True,
+            )
+
+            self.assertTrue(manifest["complete_dual_arch"])
+            self.assertEqual(
+                sums_path.read_text(encoding="utf-8"),
+                f"{AMD64_SHA}  NidoOS-desktop-amd64.iso\n{ARM64_SHA}  NidoOS-desktop-arm64.iso\n",
+            )
+            irm.verify_sums(sums_path=sums_path, manifest_path=manifest_path, require_dual_arch=True)
+
+            prev_ptr = root / "prev-latest.json"
+            prev_ptr.write_text(json.dumps({"release_id": "v0.2.0"}), encoding="utf-8")
+            ptr_path = root / "latest.json"
+            pointer = irm.build_pointer(
+                manifest_path=manifest_path,
+                out_pointer=ptr_path,
+                previous_pointer_path=prev_ptr,
+            )
+            self.assertEqual(pointer["channel"], "latest")
+            self.assertEqual(pointer["release_id"], "v0.2.1-20261207-1455c9f")
+            self.assertEqual(pointer["previous_release_id"], "v0.2.0")
+            self.assertEqual(
+                pointer["manifest_url"],
+                "https://cdn.example.test/releases/v0.2.1-20261207-1455c9f/release-manifest.json",
+            )
+            self.assertEqual(
+                pointer["artifacts"]["amd64"]["url"],
+                "https://cdn.example.test/releases/v0.2.1-20261207-1455c9f/NidoOS-desktop-amd64.iso",
+            )
+
+    def test_build_pointer_rejects_non_immutable_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "meta"
+            _write_meta(meta, "amd64", AMD64_SHA)
+            _write_meta(meta, "arm64", ARM64_SHA)
+            manifest_path = root / "release-manifest.json"
+            sums_path = root / "SHA256SUMS.txt"
+            irm.build_manifest(
+                release_id="v0.2.1-rc1",
+                version="0.2.1",
+                ubuntu_version="26.04",
+                commit_sha="1455c9f",
+                build_run_id="999",
+                prefix="latest",
+                public_base="https://cdn.example.test",
+                meta_dir=meta,
+                out_manifest=manifest_path,
+                out_sums=sums_path,
+                require_dual_arch=True,
+            )
+            with self.assertRaises(ValueError):
+                irm.build_pointer(manifest_path=manifest_path, out_pointer=root / "latest.json")
+
+    def test_verify_sums_rejects_digest_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "meta"
+            _write_meta(meta, "amd64", AMD64_SHA)
+            _write_meta(meta, "arm64", ARM64_SHA)
+            manifest_path = root / "release-manifest.json"
+            sums_path = root / "SHA256SUMS.txt"
+            irm.build_manifest(
+                release_id="v0.2.1-rc1",
+                version="0.2.1",
+                ubuntu_version="26.04",
+                commit_sha="1455c9f",
+                build_run_id="999",
+                prefix="releases/v0.2.1-rc1",
+                public_base="https://cdn.example.test",
+                meta_dir=meta,
+                out_manifest=manifest_path,
+                out_sums=sums_path,
+                require_dual_arch=True,
+            )
+            sums_path.write_text(
+                f"{'c' * 64}  NidoOS-desktop-amd64.iso\n{ARM64_SHA}  NidoOS-desktop-arm64.iso\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                irm.verify_sums(sums_path=sums_path, manifest_path=manifest_path, require_dual_arch=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
