@@ -951,6 +951,12 @@ def test_polling_backoff_and_timeout_contracts() -> None:
     assert "timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5," not in eco_txt, (
         "NidoBoxIndicator must use adaptive polling instead of unconditional 5s GLib.SOURCE_CONTINUE timer"
     )
+    # GJS regression: `$gtype` exists on constructors/classes, NEVER on GObject instances (e.g. `actor.$gtype` -> undefined)
+    for js_file in sorted(EXT_DIR.glob("*.js")):
+        js_txt = js_file.read_text(encoding="utf-8")
+        bad_gtype = re.findall(r"\b([a-z_][a-zA-Z0-9_]*)\.\$gtype\b", js_txt)
+        bad_gtype = [tok for tok in bad_gtype if tok != "constructor"]
+        assert not bad_gtype, f"{js_file.name}: use obj.constructor.$gtype instead of instance.$gtype ({bad_gtype})"
 
 
 def test_wallpaper_provenance_and_fail_fast() -> None:

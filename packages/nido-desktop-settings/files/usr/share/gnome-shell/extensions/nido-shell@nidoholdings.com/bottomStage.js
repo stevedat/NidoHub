@@ -275,9 +275,14 @@ export class NidoBottomStage {
         // Watch uiGroup for late-loading or rebuilt ubuntu-dock (#dashtodockContainer).
         // Defer hiding to an idle tick so St finishes attaching the actor to the stage
         // before theme-node queries run (prevents St-CRITICAL warnings in journal).
-        const childAddedSig = GObject.signal_lookup('actor-added', lm.uiGroup.$gtype)
-            ? 'actor-added'
-            : 'child-added';
+        let childAddedSig = 'child-added';
+        try {
+            const gtype = lm.uiGroup?.constructor?.$gtype ?? Clutter.Actor?.$gtype;
+            if (gtype && GObject.signal_lookup('actor-added', gtype))
+                childAddedSig = 'actor-added';
+        } catch {
+            childAddedSig = 'child-added';
+        }
         try {
             const sid = lm.uiGroup.connect(childAddedSig, (_parent, child) => {
                 if (!this._isCustomStageEnabled() || !child || child.name !== 'dashtodockContainer')

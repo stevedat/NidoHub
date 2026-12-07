@@ -67,7 +67,7 @@ jobs:
       - name: Install verification tools
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck dpkg-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck dpkg-dev python3-pil dconf-cli libglib2.0-bin
 
       - name: Download amd64 vendor artifact
         uses: actions/download-artifact@v4

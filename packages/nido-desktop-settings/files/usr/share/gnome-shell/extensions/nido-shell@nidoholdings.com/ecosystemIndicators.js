@@ -319,9 +319,14 @@ class NidoBoxIndicator extends PanelMenu.Button {
         const rightBox = Main.panel?._rightBox;
         if (!rightBox)
             return;
-        const sigName = GObject.signal_lookup('actor-added', rightBox.$gtype)
-            ? 'actor-added'
-            : 'child-added';
+        let sigName = 'child-added';
+        try {
+            const gtype = rightBox?.constructor?.$gtype ?? Clutter.Actor?.$gtype;
+            if (gtype && GObject.signal_lookup('actor-added', gtype))
+                sigName = 'actor-added';
+        } catch {
+            sigName = 'child-added';
+        }
         const scheduleScan = delayMs => {
             const id = delayMs > 0
                 ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
