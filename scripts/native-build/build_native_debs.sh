@@ -165,7 +165,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoai-gateway_0.2.11${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoai-gateway_0.2.12${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 3. Native nidoagent-cli_<ver>_<arch>.deb (delegates to unified sealed SEA binary, zero raw JS)
   local ag_work="${work_tmp}/nidoagent-cli"
@@ -184,7 +184,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoagent-cli_0.2.13${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoagent-cli_0.2.14${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 4. Native nido-fleet-agent_<ver>_<arch>.deb (all 6 Cython .so modules + thin shims)
   local fl_work="${work_tmp}/nido-fleet-agent"

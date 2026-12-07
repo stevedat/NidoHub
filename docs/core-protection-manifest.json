@@ -171,10 +171,10 @@
       },
       "ubuntuDeps": {
         "noble": [
-          "nidoai-gateway (>= 0.2.11)"
+          "nidoai-gateway (>= 0.2.12)"
         ],
         "resolute": [
-          "nidoai-gateway (>= 0.2.11)"
+          "nidoai-gateway (>= 0.2.12)"
         ],
         "sharedAlternatives": []
       },

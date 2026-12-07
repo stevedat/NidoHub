@@ -328,10 +328,12 @@ def build_deb(
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         dpkg_deb = shutil.which("dpkg-deb")
-        if dpkg_deb:
-            zflags = ["-Zxz", "-z9"] if compression == "xz" else ["-Zgzip"]
+        # Ubuntu 24.04+ `dpkg-deb -Zxz -z9` uses multi-threaded blocks without FILTER_X86,
+        # inflating Stage 2 amd64 binaries above the 24.50 MiB static hosting cap.
+        # Route xz builds through the single-stream Python lzma + BCJ path identically on macOS and Linux.
+        if dpkg_deb and compression != "xz":
             subprocess.run(
-                [dpkg_deb, *zflags, "--root-owner-group", "--build", str(stage), str(output_path)],
+                [dpkg_deb, "-Zgzip", "--root-owner-group", "--build", str(stage), str(output_path)],
                 check=True,
             )
             return
