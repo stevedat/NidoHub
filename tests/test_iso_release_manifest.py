@@ -128,6 +128,31 @@ class IsoReleaseManifestTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 irm.build_pointer(manifest_path=manifest_path, out_pointer=root / "latest.json")
 
+    def test_build_pointer_rejects_staging_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "meta"
+            _write_meta(meta, "amd64", AMD64_SHA)
+            _write_meta(meta, "arm64", ARM64_SHA)
+            manifest_path = root / "release-manifest.json"
+            sums_path = root / "SHA256SUMS.txt"
+            manifest = irm.build_manifest(
+                release_id="run-47764555030-2ded7d5",
+                version="0.2.1",
+                ubuntu_version="26.04",
+                commit_sha="2ded7d5",
+                build_run_id="47764555030",
+                prefix="staging/run-47764555030-2ded7d5",
+                public_base="https://cdn.example.test",
+                meta_dir=meta,
+                out_manifest=manifest_path,
+                out_sums=sums_path,
+                require_dual_arch=True,
+            )
+            self.assertEqual(manifest["prefix"], "staging/run-47764555030-2ded7d5")
+            with self.assertRaises(ValueError):
+                irm.build_pointer(manifest_path=manifest_path, out_pointer=root / "latest.json")
+
     def test_verify_sums_rejects_digest_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

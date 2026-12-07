@@ -1,17 +1,16 @@
-name: Mirror NidoOS ISO to S3 CDN
+name: Mirror NidoOS ISO to S3 CDN (Staging)
 
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Build NidoOS ISO workflow run ID"
+        description: "Completed Build NidoOS ISO workflow run ID"
         required: true
-        default: "44844800922"
         type: string
-      release_prefix:
-        description: "Destination CDN folder prefix (e.g. latest or v0.2.0)"
-        required: true
-        default: "latest"
+      staging_prefix:
+        description: "Optional immutable prefix staging/<id> (default: staging/run-<run_id>-<short_sha>); latest/ and releases/ are forbidden"
+        required: false
+        default: ""
         type: string
       arch:
         description: "Architecture(s) to mirror"
@@ -22,6 +21,11 @@ on:
           - "both"
           - "arm64"
           - "amd64"
+      allow_overwrite_staging:
+        description: "Allow overwriting an existing staging prefix (default false)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -32,6 +36,10 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+      INPUT_STAGING_PREFIX: ${{ inputs.staging_prefix }}
+      TARGET_ARCH: ${{ inputs.arch }}
+      ALLOW_OVERWRITE: ${{ inputs.allow_overwrite_staging }}
       CDN_S3_ENDPOINT: ${{ secrets.CDN_S3_ENDPOINT }}
       CDN_BUCKET: ${{ vars.CDN_BUCKET || 'nidoos-releases' }}
       CDN_PUBLIC_URL: ${{ vars.CDN_PUBLIC_URL }}
@@ -45,7 +53,15 @@ jobs:
       RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"
 
     steps:
-      - name: Validate S3 CDN configuration
+      - name: Checkout manifest helper
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/iso_release_manifest.py
+          sparse-checkout-cone-mode: false
+
+      - name: Validate S3 CDN configuration, source run, & immutable staging prefix
+        id: meta
         run: |
           set -euo pipefail
           for req in CDN_BUCKET CDN_PUBLIC_URL; do
@@ -56,93 +72,265 @@ jobs:
           done
           if [ -z "${CDN_S3_ENDPOINT:-}" ] || [ -z "${RCLONE_CONFIG_CDN_ACCESS_KEY_ID:-}" ] || [ -z "${RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY:-}" ]; then
             echo "ERROR: Missing GitHub Actions secrets CDN_S3_ENDPOINT / CDN_ACCESS_KEY_ID / CDN_SECRET_ACCESS_KEY." >&2
-            echo "Add scoped S3 Object Read & Write credentials for bucket '${CDN_BUCKET}' to repository secrets." >&2
+            exit 1
+          fi
+          if [[ ! "${RUN_ID}" =~ ^[0-9]+$ ]]; then
+            echo "ERROR: Valid numeric run_id is required, got: ${RUN_ID}" >&2
             exit 1
           fi
 
-      - name: Free runner disk space & install rclone
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"
+          wf_path="$(printf '%s' "$run_json" | jq -r '.path // ""')"
+          run_status="$(printf '%s' "$run_json" | jq -r '.status // ""')"
+          run_conc="$(printf '%s' "$run_json" | jq -r '.conclusion // ""')"
+          commit_sha="$(printf '%s' "$run_json" | jq -r '.head_sha // ""')"
+          if [[ "$wf_path" != *"/build-iso.yml" ]]; then
+            echo "ERROR: Run ${RUN_ID} belongs to '${wf_path}', expected build-iso.yml." >&2
+            exit 1
+          fi
+          if [ "$run_status" != "completed" ] || [ "$run_conc" != "success" ]; then
+            echo "ERROR: Run ${RUN_ID} is not completed/success (status=${run_status}, conclusion=${run_conc})." >&2
+            exit 1
+          fi
+          if [[ ! "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Unexpected commit SHA for run ${RUN_ID}: ${commit_sha}" >&2
+            exit 1
+          fi
+          short_sha="${commit_sha:0:7}"
+
+          raw_prefix="${INPUT_STAGING_PREFIX#/}"
+          raw_prefix="${raw_prefix%/}"
+          if [ -z "$raw_prefix" ]; then
+            CLEAN_PREFIX="staging/run-${RUN_ID}-${short_sha}"
+          else
+            CLEAN_PREFIX="$raw_prefix"
+          fi
+          if [[ ! "$CLEAN_PREFIX" =~ ^staging/[A-Za-z0-9][A-Za-z0-9._-]{1,63}$ ]] || [[ "$CLEAN_PREFIX" == *".."* ]]; then
+            echo "ERROR: staging_prefix must match staging/<id> (latest/ and releases/ are forbidden), got: ${CLEAN_PREFIX}" >&2
+            exit 1
+          fi
+
+          RELEASE_ID="${CLEAN_PREFIX#staging/}"
+          python3 scripts/iso_release_manifest.py validate-id "${RELEASE_ID}"
+
+          {
+            echo "clean_prefix=${CLEAN_PREFIX}"
+            echo "release_id=${RELEASE_ID}"
+            echo "commit_sha=${commit_sha}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Validated run ${RUN_ID} (${commit_sha}) -> ${CLEAN_PREFIX} (release_id=${RELEASE_ID})"
+
+      - name: Free runner disk space & install tools
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL &
+          wait
+          docker image prune -af || true
+          sudo apt-get clean
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends rclone curl
+          sudo apt-get install -y --no-install-recommends rclone jq curl
           df -h /
 
-      - name: Download ISO artifact(s) and multipart-upload to S3 CDN
+      - name: Enforce staging prefix immutability
         env:
-          RUN_ID: ${{ inputs.run_id }}
-          PREFIX: ${{ inputs.release_prefix }}
-          TARGET_ARCH: ${{ inputs.arch }}
+          CLEAN_PREFIX: ${{ steps.meta.outputs.clean_prefix }}
         run: |
           set -euo pipefail
-          CLEAN_PREFIX="${PREFIX#/}"
-          CLEAN_PREFIX="${CLEAN_PREFIX%/}"
+          existing="$(rclone lsf "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/release-manifest.json" --s3-no-check-bucket 2>/dev/null || true)"
+          if [ -n "$existing" ] && [ "${ALLOW_OVERWRITE}" != "true" ]; then
+            echo "ERROR: cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/ is already finalized. Use a new staging_prefix or set allow_overwrite_staging=true." >&2
+            exit 1
+          fi
+
+      - name: Sequential download, upload, & post-upload streaming SHA-256 verification
+        env:
+          CLEAN_PREFIX: ${{ steps.meta.outputs.clean_prefix }}
+          RELEASE_ID: ${{ steps.meta.outputs.release_id }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
           PUB_BASE="${CDN_PUBLIC_URL%/}"
 
           if [ "$TARGET_ARCH" = "both" ]; then
-            ARCHES=(arm64 amd64)
+            ARCHES=(amd64 arm64)
           else
             ARCHES=("$TARGET_ARCH")
           fi
 
           WORK_DIR="$(mktemp -d)"
           trap 'rm -rf "$WORK_DIR"' EXIT
-          SHA_FILE="${WORK_DIR}/SHA256SUMS.txt"
-          : > "$SHA_FILE"
+          META_DIR="${WORK_DIR}/meta"
+          mkdir -p "$META_DIR"
+
+          nido_version="0.2.1"
+          ubuntu_version="26.04"
+          CAND_MANIFEST="${WORK_DIR}/cand-manifest/release-manifest.json"
+          if gh run download "$RUN_ID" -R "${GITHUB_REPOSITORY}" -n "nidoos-release-manifest" -D "${WORK_DIR}/cand-manifest" 2>/dev/null; then
+            if [ -f "$CAND_MANIFEST" ]; then
+              nido_version="$(jq -r '.version // "0.2.1"' "$CAND_MANIFEST")"
+              ubuntu_version="$(jq -r '.ubuntu_version // "26.04"' "$CAND_MANIFEST")"
+            fi
+          fi
+
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" > "${WORK_DIR}/artifacts.json"
 
           {
-            echo "### NidoOS ISO Mirror on Edge CDN (\`${CLEAN_PREFIX}\`)"
+            echo "### NidoOS Candidate ISO on Immutable Staging CDN (\`${CLEAN_PREFIX}\`)"
             echo ""
-            echo "| Architecture | Direct Fast CDN Download | Size | SHA256 |"
+            echo "- Source Build Run: \`${RUN_ID}\` (\`${COMMIT_SHA}\`)"
+            echo "- Production \`latest/\` and \`latest.json\`: **UNTOUCHED**"
+            echo ""
+            echo "| Architecture | Immutable Staging ISO URL | Bytes | SHA256 (Verified via Remote Stream) |"
             echo "| :--- | :--- | :--- | :--- |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           for a in "${ARCHES[@]}"; do
             ART_NAME="nidoos-iso-${a}"
+            SHA_ART_NAME="nidoos-sha256-${a}"
             ISO_NAME="NidoOS-desktop-${a}.iso"
             OUT_DIR="${WORK_DIR}/${a}"
             mkdir -p "$OUT_DIR"
 
-            echo "==> Downloading artifact ${ART_NAME} from run ${RUN_ID}..."
+            art_info="$(jq -c --arg n "$ART_NAME" '[.artifacts[] | select(.name == $n and .expired == false)][0] // empty' "${WORK_DIR}/artifacts.json")"
+            if [ -z "$art_info" ]; then
+              echo "ERROR: Artifact ${ART_NAME} is missing or expired on run ${RUN_ID}." >&2
+              exit 1
+            fi
+            art_size="$(printf '%s' "$art_info" | jq -r '.size_in_bytes')"
+            avail_bytes="$(df -B1 --output=avail "$WORK_DIR" | tail -n1 | tr -d '[:space:]')"
+            req_bytes="$(( art_size * 2 + 2147483648 ))"
+            awk -v av="$avail_bytes" -v rq="$req_bytes" -v sz="$art_size" -v arch="$a" 'BEGIN {
+              printf "==> Disk pre-check (%s): avail=%.2f GiB, required=%.2f GiB (2x %.2f GiB artifact + 2.00 GiB headroom)\n",
+                arch, av/1073741824, rq/1073741824, sz/1073741824
+            }'
+            if [ "$avail_bytes" -lt "$req_bytes" ]; then
+              echo "ERROR: Insufficient runner disk space for ${ART_NAME}." >&2
+              exit 1
+            fi
+
+            echo "==> Downloading ${SHA_ART_NAME} and ${ART_NAME} from run ${RUN_ID}..."
+            gh run download "$RUN_ID" -R "${GITHUB_REPOSITORY}" -n "$SHA_ART_NAME" -D "$OUT_DIR"
             gh run download "$RUN_ID" -R "${GITHUB_REPOSITORY}" -n "$ART_NAME" -D "$OUT_DIR"
+
             ISO_PATH="${OUT_DIR}/${ISO_NAME}"
+            SHA_PATH="${OUT_DIR}/NidoOS-desktop-${a}.sha256"
             test -s "$ISO_PATH" || { echo "ERROR: Missing ${ISO_PATH} after download" >&2; exit 1; }
+            test -s "$SHA_PATH" || { echo "ERROR: Missing ${SHA_PATH} after download" >&2; exit 1; }
 
+            expected_sha="$(awk '{print $1}' "$SHA_PATH")"
             ISO_BYTES="$(stat -c%s "$ISO_PATH")"
-            ISO_SIZE="$(du -h "$ISO_PATH" | cut -f1)"
             ISO_SHA="$(sha256sum "$ISO_PATH" | cut -d' ' -f1)"
-            printf '%s  %s\n' "$ISO_SHA" "$ISO_NAME" >> "$SHA_FILE"
+            if [ "$ISO_SHA" != "$expected_sha" ]; then
+              echo "ERROR: Downloaded ${ISO_NAME} SHA-256 mismatch (${ISO_SHA} != ${expected_sha})." >&2
+              exit 1
+            fi
+            if [ -f "$CAND_MANIFEST" ]; then
+              cand_sha="$(jq -r --arg arch "$a" '.artifacts[$arch].sha256 // ""' "$CAND_MANIFEST")"
+              if [ -n "$cand_sha" ] && [ "$ISO_SHA" != "$cand_sha" ]; then
+                echo "ERROR: ${ISO_NAME} SHA-256 differs from nidoos-release-manifest (${ISO_SHA} != ${cand_sha})." >&2
+                exit 1
+              fi
+            fi
 
-            echo "==> Uploading ${ISO_NAME} (${ISO_SIZE}) to cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/${ISO_NAME}..."
+            echo "==> Uploading ${ISO_NAME} (${ISO_BYTES} bytes) to cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/${ISO_NAME}..."
             rclone copyto "$ISO_PATH" "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/${ISO_NAME}" \
               --s3-chunk-size 64M \
               --s3-upload-concurrency 8 \
               --s3-no-check-bucket \
               --header-upload "Content-Type: application/octet-stream" \
               --header-upload "Content-Disposition: attachment; filename=\"${ISO_NAME}\"" \
-              --header-upload "Cache-Control: public, max-age=3600" \
+              --header-upload "Cache-Control: public, max-age=31536000, immutable" \
               --stats 10s \
               --stats-one-line
+            rclone copyto "$SHA_PATH" "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/NidoOS-desktop-${a}.sha256" \
+              --s3-no-check-bucket \
+              --header-upload "Content-Type: text/plain; charset=utf-8" \
+              --header-upload "Cache-Control: public, max-age=31536000, immutable"
 
             rm -rf "$OUT_DIR"
+            df -h /
 
-            ISO_URL="${PUB_BASE}/${CLEAN_PREFIX}/${ISO_NAME}"
-            REMOTE_LEN="$(curl -fsSI "$ISO_URL" | awk 'tolower($1)=="content-length:"{gsub("\r",""); print $2}' | tail -n1)"
-            if [ "$REMOTE_LEN" != "$ISO_BYTES" ]; then
-              echo "ERROR: Remote Content-Length (${REMOTE_LEN}) != local (${ISO_BYTES}) for ${ISO_URL}" >&2
+            echo "==> Verifying remote object size & full streaming SHA-256 for ${CLEAN_PREFIX}/${ISO_NAME}..."
+            remote_bytes="$(rclone lsjson "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/${ISO_NAME}" --s3-no-check-bucket | jq -r '.[0].Size // -1')"
+            if [ "$remote_bytes" != "$ISO_BYTES" ]; then
+              echo "ERROR: Remote rclone size (${remote_bytes}) != local (${ISO_BYTES}) for ${ISO_NAME}" >&2
               exit 1
             fi
-            echo "✅ Verified ${ISO_URL} (${REMOTE_LEN} bytes)"
-            echo "| \`${a}\` | [${ISO_NAME}](${ISO_URL}) | \`${ISO_SIZE}\` | \`${ISO_SHA}\` |" >> "$GITHUB_STEP_SUMMARY"
+            remote_sha="$(rclone cat "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/${ISO_NAME}" --s3-no-check-bucket | sha256sum | cut -d' ' -f1)"
+            if [ "$remote_sha" != "$ISO_SHA" ]; then
+              echo "ERROR: Post-upload streaming SHA-256 mismatch for ${ISO_NAME} (${remote_sha} != ${ISO_SHA})" >&2
+              exit 1
+            fi
+
+            ISO_URL="${PUB_BASE}/${CLEAN_PREFIX}/${ISO_NAME}"
+            head_len="$(curl -fsSI "$ISO_URL" | awk 'tolower($1)=="content-length:"{gsub("\r",""); print $2}' | tail -n1)"
+            if [ "$head_len" != "$ISO_BYTES" ]; then
+              echo "ERROR: Public HTTP Content-Length (${head_len}) != local (${ISO_BYTES}) for ${ISO_URL}" >&2
+              exit 1
+            fi
+            echo "✅ Verified ${ISO_URL} (${remote_bytes} bytes, sha256=${remote_sha})"
+            echo "| \`${a}\` | [${ISO_NAME}](${ISO_URL}) | \`${ISO_BYTES}\` | \`${remote_sha}\` |" >> "$GITHUB_STEP_SUMMARY"
+
+            python3 - "$a" "$ISO_SHA" "$ISO_BYTES" "${META_DIR}/NidoOS-desktop-${a}.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          Path(sys.argv[4]).write_text(json.dumps({
+              "arch": sys.argv[1],
+              "filename": f"NidoOS-desktop-{sys.argv[1]}.iso",
+              "sha256": sys.argv[2],
+              "size_bytes": int(sys.argv[3]),
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
           done
 
-          echo "==> Uploading SHA256SUMS.txt..."
-          rclone copyto "$SHA_FILE" "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/SHA256SUMS.txt" \
+          EXTRA_ARGS=()
+          if [ "$TARGET_ARCH" = "both" ]; then
+            EXTRA_ARGS+=(--require-dual-arch)
+          fi
+          python3 scripts/iso_release_manifest.py build-manifest \
+            --release-id "${RELEASE_ID}" \
+            --version "${nido_version}" \
+            --ubuntu-version "${ubuntu_version}" \
+            --commit-sha "${COMMIT_SHA}" \
+            --run-id "${RUN_ID}" \
+            --prefix "${CLEAN_PREFIX}" \
+            --public-base "${PUB_BASE}" \
+            --meta-dir "${META_DIR}" \
+            --out-manifest "${WORK_DIR}/release-manifest.json" \
+            --out-sums "${WORK_DIR}/SHA256SUMS.txt" \
+            "${EXTRA_ARGS[@]}"
+          python3 scripts/iso_release_manifest.py verify-sums \
+            --sums "${WORK_DIR}/SHA256SUMS.txt" \
+            --manifest "${WORK_DIR}/release-manifest.json" \
+            "${EXTRA_ARGS[@]}"
+
+          echo "==> Uploading SHA256SUMS.txt & release-manifest.json to ${CLEAN_PREFIX}/..."
+          rclone copyto "${WORK_DIR}/SHA256SUMS.txt" "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/SHA256SUMS.txt" \
             --s3-no-check-bucket \
             --header-upload "Content-Type: text/plain; charset=utf-8" \
             --header-upload "Cache-Control: no-cache"
+          rclone copyto "${WORK_DIR}/release-manifest.json" "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/release-manifest.json" \
+            --s3-no-check-bucket \
+            --header-upload "Content-Type: application/json; charset=utf-8" \
+            --header-upload "Cache-Control: no-cache"
+
+          rclone copyto "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/SHA256SUMS.txt" "${WORK_DIR}/remote-SHA256SUMS.txt" --s3-no-check-bucket
+          rclone copyto "cdn:${CDN_BUCKET}/${CLEAN_PREFIX}/release-manifest.json" "${WORK_DIR}/remote-release-manifest.json" --s3-no-check-bucket
+          test "$(sha256sum "${WORK_DIR}/SHA256SUMS.txt" | cut -d' ' -f1)" = "$(sha256sum "${WORK_DIR}/remote-SHA256SUMS.txt" | cut -d' ' -f1)"
+          test "$(sha256sum "${WORK_DIR}/release-manifest.json" | cut -d' ' -f1)" = "$(sha256sum "${WORK_DIR}/remote-release-manifest.json" | cut -d' ' -f1)"
 
           SHA_URL="${PUB_BASE}/${CLEAN_PREFIX}/SHA256SUMS.txt"
+          MAN_URL="${PUB_BASE}/${CLEAN_PREFIX}/release-manifest.json"
           curl -fsSI "$SHA_URL" >/dev/null
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Checksums: [SHA256SUMS.txt](${SHA_URL})" >> "$GITHUB_STEP_SUMMARY"
-          cat "$SHA_FILE"
+          curl -fsSI "$MAN_URL" >/dev/null
+
+          {
+            echo ""
+            echo "- Checksums: [SHA256SUMS.txt](${SHA_URL})"
+            echo "- Manifest: [release-manifest.json](${MAN_URL})"
+            echo "- Next step after VM install & upgrade verification: run \`promote-iso.yml\` with \`source_mode=staging_prefix\`, \`staging_prefix=${CLEAN_PREFIX}\`, and an immutable \`release_id\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          cat "${WORK_DIR}/SHA256SUMS.txt"
+          cat "${WORK_DIR}/release-manifest.json"
