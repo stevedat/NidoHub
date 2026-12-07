@@ -102,6 +102,15 @@
       "descriptionEn": "Microsoft Edge browser optimized for Microsoft 365 and work accounts."
     },
     {
+      "id": "hylki",
+      "name": "Hylki Mail",
+      "category": "social",
+      "source": "ubuntu-apt",
+      "packages": ["hylki"],
+      "description": "Ứng dụng email gốc gọn nhẹ hỗ trợ IMAP/SMTP, OAuth và tích hợp Trợ lý Nido.",
+      "descriptionEn": "Lightweight native desktop email client with IMAP/SMTP, OAuth, and Nido Assistant integration."
+    },
+    {
       "id": "telegram-flatpak",
       "name": "Telegram Desktop",
       "category": "social",

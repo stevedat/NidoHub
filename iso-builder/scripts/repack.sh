@@ -121,8 +121,8 @@ repack_layered_live_overlays() {
         sed -i -E \
           -e "s/libreoffice-(writer|calc|impress)\.desktop/nidooffice.desktop/g" \
           -e "s/libreoffice-[A-Za-z0-9_.-]+\.desktop;?//g" \
-          -e "s/thunderbird_thunderbird\.desktop/org.gnome.Geary.desktop/g" \
-          -e "s/thunderbird\.desktop/org.gnome.Geary.desktop/g" \
+          -e "s/thunderbird_thunderbird\.desktop/co.hyprlab.Hylki.desktop/g" \
+          -e "s/thunderbird\.desktop/co.hyprlab.Hylki.desktop/g" \
           -e "/^[^=[]+=$/d" \
           "$sys_mf" || true
         ! grep -q "libreoffice-" "$sys_mf"
@@ -194,7 +194,6 @@ repack_layered_live_overlays() {
       ! LD_LIBRARY_PATH="/usr/libexec/nido-installer/bundle/lib" ldd /usr/libexec/nido-installer/bundle/ubuntu_bootstrap | grep -q "not found"
     fi
     test -x /usr/local/bin/himalaya
-    dpkg -s geary >/dev/null
     test -f /etc/goa.conf
     grep -q "^disable=exchange;kerberos$" /etc/goa.conf
     dpkg -s gnome-calendar >/dev/null

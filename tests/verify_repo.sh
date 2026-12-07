@@ -148,11 +148,11 @@ dist = Path(sys.argv[1])
 expected = [
     "nidoai-gateway_0.2.11_all.deb",
     "nidoagent-cli_0.2.13_all.deb",
-    "nido-desktop-settings_0.2.58_all.deb",
+    "nido-desktop-settings_0.2.59_all.deb",
     "nido-hub_0.3.14_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
-    "nido-desktop_0.2.68_all.deb",
+    "nido-desktop_0.2.69_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -220,7 +220,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.58_all.deb":
+        elif fname == "nido-desktop-settings_0.2.59_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot",
@@ -415,7 +415,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.68_all.deb":
+        elif fname == "nido-desktop_0.2.69_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -429,7 +429,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.58)", "nido-hub (>= 0.3.14)", "nidoagent-cli (>= 0.2.13)", "nidoai-gateway (>= 0.2.11)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard3)", "nido-ime-bridge (>= 0.2.14)", "nidobox (>= 1.5.17+nido2)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "geary", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.59)", "nido-hub (>= 0.3.14)", "nidoagent-cli (>= 0.2.13)", "nidoai-gateway (>= 0.2.11)", "nidooffice-cli (>= 0.2.4)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.0.11+senboard3)", "nido-ime-bridge (>= 0.2.14)", "nidobox (>= 1.5.17+nido2)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -661,7 +661,7 @@ extract_root.mkdir(parents=True, exist_ok=True)
 for deb_name in (
     "nidoai-gateway_0.2.11_all.deb",
     "nidoagent-cli_0.2.13_all.deb",
-    "nido-desktop-settings_0.2.58_all.deb",
+    "nido-desktop-settings_0.2.59_all.deb",
     "nido-hub_0.3.14_all.deb",
     "nidooffice-cli_0.2.4_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
@@ -2383,7 +2383,7 @@ for expected_dconf in (
 ):
     assert expected_dconf in dconf_txt, f"Missing expected dconf setting: {expected_dconf}"
 nido_menu_js_txt = (root / "packages/nido-desktop-settings/files/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/nidoMenu.js").read_text(encoding="utf-8")
-assert "org.gnome.Geary.desktop" in nido_menu_js_txt, "Top-left Nido Menu must provide direct Geary email launch"
+assert "co.hyprlab.Hylki.desktop" in nido_menu_js_txt and "org.gnome.Geary.desktop" not in nido_menu_js_txt, "Top-left Nido Menu must launch Hylki email (not Geary)"
 
 # Verify PackageKit APT/D-Bus hooks are diverted wherever packagekit.service is masked
 for pk_file in (
@@ -2412,7 +2412,7 @@ amd64_ids = {it["id"] for it in _amd64_store.load_catalog_entries(include_arch_p
 for x86_only in ("google-chrome", "microsoft-edge", "zoom-flatpak", "spotify-flatpak"):
     assert x86_only not in arm64_ids, f"{x86_only} must not be displayed on arm64/aarch64"
     assert x86_only in amd64_ids, f"{x86_only} should remain available on amd64"
-for arm64_ok in ("core", "office-cli", "sen-viet", "nidobox", "browser-companion", "firefox-deb", "docker-ce", "telegram-flatpak", "zalo-web", "teams-web", "rustdesk-flatpak", "tailscale", "nido-fleet-agent"):
+for arm64_ok in ("core", "office-cli", "sen-viet", "nidobox", "browser-companion", "firefox-deb", "hylki", "docker-ce", "telegram-flatpak", "zalo-web", "teams-web", "rustdesk-flatpak", "tailscale", "nido-fleet-agent"):
     assert arm64_ok in arm64_ids, f"{arm64_ok} should be displayed on arm64"
     assert arm64_ok in amd64_ids, f"{arm64_ok} should be displayed on amd64"
 for removed_app in ("nidocut", "nidoagent-desktop", "brave-browser", "vscode", "dev-essentials", "vlc", "gimp", "obs-studio", "gnome-tweaks", "discord-flatpak", "blender-flatpak"):
@@ -2440,7 +2440,7 @@ for svg_name in ("nidoos-logo-light.svg", "nidoos-logo-dark.svg"):
     assert "<text" not in svg_txt, f"{svg_name} must use pure vector paths (no <text> for flutter_svg)"
 
 gdm_txt = (root / "packages/nido-desktop-settings/files/etc/dconf/db/gdm.d/01-nidoos-logo").read_text(encoding="utf-8")
-assert "accent-color='teal'" in gdm_txt and "logo='/usr/share/pixmaps/nidoos-logo.png'" in gdm_txt
+assert "accent-color='teal'" in gdm_txt and "logo=''" in gdm_txt and "nidoos-logo.png" not in gdm_txt, gdm_txt
 
 wl_txt = (root / "packages/nido-desktop-settings/files/usr/share/desktop-provision/whitelabel.yaml").read_text(encoding="utf-8")
 for wl_tok in ('accent-color: "#0D9488"', 'nidoos-logo-dark.svg', 'nidoos-logo-light.svg', 'nidoos-storage-icon.svg', 'source-selection:', 'autoinstall:', 'accessibility:'):

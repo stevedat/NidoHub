@@ -45,7 +45,7 @@ NidoOS bảo vệ các thành phần cốt lõi khỏi thao tác gỡ nhầm qua
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nidocut` | `optional-app` | `vendor-deb` | Không | Không | Không | Không | Ứng dụng tùy chọn trong kho APT. |
 | `nidoagent-desktop` | `optional-app` | `repo-all` | Không | Không | Không | Không | Giao diện desktop tùy chọn trong kho APT. |
-| `hylki` | `optional-app` | `vendor-deb` | Không | Không | Không | Không | Trình đọc/hiểu tài liệu tùy chọn. |
+| `hylki` | `optional-app` | `vendor-deb` | Không | Không | Không | Không | Ứng dụng email desktop tùy chọn (cài qua NidoHub / APT; ISO mặc định chỉ kèm Himalaya CLI v2.2.1). |
 | `nido-fleet-agent` | `optional-fleet` | `repo-all` | Không | Không | Không | Không | Có `prerm` chỉ để dừng service trước khi gỡ. |
 | `nido-fleet-server` | `optional-fleet` | `repo-all` | Không | Không | Không | Không | Có `prerm` chỉ để dừng service trước khi gỡ. |
 
@@ -62,7 +62,7 @@ Các gói được khai báo alternative dependencies để chạy đồng nhấ
 | Terminal gợi ý | `gnome-terminal` | `ptyxis` | `ptyxis \| gnome-terminal` |
 | GLib runtime (IME) | `libglib2.0-0t64` | `libglib2.0-0t64` | `libglib2.0-0t64 \| libglib2.0-0` |
 | GTK3 / Accessibility runtime | `*t64` packages | `*t64` packages | `libgtk-3-0t64 \| libgtk-3-0`, `libatk1.0-0t64 \| libatk1.0-0`, `libasound2t64 \| libasound2` |
-| GStreamer / Office OCR | `ffmpeg`, `tesseract-ocr-vie`, `geary` | `ffmpeg`, `tesseract-ocr-vie`, `geary` | Cài cố định trên cả 2 LTS (giữ nguyên `geary` + `gnome-calendar` trong pha này) |
+| GStreamer / Office OCR | `ffmpeg`, `tesseract-ocr-vie` | `ffmpeg`, `tesseract-ocr-vie` | Cài cố định trên cả 2 LTS (giữ `gnome-calendar`; bỏ cài sẵn `geary`, ISO chỉ cài mặc định `himalaya` CLI v2.2.1, `hylki` tùy chọn) |
 
 ---
 

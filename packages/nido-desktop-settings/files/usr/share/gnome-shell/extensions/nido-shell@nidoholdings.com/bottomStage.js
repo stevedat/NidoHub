@@ -17,16 +17,35 @@ import {
 import {
     buildStageSnapshot,
     clipLabel,
+    collectSafeCloseTargets,
     computeCycleTargetId,
     computePopoverX,
     doesWindowOverlapStage,
     normalizeBottomBarStyle,
+    shouldShowCloseAllButton,
 } from './stageModel.js';
 
 const BOTTOM_MARGIN_PX = 12;
 const REBUILD_DEBOUNCE_MS = 35;
 const DODGE_HIDE_DELAY_MS = 420;
 const SCROLL_DEBOUNCE_US = 140000;
+const CLOSE_ALL_SHELF_ID = '__nido_close_all__';
+const CLOSE_GRACEFUL_STEP_MS = 30;
+const CLOSE_FORCE_STEP_MS = 45;
+const _textDecoder = new TextDecoder('utf-8');
+
+function _readProcComm(pid) {
+    if (!Number.isInteger(pid) || pid <= 1)
+        return '';
+    try {
+        const [ok, bytes] = GLib.file_get_contents(`/proc/${pid}/comm`);
+        if (ok && bytes)
+            return _textDecoder.decode(bytes).trim();
+    } catch {
+        // Process may have exited or /proc entry may be unreadable
+    }
+    return '';
+}
 
 function _safeEase(actor, props) {
     if (!actor)
@@ -79,12 +98,14 @@ export class NidoBottomStage {
         this._rebuildTimerId = 0;
         this._dodgeTimerId = 0;
         this._hoverShowId = 0;
+        this._closeBatchId = 0;
         this._dockIdleIds = new Set();
         this._lastScrollUs = 0;
         this._pointerInside = false;
         this._dodged = false;
         this._shelfAppId = null;
         this._shelfCaptureSig = 0;
+        this._closeAllBtn = null;
 
         this._buildActors();
         this._connectSignals();
@@ -500,6 +521,9 @@ export class NidoBottomStage {
             const isSticky = typeof win.is_on_all_workspaces === 'function' ? win.is_on_all_workspaces() : false;
             const urgent = Boolean(win.urgent || win.demands_attention);
             const userTime = typeof win.get_user_time === 'function' ? win.get_user_time() : 0;
+            const pid = typeof win.get_pid === 'function' ? win.get_pid() : 0;
+            const wmClass = typeof win.get_wm_class === 'function' ? (win.get_wm_class() || '') : '';
+            const canClose = typeof win.can_close === 'function' ? Boolean(win.can_close()) : true;
 
             this._windowById.set(id, {win, app});
             normalized.push({
@@ -507,6 +531,9 @@ export class NidoBottomStage {
                 raw: win,
                 appId,
                 appName,
+                wmClass,
+                pid,
+                canClose,
                 title: win.get_title?.() || appName,
                 workspaceIndex: wsIndex,
                 isSticky,
@@ -539,6 +566,7 @@ export class NidoBottomStage {
         this._snapshot = snap;
 
         this._hideTooltip();
+        this._closeAllBtn = null;
         this._capsule.destroy_all_children();
         this._capsule.remove_style_class_name('nido-stage-capsule-empty');
         this._capsule.remove_style_class_name('nido-stage-capsule-rail');
@@ -578,13 +606,25 @@ export class NidoBottomStage {
             }
         }
 
+        if (shouldShowCloseAllButton(snap)) {
+            this._capsule.add_child(new St.Widget({
+                style_class: 'nido-stage-divider',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            this._closeAllBtn = this._buildCloseAllButton(snap, isRail);
+            this._capsule.add_child(this._closeAllBtn);
+        }
+
         // Reposition after layout allocation
         this._positionStage();
         this._updateVisibility();
         this._updateDodgeState();
 
-        // Keep open Window Shelf fresh if user clicked a multi-window chip
-        if (this._shelfAppId) {
+        // Keep open Window Shelf / Close All popover fresh when windows change
+        if (this._shelfAppId === CLOSE_ALL_SHELF_ID) {
+            if (!shouldShowCloseAllButton(snap))
+                this._closeShelf();
+        } else if (this._shelfAppId) {
             const stillOpen = [...snap.currentApps, ...snap.otherWorkspaceApps]
                 .find(e => e.appId === this._shelfAppId);
             if (!stillOpen)
@@ -841,6 +881,321 @@ export class NidoBottomStage {
         return btn;
     }
 
+    _buildCloseAllButton(snap, isRail) {
+        const classes = ['nido-stage-closeall-btn'];
+        if (isRail)
+            classes.push('nido-stage-closeall-btn-rail');
+        if (this._shelf?.visible && this._shelfAppId === CLOSE_ALL_SHELF_ID)
+            classes.push('nido-stage-closeall-btn-open');
+
+        const btn = new St.Button({
+            style_class: classes.join(' '),
+            can_focus: true,
+            track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            accessible_name: tr(
+                `Đóng tất cả ứng dụng (${snap.totalWindows} cửa sổ)`,
+                `Close all apps (${snap.totalWindows} windows)`
+            ),
+        });
+        btn.set_child(createSymbolicIcon(
+            'window-close-symbolic',
+            'edit-clear-all-symbolic',
+            isRail ? 12 : 14,
+            'nido-stage-closeall-icon'
+        ));
+
+        btn.connect('notify::hover', () => {
+            if (btn.hover && !this._shelf.visible) {
+                this._showTooltipForChip(
+                    btn,
+                    tr('Đóng tất cả ứng dụng', 'Close all apps'),
+                    tr(`${snap.totalWindows} cửa sổ đang mở`, `${snap.totalWindows} open windows`)
+                );
+            } else if (!btn.hover) {
+                this._hideTooltip();
+            }
+        });
+
+        btn.connect('clicked', () => {
+            this._hideTooltip();
+            this._toggleCloseAllShelf(btn);
+        });
+        return btn;
+    }
+
+    _toggleCloseAllShelf(anchorBtn) {
+        if (this._shelf.visible && this._shelfAppId === CLOSE_ALL_SHELF_ID) {
+            this._closeShelf();
+            return;
+        }
+        this._openCloseAllShelf(anchorBtn);
+    }
+
+    _positionShelfAboveAnchor(anchorBtn, shelfW) {
+        const mon = Main.layoutManager.primaryMonitor;
+        if (!mon || !this._shelf || !this._wrapper)
+            return;
+        const [, natH] = this._shelf.get_preferred_height(shelfW);
+        let anchorCenterX = this._wrapper.x + this._wrapper.width / 2;
+        try {
+            if (anchorBtn && anchorBtn.get_stage?.()) {
+                const [ax] = anchorBtn.get_transformed_position();
+                anchorCenterX = ax + anchorBtn.width / 2;
+            }
+        } catch {
+            // Fall back to capsule center
+        }
+        const sx = computePopoverX(anchorCenterX, shelfW, mon.x, mon.width, 12);
+        const sy = Math.max(mon.y + 44, Math.round(this._wrapper.y - natH - 10));
+        this._shelf.set_position(sx, sy);
+    }
+
+    _openCloseAllShelf(anchorBtn) {
+        const mon = Main.layoutManager.primaryMonitor;
+        if (!mon)
+            return;
+
+        const activeWs = global.workspace_manager?.get_active_workspace_index?.() ?? 0;
+        const shellPid = typeof GLib.get_pid === 'function' ? GLib.get_pid() : 0;
+        const enriched = this._collectNormalizedWindows().map(w => ({
+            ...w,
+            processName: _readProcComm(w.pid),
+        }));
+        if (enriched.length < 2) {
+            this._closeShelf();
+            return;
+        }
+
+        const gracefulAll = collectSafeCloseTargets(enriched, {
+            scope: 'all',
+            activeWorkspace: activeWs,
+            force: false,
+            shellPid,
+        });
+        const gracefulCurrent = collectSafeCloseTargets(enriched, {
+            scope: 'current',
+            activeWorkspace: activeWs,
+            force: false,
+            shellPid,
+        });
+        const forceAll = collectSafeCloseTargets(enriched, {
+            scope: 'all',
+            activeWorkspace: activeWs,
+            force: true,
+            shellPid,
+        });
+
+        this._shelfAppId = CLOSE_ALL_SHELF_ID;
+        this._closeAllBtn?.add_style_class_name('nido-stage-closeall-btn-open');
+        this._shelf.destroy_all_children();
+
+        const shelfW = Math.min(340, Math.max(256, mon.width - 32));
+        this._shelf.set_style(`width: ${shelfW}px;`);
+
+        const header = new St.BoxLayout(vBoxProps({style_class: 'nido-shelf-header nido-shelf-header-col'}));
+        const headerRow = new St.BoxLayout({style_class: 'nido-shelf-row-inner', y_align: Clutter.ActorAlign.CENTER});
+        headerRow.add_child(createSymbolicIcon('window-close-symbolic', 'edit-clear-all-symbolic', 14, 'nido-stage-closeall-icon'));
+        headerRow.add_child(new St.Label({
+            text: tr('Đóng ứng dụng đang mở', 'Close open applications'),
+            style_class: 'nido-shelf-title',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        header.add_child(headerRow);
+        header.add_child(new St.Label({
+            text: tr(
+                `${enriched.length} cửa sổ · tiến trình hệ thống luôn được bảo vệ`,
+                `${enriched.length} windows · system processes stay protected`
+            ),
+            style_class: 'nido-shelf-sub',
+        }));
+        this._shelf.add_child(header);
+
+        const body = new St.BoxLayout(vBoxProps({style_class: 'nido-shelf-list'}));
+
+        if (gracefulCurrent.targets.length > 0 && gracefulCurrent.targets.length < gracefulAll.targets.length) {
+            const wsBtn = new St.Button({
+                style_class: 'nido-shelf-action-btn',
+                can_focus: true,
+                x_expand: true,
+                accessible_name: tr(
+                    `Chỉ đóng không gian hiện tại (${gracefulCurrent.targets.length} cửa sổ)`,
+                    `Close current workspace only (${gracefulCurrent.targets.length} windows)`
+                ),
+            });
+            const wsBox = new St.BoxLayout(vBoxProps({style_class: 'nido-shelf-action-inner'}));
+            wsBox.add_child(new St.Label({
+                text: tr(
+                    `Chỉ không gian hiện tại (${gracefulCurrent.targets.length})`,
+                    `Current workspace only (${gracefulCurrent.targets.length})`
+                ),
+                style_class: 'nido-shelf-action-title',
+                x_align: Clutter.ActorAlign.START,
+            }));
+            wsBtn.set_child(wsBox);
+            wsBtn.connect('clicked', () => {
+                this._closeShelf();
+                this._runStaggeredClose(gracefulCurrent.targets, false);
+            });
+            body.add_child(wsBtn);
+        }
+
+        const safeBtn = new St.Button({
+            style_class: 'nido-shelf-action-btn nido-shelf-action-primary',
+            can_focus: gracefulAll.targets.length > 0,
+            reactive: gracefulAll.targets.length > 0,
+            x_expand: true,
+            accessible_name: tr(
+                `Đóng nhẹ nhàng tất cả (${gracefulAll.targets.length} cửa sổ)`,
+                `Gracefully close all (${gracefulAll.targets.length} windows)`
+            ),
+        });
+        const safeBox = new St.BoxLayout(vBoxProps({style_class: 'nido-shelf-action-inner'}));
+        safeBox.add_child(new St.Label({
+            text: tr(
+                `Đóng nhẹ nhàng tất cả (${gracefulAll.targets.length})`,
+                `Gracefully close all (${gracefulAll.targets.length})`
+            ),
+            style_class: 'nido-shelf-action-title',
+            x_align: Clutter.ActorAlign.START,
+        }));
+        safeBox.add_child(new St.Label({
+            text: tr('Hỏi lưu nếu có dữ liệu chưa lưu', 'Prompts to save unsaved work'),
+            style_class: 'nido-shelf-action-hint',
+            x_align: Clutter.ActorAlign.START,
+        }));
+        safeBtn.set_child(safeBox);
+        safeBtn.connect('clicked', () => {
+            this._closeShelf();
+            this._runStaggeredClose(gracefulAll.targets, false);
+        });
+        body.add_child(safeBtn);
+
+        body.add_child(new St.Widget({style_class: 'nido-shelf-sep'}));
+
+        const canForce = forceAll.targets.length > 0;
+        let forceArmed = false;
+        const forceBtn = new St.Button({
+            style_class: canForce ? 'nido-shelf-danger-btn' : 'nido-shelf-danger-btn nido-shelf-danger-disabled',
+            can_focus: canForce,
+            reactive: canForce,
+            x_expand: true,
+            accessible_name: tr(
+                `Buộc đóng tất cả (${forceAll.targets.length} tiến trình)`,
+                `Force close all (${forceAll.targets.length} processes)`
+            ),
+        });
+        const forceBox = new St.BoxLayout(vBoxProps({style_class: 'nido-shelf-action-inner'}));
+        const forceTitle = new St.Label({
+            text: canForce
+                ? tr(
+                    `Buộc đóng tất cả (${forceAll.targets.length})`,
+                    `Force close all (${forceAll.targets.length})`
+                )
+                : tr('Không có ứng dụng đủ điều kiện buộc đóng', 'No eligible apps to force close'),
+            style_class: 'nido-shelf-danger-title',
+            x_align: Clutter.ActorAlign.START,
+        });
+        const forceHint = new St.Label({
+            text: tr('Cần bấm 2 lần để tránh mất dữ liệu', 'Requires 2 clicks to prevent data loss'),
+            style_class: 'nido-shelf-action-hint',
+            x_align: Clutter.ActorAlign.START,
+        });
+        forceBox.add_child(forceTitle);
+        forceBox.add_child(forceHint);
+        forceBtn.set_child(forceBox);
+        if (canForce) {
+            forceBtn.connect('clicked', () => {
+                if (!forceArmed) {
+                    forceArmed = true;
+                    forceBtn.add_style_class_name('nido-shelf-danger-confirm');
+                    forceTitle.set_text(tr(
+                        `Xác nhận buộc đóng? (${forceAll.targets.length} tiến trình)`,
+                        `Confirm force close? (${forceAll.targets.length} processes)`
+                    ));
+                    forceHint.set_text(tr(
+                        'Mất dữ liệu chưa lưu · bấm ra ngoài hoặc Esc để hủy',
+                        'Unsaved work will be lost · click outside or Esc to cancel'
+                    ));
+                    forceBtn.accessible_name = forceTitle.text;
+                    this._positionShelfAboveAnchor(anchorBtn, shelfW);
+                    return;
+                }
+                this._closeShelf();
+                this._runStaggeredClose(forceAll.targets, true);
+            });
+        }
+        body.add_child(forceBtn);
+
+        if (forceAll.skipped.length > 0) {
+            body.add_child(new St.Label({
+                text: tr(
+                    `Đã bảo vệ ${forceAll.skipped.length} cửa sổ hệ thống / không hợp lệ`,
+                    `Protected ${forceAll.skipped.length} system or non-killable windows`
+                ),
+                style_class: 'nido-shelf-note',
+                x_align: Clutter.ActorAlign.START,
+            }));
+        }
+
+        this._shelf.add_child(body);
+
+        this._shelfBackdrop.set_position(mon.x, mon.y);
+        this._shelfBackdrop.set_size(mon.width, mon.height);
+        this._shelfBackdrop.visible = true;
+
+        this._shelf.visible = true;
+        this._positionShelfAboveAnchor(anchorBtn, shelfW);
+        this._setDodged(false);
+        this._connectShelfOutsideClick();
+        this._shelf.grab_key_focus();
+    }
+
+    _cancelCloseBatch() {
+        if (this._closeBatchId) {
+            GLib.source_remove(this._closeBatchId);
+            this._closeBatchId = 0;
+        }
+    }
+
+    _runStaggeredClose(targets, force) {
+        this._cancelCloseBatch();
+        const queue = Array.isArray(targets) ? targets.slice() : [];
+        if (this._destroyed || queue.length === 0)
+            return;
+
+        const stepMs = force ? CLOSE_FORCE_STEP_MS : CLOSE_GRACEFUL_STEP_MS;
+        this._closeBatchId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, stepMs, () => {
+            if (this._destroyed || queue.length === 0) {
+                this._closeBatchId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const item = queue.shift();
+            const win = item?.raw ?? this._windowById.get(item?.id)?.win ?? null;
+            if (win) {
+                try {
+                    const alive = typeof win.get_compositor_private === 'function'
+                        ? Boolean(win.get_compositor_private())
+                        : true;
+                    if (alive) {
+                        if (force && typeof win.kill === 'function')
+                            win.kill();
+                        else if (!force && typeof win.delete === 'function')
+                            win.delete(global.get_current_time());
+                    }
+                } catch {
+                    // Ignore race if window closed concurrently
+                }
+            }
+            if (queue.length === 0) {
+                this._closeBatchId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
     _activateOrToggleSingleWindow(winItem) {
         const ref = this._windowById.get(winItem.id);
         const win = ref?.win;
@@ -1060,6 +1415,7 @@ export class NidoBottomStage {
     _closeShelf() {
         this._disconnectShelfOutsideClick();
         this._shelfAppId = null;
+        this._closeAllBtn?.remove_style_class_name('nido-stage-closeall-btn-open');
         if (this._shelf)
             this._shelf.visible = false;
         if (this._shelfBackdrop)
@@ -1252,6 +1608,7 @@ export class NidoBottomStage {
             this._rebuildTimerId = 0;
         }
         this._cancelDodgeTimer();
+        this._cancelCloseBatch();
         if (this._hoverShowId) {
             GLib.source_remove(this._hoverShowId);
             this._hoverShowId = 0;
@@ -1309,6 +1666,7 @@ export class NidoBottomStage {
         this._capsule = null;
         this._shelfBackdrop = null;
         this._sensor = null;
+        this._closeAllBtn = null;
         this._settings = null;
     }
 }

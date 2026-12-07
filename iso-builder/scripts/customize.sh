@@ -459,7 +459,6 @@ check_vi(\"/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf\")"
     grep -q "accent-color='\''teal'\''" /etc/dconf/db/local.d/00-ubuntu-nido-settings
     grep -q "dock-position='\''BOTTOM'\''" /etc/dconf/db/local.d/00-ubuntu-nido-settings
     test -x /usr/local/bin/himalaya
-    dpkg -s geary >/dev/null 2>&1
     dpkg -s gnome-calendar >/dev/null 2>&1
     if dpkg --compare-versions "$(dpkg-query -W -f="\${Version}" evolution-data-server 2>/dev/null || echo 0)" ge "3.56~"; then
       dpkg -s evolution-ews-core >/dev/null 2>&1

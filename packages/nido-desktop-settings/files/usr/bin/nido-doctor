@@ -1434,13 +1434,16 @@ def collect_checks(
     # 7. Core Stack Binaries & Unwanted Snaps
     required_bins = ["nidoai", "nidoagent", "nido-hub", "nidobox", "nidooffice-desktop", "himalaya"]
     missing_bins = [b for b in required_bins if not shutil.which(b)]
-    if not (shutil.which("hylki") or shutil.which("geary")):
-        missing_bins.append("hylki|geary")
+    gui_mail = "hylki" if shutil.which("hylki") else ("geary" if shutil.which("geary") else "optional/none")
     results.append(
         CheckResult(
             "Core Stack Binaries",
             "PASS" if not missing_bins else "FAIL",
-            f"all {len(required_bins) + 1} present" if not missing_bins else f"missing: {', '.join(missing_bins)}",
+            (
+                f"all {len(required_bins)} present (gui-mail={gui_mail})"
+                if not missing_bins
+                else f"missing: {', '.join(missing_bins)}"
+            ),
         )
     )
 

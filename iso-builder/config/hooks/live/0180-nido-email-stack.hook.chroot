@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hook 0180: Install lightweight AI-ready Email stack (Geary GTK client + Himalaya CLI)
+# Hook 0180: Install lightweight AI-ready Email CLI (Himalaya CLI only; Hylki GUI is optional via APT/NidoHub)
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -21,11 +21,6 @@ case "$ARCH" in
     ;;
 esac
 
-if ! dpkg -s geary >/dev/null 2>&1; then
-  echo "[NidoOS] Installing lightweight Geary GTK email client..."
-  apt-get -o DPkg::Lock::Timeout="${APT_LOCK_TIMEOUT:-600}" install -y --no-install-recommends geary
-fi
-
 if [ ! -x /usr/local/bin/himalaya ]; then
   echo "[NidoOS] Installing Himalaya CLI ${HIMALAYA_VERSION} (${ARCH})..."
   TMP_DIR="$(mktemp -d /tmp/nido-himalaya.XXXXXX)"
@@ -46,6 +41,5 @@ if [ ! -x /usr/local/bin/himalaya ]; then
   install -m 0755 "$BIN_SRC" /usr/local/bin/himalaya
 fi
 
-dpkg -s geary >/dev/null
 /usr/local/bin/himalaya --version
-echo "[NidoOS] Email stack (Geary + Himalaya ${HIMALAYA_VERSION}) verified."
+echo "[NidoOS] Email CLI (Himalaya ${HIMALAYA_VERSION}) verified (GUI client Hylki is optional via APT/NidoHub)."

@@ -1,5 +1,5 @@
 [org/gnome/login-screen]
-logo='/usr/share/pixmaps/nidoos-logo.png'
+logo=''
 banner-message-enable=false
 
 [org/gnome/desktop/interface]

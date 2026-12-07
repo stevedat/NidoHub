@@ -540,6 +540,88 @@ if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/local/share/a
   update-desktop-database -q /usr/local/share/applications >/dev/null 2>&1 || true
 fi
 
+# System-wide default MIME associations (user ~/.config/mimeapps.list always overrides)
+if [ "${1:-}" = "configure" ] && command -v python3 >/dev/null 2>&1; then
+  python3 - <<'PYMIME' >/dev/null 2>&1 || true
+import os
+from pathlib import Path
+
+apps_dir = Path("/usr/share/applications")
+audio_desktop = ""
+for cand in ("org.gnome.Showtime.desktop", "org.gnome.Totem.desktop"):
+    if (apps_dir / cand).is_file():
+        audio_desktop = cand
+        break
+
+updates = {}
+if audio_desktop:
+    for mime in (
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/mp4",
+        "audio/x-m4a",
+        "audio/aac",
+        "audio/ogg",
+        "audio/flac",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/webm",
+    ):
+        updates[mime] = audio_desktop
+
+if (apps_dir / "co.hyprlab.Hylki.desktop").is_file():
+    updates["x-scheme-handler/mailto"] = "co.hyprlab.Hylki.desktop"
+    updates["message/rfc822"] = "co.hyprlab.Hylki.desktop"
+
+if updates:
+    xdg_dir = Path("/etc/xdg")
+    xdg_dir.mkdir(parents=True, exist_ok=True)
+    for fname in ("mimeapps.list", "ubuntu-mimeapps.list", "gnome-mimeapps.list"):
+        target = xdg_dir / fname
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines() if target.is_file() else []
+        out = []
+        in_default = False
+        saw_default = False
+        written = set()
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                if in_default:
+                    for k, v in updates.items():
+                        if k not in written:
+                            out.append(f"{k}={v}")
+                            written.add(k)
+                in_default = stripped == "[Default Applications]"
+                if in_default:
+                    saw_default = True
+                out.append(line)
+                continue
+            if in_default and "=" in line and not stripped.startswith("#"):
+                key = line.split("=", 1)[0].strip()
+                if key in updates:
+                    if key not in written:
+                        out.append(f"{key}={updates[key]}")
+                        written.add(key)
+                    continue
+            out.append(line)
+        if not saw_default:
+            if out and out[-1].strip():
+                out.append("")
+            out.append("[Default Applications]")
+            for k, v in updates.items():
+                out.append(f"{k}={v}")
+        elif in_default:
+            for k, v in updates.items():
+                if k not in written:
+                    out.append(f"{k}={v}")
+                    written.add(k)
+        tmp = target.with_name(f".{target.name}.nido-tmp.{os.getpid()}")
+        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+PYMIME
+fi
+
 if [ -d /etc/sysctl.d ] && command -v sysctl >/dev/null 2>&1; then
   sysctl --system >/dev/null 2>&1 || true
 fi

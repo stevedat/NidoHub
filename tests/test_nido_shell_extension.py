@@ -255,13 +255,16 @@ def test_metadata_and_js_contracts() -> None:
         assert forbidden_box not in menu_src, (
             f"nidoMenu.js must NOT duplicate top-bar NidoBox indicator: {forbidden_box}"
         )
-    for req_app in ("org.gnome.Geary.desktop", "firefox.desktop", "org.gnome.Nautilus.desktop"):
+    for req_app in ("co.hyprlab.Hylki.desktop", "firefox.desktop", "org.gnome.Nautilus.desktop"):
         assert req_app in menu_src, f"nidoMenu.js must launch {req_app} since bottom bar is unpinned"
+    assert "org.gnome.Geary.desktop" not in menu_src, "nidoMenu.js must launch Hylki instead of Geary"
     assert "showApps" in menu_src, "nidoMenu.js footer must expose All Apps grid launcher"
 
     bs_src = (EXT_DIR / "bottomStage.js").read_text(encoding="utf-8")
     for req_tok in (
         "buildStageSnapshot",
+        "collectSafeCloseTargets",
+        "shouldShowCloseAllButton",
         "computeCycleTargetId",
         "computePopoverX",
         "doesWindowOverlapStage",
@@ -270,7 +273,11 @@ def test_metadata_and_js_contracts() -> None:
         "dashtodockContainer",
         "GLib.source_remove(this._rebuildTimerId)",
         "GLib.source_remove(this._dodgeTimerId)",
+        "GLib.source_remove(this._closeBatchId)",
         "nido-stage-shelf",
+        "nido-stage-closeall-btn",
+        "nido-shelf-danger-confirm",
+        "_readProcComm",
     ):
         assert req_tok in bs_src, f"bottomStage.js missing required contract token: {req_tok}"
 
@@ -301,12 +308,15 @@ import assert from 'node:assert/strict';
 import {
   buildStageSnapshot,
   clipLabel,
+  collectSafeCloseTargets,
   computeCycleTargetId,
   computePopoverX,
   doesWindowOverlapStage,
   extractContextSubtitle,
+  isProtectedProcessName,
   normalizeBottomBarStyle,
   shortAppName,
+  shouldShowCloseAllButton,
 } from './stageModel.mjs';
 
 assert.equal(normalizeBottomBarStyle('stage-capsule'), 'stage-capsule');
@@ -371,6 +381,55 @@ assert.equal(doesWindowOverlapStage({x: 100, y: 100, width: 400, height: 300}, {
 assert.equal(computePopoverX(20, 300, 0, 1280, 12), 12);
 assert.equal(computePopoverX(1270, 300, 0, 1280, 12), 968);
 assert.equal(computePopoverX(640, 300, 0, 1280, 12), 490);
+
+// Close-All visibility rule: only when >= 2 normal windows exist
+assert.equal(shouldShowCloseAllButton(empty), false);
+assert.equal(shouldShowCloseAllButton(sGhost), false);
+assert.equal(shouldShowCloseAllButton(buildStageSnapshot([wins[0]], 0, 1, new Map())), false);
+assert.equal(shouldShowCloseAllButton(s1), true);
+assert.equal(shouldShowCloseAllButton(buildStageSnapshot([wins[0], wins[2]], 0, 1, new Map())), true);
+
+// Protected process detection
+assert.equal(isProtectedProcessName('gnome-shell'), true);
+assert.equal(isProtectedProcessName('/usr/bin/Xwayland'), true);
+assert.equal(isProtectedProcessName('gsd-media-keys'), true);
+assert.equal(isProtectedProcessName('nido-ibus-vielotus'), true);
+assert.equal(isProtectedProcessName('nidoai-gateway'), true);
+assert.equal(isProtectedProcessName('nidobox-tray'), true);
+assert.equal(isProtectedProcessName('org.gnome.Shell.desktop'), true);
+assert.equal(isProtectedProcessName('firefox'), false);
+assert.equal(isProtectedProcessName('co.hyprlab.Hylki.desktop'), false);
+
+// Safe close target filtering (graceful vs guarded force-close)
+const closeWins = [
+  {id: 'w1', pid: 2001, appId: 'firefox.desktop', wmClass: 'firefox', processName: 'firefox', workspaceIndex: 0, isNormal: true, canClose: true},
+  {id: 'w2', pid: 2001, appId: 'firefox.desktop', wmClass: 'firefox', processName: 'firefox', workspaceIndex: 1, isNormal: true, canClose: true},
+  {id: 'w3', pid: 2002, appId: 'co.hyprlab.Hylki.desktop', wmClass: 'hylki', processName: 'hylki', workspaceIndex: 0, isNormal: true, canClose: true},
+  {id: 'w4', pid: 1000, appId: 'fake.desktop', wmClass: 'fake', processName: 'fake', workspaceIndex: 0, isNormal: true, canClose: true},
+  {id: 'w5', pid: 1, appId: 'init.desktop', wmClass: 'init', processName: 'app', workspaceIndex: 0, isNormal: true, canClose: true},
+  {id: 'w6', pid: 3001, appId: 'sneaky.desktop', wmClass: 'sneaky', processName: 'Xwayland', workspaceIndex: 0, isNormal: true, canClose: true},
+  {id: 'w7', pid: 3002, appId: 'locked.desktop', wmClass: 'locked', processName: 'locked', workspaceIndex: 0, isNormal: true, canClose: false},
+  {id: 'w8', pid: 3003, appId: 'sticky.desktop', wmClass: 'sticky', processName: 'sticky', workspaceIndex: 1, isSticky: true, isNormal: true, canClose: true},
+  {id: 'w9', pid: 3004, appId: 'skip.desktop', wmClass: 'skip', processName: 'skip', workspaceIndex: 0, isNormal: true, skipTaskbar: true, canClose: true},
+];
+const gAll = collectSafeCloseTargets(closeWins, {scope: 'all', activeWorkspace: 0, force: false, shellPid: 1000});
+assert.equal(gAll.targets.some(t => t.id === 'w1') && gAll.targets.some(t => t.id === 'w2'), true);
+assert.equal(gAll.targets.some(t => t.id === 'w7'), false);
+assert.equal(gAll.targets.some(t => t.id === 'w9'), false);
+assert.deepEqual(gAll.skipped, [{id: 'w7', reason: 'cannot_close'}]);
+
+const gCur = collectSafeCloseTargets(closeWins, {scope: 'current', activeWorkspace: 0, force: false, shellPid: 1000});
+assert.equal(gCur.targets.some(t => t.id === 'w2'), false);
+assert.equal(gCur.targets.some(t => t.id === 'w8'), true);
+
+const fAll = collectSafeCloseTargets(closeWins, {scope: 'all', activeWorkspace: 0, force: true, shellPid: 1000});
+// Dedupes pid 2001 (w1+w2 -> 1 kill), blocks shellPid 1000 (w4), init pid 1 (w5), Xwayland (w6); allows w7 (canClose=false is hung window)
+assert.deepEqual(fAll.targets.map(t => t.pid), [2001, 2002, 3002, 3003]);
+assert.deepEqual(fAll.skipped, [
+  {id: 'w4', reason: 'shell_pid'},
+  {id: 'w5', reason: 'invalid_pid'},
+  {id: 'w6', reason: 'protected_system'},
+]);
 console.log('stageModel OK');
 """,
                 encoding="utf-8",

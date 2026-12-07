@@ -13,7 +13,6 @@ fonts-noto-core
 fonts-noto-mono
 fonts-noto-ui-core
 fwupd
-geary
 gir1.2-adw-1
 gir1.2-gst-plugins-base-1.0
 gir1.2-gstreamer-1.0

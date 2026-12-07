@@ -126,7 +126,10 @@ class NidoMenuButton extends PanelMenu.Button {
 
         const appTiles = [
             ['nidooffice-symbolic', 'x-office-document-symbolic', 'NidoOffice', () => launchNidoOffice(), false],
-            ['mail-unread-symbolic', 'mail-send-receive-symbolic', 'Email', () => launchDesktopApp(['org.gnome.Geary.desktop'], ['geary'], 'mailto'), false],
+            ['mail-unread-symbolic', 'mail-send-receive-symbolic', 'Email', () => {
+                if (!launchDesktopApp(['co.hyprlab.Hylki.desktop'], ['hylki'], 'mailto'))
+                    openNidoHub('apps');
+            }, false],
             ['web-browser-symbolic', 'network-workgroup-symbolic', tr('Trình duyệt', 'Browser'), () => launchDesktopApp(['firefox.desktop'], ['firefox'], 'https'), false],
             ['system-file-manager-symbolic', 'folder-symbolic', tr('Tệp', 'Files'), () => launchDesktopApp(['org.gnome.Nautilus.desktop'], ['nautilus']), false],
         ];

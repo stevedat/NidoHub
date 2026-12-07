@@ -266,3 +266,158 @@ export function computePopoverX(anchorCenterX, popoverWidth, monitorX, monitorWi
     const ideal = Math.round(anchorCenterX - popoverWidth / 2);
     return Math.min(maxX, Math.max(minX, ideal));
 }
+
+export const PROTECTED_SYSTEM_PROCESSES = Object.freeze([
+    'gnome-shell',
+    'mutter',
+    'mutter-x11-frames',
+    'xwayland',
+    'systemd',
+    'dbus-daemon',
+    'dbus-broker',
+    'ibus-daemon',
+    'ibus-x11',
+    'ibus-extension-gtk3',
+    'ibus-portal',
+    'nido-ibus-vielotus',
+    'pipewire',
+    'pipewire-pulse',
+    'wireplumber',
+    'gdm',
+    'gdm3',
+    'gdm-wayland-session',
+    'gdm-x-session',
+    'polkitd',
+    'polkit-gnome-authentication-agent-1',
+    'xdg-desktop-portal',
+    'xdg-desktop-portal-gnome',
+    'xdg-desktop-portal-gtk',
+    'nidoai-gateway',
+    'nidobox-tray',
+    'at-spi-bus-launcher',
+    'at-spi2-registryd',
+    'gvfsd',
+    'gnome-session-binary',
+    'gnome-session-ctl',
+    'evolution-data-server',
+    'goa-daemon',
+]);
+
+const _PROTECTED_SET = new Set(PROTECTED_SYSTEM_PROCESSES);
+
+export const PROTECTED_SYSTEM_PREFIXES = Object.freeze([
+    'gsd-',
+    'org.gnome.shell',
+    'org.freedesktop.impl.portal',
+]);
+
+/**
+ * Return true when a process name, WM class, or .desktop ID matches a protected
+ * compositor/session/system daemon that must never be force-killed from the dock.
+ */
+export function isProtectedProcessName(raw) {
+    const text = String(raw || '').trim();
+    if (!text)
+        return false;
+    const base = text.split('/').pop().replace(/\.desktop$/i, '').trim().toLowerCase();
+    if (!base)
+        return false;
+    if (_PROTECTED_SET.has(base))
+        return true;
+    return PROTECTED_SYSTEM_PREFIXES.some(prefix => base.startsWith(prefix));
+}
+
+/**
+ * Show the trailing "Close all" button on the bottom dock only when at least 2
+ * normal windows are open (keeps idle and single-window desktops clutter-free).
+ */
+export function shouldShowCloseAllButton(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object')
+        return false;
+    if (Number.isFinite(snapshot.totalWindows))
+        return snapshot.totalWindows >= 2;
+    const ids = new Set();
+    for (const bucket of [...(snapshot.currentApps || []), ...(snapshot.otherWorkspaceApps || [])]) {
+        for (const w of bucket?.windows || []) {
+            if (w && w.id !== undefined && w.id !== null)
+                ids.add(String(w.id));
+        }
+    }
+    return ids.size >= 2;
+}
+
+/**
+ * Filter normalized windows into safe targets for staggered graceful delete()
+ * or guarded force kill(), rejecting shell/init/system daemons and deduplicating
+ * multi-window PIDs during force-close so Mutter never receives redundant kills.
+ */
+export function collectSafeCloseTargets(windows, options = {}) {
+    const list = Array.isArray(windows) ? windows : [];
+    const scope = options.scope === 'current' ? 'current' : 'all';
+    const activeWs = Number.isInteger(options.activeWorkspace) ? options.activeWorkspace : 0;
+    const force = Boolean(options.force);
+    const shellPid = Number.isInteger(options.shellPid) ? options.shellPid : 0;
+
+    const targets = [];
+    const skipped = [];
+    const seenIds = new Set();
+    const seenPids = new Set();
+
+    for (const win of list) {
+        if (!win || win.isNormal === false || win.skipTaskbar)
+            continue;
+        const id = win.id === undefined || win.id === null ? '' : String(win.id);
+        if (!id || seenIds.has(id))
+            continue;
+        const onCurrent = Boolean(win.isSticky) || win.workspaceIndex === activeWs;
+        if (scope === 'current' && !onCurrent)
+            continue;
+        seenIds.add(id);
+
+        const protectedMatch =
+            isProtectedProcessName(win.processName) ||
+            isProtectedProcessName(win.wmClass) ||
+            isProtectedProcessName(win.appId);
+
+        if (!force) {
+            if (win.canClose === false) {
+                skipped.push({id, reason: 'cannot_close'});
+                continue;
+            }
+            targets.push({
+                id,
+                pid: Number.isInteger(win.pid) ? win.pid : 0,
+                appId: String(win.appId || ''),
+                title: String(win.title || ''),
+                raw: win.raw ?? null,
+            });
+            continue;
+        }
+
+        const pid = Number(win.pid);
+        if (!Number.isInteger(pid) || pid <= 1) {
+            skipped.push({id, reason: 'invalid_pid'});
+            continue;
+        }
+        if (shellPid > 0 && pid === shellPid) {
+            skipped.push({id, reason: 'shell_pid'});
+            continue;
+        }
+        if (protectedMatch) {
+            skipped.push({id, reason: 'protected_system'});
+            continue;
+        }
+        if (seenPids.has(pid))
+            continue;
+        seenPids.add(pid);
+        targets.push({
+            id,
+            pid,
+            appId: String(win.appId || ''),
+            title: String(win.title || ''),
+            raw: win.raw ?? null,
+        });
+    }
+
+    return {targets, skipped};
+}

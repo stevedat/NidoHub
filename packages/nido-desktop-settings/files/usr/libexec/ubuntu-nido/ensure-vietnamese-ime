@@ -40,12 +40,121 @@ US_SOURCE = ("xkb", "us")
 IBus_SYSTEMD_UNIT = "org.freedesktop.IBus.session.GNOME.service"
 MARKER_VALUE = "v4:nido-vielotus-zero-underline\n"
 
+SENBOARD_SUPPORTED_LANGS = ("vi", "en", "es", "pt", "fr", "de", "id", "it")
+SYSTEM_LOCALE_PATH = Path("/etc/default/locale")
+
 DEFAULT_VIELOTUS_CONF = (
-    "INPUT_METHOD=telex\n"
-    "GRAMMAR_PROFILE=classic\n"
-    "SMART_BILINGUAL=true\n"
-    "MODERN_ORTHOGRAPHY=true\n"
+    'INPUT_METHOD="telex"\n'
+    'GRAMMAR_PROFILE="classic"\n'
+    'SMART_BILINGUAL="true"\n'
+    'MODERN_ORTHOGRAPHY="true"\n'
+    'UI_LANGUAGE="auto"\n'
+    'TYPING_LANGUAGE="vi"\n'
+    'ENABLED_LANGUAGES="vi,en"\n'
+    'LATIN_AUTO_ACCENT="true"\n'
 )
+
+
+def _extract_locale_lang(raw: str | None) -> str | None:
+    """Return lowercase ISO-639-1 base language from a POSIX locale or LANGUAGE list.
+
+    Returns ``None`` when unset or neutral (``C``, ``C.UTF-8``, ``POSIX``) so callers
+    can continue checking lower-precedence locale sources.
+    """
+    text = (raw or "").strip().strip("'\"")
+    if not text:
+        return None
+    for part in text.split(":"):
+        token = part.strip().strip("'\"")
+        if not token:
+            continue
+        token = token.split("@", 1)[0].split(".", 1)[0].strip()
+        if not token:
+            continue
+        base = re.split(r"[_-]", token, maxsplit=1)[0].lower()
+        if not base or base in ("c", "posix"):
+            continue
+        return base
+    return None
+
+
+def read_system_locale_file(locale_file: Path = SYSTEM_LOCALE_PATH) -> dict[str, str]:
+    """Parse ``/etc/default/locale`` key-value pairs safely without shell evaluation."""
+    parsed: dict[str, str] = {}
+    try:
+        content = locale_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return parsed
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        elif "#" in val:
+            val = val.split("#", 1)[0].strip()
+        if key:
+            parsed[key] = val
+    return parsed
+
+
+def detect_install_typing_language(
+    env: dict[str, str] | None = None,
+    locale_file: Path = SYSTEM_LOCALE_PATH,
+) -> str:
+    """Map the user's chosen installation/session locale to a SenBoard typing language.
+
+    Supports all 8 SenBoard Latin engines (``vi``, ``en``, ``es``, ``pt``, ``fr``,
+    ``de``, ``id``, ``it``). Unsupported or non-Latin locales (e.g. ``ja``, ``ko``,
+    ``zh``, ``ru``) and neutral ``C``/``POSIX`` default safely to ``"en"`` so users
+    never receive unexpected Vietnamese tone marks.
+    """
+    check_env = os.environ if env is None else env
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        code = _extract_locale_lang(check_env.get(key))
+        if code is not None:
+            return code if code in SENBOARD_SUPPORTED_LANGS else "en"
+
+    sys_locale = read_system_locale_file(locale_file)
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        code = _extract_locale_lang(sys_locale.get(key))
+        if code is not None:
+            return code if code in SENBOARD_SUPPORTED_LANGS else "en"
+
+    return "en"
+
+
+def build_enabled_languages(typing_lang: str) -> str:
+    """Return ordered CSV of enabled SenBoard languages anchored on ``typing_lang``."""
+    lang = typing_lang if typing_lang in SENBOARD_SUPPORTED_LANGS else "en"
+    ordered: list[str] = []
+    for code in (lang, "en", "vi"):
+        if code not in ordered:
+            ordered.append(code)
+    return ",".join(ordered)
+
+
+def build_default_vielotus_config(typing_lang: str) -> str:
+    """Render initial ``~/.config/vielotus/config.env`` for ``typing_lang``."""
+    lang = typing_lang if typing_lang in SENBOARD_SUPPORTED_LANGS else "en"
+    enabled = build_enabled_languages(lang)
+    return (
+        'INPUT_METHOD="telex"\n'
+        'GRAMMAR_PROFILE="classic"\n'
+        'SMART_BILINGUAL="true"\n'
+        'MODERN_ORTHOGRAPHY="true"\n'
+        'UI_LANGUAGE="auto"\n'
+        f'TYPING_LANGUAGE="{lang}"\n'
+        f'ENABLED_LANGUAGES="{enabled}"\n'
+        'LATIN_AUTO_ACCENT="true"\n'
+    )
 
 
 def parse_gsettings_sources(raw: str) -> list[tuple[str, str]]:
@@ -282,12 +391,65 @@ def _run(argv: list[str], env: dict[str, str], timeout: float = 5.0) -> subproce
         return subprocess.CompletedProcess(argv, 127, "", str(exc))
 
 
-def ensure_vielotus_config(home_dir: Path) -> None:
+def _atomic_write_text(path: Path, text: str, mode: int = 0o600) -> None:
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        os.write(fd, text.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+
+
+def ensure_vielotus_config(
+    home_dir: Path,
+    env: dict[str, str] | None = None,
+    locale_file: Path = SYSTEM_LOCALE_PATH,
+) -> str:
+    """Seed ``~/.config/vielotus/config.env`` matching the user's install language.
+
+    Never overwrites an existing ``TYPING_LANGUAGE=`` preference set by the user.
+    Uses atomic rename so ``nido-ibus-vielotus``'s ``GFileMonitor`` reloads immediately.
+    """
     cfg_dir = home_dir / ".config" / "vielotus"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     cfg_file = cfg_dir / "config.env"
     if not cfg_file.is_file():
-        cfg_file.write_text(DEFAULT_VIELOTUS_CONF, encoding="utf-8")
+        lang = detect_install_typing_language(env=env, locale_file=locale_file)
+        _atomic_write_text(cfg_file, build_default_vielotus_config(lang))
+        return lang
+
+    try:
+        raw = cfg_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return detect_install_typing_language(env=env, locale_file=locale_file)
+
+    existing_keys: dict[str, str] = {}
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        k, v = stripped.split("=", 1)
+        existing_keys[k.strip()] = v.strip().strip("'\"")
+
+    if "TYPING_LANGUAGE" in existing_keys and existing_keys["TYPING_LANGUAGE"]:
+        cur = existing_keys["TYPING_LANGUAGE"].lower()
+        return cur if cur in SENBOARD_SUPPORTED_LANGS else "en"
+
+    lang = detect_install_typing_language(env=env, locale_file=locale_file)
+    enabled = build_enabled_languages(lang)
+    additions: list[str] = []
+    if "UI_LANGUAGE" not in existing_keys:
+        additions.append('UI_LANGUAGE="auto"')
+    additions.append(f'TYPING_LANGUAGE="{lang}"')
+    if "ENABLED_LANGUAGES" not in existing_keys:
+        additions.append(f'ENABLED_LANGUAGES="{enabled}"')
+    if "LATIN_AUTO_ACCENT" not in existing_keys:
+        additions.append('LATIN_AUTO_ACCENT="true"')
+
+    prefix = raw if (not raw or raw.endswith("\n")) else (raw + "\n")
+    _atomic_write_text(cfg_file, prefix + "\n".join(additions) + "\n")
+    return lang
 
 
 @contextmanager
@@ -845,7 +1007,7 @@ def sync_gnome_input_sources(
         if not live_session and is_marker_current(marker) and not force and not cleaned_xinputrc:
             return True
 
-        ensure_vielotus_config(home_dir)
+        ensure_vielotus_config(home_dir, env=env)
 
         ibus_visible, was_reloaded = refresh_ibus_registry_if_needed(
             home_dir, env, wait_seconds=wait_seconds
@@ -1111,6 +1273,56 @@ def run_self_test() -> int:
         finally:
             os.environ["PATH"] = prev_path
 
+    # 10. Locale-aware SenBoard global keyboard config seeding & user preference preservation
+    with tempfile.TemporaryDirectory() as td_loc:
+        loc_root = Path(td_loc)
+        missing_loc = loc_root / "no-locale"
+        sys_loc = loc_root / "locale"
+        sys_loc.write_text('# comment\nLANG="fr_FR.UTF-8"\n', encoding="utf-8")
+
+        assert detect_install_typing_language({"LANG": "vi_VN.UTF-8"}, missing_loc) == "vi"
+        assert detect_install_typing_language({"LANG": "en_US.UTF-8"}, missing_loc) == "en"
+        assert detect_install_typing_language({"LC_MESSAGES": "es_ES.UTF-8", "LANG": "vi_VN.UTF-8"}, missing_loc) == "es"
+        assert detect_install_typing_language({"LC_ALL": "pt_BR.UTF-8", "LANG": "en_US.UTF-8"}, missing_loc) == "pt"
+        assert detect_install_typing_language({"LANG": "de_DE.UTF-8@euro"}, missing_loc) == "de"
+        assert detect_install_typing_language({"LANG": "id_ID.UTF-8"}, missing_loc) == "id"
+        assert detect_install_typing_language({"LANG": "it_IT.UTF-8"}, missing_loc) == "it"
+        # Neutral C.UTF-8 falls through to /etc/default/locale
+        assert detect_install_typing_language({"LANG": "C.UTF-8"}, sys_loc) == "fr"
+        assert detect_install_typing_language({}, sys_loc) == "fr"
+        # Concrete non-Latin locale stops and safely maps to 'en' (never falls back to 'vi' or system locale)
+        assert detect_install_typing_language({"LANG": "ja_JP.UTF-8"}, sys_loc) == "en"
+        assert detect_install_typing_language({"LC_ALL": "ko_KR.UTF-8"}, sys_loc) == "en"
+        assert detect_install_typing_language({"LANG": "zh_CN.UTF-8"}, sys_loc) == "en"
+        assert detect_install_typing_language({"LANG": "C.UTF-8"}, missing_loc) == "en"
+        assert detect_install_typing_language({"LANGUAGE": "C:de_AT:en_US"}, missing_loc) == "de"
+
+        assert build_enabled_languages("vi") == "vi,en"
+        assert build_enabled_languages("en") == "en,vi"
+        assert build_enabled_languages("fr") == "fr,en,vi"
+
+        # Fresh user home -> writes full locale-matched config.env
+        h_fr = loc_root / "home_fr"
+        h_fr.mkdir()
+        assert ensure_vielotus_config(h_fr, env={"LANG": "fr_FR.UTF-8"}, locale_file=missing_loc) == "fr"
+        fr_txt = (h_fr / ".config" / "vielotus" / "config.env").read_text(encoding="utf-8")
+        assert 'TYPING_LANGUAGE="fr"' in fr_txt and 'ENABLED_LANGUAGES="fr,en,vi"' in fr_txt and 'UI_LANGUAGE="auto"' in fr_txt, fr_txt
+
+        # Existing user preference -> NEVER overwritten even if session LANG changes
+        assert ensure_vielotus_config(h_fr, env={"LANG": "vi_VN.UTF-8"}, locale_file=missing_loc) == "fr"
+        assert 'TYPING_LANGUAGE="fr"' in (h_fr / ".config" / "vielotus" / "config.env").read_text(encoding="utf-8")
+
+        # Legacy 4-key config.env without TYPING_LANGUAGE -> appends missing keys, keeps existing lines
+        h_leg = loc_root / "home_leg"
+        (h_leg / ".config" / "vielotus").mkdir(parents=True)
+        (h_leg / ".config" / "vielotus" / "config.env").write_text(
+            "INPUT_METHOD=vni\nGRAMMAR_PROFILE=classic\nSMART_BILINGUAL=true\nMODERN_ORTHOGRAPHY=true\n",
+            encoding="utf-8",
+        )
+        assert ensure_vielotus_config(h_leg, env={"LANG": "de_DE.UTF-8"}, locale_file=missing_loc) == "de"
+        leg_txt = (h_leg / ".config" / "vielotus" / "config.env").read_text(encoding="utf-8")
+        assert "INPUT_METHOD=vni" in leg_txt and 'TYPING_LANGUAGE="de"' in leg_txt and 'ENABLED_LANGUAGES="de,en,vi"' in leg_txt, leg_txt
+
     print("ensure-vietnamese-ime self-test passed.")
     return 0
 
@@ -1122,6 +1334,7 @@ def main() -> int:
     if "--self-test" not in sys.argv:
         home_dir = Path(os.environ.get("HOME", str(Path.home())))
         migrate_legacy_dock_and_folders(home_dir)
+        ensure_vielotus_config(home_dir)
     if "--self-test" not in sys.argv and "--force" not in sys.argv:
         home_dir = Path(os.environ.get("HOME", str(Path.home())))
         marker = home_dir / ".config" / "ubuntu-nido" / "ime-telex-vni-ready"
