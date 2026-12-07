@@ -35,7 +35,7 @@ trap cleanup EXIT
 DIST_DIR="${REPO_DIR}/packages/dist"
 VENDOR_DIR="${REPO_DIR}/packages/vendor"
 
-if [ ! -f "${DIST_DIR}/nido-hub_0.3.14_all.deb" ]; then
+if [ ! -f "${DIST_DIR}/nido-hub_0.3.15_all.deb" ]; then
   bash "${REPO_DIR}/packages/build-all.sh"
 fi
 
@@ -43,8 +43,8 @@ fi
 CORE_DEBS=(
   "${DIST_DIR}/nidoai-gateway_0.2.11_all.deb"
   "${DIST_DIR}/nidoagent-cli_0.2.13_all.deb"
-  "${DIST_DIR}/nido-hub_0.3.14_all.deb"
-  "${DIST_DIR}/nido-desktop-settings_0.2.59_all.deb"
+  "${DIST_DIR}/nido-hub_0.3.15_all.deb"
+  "${DIST_DIR}/nido-desktop-settings_0.2.60_all.deb"
   "${DIST_DIR}/nidooffice-cli_0.2.4_all.deb"
   "${VENDOR_DIR}/nido-browser-companion_0.1.5_${ARCH}.deb"
 )
@@ -62,7 +62,7 @@ echo "[PASS] 1/5 Fresh install succeeded for all 6 testable core packages (${ARC
 
 # 2. Upgrade / reinstall test (prerm MUST NOT block upgrade/reinstall)
 echo "[2/5] Reinstall / in-place upgrade test..."
-dpkg -i "${DIST_DIR}/nido-hub_0.3.14_all.deb" "${DIST_DIR}/nido-desktop-settings_0.2.59_all.deb" >/dev/null
+dpkg -i "${DIST_DIR}/nido-hub_0.3.15_all.deb" "${DIST_DIR}/nido-desktop-settings_0.2.60_all.deb" >/dev/null
 st_hub="$(dpkg-query -W -f='${Status}\n' nido-hub)"
 st_set="$(dpkg-query -W -f='${Status}\n' nido-desktop-settings)"
 if [ "$st_hub" != "install ok installed" ] || [ "$st_set" != "install ok installed" ]; then
@@ -111,7 +111,7 @@ case "$st_hub_forced" in
     exit 1
     ;;
 esac
-printf 'nido-hub install\n' | dpkg --set-selections >/dev/null 2>&1 || dpkg -i "${DIST_DIR}/nido-hub_0.3.14_all.deb" >/dev/null
+printf 'nido-hub install\n' | dpkg --set-selections >/dev/null 2>&1 || dpkg -i "${DIST_DIR}/nido-hub_0.3.15_all.deb" >/dev/null
 [ -x /usr/bin/nido-hub ] || { echo "FAIL: /usr/bin/nido-hub missing after blocked remove" >&2; exit 1; }
 
 # Verify nidobox vendor .deb conditional prerm guard directly under /etc/nido-release

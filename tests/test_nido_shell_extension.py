@@ -663,8 +663,39 @@ def test_nidohub_appearance_and_extension_preservation() -> None:
 
     assert mod.apply_shell_ui_pref("senboard_mode", "telex", runner=fake_runner) is True
     new_mru = store[("org.gnome.desktop.input-sources", "mru-sources")]
+    new_src = store[("org.gnome.desktop.input-sources", "sources")]
     assert new_mru.startswith("[('ibus', 'nido-vielotus'),"), new_mru
+    assert new_src.startswith("[('ibus', 'nido-vielotus'),"), new_src
     assert "('xkb', 'us')" in new_mru and "('ibus', 'nido-vielotus-vni')" in new_mru
+
+    # Verify atomic config.env sync for senboard_mode & senboard_lang
+    with tempfile.TemporaryDirectory(prefix="nido-ob-ime-") as td_ime:
+        vl_cfg = Path(td_ime) / "config.env"
+        vl_cfg.write_text('# keep comment\nINPUT_METHOD="telex"\nTYPING_LANGUAGE="vi"\nENABLED_LANGUAGES="vi,en,es"\n', encoding="utf-8")
+        assert mod.apply_shell_ui_pref("senboard_mode", "vni", runner=fake_runner, vielotus_cfg=vl_cfg) is True
+        txt_vni = vl_cfg.read_text(encoding="utf-8")
+        assert '# keep comment' in txt_vni and 'INPUT_METHOD="vni"' in txt_vni, txt_vni
+        assert store[("org.gnome.desktop.input-sources", "sources")].startswith("[('ibus', 'nido-vielotus-vni'),")
+
+        assert mod.apply_shell_ui_pref("senboard_lang", "fr", runner=fake_runner, vielotus_cfg=vl_cfg) is True
+        txt_fr = vl_cfg.read_text(encoding="utf-8")
+        assert 'TYPING_LANGUAGE="fr"' in txt_fr and 'ENABLED_LANGUAGES="fr,vi,en,es"' in txt_fr, txt_fr
+        prefs_fr = mod.read_shell_ui_prefs(runner=fake_runner, vielotus_cfg=vl_cfg)
+        assert prefs_fr["senboard_lang"] == "fr", prefs_fr
+
+        # Unsupported language maps safely to 'en'
+        assert mod.apply_shell_ui_pref("senboard_lang", "ja", runner=fake_runner, vielotus_cfg=vl_cfg) is True
+        assert 'TYPING_LANGUAGE="en"' in vl_cfg.read_text(encoding="utf-8")
+
+    # Verify onboarding privacy opt-in defaults, bottom-bar + 8-language SenBoard pickers, and optional Hylki switch
+    assert 'ob_tel_default = (\n                    False\n                    if not ob_tel_init.get("consentAsked")' in app_src, (
+        "Onboarding telemetry switch must default to opt-in (False) before consentAsked"
+    )
+    assert 'ob_crash_default = (\n                    False\n                    if not ob_tel_init.get("consentAsked")' in app_src, (
+        "Onboarding crash-report switch must default to opt-in (False) before consentAsked"
+    )
+    for req_ob in ("Ngôn ngữ gõ (SenBoard)", "SENBOARD_LANG_OPTIONS", "ob_install_hylki_switch", '"bottom-bar-style"'):
+        assert req_ob in app_src, f"Onboarding missing expected token: {req_ob}"
 
 
 def test_wallpapers_and_symbolic_icons() -> None:

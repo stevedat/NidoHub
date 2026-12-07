@@ -839,6 +839,12 @@ VI_TO_EN: dict[str, str] = {
     "Khôi phục": "Recovery",
     "Bật để dùng trợ lý, hoặc tắt để dùng ngoại tuyến.": "Turn on for assistant features, or off for offline use.",
     "Yêu cầu đăng nhập 1 tài khoản khi bật": "Requires signing in to one account when enabled",
+    "Ngôn ngữ gõ (SenBoard)": "Typing language (SenBoard)",
+    "Kiểu gõ tiếng Việt": "Vietnamese input style",
+    "Ứng dụng thư tùy chọn": "Optional desktop email app",
+    "Hệ thống cài sẵn Himalaya CLI v2.2.1. Bạn có thể mở kho ứng dụng để cài Hylki Mail sau khi hoàn tất.": "Himalaya CLI v2.2.1 is preinstalled. Open the app catalog after setup if you want the Hylki Mail desktop app.",
+    "Mở kho cài Hylki Mail sau khi hoàn tất": "Open catalog to install Hylki Mail after setup",
+    "Ứng dụng email giao diện đồ họa gọn nhẹ, tích hợp Trợ lý Nido (tùy chọn).": "Lightweight native email client with Nido Assistant integration (optional).",
 }
 
 

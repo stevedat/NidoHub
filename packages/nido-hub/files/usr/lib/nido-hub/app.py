@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.14"
+NIDO_HUB_VERSION = "0.3.15"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -431,8 +431,126 @@ def set_nido_shell_enabled(enabled: bool, runner: Any = None) -> bool:
     return rc1 == 0 and rc2 == 0
 
 
-def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
+SENBOARD_LANG_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("vi", "Tiếng Việt"),
+    ("en", "English"),
+    ("es", "Español"),
+    ("pt", "Português"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("id", "Bahasa Indonesia"),
+    ("it", "Italiano"),
+)
+_SENBOARD_LANG_CODES = frozenset(code for code, _ in SENBOARD_LANG_OPTIONS)
+
+
+def _default_vielotus_config_path() -> Path:
+    cfg_root = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    return cfg_root / "vielotus" / "config.env"
+
+
+def _extract_senboard_locale_code(raw: str | None) -> str | None:
+    text = (raw or "").strip().strip("'\"")
+    if not text:
+        return None
+    for part in text.split(":"):
+        tok = part.strip().strip("'\"").split("@", 1)[0].split(".", 1)[0].strip()
+        if not tok:
+            continue
+        base = re.split(r"[_-]", tok, maxsplit=1)[0].lower()
+        if not base or base in {"c", "posix"}:
+            continue
+        return base
+    return None
+
+
+def _default_senboard_lang_from_locale(
+    env: dict[str, str] | None = None,
+    locale_file: Path = Path("/etc/default/locale"),
+) -> str:
+    check_env = os.environ if env is None else env
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        code = _extract_senboard_locale_code(check_env.get(key))
+        if code is not None:
+            return code if code in _SENBOARD_LANG_CODES else "en"
+    try:
+        content = locale_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        content = ""
+    sys_loc: dict[str, str] = {}
+    for raw_ln in content.splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        if ln.startswith("export "):
+            ln = ln[7:].strip()
+        if "=" in ln:
+            k, v = ln.split("=", 1)
+            sys_loc[k.strip()] = v.strip().strip("'\"")
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        code = _extract_senboard_locale_code(sys_loc.get(key))
+        if code is not None:
+            return code if code in _SENBOARD_LANG_CODES else "en"
+    return "en"
+
+
+def _read_vielotus_config_env(cfg_path: Path | None = None) -> dict[str, str]:
+    target = cfg_path or _default_vielotus_config_path()
+    out: dict[str, str] = {}
+    try:
+        raw = target.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        k, v = stripped.split("=", 1)
+        out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def _update_vielotus_config_env(updates: dict[str, str], cfg_path: Path | None = None) -> bool:
+    """Atomically update or append KEY="value" entries in ~/.config/vielotus/config.env."""
+    target = cfg_path or _default_vielotus_config_path()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines() if target.is_file() else []
+        out_lines: list[str] = []
+        written: set[str] = set()
+        for line in lines:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#") and "=" in line:
+                k = line.split("=", 1)[0].strip()
+                if k in updates:
+                    if k not in written:
+                        safe_v = str(updates[k]).replace('"', "").replace("\n", "").replace("\r", "")
+                        out_lines.append(f'{k}="{safe_v}"')
+                        written.add(k)
+                    continue
+            out_lines.append(line)
+        for k, v in updates.items():
+            if k not in written:
+                safe_v = str(v).replace('"', "").replace("\n", "").replace("\r", "")
+                out_lines.append(f'{k}="{safe_v}"')
+        tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, ("\n".join(out_lines) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        return False
+
+
+def read_shell_ui_prefs(runner: Any = None, vielotus_cfg: Path | None = None) -> dict[str, Any]:
     """Read current Nido Shell & desktop appearance preferences safely (cross-platform defaults)."""
+    vl_cfg = _read_vielotus_config_env(vielotus_cfg) if (vielotus_cfg is not None or runner is None) else {}
+    raw_lang = (vl_cfg.get("TYPING_LANGUAGE") or "").strip().lower()
+    default_lang = raw_lang if raw_lang in _SENBOARD_LANG_CODES else _default_senboard_lang_from_locale()
+    raw_im = (vl_cfg.get("INPUT_METHOD") or "").strip().lower()
     prefs: dict[str, Any] = {
         "nido_shell_enabled": True,
         "color_scheme": "prefer-dark",
@@ -446,7 +564,8 @@ def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
         "show-senboard-chip": False,
         "show-ai-quick-toggle": True,
         "compact-dock": True,
-        "senboard_mode": "telex",
+        "senboard_mode": "vni" if raw_im == "vni" else "telex",
+        "senboard_lang": default_lang,
     }
     gs = shutil.which("gsettings") if runner is None else "gsettings"
     if not gs:
@@ -483,10 +602,39 @@ def read_shell_ui_prefs(runner: Any = None) -> dict[str, Any]:
     return prefs
 
 
-def apply_shell_ui_pref(key: str, value: Any, runner: Any = None) -> bool:
-    """Persist a single Nido Shell, color-scheme, or SenBoard preference via gsettings."""
+def apply_shell_ui_pref(
+    key: str,
+    value: Any,
+    runner: Any = None,
+    vielotus_cfg: Path | None = None,
+) -> bool:
+    """Persist a single Nido Shell, color-scheme, or SenBoard preference."""
     if key == "nido_shell_enabled":
         return set_nido_shell_enabled(bool(value), runner=runner)
+    if key == "senboard_lang":
+        raw_lang = str(value).strip().lower()
+        lang = raw_lang if raw_lang in _SENBOARD_LANG_CODES else "en"
+        existing = _read_vielotus_config_env(vielotus_cfg)
+        enabled_raw = [
+            tok.strip().lower()
+            for tok in (existing.get("ENABLED_LANGUAGES") or "").split(",")
+            if tok.strip().lower() in _SENBOARD_LANG_CODES
+        ]
+        ordered_langs: list[str] = [lang]
+        for code in (*enabled_raw, "en", "vi"):
+            if code not in ordered_langs:
+                ordered_langs.append(code)
+        patch: dict[str, str] = {
+            "TYPING_LANGUAGE": lang,
+            "ENABLED_LANGUAGES": ",".join(ordered_langs),
+        }
+        if "UI_LANGUAGE" not in existing:
+            patch["UI_LANGUAGE"] = "auto"
+        if "LATIN_AUTO_ACCENT" not in existing:
+            patch["LATIN_AUTO_ACCENT"] = "true"
+        if vielotus_cfg is not None or runner is None:
+            return _update_vielotus_config_env(patch, cfg_path=vielotus_cfg)
+        return True
     gs = shutil.which("gsettings") if runner is None else "gsettings"
     if not gs:
         return False
@@ -504,14 +652,35 @@ def apply_shell_ui_pref(key: str, value: Any, runner: Any = None) -> bool:
     elif key in _SHELL_BOOL_KEYS:
         cmd = [gs, "set", NIDO_SHELL_SCHEMA, key, "true" if bool(value) else "false"]
     elif key == "senboard_mode":
-        target = ("ibus", "nido-vielotus-vni") if str(value).lower() == "vni" else ("ibus", "nido-vielotus")
+        mode = "vni" if str(value).strip().lower() == "vni" else "telex"
+        target = ("ibus", "nido-vielotus-vni") if mode == "vni" else ("ibus", "nido-vielotus")
+        default_sources = [("ibus", "nido-vielotus"), ("ibus", "nido-vielotus-vni"), ("xkb", "us")]
+
+        rc_s, out_s = _gsettings_run([gs, "get", "org.gnome.desktop.input-sources", "sources"], runner=runner)
+        cur_sources = _parse_gsettings_input_sources(out_s) if rc_s == 0 else []
+        base_sources = cur_sources or default_sources
+        ordered_sources = [target, *[src for src in base_sources if src != target]]
+        _gsettings_run(
+            [gs, "set", "org.gnome.desktop.input-sources", "sources", _format_gsettings_input_sources(ordered_sources)],
+            runner=runner,
+        )
+
         rc_m, out_m = _gsettings_run([gs, "get", "org.gnome.desktop.input-sources", "mru-sources"], runner=runner)
-        cur_list = _parse_gsettings_input_sources(out_m) if rc_m == 0 else []
-        if not cur_list:
-            rc_s, out_s = _gsettings_run([gs, "get", "org.gnome.desktop.input-sources", "sources"], runner=runner)
-            cur_list = _parse_gsettings_input_sources(out_s) if rc_s == 0 else [("ibus", "nido-vielotus"), ("ibus", "nido-vielotus-vni"), ("xkb", "us")]
-        ordered = [target, *[src for src in cur_list if src != target]]
-        cmd = [gs, "set", "org.gnome.desktop.input-sources", "mru-sources", _format_gsettings_input_sources(ordered)]
+        cur_mru = _parse_gsettings_input_sources(out_m) if rc_m == 0 else []
+        base_mru = cur_mru or ordered_sources
+        ordered_mru = [target, *[src for src in base_mru if src != target]]
+        rc_set_mru, _ = _gsettings_run(
+            [gs, "set", "org.gnome.desktop.input-sources", "mru-sources", _format_gsettings_input_sources(ordered_mru)],
+            runner=runner,
+        )
+
+        if vielotus_cfg is not None or runner is None:
+            _update_vielotus_config_env({"INPUT_METHOD": mode}, cfg_path=vielotus_cfg)
+        if runner is None:
+            ibus_bin = shutil.which("ibus")
+            if ibus_bin:
+                _gsettings_run([ibus_bin, "engine", target[1]], runner=None)
+        return rc_set_mru == 0
     else:
         return False
     rc, _ = _gsettings_run(cmd, runner=runner)
@@ -9861,64 +10030,105 @@ def run_gtk_app(
                     ob_steps_box.append(st_w)
                 ob_page.append(ob_steps_box)
 
-                # Compact visual First-Boot desktop preferences strip (Theme, Bar, SenBoard)
+                # Compact visual First-Boot desktop preferences strip (Theme, Top Bar, Bottom Bar, SenBoard)
+                ob_quick_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+                ob_quick_wrap.add_css_class("nido-quick-pick-bar")
                 ob_quick_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, homogeneous=True)
-                ob_quick_bar.add_css_class("nido-quick-pick-bar")
                 _ob_init_prefs = read_shell_ui_prefs()
 
-                def _make_ob_pair(title_s: str, left_lbl: str, right_lbl: str, initial_left: bool, on_pick: Any) -> Gtk.Box:
+                def _make_ob_choices(
+                    title_s: str,
+                    options: list[tuple[str, str]],
+                    initial_key: str,
+                    on_pick: Any,
+                ) -> Gtk.Box:
                     col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
                     lbl_t = Gtk.Label(label=tr(title_s), xalign=0.0)
                     lbl_t.add_css_class("dim-label")
-                    pair = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, homogeneous=True)
-                    b_l = Gtk.Button(label=tr(left_lbl))
-                    b_r = Gtk.Button(label=tr(right_lbl))
-                    for bw in (b_l, b_r):
+                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, homogeneous=True)
+                    btns: list[tuple[str, Gtk.Button]] = []
+
+                    def _choose(picked_key: str) -> None:
+                        for opt_k, opt_b in btns:
+                            if opt_k == picked_key:
+                                opt_b.add_css_class("nido-cat-pill-active")
+                            else:
+                                opt_b.remove_css_class("nido-cat-pill-active")
+                        on_pick(picked_key)
+
+                    for opt_k, opt_lbl in options:
+                        bw = Gtk.Button(label=tr(opt_lbl))
                         bw.add_css_class("nido-cat-pill")
-                    if initial_left:
-                        b_l.add_css_class("nido-cat-pill-active")
-                    else:
-                        b_r.add_css_class("nido-cat-pill-active")
-
-                    def _choose(use_left: bool) -> None:
-                        if use_left:
-                            b_l.add_css_class("nido-cat-pill-active")
-                            b_r.remove_css_class("nido-cat-pill-active")
-                        else:
-                            b_r.add_css_class("nido-cat-pill-active")
-                            b_l.remove_css_class("nido-cat-pill-active")
-                        on_pick(use_left)
-
-                    b_l.connect("clicked", lambda _b: _choose(True))
-                    b_r.connect("clicked", lambda _b: _choose(False))
-                    pair.append(b_l)
-                    pair.append(b_r)
+                        if opt_k == initial_key:
+                            bw.add_css_class("nido-cat-pill-active")
+                        bw.connect("clicked", lambda _b, k=opt_k: _choose(k))
+                        row.append(bw)
+                        btns.append((opt_k, bw))
                     col.append(lbl_t)
-                    col.append(pair)
+                    col.append(row)
                     return col
 
                 ob_quick_bar.append(
-                    _make_ob_pair(
-                        "Giao diện", "Tối", "Sáng",
-                        _ob_init_prefs["color_scheme"] == "prefer-dark",
-                        lambda is_dark: apply_shell_ui_pref("color_scheme", "prefer-dark" if is_dark else "default"),
+                    _make_ob_choices(
+                        "Giao diện",
+                        [("prefer-dark", "Tối"), ("default", "Sáng")],
+                        "prefer-dark" if _ob_init_prefs["color_scheme"] == "prefer-dark" else "default",
+                        lambda val: apply_shell_ui_pref("color_scheme", val),
                     )
                 )
                 ob_quick_bar.append(
-                    _make_ob_pair(
-                        "Thanh menu", "Nổi", "Liền",
-                        _ob_init_prefs["bar_style"] != "solid",
-                        lambda is_pills: apply_shell_ui_pref("bar-style", "floating-pills" if is_pills else "solid"),
+                    _make_ob_choices(
+                        "Thanh menu",
+                        [("floating-pills", "Nổi"), ("solid", "Liền")],
+                        "solid" if _ob_init_prefs["bar_style"] == "solid" else "floating-pills",
+                        lambda val: apply_shell_ui_pref("bar-style", val),
                     )
                 )
                 ob_quick_bar.append(
-                    _make_ob_pair(
-                        "SenBoard", "Telex", "VNI",
-                        _ob_init_prefs["senboard_mode"] != "vni",
-                        lambda is_telex: apply_shell_ui_pref("senboard_mode", "telex" if is_telex else "vni"),
+                    _make_ob_choices(
+                        "Thanh tác vụ dưới",
+                        [("stage-capsule", "Viên nang"), ("focus-rail", "Dải mảnh"), ("classic-dock", "Dock gọn")],
+                        _ob_init_prefs.get("bottom_bar_style", "stage-capsule"),
+                        lambda val: apply_shell_ui_pref("bottom-bar-style", val),
                     )
                 )
-                ob_page.append(ob_quick_bar)
+                ob_quick_wrap.append(ob_quick_bar)
+
+                ob_ime_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, homogeneous=True)
+                ob_lang_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                ob_lang_lbl = Gtk.Label(label=tr("Ngôn ngữ gõ (SenBoard)"), xalign=0.0)
+                ob_lang_lbl.add_css_class("dim-label")
+                _ob_lang_labels = [f"{name} ({code.upper()})" for code, name in SENBOARD_LANG_OPTIONS]
+                ob_lang_dd = Gtk.DropDown(model=Gtk.StringList.new(_ob_lang_labels))
+                _init_lang = _ob_init_prefs.get("senboard_lang", "en")
+                _init_lang_idx = next(
+                    (i for i, (code, _) in enumerate(SENBOARD_LANG_OPTIONS) if code == _init_lang),
+                    0,
+                )
+                ob_lang_dd.set_selected(_init_lang_idx)
+                ob_lang_col.append(ob_lang_lbl)
+                ob_lang_col.append(ob_lang_dd)
+                ob_ime_row.append(ob_lang_col)
+
+                ob_vi_mode_col = _make_ob_choices(
+                    "Kiểu gõ tiếng Việt",
+                    [("telex", "Telex"), ("vni", "VNI")],
+                    "vni" if _ob_init_prefs["senboard_mode"] == "vni" else "telex",
+                    lambda val: apply_shell_ui_pref("senboard_mode", val),
+                )
+                ob_vi_mode_col.set_visible(_init_lang == "vi")
+                ob_ime_row.append(ob_vi_mode_col)
+
+                def _on_ob_lang_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
+                    idx = dd.get_selected()
+                    if 0 <= idx < len(SENBOARD_LANG_OPTIONS):
+                        code = SENBOARD_LANG_OPTIONS[idx][0]
+                        apply_shell_ui_pref("senboard_lang", code)
+                        ob_vi_mode_col.set_visible(code == "vi")
+
+                ob_lang_dd.connect("notify::selected", _on_ob_lang_changed)
+                ob_quick_wrap.append(ob_ime_row)
+                ob_page.append(ob_quick_wrap)
 
                 # Onboarding Group 0: AI ON / OFF switch
                 ob_toggle_group = _make_group(
@@ -10097,15 +10307,32 @@ def run_gtk_app(
                 )
                 ob_off_group.add(ob_off_info_row)
 
-                # Onboarding Group 4: Privacy & Telemetry Consent (applies only after clicking Finish)
+                # Onboarding Group 3b: Optional desktop Email client (ISO ships Himalaya CLI v2.2.1 only)
+                ob_hylki_installed = bool(shutil.which("hylki"))
+                ob_email_group = _make_group(
+                    title="Ứng dụng thư tùy chọn",
+                    description=(
+                        "Hệ thống cài sẵn Himalaya CLI v2.2.1. Bạn có thể mở kho ứng dụng để cài Hylki Mail sau khi hoàn tất."
+                    ),
+                )
+                ob_install_hylki_switch = _make_plain_row(
+                    Adw.SwitchRow(),
+                    "Mở kho cài Hylki Mail sau khi hoàn tất",
+                    "Ứng dụng email giao diện đồ họa gọn nhẹ, tích hợp Trợ lý Nido (tùy chọn).",
+                )
+                ob_install_hylki_switch.set_active(False)
+                ob_email_group.add(ob_install_hylki_switch)
+                ob_email_group.set_visible(not ob_hylki_installed)
+
+                # Onboarding Group 4: Privacy & Telemetry Consent (strict opt-in; applies only after clicking Finish)
                 ob_tel_init = backend.get_telemetry_status()
                 ob_tel_default = (
-                    True
+                    False
                     if not ob_tel_init.get("consentAsked")
                     else bool(ob_tel_init.get("activeStatsEnabled"))
                 )
                 ob_crash_default = (
-                    True
+                    False
                     if not ob_tel_init.get("consentAsked")
                     else bool(ob_tel_init.get("crashReportsEnabled"))
                 )
@@ -10404,7 +10631,8 @@ def run_gtk_app(
                                 return False
                             _stop_ob_poll()
                             onboarding_active[0] = False
-                            if not ai_on and req_first_login:
+                            open_apps_for_hylki = (not ob_hylki_installed) and bool(ob_install_hylki_switch.get_active())
+                            if not ai_on and req_first_login and not open_apps_for_hylki:
                                 allow_close[0] = True
                                 win.close()
                                 return False
@@ -10419,7 +10647,7 @@ def run_gtk_app(
                                     stats_on=stats_on,
                                     crash_on=crash_on,
                                 )
-                            post_ob_page = "assistant" if ai_on else "settings"
+                            post_ob_page = "apps" if open_apps_for_hylki else ("assistant" if ai_on else "settings")
                             _ensure_page_built(post_ob_page)
                             root_stack.set_visible_child_name("main")
                             stack.set_visible_child_name(post_ob_page)
@@ -10437,6 +10665,7 @@ def run_gtk_app(
                 ob_page.append(ob_accounts_group)
                 ob_page.append(ob_apikey_group)
                 ob_page.append(ob_off_group)
+                ob_page.append(ob_email_group)
                 ob_page.append(ob_privacy_group)
                 ob_outer.append(ob_scroll)
                 ob_toast_overlay.set_child(ob_outer)

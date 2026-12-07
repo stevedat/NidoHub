@@ -148,11 +148,31 @@ if is_live_session; then
   fi
 fi
 
+policy_json_bool_eq() {
+  local file="$1"
+  local key="$2"
+  local want="$3"
+  [[ -f "$file" ]] || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$file" "$key" "$want" <<'PYJSON' >/dev/null 2>&1
+import json, sys
+path, key, want = sys.argv[1], sys.argv[2], sys.argv[3].lower() == "true"
+try:
+    data = json.loads(open(path, "r", encoding="utf-8").read())
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(data, dict) and data.get(key) is want else 1)
+PYJSON
+    return $?
+  fi
+  grep -Eq "\"${key}\"[[:space:]]*:[[:space:]]*${want}([^A-Za-z0-9_]|$)" "$file" 2>/dev/null
+}
+
 # Sync NidoAgent skills in background (once, on first login)
 SKILLS_SRC="${NIDO_SKILLS_SRC:-/usr/share/ubuntu-nido/skills}"
 SKILLS_STAMP="${CONFIG_DIR}/skills-synced.stamp"
 if [[ "$MANAGED_AI_OFF" -eq 0 ]] && command -v nidoagent >/dev/null 2>&1 \
-  && ! grep -q '"aiEnabled"[[:space:]]*:[[:space:]]*false' "$POLICY_FILE" 2>/dev/null; then
+  && ! policy_json_bool_eq "$POLICY_FILE" "aiEnabled" "false"; then
   if [[ ! -f "$SKILLS_STAMP" ]] || { [[ -d "$SKILLS_SRC" ]] && [[ "$SKILLS_SRC" -nt "$SKILLS_STAMP" ]]; }; then
     (
       if command -v timeout >/dev/null 2>&1; then
@@ -172,12 +192,10 @@ if [[ "$FORCE" -eq 0 && "$MANAGED_SKIP_ONBOARDING" -eq 1 ]]; then
   exit 0
 fi
 
-# Check if onboarding already completed
+# Check if onboarding already completed (strict JSON boolean, ignores nested/string false positives)
 SETUP_DONE=0
-if [[ -f "$POLICY_FILE" ]]; then
-  if grep -q '"setupCompleted"[[:space:]]*:[[:space:]]*true' "$POLICY_FILE" 2>/dev/null; then
-    SETUP_DONE=1
-  fi
+if policy_json_bool_eq "$POLICY_FILE" "setupCompleted" "true"; then
+  SETUP_DONE=1
 fi
 
 if [[ "$FORCE" -eq 0 && "$SETUP_DONE" -eq 1 ]]; then
