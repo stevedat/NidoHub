@@ -6,7 +6,7 @@
 <component>
     <name>org.nidoos.IBus.VieLotus</name>
     <description>NidoOS SenBoard Zero-Underline Global Keyboard</description>
-    <version>0.2.12</version>
+    <version>0.2.15</version>
     <author>Nido Holdings</author>
     <homepage>https://nido-holdings.com</homepage>
     <license>MIT</license>
@@ -19,7 +19,7 @@
     <engines>
         <engine>
             <name>nido-vielotus</name>
-            <longname>SenBoard - Telex (NidoOS)</longname>
+            <longname>SenBoard Global Keyboard (Telex)</longname>
             <description>Bàn phím đa ngôn ngữ SenBoard không gạch chân toàn hệ thống (8 ngôn ngữ, Telex)</description>
             <language>vi</language>
             <license>MIT</license>
@@ -32,7 +32,7 @@
         </engine>
         <engine>
             <name>nido-vielotus-vni</name>
-            <longname>SenBoard - VNI (NidoOS)</longname>
+            <longname>SenBoard Global Keyboard (VNI)</longname>
             <description>Bàn phím đa ngôn ngữ SenBoard không gạch chân toàn hệ thống (8 ngôn ngữ, VNI)</description>
             <language>vi</language>
             <license>MIT</license>

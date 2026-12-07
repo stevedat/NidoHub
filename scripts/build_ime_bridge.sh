@@ -182,17 +182,19 @@ build_one_arch() {
       "$BASE_IMAGE" \
       bash -euo pipefail -c "
         export DEBIAN_FRONTEND=noninteractive
-        rm -f /etc/apt/apt.conf.d/docker-clean
-        mkdir -p /cache/apt/partial
-        apt-get update -qq
-        apt-get -o APT::Sandbox::User=root -o dir::cache::archives=/cache/apt install -y --no-install-recommends \
-          gcc make pkg-config binutils file libibus-1.0-dev libglib2.0-dev dpkg-dev >/dev/null
+        if ! command -v gcc >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! command -v strip >/dev/null 2>&1 || ! command -v nm >/dev/null 2>&1 || ! command -v dpkg-deb >/dev/null 2>&1 || ! pkg-config --exists ibus-1.0 glib-2.0; then
+          rm -f /etc/apt/apt.conf.d/docker-clean
+          mkdir -p /cache/apt/partial
+          apt-get update -qq
+          apt-get -o APT::Sandbox::User=root -o dir::cache::archives=/cache/apt install -y --no-install-recommends \
+            gcc make pkg-config binutils file libibus-1.0-dev libglib2.0-dev dpkg-dev >/dev/null
+        fi
         cp -R /src /tmp/build-src
         make -C /tmp/build-src clean
         make -C /tmp/build-src
         cp /tmp/build-src/nido-ibus-vielotus /work/nido-ibus-vielotus
         strip --strip-unneeded /work/nido-ibus-vielotus
-        file /work/nido-ibus-vielotus
+        if command -v file >/dev/null 2>&1; then file /work/nido-ibus-vielotus; fi
         if nm -D -u /work/nido-ibus-vielotus | grep -iq 'preedit'; then
           echo 'ERROR: Forbidden preedit symbol found in compiled ELF!' >&2
           exit 1

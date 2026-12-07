@@ -368,7 +368,7 @@ def run_self_test(repo_root: Path) -> None:
             vdir = tmp / "packages/vendor"
             vdir.mkdir(parents=True, exist_ok=True)
             subprocess.run(
-                [sys.executable, str(deb_builder), "--source-dir", str(ime_stage), "--output", str(vdir / "nido-ime-bridge_0.2.14_amd64.deb")],
+                [sys.executable, str(deb_builder), "--source-dir", str(ime_stage), "--output", str(vdir / "nido-ime-bridge_0.2.15_amd64.deb")],
                 check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

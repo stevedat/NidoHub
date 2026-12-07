@@ -4283,7 +4283,7 @@ static void build_properties(NidoVielotusEngine *self) {
         ibus_prop_list_append(self->prop_list, self->prop_latin_auto);
     }
 
-    const uint32_t clip_mask = vl_supported_clipboard_modes(tlang);
+    const uint32_t clip_mask = vl_supported_clipboard_modes(tlang) & 0x7u;
     if (clip_mask != 0u) {
         IBusProperty *sep_clip = ibus_property_new(
             "sep-clip", PROP_TYPE_SEPARATOR, NULL, NULL, NULL, TRUE, TRUE, PROP_STATE_UNCHECKED, NULL
@@ -6142,12 +6142,23 @@ static int run_self_test(const char *capi_path) {
         core_apply_config(&st);
         ok &= test_type_sequence(&st, "tidak apa ", "tidak apa ", "ID Clean Mode", NULL);
 
-        /* 7c. Clipboard mode bitmask & NFD->NFC C API */
-        if (vl_supported_clipboard_modes(VIELOTUS_LANG_VIETNAMESE) != 0x7u ||
-            vl_supported_clipboard_modes(VIELOTUS_LANG_ENGLISH) != 0x0u ||
-            vl_supported_clipboard_modes(VIELOTUS_LANG_SPANISH) != 0x1u ||
-            vl_supported_clipboard_modes(VIELOTUS_LANG_INDONESIAN) != 0x0u) {
-            fprintf(stderr, "[FAIL] Clipboard mode mask mismatch across 8 languages\n");
+        /* 7c. Clipboard charset mode bitmask (low 3 bits) & NFD->NFC C API */
+        uint32_t m_vi = vl_supported_clipboard_modes(VIELOTUS_LANG_VIETNAMESE);
+        uint32_t m_en = vl_supported_clipboard_modes(VIELOTUS_LANG_ENGLISH);
+        uint32_t m_es = vl_supported_clipboard_modes(VIELOTUS_LANG_SPANISH);
+        uint32_t m_id = vl_supported_clipboard_modes(VIELOTUS_LANG_INDONESIAN);
+        if ((m_vi & 0x7u) != 0x7u ||
+            (m_en & 0x7u) != 0x0u ||
+            (m_es & 0x7u) != 0x1u ||
+            (m_id & 0x7u) != 0x0u) {
+            fprintf(
+                stderr,
+                "[FAIL] Clipboard mode mask mismatch across 8 languages (vi=0x%x en=0x%x es=0x%x id=0x%x)\n",
+                m_vi,
+                m_en,
+                m_es,
+                m_id
+            );
             ok = false;
         }
         if (g_vl.convert_text_charset) {
