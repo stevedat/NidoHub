@@ -17,6 +17,20 @@ from typing import Any
 
 TRUSTED_GPG_FPR = "AC980631CB8BA9D2602A0990528AF2083F61DC2F"
 
+REQUIRED_CORE_PACKAGES: tuple[str, ...] = (
+    "nido-browser-companion",
+    "nido-desktop",
+    "nido-desktop-settings",
+    "nido-hub",
+    "nido-ime-bridge",
+    "nidoagent-cli",
+    "nidoai-gateway",
+    "nidobox",
+    "nidooffice-cli",
+    "nidooffice-desktop",
+    "vielotus",
+)
+
 
 def _resolve_desktop_user_home() -> Path:
     if os.geteuid() == 0:
@@ -317,6 +331,69 @@ def audit_runtime_hardening(
     }
 
 
+def verify_core_packages(
+    root: Path = Path("/"),
+    require_core: bool = False,
+) -> dict[str, Any]:
+    """Verify all required-core NidoOS packages remain installed on a NidoOS host."""
+    root_resolved = root.resolve()
+    status_path = root_resolved / "var/lib/dpkg/status"
+    has_nido_release = (root_resolved / "etc/nido-release").is_file()
+    installed: set[str] = set()
+    if status_path.is_file():
+        try:
+            raw = status_path.read_text(encoding="utf-8", errors="replace")
+            for stanza in raw.split("\n\n"):
+                pkg = ""
+                st = ""
+                for ln in stanza.splitlines():
+                    if ln.startswith("Package:"):
+                        pkg = ln.split(":", 1)[1].strip()
+                    elif ln.startswith("Status:"):
+                        st = ln.split(":", 1)[1].strip()
+                if pkg and st == "install ok installed":
+                    installed.add(pkg)
+        except OSError as exc:
+            return {
+                "ok": not (require_core or has_nido_release),
+                "enforced": bool(require_core or has_nido_release),
+                "installedCount": 0,
+                "expectedCount": len(REQUIRED_CORE_PACKAGES),
+                "missing": list(REQUIRED_CORE_PACKAGES),
+                "errors": [f"unreadable dpkg status: {exc}"],
+            }
+
+    enforced = bool(require_core or has_nido_release or ("nido-desktop" in installed))
+    if not enforced:
+        return {
+            "ok": True,
+            "enforced": False,
+            "installedCount": sum(1 for p in REQUIRED_CORE_PACKAGES if p in installed),
+            "expectedCount": len(REQUIRED_CORE_PACKAGES),
+            "missing": [],
+            "errors": [],
+        }
+
+    missing = [p for p in REQUIRED_CORE_PACKAGES if p not in installed]
+    errors: list[str] = []
+    if missing:
+        errors.append(f"missing required-core NidoOS package(s): {', '.join(missing)}")
+    shell_ext = root_resolved / "usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/extension.js"
+    if not shell_ext.is_file():
+        errors.append("missing NidoOS shell extension (nido-shell@nidoholdings.com/extension.js)")
+    dpkg_guard = root_resolved / "usr/libexec/ubuntu-nido/nido-core-dpkg-guard"
+    if not dpkg_guard.is_file():
+        errors.append("missing APT core protection guard (/usr/libexec/ubuntu-nido/nido-core-dpkg-guard)")
+    return {
+        "ok": len(errors) == 0,
+        "enforced": True,
+        "installedCount": len(REQUIRED_CORE_PACKAGES) - len(missing),
+        "expectedCount": len(REQUIRED_CORE_PACKAGES),
+        "missing": missing,
+        "errors": errors,
+    }
+
+
 def run_self_test() -> int:
     tmp_base = "/tmp" if Path("/tmp").is_dir() else None
     with tempfile.TemporaryDirectory(prefix="nsvt-", dir=tmp_base) as td:
@@ -433,6 +510,38 @@ def run_self_test() -> int:
         ftok.chmod(0o600)
         assert audit_runtime_hardening(root=root, home_dir=root / "home", nidoai_dir=bad_ai)["ok"] is True
 
+        # Core anti-removal presence verification tests
+        assert verify_core_packages(root=root)["enforced"] is False
+        assert verify_core_packages(root=root, require_core=True)["ok"] is False
+        (root / "etc/nido-release").parent.mkdir(parents=True, exist_ok=True)
+        (root / "etc/nido-release").write_text("VERSION_ID=0.2.0\n", encoding="utf-8")
+        st_file = root / "var/lib/dpkg/status"
+        st_file.parent.mkdir(parents=True, exist_ok=True)
+        full_stanzas = "\n\n".join(
+            f"Package: {p}\nStatus: install ok installed\nVersion: 1.0\n" for p in REQUIRED_CORE_PACKAGES
+        )
+        st_file.write_text(full_stanzas + "\n", encoding="utf-8")
+        ext_js = root / "usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/extension.js"
+        ext_js.parent.mkdir(parents=True, exist_ok=True)
+        ext_js.write_text("export default class {}\n", encoding="utf-8")
+        grd = root / "usr/libexec/ubuntu-nido/nido-core-dpkg-guard"
+        grd.parent.mkdir(parents=True, exist_ok=True)
+        grd.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        core_ok = verify_core_packages(root=root)
+        assert core_ok["ok"] is True and core_ok["enforced"] is True and core_ok["installedCount"] == len(REQUIRED_CORE_PACKAGES), core_ok
+
+        # Simulate stripping vielotus & nido-hub -> must FAIL
+        stripped = full_stanzas.replace(
+            "Package: vielotus\nStatus: install ok installed",
+            "Package: vielotus\nStatus: deinstall ok config-files",
+        ).replace(
+            "Package: nido-hub\nStatus: install ok installed",
+            "Package: nido-hub\nStatus: deinstall ok config-files",
+        )
+        st_file.write_text(stripped + "\n", encoding="utf-8")
+        core_bad = verify_core_packages(root=root)
+        assert core_bad["ok"] is False and "vielotus" in core_bad["missing"] and "nido-hub" in core_bad["missing"], core_bad
+
     print("nido-security-verify self-test passed.")
     return 0
 
@@ -444,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path("/"), help="Target root filesystem path.")
     parser.add_argument("--keyring", type=Path, default=None, help="Path to trusted NidoOS ASCII public key.")
     parser.add_argument("--require-signature", action="store_true", help="Fail if any manifest lacks a valid GPG signature.")
+    parser.add_argument("--require-core", action="store_true", help="Fail if any required-core NidoOS package is missing even without /etc/nido-release.")
     parser.add_argument("--self-test", action="store_true", help="Run built-in unit self-test.")
     args = parser.parse_args(argv)
 
@@ -456,11 +566,13 @@ def main(argv: list[str] | None = None) -> int:
         require_signature=args.require_signature,
     )
     runtime_res = audit_runtime_hardening(root=args.root)
-    overall_ok = bool(manifest_res["ok"] and runtime_res["ok"])
+    core_res = verify_core_packages(root=args.root, require_core=args.require_core)
+    overall_ok = bool(manifest_res["ok"] and runtime_res["ok"] and core_res["ok"])
     payload = {
         "ok": overall_ok,
         "integrity": manifest_res,
         "hardening": runtime_res,
+        "coreProtection": core_res,
     }
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -477,6 +589,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [WARN] {w}")
         for f_msg in runtime_res["failures"]:
             print(f"  [FAIL] {f_msg}")
+        if core_res["enforced"]:
+            print(
+                f"CoreProtection: {'PASS' if core_res['ok'] else 'FAIL'} "
+                f"({core_res['installedCount']}/{core_res['expectedCount']} required-core packages)"
+            )
+            for cerr in core_res["errors"]:
+                print(f"  [FAIL] {cerr}")
     return 0 if overall_ok else 1
 
 

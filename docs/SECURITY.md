@@ -46,9 +46,13 @@ NidoOS v0.2.0 implements a 4-layer defense-in-depth architecture to protect user
   - Enforcing AppArmor profiles protect `/usr/libexec/nidoai/gateway-daemon` + `/usr/libexec/nidoai/nidoai-sea` (`etc/apparmor.d/nidoai-gateway`), `/usr/libexec/nido-hub/nido-pkg-helper` (`etc/apparmor.d/nido-pkg-helper`), and NidoOffice (`/etc/apparmor.d/nidooffice`).
 - **UFW Firewall (`/usr/libexec/ubuntu-nido/configure-firewall`)**:
   - Default `deny incoming`, `allow outgoing`, allowing only multicast mDNS (`5353/udp`), NidoDrop LAN (`54321/tcp`), NidoKVM LAN (`54322/tcp`), and NidoCast WebRTC LAN (`54323/udp`, DTLS-SRTP encrypted media) scoped strictly to RFC1918 and link-local IPv6 subnets.
-- **Signed Package Integrity Manifests & Auditing**:
+- **Signed Package Integrity Manifests & Anti-Removal Guards**:
   - Every NidoOS `.deb` includes `/usr/share/nido-security/manifests/<pkg>.sha256` (plus detached GPG signature `.asc` signed by key `AC980631CB8BA9D2602A0990528AF2083F61DC2F`).
-  - `nido-security-verify` and `nido-doctor` verify file hashes, permissions, root ownership, GPG signatures, sysctl values, AppArmor status, and keyring usage.
+  - `nido-security-verify` and `nido-doctor` verify file hashes, permissions, root ownership, GPG signatures, sysctl values, AppArmor status, keyring usage, **and presence of all 11 `required-core` NidoOS packages + shell extension + APT guard** when `/etc/nido-release` or `nido-desktop` is present (`--require-core` to force).
+  - `/etc/apt/apt.conf.d/50-nidoos-never-autoremove` combines `APT::NeverAutoRemove` with an APT `DPkg::Pre-Install-Pkgs` v2 hook (`/usr/libexec/ubuntu-nido/nido-core-dpkg-guard`) that blocks APT removal/purge transactions targeting any of the 11 required-core packages (including vendor `vielotus` and `nidobox`), while `nido-pkg-helper` (`CORE_UNREPLACEABLE_PACKAGES`) blocks replacing them with unofficial local `.deb` installers.
+- **Indirect Prompt-Injection Defenses (NidoHub Assistant & NidoAgent CLI)**:
+  - External webpage text, emails, OCR output, and attached files are stripped of invisible smuggling characters (zero-width, bidi overrides, ASCII control chars, Unicode Tags `U+E0000..U+E007F`), spoofed `---` role separators, closing tags, and fake action fences, and isolated inside random-nonce `<untrusted_data_<nonce>>` / `<untrusted_attachment nonce="...">` boundaries.
+  - When untrusted external context or attachments are present in a turn, `parse_and_execute_ai_actions` enforces strict user-intent authorization (`_user_authorized_action`), blocking unrequested automatic `open_url` exfiltration, email drafts/replies/sends, `system_control`, and local tool invocations.
 
 ---
 
@@ -60,7 +64,7 @@ NidoOS v0.2.0 implements a 4-layer defense-in-depth architecture to protect user
    - `scripts/harden_js.mjs` lexically strips comments/whitespace and validates output via `node --check`.
 2. **Stage 2 (Native `amd64` + `arm64` Commercial Builds)**:
    - Triggered via `make native-packages` (`native-packages-amd64` / `native-packages-arm64`) and deployed to APT (`resolute` native, `noble` fallback) via `make release-apt-native-deploy`.
-   - `compile_hub_cython.py` compiles all 6 core NidoHub Python modules to stripped ELF `.so` extensions (`-O2 -fvisibility=hidden`, Python 3.14 ABI) with transparent `sys.modules` proxy shims and Stage 1 hardened `app.py`/`self_test.py`.
+   - `compile_hub_cython.py` compiles **25 proprietary Python modules** across 4 native packages (`nido-hub`: 17, `nido-fleet-agent`: 6, `nido_kb`: 1, `nidooffice-cli`: 1) into stripped ELF `.so` extensions (`-O2 -fvisibility=hidden`, Python 3.14 ABI) with thin proxy shims (`<= 700 B`). All 8 `nido-desktop-settings` Python CLIs (`nido-doctor`, `nido-recovery`, `nido-snapshot`, `nido-security-verify`, `nido-telemetry`, `nido-update-check`, `nidobox-tray`, `nido-core-dpkg-guard`) and `nido-pkg-helper` are AST/zlib/XOR/b85 hardened, and all 9 `nido-shell@nidoholdings.com` ESM `.js` files are comment-stripped and compacted via `harden_js.mjs` (enforced by `scripts/audit_closed_source.py`).
    - `build_gateway_sea.sh` bundles both `nidoai-gateway` and `nidoagent-cli` into ONE stripped multi-call Node 22.23.5 Single Executable Application (SEA) ELF binary (`/usr/libexec/nidoai/nidoai-sea`, V8 bytecode cache enabled, zero raw JS source shipped in native `.deb`s) and runs an in-container live E2E smoke test.
    - Commercial proprietary IP and server-side quota/licensing logic live on private backend services (`ai-proxy` + RLS) and private release repositories rather than client-side trust checks.
 

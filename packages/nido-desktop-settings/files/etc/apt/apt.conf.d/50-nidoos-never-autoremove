@@ -1,4 +1,4 @@
-// Protect core NidoOS desktop & AI stack packages from `apt autoremove`
+// Protect core NidoOS desktop & AI stack packages from `apt autoremove` and bulk removal
 APT::NeverAutoRemove {
   "^nido-desktop$";
   "^nido-desktop-settings$";
@@ -12,3 +12,8 @@ APT::NeverAutoRemove {
   "^vielotus$";
   "^nido-browser-companion$";
 };
+
+// Block APT transactions that attempt to strip required-core NidoOS packages (including
+// upstream vendor packages such as vielotus/nidobox) while allowing upgrades & optional removals.
+DPkg::Tools::Options::/usr/libexec/ubuntu-nido/nido-core-dpkg-guard::Version "2";
+DPkg::Pre-Install-Pkgs { "/usr/libexec/ubuntu-nido/nido-core-dpkg-guard"; };

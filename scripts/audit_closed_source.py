@@ -29,10 +29,33 @@ FORBIDDEN_SEA_MARKERS = (
     b"nido-account-adapter",
 )
 
-EXPECTED_HUB_SOS = 13
+EXPECTED_HUB_SOS = 17
 EXPECTED_FLEET_SOS = 6
 MAX_SHIM_BYTES = 700
 MAX_DEB_BYTES = int(24.5 * 1024 * 1024)
+
+HARDENED_SETTINGS_PY_BINS = (
+    "./usr/bin/nido-doctor",
+    "./usr/bin/nido-recovery",
+    "./usr/bin/nido-snapshot",
+    "./usr/bin/nido-security-verify",
+    "./usr/bin/nido-telemetry",
+    "./usr/bin/nido-update-check",
+    "./usr/libexec/ubuntu-nido/nidobox-tray",
+    "./usr/libexec/ubuntu-nido/nido-core-dpkg-guard",
+)
+
+
+def _is_stage1_hardened_py(data: bytes) -> bool:
+    return b"_b.b85decode(_P)" in data and b'"""' not in data
+
+
+def _has_leading_js_comments(data: bytes) -> bool:
+    for ln in data.splitlines():
+        st = ln.lstrip()
+        if st.startswith((b"//", b"/*")):
+            return True
+    return False
 
 
 def _extract_deb_files(deb_path: Path) -> dict[str, bytes]:
@@ -107,6 +130,9 @@ def audit_native_debs(native_dir: Path, arches: tuple[str, ...] = ("amd64", "arm
                     failures.append(f"{hub_deb.name}: {k} is {len(data)}B (expected thin <= {MAX_SHIM_BYTES}B Cython shim)")
                 if k in sos and not data.startswith(b"\x7fELF"):
                     failures.append(f"{hub_deb.name}: {k} is not a valid ELF shared object")
+            pkg_helper = files.get("./usr/libexec/nido-hub/nido-pkg-helper", b"")
+            if not pkg_helper or not _is_stage1_hardened_py(pkg_helper):
+                failures.append(f"{hub_deb.name}: ./usr/libexec/nido-hub/nido-pkg-helper is not AST/zlib hardened")
 
         # 2. nidoai-gateway
         gw_deb = _pick_latest(native_dir, "nidoai-gateway", arch)
@@ -162,6 +188,19 @@ def audit_native_debs(native_dir: Path, arches: tuple[str, ...] = ("amd64", "arm
             kb_py = files.get("./usr/lib/nido-agent/nido_kb.py", b"")
             if not kb_py or len(kb_py) > MAX_SHIM_BYTES:
                 failures.append(f"{st_deb.name}: nido_kb.py is {len(kb_py)}B (expected thin <= {MAX_SHIM_BYTES}B shim)")
+            for rel_bin in HARDENED_SETTINGS_PY_BINS:
+                raw_bin = files.get(rel_bin, b"")
+                if not raw_bin or not _is_stage1_hardened_py(raw_bin):
+                    failures.append(f"{st_deb.name}: {rel_bin} is not AST/zlib hardened")
+            shell_js_files = [
+                k for k in sorted(files)
+                if k.startswith("./usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/") and k.endswith(".js")
+            ]
+            if len(shell_js_files) < 9:
+                failures.append(f"{st_deb.name}: expected >= 9 nido-shell JS files, found {len(shell_js_files)}")
+            for js_rel in shell_js_files:
+                if _has_leading_js_comments(files[js_rel]):
+                    failures.append(f"{st_deb.name}: {js_rel} still contains raw leading comments (run harden_js.mjs)")
 
         # 6. nidooffice-cli (engine.py compiled to Cython .so)
         oc_deb = _pick_latest(native_dir, "nidooffice-cli", arch)
@@ -183,6 +222,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Closed-Source Release Audit Gate for NidoOS.")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--native-dir", type=Path, default=None)
+    parser.add_argument("--arch", choices=("all", "amd64", "arm64"), default="all")
     parser.add_argument("--check-license-only", action="store_true")
     args = parser.parse_args()
 
@@ -193,12 +233,14 @@ def main() -> int:
 
     if not args.check_license_only:
         native_dir = (args.native_dir or (repo / "packages/dist/native")).resolve()
-        deb_failures = audit_native_debs(native_dir)
+        target_arches: tuple[str, ...] = ("amd64", "arm64") if args.arch == "all" else (args.arch,)
+        deb_failures = audit_native_debs(native_dir, arches=target_arches)
         failures.extend(deb_failures)
         if not deb_failures:
+            arch_lbl = " & ".join(target_arches)
             print(
-                f"AUDIT PASS: All 6 Stage-2 native .deb families verified across amd64 & arm64 in {native_dir} "
-                "(21 Cython .so modules + sealed V8-bytecode nidoai-sea, 0 plaintext leaks)"
+                f"AUDIT PASS: All 6 Stage-2 native .deb families verified across {arch_lbl} in {native_dir} "
+                "(25 Cython .so modules + sealed V8-bytecode nidoai-sea + hardened CLIs & shell JS, 0 plaintext leaks)"
             )
 
     if failures:

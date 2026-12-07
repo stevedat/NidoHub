@@ -41,10 +41,21 @@ CORE_UNREPLACEABLE_PACKAGES = frozenset(
         "dpkg",
         "init",
         "libc6",
+        "nido-browser-companion",
+        "nido-desktop",
+        "nido-desktop-settings",
+        "nido-hub",
+        "nido-ime-bridge",
+        "nidoagent-cli",
+        "nidoai-gateway",
+        "nidobox",
+        "nidooffice-cli",
+        "nidooffice-desktop",
         "polkitd",
         "sudo",
         "systemd",
         "systemd-sysv",
+        "vielotus",
     }
 )
 

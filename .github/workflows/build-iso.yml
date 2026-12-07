@@ -150,6 +150,7 @@ jobs:
           if [ "${UBUNTU_VERSION}" = "26.04" ]; then
             echo "==> Building Stage 2 native Cython .so + Node 22 SEA ELF for ${TARGET_ARCH}..."
             APT_GPG_KEY="" bash scripts/native-build/build_native_debs.sh --arch "${TARGET_ARCH}"
+            python3 scripts/audit_closed_source.py --native-dir packages/dist/native --arch "${TARGET_ARCH}"
             python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --out-dir apt-repo
           else
             python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --out-dir apt-repo
