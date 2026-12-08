@@ -1,12 +1,22 @@
 {
   "contractVersion": 1,
+  "platform": "linux",
+  "edition": "nidoos-distro",
   "hostName": "NidoOS",
   "hostUiName": "NidoHub",
   "bridgeBin": "/usr/libexec/ubuntu-nido/nido-host-bridge",
+  "transports": [
+    "http-loopback",
+    "uds",
+    "cli-json",
+    "mcp-unix",
+    "uri-scheme"
+  ],
   "ai": {
     "policyFile": "~/.config/ubuntu-nido/ai-policy.json",
     "envFile": "~/.nidoai/.env.local",
     "runtimeFile": "~/.nidoai/runtime.json",
+    "managedPolicyFile": "/etc/ubuntu-nido/managed-policy.json",
     "defaultPort": 18090,
     "stateCommand": [
       "/usr/libexec/ubuntu-nido/nido-host-bridge",
@@ -53,6 +63,11 @@
         "{action}"
       ],
       "uriHandler": "/usr/libexec/ubuntu-nido/nido-box-uri-open"
+    },
+    "email": {
+      "mcpBridgeBin": "/usr/libexec/ubuntu-nido/hylki-mcp-service",
+      "cliBin": "/usr/bin/nido-mail",
+      "socket": "$XDG_RUNTIME_DIR/hylki/mcp.sock"
     }
   }
 }

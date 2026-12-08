@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveNidoAiStateDir } from '../runtime-discovery.js';
 export const MANAGED_SECRET_KEYS = [
     'GEMINI_API_KEY',
     'OPENAI_API_KEY',
@@ -59,8 +60,8 @@ function commandAvailable(cmd, platform, runner, env = process.env) {
     }
     return found;
 }
-function resolveDpapiFilePath(homeDir, env) {
-    const stateDir = env.NIDOAI_HOME?.trim() || path.join(homeDir, '.nidoai');
+function resolveDpapiFilePath(homeDir, env, platform = undefined) {
+    const stateDir = resolveNidoAiStateDir(homeDir, env, platform ?? 'win32');
     return path.join(stateDir, 'secrets.dpapi.json');
 }
 export function detectSecretStoreMode(options = {}) {

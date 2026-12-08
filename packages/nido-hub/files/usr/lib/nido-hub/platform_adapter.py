@@ -95,6 +95,10 @@ def normalize_platform_id(platform_name: str | None = None) -> str:
         return "darwin"
     if raw.startswith("win"):
         return "win32"
+    if raw in ("ios", "iphoneos", "ipados"):
+        return "ios"
+    if raw == "android":
+        return "android"
     return "linux"
 
 
@@ -155,6 +159,20 @@ def resolve_platform_paths(
         cache_dir = localappdata / "NidoSuite" / "Cache"
         default_mpol = progdata / "NidoSuite" / "managed-policy.json"
         default_cat = cfg_dir / "catalog.json"
+    elif pid == "ios":
+        app_support = resolved_home / "Library" / "Application Support" / "NidoMobile"
+        cfg_dir = app_support
+        nidoai_dir = app_support / "AI"
+        cache_dir = resolved_home / "Library" / "Caches" / "NidoMobile"
+        default_mpol = app_support / "managed-policy.json"
+        default_cat = app_support / "catalog.json"
+    elif pid == "android":
+        app_files = resolved_home / "files" / "nido-mobile"
+        cfg_dir = app_files
+        nidoai_dir = app_files / "ai"
+        cache_dir = resolved_home / "cache" / "nido-mobile"
+        default_mpol = app_files / "managed-policy.json"
+        default_cat = app_files / "catalog.json"
     else:
         if is_custom_home:
             cfg_dir = resolved_home / ".config" / "ubuntu-nido"
@@ -497,6 +515,15 @@ class WindowsSuitePackageAdapter(PackageManagerAdapter):
         return any((root / folder_name).exists() for root in self._roots)
 
 
+class MobileServiceAdapter(ServiceManagerAdapter):
+    service_manager_name = "mobile-os-lifecycle"
+
+
+class MobilePackageAdapter(PackageManagerAdapter):
+    def __init__(self, platform_id: str) -> None:
+        self.backend_name = "ios-app-store" if platform_id == "ios" else "android-play-store"
+
+
 class DesktopIntegrationAdapter:
     platform_id = "abstract"
 
@@ -616,6 +643,27 @@ class WindowsDesktopAdapter(DesktopIntegrationAdapter):
         return ["cmd", "/c", "start", "", WINDOWS_SETTINGS_PANEL_URIS[panel]]
 
 
+class MobileDesktopAdapter(DesktopIntegrationAdapter):
+    def __init__(self, platform_id: str) -> None:
+        self.platform_id = platform_id
+
+    @staticmethod
+    def _is_safe_mobile_url(url: str) -> bool:
+        try:
+            parsed = urllib.parse.urlparse((url or "").strip())
+            if parsed.scheme == "https" and bool(parsed.netloc):
+                return True
+            return parsed.scheme in {"nido", "nidohub", "nidooffice", "nidobox", "nidocut", "hylki"}
+        except Exception:
+            return False
+
+    def open_external_url(self, url: str, *, spawn_fn: Callable[[list[str]], bool] | None = None) -> bool:
+        return self._is_safe_mobile_url(url)
+
+    def build_settings_panel_argv(self, panel: str) -> list[str]:
+        raise FileNotFoundError(f"Mobile shell manages settings natively ({self.platform_id}: {panel})")
+
+
 @dataclass
 class PlatformAdapter:
     platform_id: str
@@ -639,6 +687,10 @@ def build_platform_capabilities(platform_id: str) -> dict[str, Any]:
             "osRecovery": True,
             "aiGateway": True,
             "nidoAccount": True,
+            "localSubprocess": True,
+            "localGateway": True,
+            "remoteAiGateway": True,
+            "transports": ["http-loopback", "uds", "cli-json", "mcp-unix", "uri-scheme"],
             "nativeGui": "gtk4-libadwaita",
         }
     if platform_id == "darwin":
@@ -652,7 +704,47 @@ def build_platform_capabilities(platform_id: str) -> dict[str, Any]:
             "osRecovery": False,
             "aiGateway": True,
             "nidoAccount": True,
+            "localSubprocess": True,
+            "localGateway": True,
+            "remoteAiGateway": True,
+            "transports": ["http-loopback", "cli-json", "uri-scheme"],
             "nativeGui": "pending-macos-shell",
+        }
+    if platform_id == "ios":
+        return {
+            "platform": "ios",
+            "edition": "nido-mobile-client",
+            "systemPackages": False,
+            "drivers": False,
+            "printers": False,
+            "fleetPrivilegeBridge": False,
+            "osRecovery": False,
+            "aiGateway": False,
+            "nidoAccount": True,
+            "localSubprocess": False,
+            "localGateway": False,
+            "remoteAiGateway": True,
+            "transports": ["https-remote", "uri-scheme"],
+            "secretStoreMode": "ios-keychain",
+            "nativeGui": "pending-ios-shell",
+        }
+    if platform_id == "android":
+        return {
+            "platform": "android",
+            "edition": "nido-mobile-client",
+            "systemPackages": False,
+            "drivers": False,
+            "printers": False,
+            "fleetPrivilegeBridge": False,
+            "osRecovery": False,
+            "aiGateway": False,
+            "nidoAccount": True,
+            "localSubprocess": False,
+            "localGateway": False,
+            "remoteAiGateway": True,
+            "transports": ["https-remote", "uri-scheme"],
+            "secretStoreMode": "android-keystore",
+            "nativeGui": "pending-android-shell",
         }
     return {
         "platform": "win32",
@@ -664,6 +756,10 @@ def build_platform_capabilities(platform_id: str) -> dict[str, Any]:
         "osRecovery": False,
         "aiGateway": True,
         "nidoAccount": True,
+        "localSubprocess": True,
+        "localGateway": True,
+        "remoteAiGateway": True,
+        "transports": ["http-loopback", "cli-json", "uri-scheme"],
         "nativeGui": "pending-windows-shell",
     }
 
@@ -696,6 +792,10 @@ def create_platform_adapter(
         svc = service_adapter or WindowsServiceAdapter()
         pkg = package_adapter or WindowsSuitePackageAdapter(home_dir=paths.home_dir, env=env)
         desk = desktop_adapter or WindowsDesktopAdapter()
+    elif pid in ("ios", "android"):
+        svc = service_adapter or MobileServiceAdapter()
+        pkg = package_adapter or MobilePackageAdapter(pid)
+        desk = desktop_adapter or MobileDesktopAdapter(pid)
     else:
         svc = service_adapter or LinuxSystemdServiceAdapter()
         pkg = package_adapter or LinuxAptPackageAdapter()
@@ -713,16 +813,42 @@ def create_platform_adapter(
 
 
 def build_host_contract_descriptor(adapter: PlatformAdapter) -> dict[str, Any]:
-    """Build a NidoOS / Nido Suite Host Contract v1 descriptor for the target platform."""
-    is_linux = adapter.platform_id == "linux"
-    return {
+    """Build a NidoOS / Nido Suite / Nido Mobile Host Contract v1 descriptor for the target platform."""
+    pid = adapter.platform_id
+    is_linux = pid == "linux"
+    is_mobile = pid in ("ios", "android")
+    transports = list(adapter.capabilities.get("transports") or [])
+    if is_mobile:
+        return {
+            "contractVersion": 1,
+            "platform": pid,
+            "edition": adapter.edition,
+            "hostName": "Nido Mobile",
+            "hostUiName": "Nido",
+            "serviceManager": adapter.services.service_manager_name,
+            "packageManager": adapter.packages.backend_name,
+            "transports": transports,
+            "ai": {
+                "transport": "https-remote",
+                "requireTls": True,
+                "policyFile": str(adapter.paths.config_dir / "ai-policy.json"),
+                "envFile": str(adapter.paths.nidoai_dir / ".env.local"),
+                "runtimeFile": str(adapter.paths.nidoai_dir / "runtime.json"),
+                "managedPolicyFile": str(adapter.paths.managed_policy_path),
+                "defaultPort": None,
+            },
+            "capabilities": dict(adapter.capabilities),
+        }
+
+    descriptor: dict[str, Any] = {
         "contractVersion": 1,
-        "platform": adapter.platform_id,
+        "platform": pid,
         "edition": adapter.edition,
         "hostName": "NidoOS" if is_linux else "Nido Suite",
         "hostUiName": "NidoHub" if is_linux else "NidoHub Suite",
         "serviceManager": adapter.services.service_manager_name,
         "packageManager": adapter.packages.backend_name,
+        "transports": transports,
         "ai": {
             "policyFile": str(adapter.paths.config_dir / "ai-policy.json"),
             "envFile": str(adapter.paths.nidoai_dir / ".env.local"),
@@ -732,3 +858,36 @@ def build_host_contract_descriptor(adapter: PlatformAdapter) -> dict[str, Any]:
         },
         "capabilities": dict(adapter.capabilities),
     }
+    if is_linux:
+        bridge = "/usr/libexec/ubuntu-nido/nido-host-bridge"
+        descriptor["bridgeBin"] = bridge
+        descriptor["ai"].update(
+            {
+                "stateCommand": [bridge, "ai-state"],
+                "setCommand": [bridge, "ai-set"],
+                "wakeCommand": [bridge, "wake-ai"],
+                "settingsCommand": [bridge, "open-ai-settings"],
+            }
+        )
+        descriptor["updates"] = {
+            "statusFile": str(adapter.paths.cache_dir / "update-status.json"),
+            "openCommand": [bridge, "open-updates", "{app}"],
+        }
+        descriptor["telemetry"] = {
+            "crashHookCommand": [bridge, "report-crash"],
+        }
+        descriptor["apps"] = {
+            "nidobox": {
+                "trayBin": "/usr/libexec/ubuntu-nido/nidobox-tray",
+                "trayDbusName": "com.nidoholdings.NidoBoxTray",
+                "statusCommand": ["/usr/libexec/ubuntu-nido/nidobox-tray", "--status-json"],
+                "actionCommand": ["/usr/libexec/ubuntu-nido/nidobox-tray", "--action", "{action}"],
+                "uriHandler": "/usr/libexec/ubuntu-nido/nido-box-uri-open",
+            },
+            "email": {
+                "mcpBridgeBin": "/usr/libexec/ubuntu-nido/hylki-mcp-service",
+                "cliBin": "/usr/bin/nido-mail",
+                "socket": "$XDG_RUNTIME_DIR/hylki/mcp.sock",
+            },
+        }
+    return descriptor

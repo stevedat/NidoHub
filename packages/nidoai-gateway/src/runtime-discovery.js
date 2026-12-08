@@ -13,17 +13,109 @@ const SAFE_PROVIDER_FIELDS = new Set([
     'source',
     'updatedAt',
 ]);
-export function resolveNidoAiStateDir(homeDir, env = process.env) {
-    if (!homeDir && env.NIDOAI_HOME?.trim()) {
+export function normalizePlatformId(platformName) {
+    const raw = String(platformName ?? process.platform ?? 'linux').trim().toLowerCase();
+    if (raw.startsWith('linux'))
+        return 'linux';
+    if (raw === 'darwin' || raw === 'macos' || raw === 'osx')
+        return 'darwin';
+    if (raw.startsWith('win'))
+        return 'win32';
+    return 'linux';
+}
+export function isLoopbackUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string')
+        return false;
+    try {
+        const u = new URL(rawUrl.trim());
+        if (u.protocol !== 'http:' && u.protocol !== 'https:')
+            return false;
+        const host = u.hostname.toLowerCase();
+        return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+    }
+    catch {
+        return false;
+    }
+}
+export function resolvePlatformPaths(options = {}) {
+    const env = options.env ?? process.env;
+    const explicitPlat = (options.platform ?? env.NIDO_PLATFORM ?? '').trim();
+    const isCustomHome = Boolean(options.homeDir);
+    const homeDir = String(options.homeDir ?? env.HOME ?? os.homedir()).trim() || os.homedir();
+    const pid = normalizePlatformId(explicitPlat || process.platform);
+    const pjoin = path.join;
+    let configDir;
+    let stateDir;
+    let managedPolicyPath;
+    let aiDisabledMarkerPath;
+    if (pid === 'darwin') {
+        const appSupport = pjoin(homeDir, 'Library', 'Application Support');
+        const nativeCfg = pjoin(appSupport, 'NidoSuite');
+        const nativeState = (!isCustomHome && env.NIDOAI_HOME?.trim())
+            ? env.NIDOAI_HOME.trim()
+            : pjoin(appSupport, 'NidoAI');
+        const xdgCfg = String(env.XDG_CONFIG_HOME ?? '').trim();
+        const legacyCfg = xdgCfg ? pjoin(xdgCfg, 'ubuntu-nido') : pjoin(homeDir, '.config', 'ubuntu-nido');
+        const legacyState = env.NIDOAI_HOME?.trim() || pjoin(homeDir, '.nidoai');
+        // Preserve POSIX test/dev parity on macOS when platform wasn't explicitly forced to darwin
+        if (!explicitPlat && (xdgCfg || (fs.existsSync(legacyState) && !fs.existsSync(nativeState)))) {
+            configDir = legacyCfg;
+            stateDir = legacyState;
+        }
+        else {
+            configDir = nativeCfg;
+            stateDir = nativeState;
+        }
+        managedPolicyPath = pjoin('/Library', 'Application Support', 'NidoSuite', 'managed-policy.json');
+        aiDisabledMarkerPath = pjoin('/Library', 'Application Support', 'NidoSuite', 'ai-disabled');
+    }
+    else if (pid === 'win32') {
+        const appdata = (!isCustomHome && env.APPDATA?.trim())
+            ? env.APPDATA.trim()
+            : pjoin(homeDir, 'AppData', 'Roaming');
+        const localappdata = (!isCustomHome && env.LOCALAPPDATA?.trim())
+            ? env.LOCALAPPDATA.trim()
+            : pjoin(homeDir, 'AppData', 'Local');
+        const progdata = String(env.PROGRAMDATA ?? 'C:/ProgramData').trim() || 'C:/ProgramData';
+        configDir = pjoin(appdata, 'NidoSuite');
+        stateDir = (!isCustomHome && env.NIDOAI_HOME?.trim())
+            ? env.NIDOAI_HOME.trim()
+            : pjoin(localappdata, 'NidoAI');
+        managedPolicyPath = pjoin(progdata, 'NidoSuite', 'managed-policy.json');
+        aiDisabledMarkerPath = pjoin(progdata, 'NidoSuite', 'ai-disabled');
+    }
+    else {
+        const xdgCfg = isCustomHome ? '' : String(env.XDG_CONFIG_HOME ?? '').trim();
+        configDir = xdgCfg ? pjoin(xdgCfg, 'ubuntu-nido') : pjoin(homeDir, '.config', 'ubuntu-nido');
+        stateDir = (!isCustomHome && env.NIDOAI_HOME?.trim())
+            ? env.NIDOAI_HOME.trim()
+            : pjoin(homeDir, '.nidoai');
+        managedPolicyPath = '/etc/ubuntu-nido/managed-policy.json';
+        aiDisabledMarkerPath = '/etc/ubuntu-nido/ai-disabled';
+    }
+    return {
+        platform: pid,
+        homeDir,
+        configDir,
+        stateDir,
+        managedPolicyPath,
+        aiDisabledMarkerPath,
+    };
+}
+export function resolveNidoAiStateDir(homeDir, env = process.env, platform = undefined) {
+    if (env.NIDOAI_HOME?.trim() && (!homeDir || homeDir === os.homedir())) {
         return env.NIDOAI_HOME.trim();
     }
-    return path.join(homeDir ?? os.homedir(), '.nidoai');
+    return resolvePlatformPaths({ homeDir, env, platform }).stateDir;
 }
-export function getRuntimeDiscoveryPath(homeDir) {
-    return path.join(resolveNidoAiStateDir(homeDir), 'runtime.json');
+export function getRuntimeDiscoveryPath(homeDir, env = process.env, platform = undefined) {
+    const explicit = (!homeDir && env.NIDO_HOST_AI_RUNTIME_FILE?.trim()) ? env.NIDO_HOST_AI_RUNTIME_FILE.trim() : '';
+    if (explicit)
+        return explicit;
+    return path.join(resolveNidoAiStateDir(homeDir, env, platform), 'runtime.json');
 }
-export function getAgentsStatusPath(homeDir) {
-    return path.join(resolveNidoAiStateDir(homeDir), 'agents-status.json');
+export function getAgentsStatusPath(homeDir, env = process.env, platform = undefined) {
+    return path.join(resolveNidoAiStateDir(homeDir, env, platform), 'agents-status.json');
 }
 export function writeRuntimeDiscovery(info, homeDir) {
     const dir = resolveNidoAiStateDir(homeDir);
@@ -59,14 +151,17 @@ export function writeRuntimeDiscovery(info, homeDir) {
     }
     return filePath;
 }
-export function readRuntimeDiscovery(homeDir) {
-    const filePath = getRuntimeDiscoveryPath(homeDir);
+export function readRuntimeDiscovery(homeDir, env = process.env, platform = undefined) {
+    const filePath = getRuntimeDiscoveryPath(homeDir, env, platform);
     if (!fs.existsSync(filePath))
         return null;
     try {
         const raw = fs.readFileSync(filePath, 'utf8');
         const parsed = JSON.parse(raw);
         if (typeof parsed.baseUrl === 'string' && typeof parsed.clientToken === 'string') {
+            if (!isLoopbackUrl(parsed.baseUrl)) {
+                return null;
+            }
             return {
                 baseUrl: parsed.baseUrl,
                 clientToken: parsed.clientToken,

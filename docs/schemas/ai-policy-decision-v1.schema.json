@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nido-holdings.com/schemas/ai-policy-decision-v1.schema.json",
+  "title": "NidoOS Unified AI Policy Decision (v1)",
+  "description": "Canonical 8-field fail-closed AI policy evaluation decision shared across NidoHub, NidoAI Gateway, NidoOS Host Bridge, GNOME Shell, NidoAgent CLI, and Host SDKs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "enabled",
+    "mode",
+    "reason",
+    "source",
+    "locked",
+    "managed",
+    "policyError",
+    "remediation"
+  ],
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["user-managed", "disabled", "managed-proxy"]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "ai_disabled_marker",
+        "unreadable_managed_policy",
+        "malformed_managed_policy",
+        "invalid_managed_policy_schema",
+        "exam_mode",
+        "org_policy_disabled",
+        "managed_proxy",
+        "env_disabled",
+        "user_policy_disabled",
+        "user_enabled"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "system_marker",
+        "managed_policy",
+        "process_env",
+        "user_policy",
+        "env_file",
+        "default"
+      ]
+    },
+    "locked": {
+      "type": "boolean"
+    },
+    "managed": {
+      "type": "boolean"
+    },
+    "policyError": {
+      "type": "string",
+      "enum": [
+        "",
+        "unreadable_managed_policy",
+        "malformed_managed_policy",
+        "invalid_managed_policy_schema"
+      ]
+    },
+    "remediation": {
+      "type": "string"
+    }
+  }
+}

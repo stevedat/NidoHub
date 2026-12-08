@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nido-holdings.com/schemas/app-manifest-v1.schema.json",
+  "title": "NidoOS App Adapter Manifest (v1)",
+  "description": "Schema for /usr/share/nido-agent/apps/<appId>/manifest.json describing capabilities, transports, safety rules, and agent actions.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "appId",
+    "name",
+    "adapter",
+    "what",
+    "where",
+    "safety",
+    "actions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "appId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nameVi": {
+      "type": "string"
+    },
+    "adapter": {
+      "type": "object",
+      "required": ["contractVersion", "distribution", "channels", "hostCapabilities", "osBridges"],
+      "properties": {
+        "contractVersion": { "type": "integer", "const": 1 },
+        "distribution": {
+          "type": "string",
+          "enum": ["upstream-release", "vendor-deb-transitional", "os-native"]
+        },
+        "channels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["cli-json", "mcp-stdio", "mcp-unix", "uri-scheme", "dbus-sni", "ibus-bridge"]
+          }
+        },
+        "hostCapabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "ai-gateway",
+              "updates",
+              "crash-hook",
+              "tray-handoff",
+              "locale-sync",
+              "uri-handler",
+              "browser-policy",
+              "ime-sync"
+            ]
+          }
+        },
+        "osBridges": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^/" }
+        },
+        "upstreamRepo": {
+          "type": "string",
+          "pattern": "^[^/]+/[^/]+$"
+        }
+      }
+    },
+    "what": {
+      "type": "object",
+      "required": ["domain", "summaryVi", "summaryEn"],
+      "properties": {
+        "domain": { "type": "string", "minLength": 1 },
+        "summaryVi": { "type": "string", "minLength": 1 },
+        "summaryEn": { "type": "string", "minLength": 1 },
+        "entities": { "type": "array", "items": { "type": "string" } },
+        "synonyms": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "where": {
+      "type": "object",
+      "required": ["capabilityKey", "primary"],
+      "properties": {
+        "capabilityKey": { "type": "string", "minLength": 1 },
+        "primary": { "type": "object" },
+        "fallback": { "type": "object" },
+        "secondaryApp": { "type": "string" },
+        "deepLink": { "type": "string" }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "required": ["trustData"],
+      "properties": {
+        "trustData": { "type": "string" },
+        "dataTag": { "type": "string" },
+        "rulesVi": { "type": "array", "items": { "type": "string" } },
+        "rulesEn": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "onboarding": {
+      "type": "object"
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "summaryVi", "summaryEn", "risk", "ioContract"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "summaryVi": { "type": "string", "minLength": 1 },
+          "summaryEn": { "type": "string", "minLength": 1 },
+          "keywords": { "type": "array", "items": { "type": "string" } },
+          "risk": { "type": "string", "enum": ["read", "write", "draft", "confirm", "forbidden"] },
+          "preconditions": { "type": "array", "items": { "type": "string" } },
+          "stepsVi": { "type": "array", "items": { "type": "string" } },
+          "stepsEn": { "type": "array", "items": { "type": "string" } },
+          "askSlots": { "type": "array" },
+          "ioContract": { "type": "object" }
+        }
+      }
+    }
+  }
+}

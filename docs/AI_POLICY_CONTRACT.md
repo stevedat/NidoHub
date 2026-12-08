@@ -5,6 +5,8 @@
 - **NidoHub** (`packages/nido-hub/files/usr/lib/nido-hub/managed_policy.py` & `app.py`)
 - **NidoAI Gateway** (`packages/nidoai-gateway/src/config.js`, `cli.js`, `gateway/server.js`)
 - **NidoOS Host Bridge** (`packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/nido-host-bridge`)
+- **Nido Calm Shell** (`packages/nido-desktop-settings/files/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/aiStateModel.js`)
+- **NidoAgent CLI** (`packages/nidoagent-cli/files/usr/lib/nidoagent-cli/cli.mjs` `policy-state` & `ensureAiReadyForExecution`)
 - **Shared Cross-Runtime Fixture Dataset:** [`tests/fixtures/ai_policy_cases.json`](../tests/fixtures/ai_policy_cases.json)
 
 ---
@@ -117,3 +119,7 @@ When `nidoai-gateway` is **already running** and policy transitions to disabled 
 | `org_policy_disabled` | `true` | Organization administrator changes `ai.mode` from `"disabled"` to `"user-managed"` or `"managed-proxy"` |
 | `user_policy_disabled` | `false` | Open **NidoHub -> AI Settings** and toggle AI ON |
 | `env_disabled` | `false` | Unset `NIDOAI_ENABLED=0` or set `NIDOAI_ENABLED=1` in `~/.nidoai/.env.local` (or toggle AI ON in NidoHub) |
+
+### Assistant Tool Safety Boundary (`/usr/bin/nido-mail`)
+- `/usr/bin/nido-mail` is strictly scoped to **read / search / list / compose-draft** operations (`status`, `accounts`, `folders`, `list`, `search`, `read`, `draft`) via `hylki` MCP unix socket (`0o077`-checked, owner UID verified) or read-only `himalaya` fallback.
+- Destructive or high-risk actions (`send`, `delete`, `pgp_decrypt`) are hard-blocked at the CLI boundary (exit code `2`) so automated agent calls can never send mail, purge messages, or unlock PGP keys autonomously.

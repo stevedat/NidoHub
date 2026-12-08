@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nido-holdings.com/schemas/host-contract-v1.schema.json",
+  "title": "NidoOS / Nido Suite / Nido Mobile Host Contract Descriptor (v1)",
+  "description": "Declarative host capability & control contract published by NidoOS (/usr/share/nido-app-contract/host.json) and Nido Core (core_api.py host-contract).",
+  "type": "object",
+  "required": [
+    "contractVersion",
+    "platform",
+    "edition",
+    "hostName",
+    "hostUiName",
+    "transports",
+    "ai"
+  ],
+  "properties": {
+    "contractVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["linux", "darwin", "win32", "ios", "android"]
+    },
+    "edition": {
+      "type": "string",
+      "enum": ["nidoos-distro", "nido-suite-standalone", "nido-mobile-client"]
+    },
+    "hostName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "hostUiName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "bridgeBin": {
+      "type": "string"
+    },
+    "serviceManager": {
+      "type": "string"
+    },
+    "packageManager": {
+      "type": "string"
+    },
+    "transports": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "http-loopback",
+          "uds",
+          "cli-json",
+          "mcp-unix",
+          "mcp-stdio",
+          "uri-scheme",
+          "https-remote"
+        ]
+      }
+    },
+    "ai": {
+      "type": "object",
+      "required": ["policyFile", "envFile", "runtimeFile", "defaultPort"],
+      "properties": {
+        "policyFile": { "type": "string", "minLength": 1 },
+        "envFile": { "type": "string", "minLength": 1 },
+        "runtimeFile": { "type": "string", "minLength": 1 },
+        "managedPolicyFile": { "type": "string", "minLength": 1 },
+        "defaultPort": { "type": ["integer", "null"] },
+        "transport": { "type": "string" },
+        "requireTls": { "type": "boolean" },
+        "stateCommand": { "type": "array", "items": { "type": "string" } },
+        "setCommand": { "type": "array", "items": { "type": "string" } },
+        "wakeCommand": { "type": "array", "items": { "type": "string" } },
+        "settingsCommand": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "updates": {
+      "type": "object",
+      "required": ["openCommand"],
+      "properties": {
+        "statusFile": { "type": "string" },
+        "openCommand": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "required": ["crashHookCommand"],
+      "properties": {
+        "crashHookCommand": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "apps": {
+      "type": "object",
+      "properties": {
+        "nidobox": {
+          "type": "object",
+          "properties": {
+            "trayBin": { "type": "string" },
+            "trayDbusName": { "type": "string" },
+            "statusCommand": { "type": "array", "items": { "type": "string" } },
+            "actionCommand": { "type": "array", "items": { "type": "string" } },
+            "uriHandler": { "type": "string" }
+          }
+        },
+        "email": {
+          "type": "object",
+          "properties": {
+            "mcpBridgeBin": { "type": "string" },
+            "cliBin": { "type": "string" },
+            "socket": { "type": "string" }
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object"
+    }
+  }
+}

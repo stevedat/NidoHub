@@ -373,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
                 modules=FLEET_MODULES,
                 dry_run=True,
             )
-            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-fleet-agent_0.1.5_{args.arch}.deb")
+            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-fleet-agent_0.1.6_{args.arch}.deb")
         if args.target in ("kb", "all"):
             compile_modules_to_so(
                 repo / "packages/nido-desktop-settings/files/usr/lib/nido-agent",
@@ -381,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
                 modules=KB_MODULES,
                 dry_run=True,
             )
-            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-desktop-settings_0.2.65_{args.arch}.deb")
+            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nido-desktop-settings_0.2.66_{args.arch}.deb")
         if args.target in ("office-cli", "all"):
             compile_modules_to_so(
                 repo / "packages/nidooffice-cli/files/usr/lib/nidooffice-cli",
@@ -389,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
                 modules=OFFICE_CLI_MODULES,
                 dry_run=True,
             )
-            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nidooffice-cli_0.2.4_{args.arch}.deb")
+            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nidooffice-cli_0.2.5_{args.arch}.deb")
         return 0
 
     if args.stage_only is not None:

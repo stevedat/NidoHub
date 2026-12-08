@@ -14,29 +14,40 @@ PRIVACY_TOML="${XDG_CFG}/hylki/privacy.toml"
 ENSURE_ONLY=0
 FROM_AUTOSTART=0
 STATUS_ONLY=0
-case "${1:-}" in
-  "")
-    ;;
-  --ensure-config-only)
-    ENSURE_ONLY=1
-    ;;
-  --autostart)
-    FROM_AUTOSTART=1
-    ;;
-  --status)
-    STATUS_ONLY=1
-    ;;
-  --self-test)
-    ;;
-  -h|--help)
-    printf 'Usage: %s [--autostart|--ensure-config-only|--status|--self-test]\n' "$0"
-    exit 0
-    ;;
-  *)
-    printf 'ERROR: Unknown option: %s\nUsage: %s [--autostart|--ensure-config-only|--status|--self-test]\n' "$1" "$0" >&2
-    exit 2
-    ;;
-esac
+JSON_OUT=0
+RUN_SELF_TEST=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ensure-config-only)
+      ENSURE_ONLY=1
+      shift
+      ;;
+    --autostart)
+      FROM_AUTOSTART=1
+      shift
+      ;;
+    --status)
+      STATUS_ONLY=1
+      shift
+      ;;
+    --json)
+      JSON_OUT=1
+      shift
+      ;;
+    --self-test)
+      RUN_SELF_TEST=1
+      shift
+      ;;
+    -h|--help)
+      printf 'Usage: %s [--autostart|--ensure-config-only|--status [--json]|--self-test]\n' "$0"
+      exit 0
+      ;;
+    *)
+      printf 'ERROR: Unknown option: %s\nUsage: %s [--autostart|--ensure-config-only|--status [--json]|--self-test]\n' "$1" "$0" >&2
+      exit 2
+      ;;
+  esac
+done
 
 has_configured_hylki_account() {
   [ -f "$ACCOUNTS_TOML" ] && grep -qsE '^[[:space:]]*\[\[accounts\]\]' "$ACCOUNTS_TOML" 2>/dev/null
@@ -235,9 +246,15 @@ EOF
     [ -z "$out" ] || { echo "Expected skip when flock is held, got: $out" >&2; return 1; }
   fi
 
-  # 6. --status must be read-only (never spawn hylki or touch privacy.toml)
+  # 6. --status (plain and --json) must be read-only (never spawn hylki or touch privacy.toml)
   out="$(HOME="${tmp_dir}/active" XDG_CONFIG_HOME="${tmp_dir}/active/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt-empty" NIDO_HYLKI_BIN="$fake_hylki" bash "$0" --status || true)"
   [ "$out" = "inactive" ] || { echo "Expected inactive from --status, got: $out" >&2; return 1; }
+  out_json="$(HOME="${tmp_dir}/active" XDG_CONFIG_HOME="${tmp_dir}/active/.config" XDG_RUNTIME_DIR="${tmp_dir}/rt-empty" NIDO_HYLKI_BIN="$fake_hylki" bash "$0" --status --json || true)"
+  python3 - "$out_json" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+assert data["active"] is False and data["configured"] is True and data["disabled"] is False and data["socket"] == ""
+PY
 
   # 7. Unknown option must fail with exit 2 and never spawn hylki
   local rc_bad=0
@@ -247,13 +264,40 @@ EOF
   echo "hylki-mcp-service self-test passed."
 }
 
-if [ "${1:-}" = "--self-test" ]; then
+if [ "$RUN_SELF_TEST" -eq 1 ]; then
   run_self_test
   exit 0
 fi
 
 if [ "$STATUS_ONLY" -eq 1 ]; then
+  _active=0
+  _sock_found=""
   if mcp_socket_active; then
+    _active=1
+    if [ -S "${XDG_RT}/hylki/mcp.sock" ]; then
+      _sock_found="${XDG_RT}/hylki/mcp.sock"
+    elif [ -S "${XDG_RT}/app/co.hyprlab.Hylki/mcp.sock" ]; then
+      _sock_found="${XDG_RT}/app/co.hyprlab.Hylki/mcp.sock"
+    fi
+  fi
+  if [ "$JSON_OUT" -eq 1 ]; then
+    _cfg=0
+    _dis=0
+    if has_configured_hylki_account; then _cfg=1; fi
+    if [ -f "$DISABLED_MARKER" ]; then _dis=1; fi
+    python3 - "$_active" "$_cfg" "$_dis" "$_sock_found" <<'PY'
+import json, sys
+print(json.dumps({
+    "ok": True,
+    "active": sys.argv[1] == "1",
+    "configured": sys.argv[2] == "1",
+    "disabled": sys.argv[3] == "1",
+    "socket": sys.argv[4],
+}))
+PY
+    [ "$_active" -eq 1 ] && exit 0 || exit 1
+  fi
+  if [ "$_active" -eq 1 ]; then
     echo "active"
     exit 0
   fi

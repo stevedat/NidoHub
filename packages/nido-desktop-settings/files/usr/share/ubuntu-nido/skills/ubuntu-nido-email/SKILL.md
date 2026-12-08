@@ -45,9 +45,19 @@ Register `hylki --mcp` as a local stdio MCP server (`command: "hylki"`, `args: [
 | **Drafting (opens Hylki Composer)** | `compose_message`, `reply_to_message`, `forward_message`, `list_drafts`, `read_draft`, `update_draft` |
 | **Reversible Organization** | `set_read`, `set_starred`, `list_tags`, `set_tag`, `move_messages`, `archive_messages`, `trash_messages` |
 
-## Headless Fallback: Himalaya CLI (`himalaya`)
+## Headless CLI (`nido-mail` + `himalaya`)
 
-When running headlessly without Hylki open (e.g., SSH or background timers):
+For scripts or headless agents, prefer `nido-mail` (wraps `hylki --mcp` safely over read/search/draft allowlist with `--json`, falling back read-only to `himalaya` when Hylki is absent and blocking `send`/`delete` with exit `2`):
+
+```bash
+nido-mail status --json
+nido-mail list --unread --limit 20 --json
+nido-mail search "subject:invoice" --json
+nido-mail read <ID> --json
+nido-mail draft --to user@example.com --subject "Draft" --body "..." --json
+```
+
+Or invoke `himalaya` directly when configured:
 
 ```bash
 himalaya account list --output json

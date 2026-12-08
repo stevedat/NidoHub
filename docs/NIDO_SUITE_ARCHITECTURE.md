@@ -63,3 +63,14 @@ Tệp [`export_nido_core_bundle.py`](../scripts/export_nido_core_bundle.py) xu�
 | Hợp đồng `PlatformPaths`, `DesktopIntegrationAdapter`, `Host Contract` 3 OS | **Verified (Mocked & Headless)** | Kiểm chứng đường dẫn XDG/macOS/Windows, `ALLOWED_SETTINGS_PANELS` và `NoopServiceAdapter` |
 | `NidoSecretStore` 3 hệ điều hành (`libsecret`, `Keychain`, `DPAPI`) | **Verified (Mock runner parity)** | Kiểm chứng giao thức truyền bí mật qua `stdin` cho cả 3 backend |
 | Shell giao diện bản địa macOS/Windows (không GTK4) & bộ cài `.dmg`/`.exe` | **Pending** | UI hiện tại của NidoHub (`run_gtk_app`) vẫn dùng GTK4/Libadwaita trên Linux; chưa build hay thử nghiệm thực tế trên Windows hoặc dịch vụ `launchd`/DPAPI sống |
+
+---
+
+## 5. Mobile Readiness & Remote Gateway Boundary (`ios` / `android`)
+
+`platform_adapter.py` và `core_api.py` hỗ trợ hai hồ sơ di động đọc-chỉ (`ios`, `android`) với edition `nido-mobile-client`:
+
+- **Transport & TLS:** `build_host_contract_descriptor()` chỉ phát transport `["https-remote", "uri-scheme"]` kèm `"requireTls": true` và `ai.defaultPort = null` (không dò loopback localhost trên di động).
+- **Adapter an toàn:** `MobileServiceAdapter`, `MobilePackageAdapter`, và `MobileDesktopAdapter` trả trạng thái không hỗ trợ daemon cục bộ / quản trị gói Linux (`supported: False`, không gọi `systemctl`/`dpkg`/`xdg-open`).
+- **Tài khoản & Gateway từ xa:** Ứng dụng di động dùng thin SDK (`sdk/js/nido_host.mjs` / `sdk/python/nido_host.py`) kết nối qua `https://` với token phiên riêng; tuyệt đối không gắn token loopback cục bộ hoặc fallback `http://` không mã hóa.
+- **Ứng dụng tùy chọn:** `core_api.py apps-status` giữ nguyên đúng 5 app mặc định (`DEFAULT_SUITE_APP_IDS`), đồng thời liệt kê `hylki` trong trường `optionalApps` để đồng bộ với desktop/suite khi có cài đặt.

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
-VERSION = "0.2.1"
+VERSION = "0.2.5"
 MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024  # 32 MiB zip-bomb guard
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -774,6 +774,12 @@ def main() -> int:
     p_create.add_argument("--title", default=None, help="Optional document title or worksheet name")
     p_create.add_argument("--json", action="store_true", help="Output structured JSON (always JSON; enables JSON errors)")
 
+    p_conv = sub.add_parser("convert", help="Convert document formats (requires NidoOffice Desktop CLI runtime)")
+    p_conv.add_argument("file", type=Path, help="Input document path")
+    p_conv.add_argument("--to", required=True, help="Target output format (e.g. pdf, docx, xlsx)")
+    p_conv.add_argument("--out", type=Path, default=None, help="Optional output path")
+    p_conv.add_argument("--json", action="store_true", help="Output structured JSON")
+
     args = parser.parse_args()
     if args.command == "info":
         target = args.file.resolve()
@@ -855,6 +861,21 @@ def main() -> int:
             )
         )
         return 0
+
+    if args.command == "convert":
+        err_payload = {
+            "ok": False,
+            "error": "desktop_runtime_required",
+            "message": (
+                f"nidooffice convert (--to {args.to}) requires NidoOffice Desktop runtime "
+                "(/opt/NidoOffice/resources/cli/nidooffice)."
+            ),
+        }
+        if args.json:
+            print(json.dumps(err_payload, ensure_ascii=False))
+        else:
+            print(err_payload["message"], file=sys.stderr)
+        return 2
 
     parser.print_help()
     return 0

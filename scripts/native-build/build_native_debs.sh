@@ -63,7 +63,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     python3 "${SCRIPT_DIR}/compile_hub_cython.py" \
       --arch "$a" \
       --target all \
-      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.18_${a}.deb" \
+      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.19_${a}.deb" \
       --dry-run
     bash "${SCRIPT_DIR}/build_gateway_sea.sh" "$a" "${REPO_ROOT}/packages/dist/native/${a}" --dry-run
   done
@@ -143,7 +143,7 @@ assemble_native_debs() {
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-hub_0.3.18${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-hub_0.3.19${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 2. Native nidoai-gateway_<ver>_<arch>.deb (Sealed V8 bytecode + AES-256-GCM SEA ELF, zero raw JS)
   local gw_work="${work_tmp}/nidoai-gateway"
@@ -168,7 +168,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoai-gateway_0.2.12${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoai-gateway_0.2.13${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 3. Native nidoagent-cli_<ver>_<arch>.deb (delegates to unified sealed SEA binary, zero raw JS)
   local ag_work="${work_tmp}/nidoagent-cli"
@@ -187,7 +187,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoagent-cli_0.2.15${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoagent-cli_0.2.16${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 4. Native nido-fleet-agent_<ver>_<arch>.deb (all 6 Cython .so modules + thin shims)
   local fl_work="${work_tmp}/nido-fleet-agent"
@@ -205,7 +205,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-fleet-agent_0.1.5${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-fleet-agent_0.1.6${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 5. Native nido-desktop-settings_<ver>_<arch>.deb (Cython _nido_kb_native.so + hardened telemetry/tray)
   local st_work="${work_tmp}/nido-desktop-settings"
@@ -264,7 +264,7 @@ PY
         > "${st_extra}/usr/local/share/applications/${hidden_desktop}"
     done
     local _st_py_bin _st_py_lex
-    for _st_py_bin in nido-doctor nido-recovery nido-snapshot nido-security-verify nido-telemetry nido-update-check; do
+    for _st_py_bin in nido-doctor nido-mail nido-recovery nido-snapshot nido-security-verify nido-telemetry nido-update-check; do
       cp "${REPO_ROOT}/packages/nido-desktop-settings/files/usr/bin/${_st_py_bin}" "${st_extra}/usr/bin/${_st_py_bin}"
     done
     for _st_py_lex in nidobox-tray nido-core-dpkg-guard; do
@@ -272,6 +272,7 @@ PY
     done
     python3 "${REPO_ROOT}/scripts/harden_dist.py" \
       "${st_extra}/usr/bin/nido-doctor" \
+      "${st_extra}/usr/bin/nido-mail" \
       "${st_extra}/usr/bin/nido-recovery" \
       "${st_extra}/usr/bin/nido-snapshot" \
       "${st_extra}/usr/bin/nido-security-verify" \
@@ -281,6 +282,7 @@ PY
       "${st_extra}/usr/libexec/ubuntu-nido/nido-core-dpkg-guard"
     chmod 755 \
       "${st_extra}/usr/bin/nido-doctor" \
+      "${st_extra}/usr/bin/nido-mail" \
       "${st_extra}/usr/bin/nido-recovery" \
       "${st_extra}/usr/bin/nido-snapshot" \
       "${st_extra}/usr/bin/nido-security-verify" \
@@ -306,7 +308,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.65${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.66${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 6. Native nidooffice-cli_<ver>_<arch>.deb (Cython _engine_native.so + thin shim)
   local oc_work="${work_tmp}/nidooffice-cli"
@@ -323,7 +325,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidooffice-cli_0.2.4${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidooffice-cli_0.2.5${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   rm -rf "$work_tmp"
 }

@@ -29,6 +29,13 @@ EXPECTED_APPS = frozenset({"nidobox", "office", "nidocut", "agent", "email", "br
 ENV_NAME_RE = re.compile(r"\b(NIDO_HOST_[A-Z0-9_]+)\b")
 
 
+VALID_PLATFORMS = frozenset({"linux", "darwin", "win32", "ios", "android"})
+VALID_EDITIONS = frozenset({"nidoos-distro", "nido-suite-standalone", "nido-mobile-client"})
+VALID_TRANSPORTS = frozenset(
+    {"http-loopback", "uds", "cli-json", "mcp-unix", "mcp-stdio", "uri-scheme", "https-remote"}
+)
+
+
 def validate_host_descriptor(path: Path) -> dict:
     if not path.is_file():
         raise AssertionError(f"Missing host descriptor: {path}")
@@ -38,16 +45,52 @@ def validate_host_descriptor(path: Path) -> dict:
     for key in ("hostName", "hostUiName", "bridgeBin"):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise AssertionError(f"{path}: missing non-empty string '{key}'")
+    if "platform" in data and data["platform"] not in VALID_PLATFORMS:
+        raise AssertionError(f"{path}: invalid platform {data['platform']!r}")
+    if "edition" in data and data["edition"] not in VALID_EDITIONS:
+        raise AssertionError(f"{path}: invalid edition {data['edition']!r}")
+    if "transports" in data:
+        tr = data["transports"]
+        if not isinstance(tr, list) or not tr or any(x not in VALID_TRANSPORTS for x in tr):
+            raise AssertionError(f"{path}: invalid transports {tr!r}")
     ai = data.get("ai")
-    if not isinstance(ai, dict) or not isinstance(ai.get("wakeCommand"), list) or not isinstance(ai.get("settingsCommand"), list):
-        raise AssertionError(f"{path}: ai.wakeCommand and ai.settingsCommand must be JSON arrays")
+    if (
+        not isinstance(ai, dict)
+        or not isinstance(ai.get("stateCommand"), list)
+        or not isinstance(ai.get("setCommand"), list)
+        or not isinstance(ai.get("wakeCommand"), list)
+        or not isinstance(ai.get("settingsCommand"), list)
+    ):
+        raise AssertionError(
+            f"{path}: ai.stateCommand, ai.setCommand, ai.wakeCommand, and ai.settingsCommand must be JSON arrays"
+        )
     upd = data.get("updates")
     if not isinstance(upd, dict) or not isinstance(upd.get("openCommand"), list):
         raise AssertionError(f"{path}: updates.openCommand must be a JSON array")
     tel = data.get("telemetry")
     if not isinstance(tel, dict) or not isinstance(tel.get("crashHookCommand"), list):
         raise AssertionError(f"{path}: telemetry.crashHookCommand must be a JSON array")
+    apps = data.get("apps")
+    if isinstance(apps, dict) and isinstance(apps.get("nidobox"), dict):
+        nb = apps["nidobox"]
+        if not isinstance(nb.get("statusCommand"), list) or not isinstance(nb.get("actionCommand"), list):
+            raise AssertionError(f"{path}: apps.nidobox statusCommand and actionCommand must be JSON arrays")
     return data
+
+
+def validate_contract_schemas(repo_root: Path) -> None:
+    schemas_dir = repo_root / "docs" / "schemas"
+    for fname in (
+        "ai-policy-decision-v1.schema.json",
+        "host-contract-v1.schema.json",
+        "app-manifest-v1.schema.json",
+    ):
+        sp = schemas_dir / fname
+        if not sp.is_file():
+            raise AssertionError(f"Missing contract schema: {sp}")
+        parsed = json.loads(sp.read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict) or "properties" not in parsed or "required" not in parsed:
+            raise AssertionError(f"Invalid JSON Schema object: {sp}")
 
 
 def validate_adapter_block(manifest: dict, source_label: str, *, package_file_roots: list[Path] | None = None) -> None:
@@ -86,6 +129,7 @@ def validate_adapter_block(manifest: dict, source_label: str, *, package_file_ro
 
 
 def validate_repo(repo_root: Path) -> None:
+    validate_contract_schemas(repo_root)
     settings_files = repo_root / "packages" / "nido-desktop-settings" / "files"
     host_json = settings_files / "usr" / "share" / "nido-app-contract" / "host.json"
     validate_host_descriptor(host_json)

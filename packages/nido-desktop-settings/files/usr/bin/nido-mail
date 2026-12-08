@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""Thin safe CLI wrapper for NidoOS email (Hylki MCP primary + Himalaya fallback).
+
+Enforces NidoOS safety invariants:
+  - Read, search, and draft-only by default.
+  - Hard-blocks send, permanent delete, trash, move, and PGP decryption tools (exit 2).
+  - Never prints raw passwords, OAuth tokens, or config secrets.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import select
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+VERSION = "0.1.0"
+
+ALLOWED_MCP_TOOLS = frozenset(
+    {
+        "hylki_status",
+        "list_accounts",
+        "list_folders",
+        "list_messages",
+        "search",
+        "read_message",
+        "read_thread",
+        "read_open_thread",
+        "list_attachments",
+        "read_attachment",
+        "find_contacts",
+        "compose_message",
+        "reply_to_message",
+        "forward_message",
+    }
+)
+
+FORBIDDEN_ACTIONS = frozenset(
+    {
+        "send",
+        "send_message",
+        "delete",
+        "delete_message",
+        "delete_permanent",
+        "expunge",
+        "trash",
+        "trash_messages",
+        "move_mail",
+        "move_messages",
+        "pgp_decrypt",
+        "decrypt",
+    }
+)
+
+
+def find_hylki_mcp_socket(runtime_dir: str | None = None) -> Path | None:
+    """Locate private user-owned Hylki MCP socket ($XDG_RUNTIME_DIR/hylki/mcp.sock)."""
+    rt = (runtime_dir if runtime_dir is not None else os.environ.get("XDG_RUNTIME_DIR", "")).strip()
+    if not rt:
+        return None
+    my_uid = os.getuid() if hasattr(os, "getuid") else None
+    for cand in (
+        Path(rt) / "hylki" / "mcp.sock",
+        Path(rt) / "app" / "co.hyprlab.Hylki" / "mcp.sock",
+    ):
+        try:
+            st = cand.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISSOCK(st.st_mode):
+            continue
+        if my_uid is not None and st.st_uid != my_uid:
+            continue
+        if (st.st_mode & 0o077) != 0:
+            continue
+        return cand
+    return None
+
+
+def resolve_hylki_bin(explicit: str | None = None) -> str:
+    return (explicit or os.environ.get("HYLKI_BIN") or shutil.which("hylki") or "").strip()
+
+
+def resolve_himalaya_bin(explicit: str | None = None) -> str:
+    return (explicit or os.environ.get("HIMALAYA_BIN") or shutil.which("himalaya") or "").strip()
+
+
+def validate_tool_name(tool_name: str) -> tuple[bool, str]:
+    clean = (tool_name or "").strip().lower()
+    if clean in FORBIDDEN_ACTIONS:
+        return False, "action_forbidden_by_safety_policy"
+    if clean not in ALLOWED_MCP_TOOLS:
+        return False, f"tool_not_allowed:{clean}"
+    return True, ""
+
+
+def call_hylki_mcp(
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    hylki_bin: str | None = None,
+    timeout: float = 10.0,
+) -> tuple[int, dict[str, Any]]:
+    ok_tool, err_code = validate_tool_name(tool_name)
+    if not ok_tool:
+        return 2, {"ok": False, "error": err_code, "tool": tool_name}
+
+    hbin = resolve_hylki_bin(hylki_bin)
+    if not hbin:
+        return 1, {"ok": False, "error": "hylki_not_installed"}
+
+    try:
+        proc = subprocess.Popen(
+            [hbin, "--mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as exc:
+        return 1, {"ok": False, "error": str(exc)}
+
+    deadline = time.monotonic() + max(1.0, float(timeout))
+
+    def _read_resp(target_id: int) -> tuple[bool, dict[str, Any] | None, str]:
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return False, None, "hylki_mcp_timeout"
+            ready, _, _ = select.select([fd], [], [], min(rem, 0.5))
+            if not ready:
+                if proc.poll() is not None:
+                    err_txt = (proc.stderr.read() if proc.stderr else "").strip()
+                    return False, None, err_txt or "hylki_mcp_closed"
+                continue
+            line = proc.stdout.readline()
+            if not line:
+                err_txt = (proc.stderr.read() if proc.stderr else "").strip()
+                return False, None, err_txt or "hylki_mcp_closed"
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                msg = json.loads(stripped)
+            except ValueError:
+                continue
+            if msg.get("id") == target_id:
+                return True, msg, ""
+
+    try:
+        assert proc.stdin is not None
+        init_req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "nido-mail", "version": VERSION},
+            },
+        }
+        proc.stdin.write(json.dumps(init_req) + "\n")
+        proc.stdin.flush()
+        ok_init, _, err_init = _read_resp(1)
+        if not ok_init:
+            return 1, {"ok": False, "error": err_init or "hylki_init_failed"}
+
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n")
+        call_req = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": dict(arguments or {})},
+        }
+        proc.stdin.write(json.dumps(call_req) + "\n")
+        proc.stdin.flush()
+        ok_call, resp, err_call = _read_resp(2)
+        if not ok_call or resp is None:
+            return 1, {"ok": False, "error": err_call or "hylki_call_failed"}
+        if "error" in resp:
+            err_obj = resp.get("error")
+            msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+            return 1, {"ok": False, "error": msg or "mcp_error", "backend": "hylki"}
+        result = resp.get("result") or {}
+        if result.get("isError"):
+            content = result.get("content") or []
+            err_msg = content[0].get("text") if content and isinstance(content[0], dict) else "mcp_tool_error"
+            return 1, {"ok": False, "error": err_msg, "backend": "hylki"}
+        content = result.get("content") or []
+        parsed_data: Any = result
+        if content and isinstance(content[0], dict) and isinstance(content[0].get("text"), str):
+            raw_txt = content[0]["text"]
+            try:
+                parsed_data = json.loads(raw_txt)
+            except ValueError:
+                parsed_data = {"text": raw_txt}
+        return 0, {"ok": True, "backend": "hylki", "tool": tool_name, "data": parsed_data}
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+def _call_himalaya_readonly(args: list[str], *, himalaya_bin: str | None = None) -> tuple[int, dict[str, Any]]:
+    hbin = resolve_himalaya_bin(himalaya_bin)
+    if not hbin:
+        return 1, {"ok": False, "error": "himalaya_not_installed"}
+    res = subprocess.run([hbin, *args], capture_output=True, text=True, check=False, timeout=15)
+    if res.returncode != 0:
+        return res.returncode or 1, {
+            "ok": False,
+            "backend": "himalaya",
+            "error": (res.stderr or res.stdout or "himalaya_failed").strip(),
+        }
+    out_txt = (res.stdout or "").strip()
+    try:
+        data: Any = json.loads(out_txt) if out_txt else []
+    except ValueError:
+        data = {"text": out_txt}
+    return 0, {"ok": True, "backend": "himalaya", "data": data}
+
+
+def cmd_status() -> tuple[int, dict[str, Any]]:
+    hylki_bin = resolve_hylki_bin()
+    himalaya_bin = resolve_himalaya_bin()
+    sock = find_hylki_mcp_socket()
+    return 0, {
+        "ok": True,
+        "version": VERSION,
+        "hylkiInstalled": bool(hylki_bin),
+        "hylkiBin": hylki_bin,
+        "hylkiMcpSocket": str(sock) if sock else "",
+        "hylkiMcpActive": sock is not None,
+        "himalayaInstalled": bool(himalaya_bin),
+        "himalayaBin": himalaya_bin,
+        "safetyPolicy": "read_search_draft_only",
+    }
+
+
+def _emit(payload: dict[str, Any], as_json: bool) -> None:
+    if as_json or True:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def run_self_test() -> int:
+    # 1. Safety policy rejects forbidden send/delete/unknown tools with rc=2
+    for bad_tool in ("send_message", "delete_permanent", "pgp_decrypt", "bogus_tool"):
+        rc_bad, res_bad = call_hylki_mcp(bad_tool, {})
+        assert rc_bad == 2 and res_bad["ok"] is False, (bad_tool, rc_bad, res_bad)
+
+    # 2. Private socket permission guard accepts 0o600, rejects group/world 0o644
+    import socket as _socket
+
+    with tempfile.TemporaryDirectory(prefix="nido-mail-test-") as td:
+        rt = Path(td)
+        sock_dir = rt / "hylki"
+        sock_dir.mkdir(parents=True)
+        sock_path = sock_dir / "mcp.sock"
+        srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        try:
+            srv.bind(str(sock_path))
+            sock_path.chmod(0o644)
+            assert find_hylki_mcp_socket(str(rt)) is None, "Must reject world-readable socket (0644)"
+            sock_path.chmod(0o600)
+            assert find_hylki_mcp_socket(str(rt)) == sock_path, "Must accept private user socket (0600)"
+        finally:
+            srv.close()
+
+        # 3. Mock hylki --mcp NDJSON handshake & list_messages invocation
+        mock_hylki = rt / "mock-hylki"
+        mock_hylki.write_text(
+            """#!/usr/bin/env python3
+import json, sys
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    m = msg.get("method")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": "2024-11-05"}}), flush=True)
+    elif m == "tools/call":
+        name = msg["params"]["name"]
+        args = msg["params"].get("arguments", {})
+        out = {"messages": [{"id": "m-1", "subject": "Test NidoMail", "args": args}], "tool": name}
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": json.dumps(out)}]}}), flush=True)
+""",
+            encoding="utf-8",
+        )
+        mock_hylki.chmod(0o755)
+        rc_ok, res_ok = call_hylki_mcp("list_messages", {"folder": "INBOX", "limit": 5}, hylki_bin=str(mock_hylki))
+        assert rc_ok == 0 and res_ok["ok"] is True and res_ok["data"]["messages"][0]["id"] == "m-1", res_ok
+
+    print("nido-mail self-test passed.")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="nido-mail", description="Safe NidoOS Email CLI (Hylki MCP + Himalaya fallback)")
+    p.add_argument("--version", "-v", action="version", version=f"nido-mail {VERSION}")
+    p.add_argument("--self-test", action="store_true", help="Run built-in safety and MCP tests")
+    p.add_argument("--json", action="store_true", help="Output structured JSON")
+    p.add_argument("--backend", choices=("auto", "hylki", "himalaya"), default="auto")
+    sub = p.add_subparsers(dest="cmd")
+
+    p_st = sub.add_parser("status", help="Inspect email backends and Hylki MCP socket status")
+    p_st.add_argument("--json", action="store_true")
+
+    p_acc = sub.add_parser("accounts", help="List configured accounts")
+    p_acc.add_argument("--json", action="store_true")
+
+    p_fld = sub.add_parser("folders", help="List folders")
+    p_fld.add_argument("--account", default=None)
+    p_fld.add_argument("--json", action="store_true")
+
+    p_ls = sub.add_parser("list", help="List messages (unread or folder)")
+    p_ls.add_argument("--folder", default="INBOX")
+    p_ls.add_argument("--unread", action="store_true")
+    p_ls.add_argument("--limit", type=int, default=20)
+    p_ls.add_argument("--json", action="store_true")
+
+    p_sr = sub.add_parser("search", help="Search messages")
+    p_sr.add_argument("query")
+    p_sr.add_argument("--folder", default="INBOX")
+    p_sr.add_argument("--limit", type=int, default=20)
+    p_sr.add_argument("--json", action="store_true")
+
+    p_rd = sub.add_parser("read", help="Read one message by ID")
+    p_rd.add_argument("message_id")
+    p_rd.add_argument("--json", action="store_true")
+
+    p_ot = sub.add_parser("open-thread", help="Read the currently open thread in Hylki")
+    p_ot.add_argument("--json", action="store_true")
+
+    p_dr = sub.add_parser("draft", help="Open a draft inside Hylki Composer (never sends)")
+    p_dr.add_argument("--to", required=True)
+    p_dr.add_argument("--subject", required=True)
+    p_dr.add_argument("--body", required=True)
+    p_dr.add_argument("--json", action="store_true")
+
+    p_rp = sub.add_parser("reply", help="Open a reply draft inside Hylki Composer (never sends)")
+    p_rp.add_argument("message_id")
+    p_rp.add_argument("--body", required=True)
+    p_rp.add_argument("--json", action="store_true")
+
+    p_mc = sub.add_parser("mcp-call", help="Invoke an allowlisted read/draft Hylki MCP tool")
+    p_mc.add_argument("tool")
+    p_mc.add_argument("--args", default="{}", help="JSON arguments object")
+    p_mc.add_argument("--json", action="store_true")
+
+    for blocked in ("send", "delete"):
+        p_blk = sub.add_parser(blocked, help=f"Blocked by NidoOS safety policy ({blocked})")
+        p_blk.add_argument("--json", action="store_true")
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return run_self_test()
+    if not args.cmd:
+        parser.print_help()
+        return 0
+
+    as_json = bool(getattr(args, "json", False))
+    if args.cmd in FORBIDDEN_ACTIONS:
+        _emit({"ok": False, "error": "action_forbidden_by_safety_policy", "action": args.cmd}, as_json)
+        return 2
+
+    if args.cmd == "status":
+        rc, payload = cmd_status()
+        _emit(payload, as_json)
+        return rc
+
+    use_himalaya = args.backend == "himalaya" or (
+        args.backend == "auto" and find_hylki_mcp_socket() is None and not resolve_hylki_bin()
+    )
+
+    if args.cmd == "accounts":
+        if use_himalaya:
+            rc, payload = _call_himalaya_readonly(["account", "list", "--output", "json"])
+        else:
+            rc, payload = call_hylki_mcp("list_accounts", {})
+    elif args.cmd == "folders":
+        if use_himalaya:
+            rc, payload = _call_himalaya_readonly(["folder", "list", "--output", "json"])
+        else:
+            call_args = {"account": args.account} if args.account else {}
+            rc, payload = call_hylki_mcp("list_folders", call_args)
+    elif args.cmd == "list":
+        if use_himalaya:
+            rc, payload = _call_himalaya_readonly(
+                ["envelope", "list", "--folder", args.folder, "--page-size", str(args.limit), "--output", "json"]
+            )
+        else:
+            rc, payload = call_hylki_mcp(
+                "list_messages",
+                {"folder": args.folder, "unread_only": bool(args.unread), "limit": int(args.limit)},
+            )
+    elif args.cmd == "search":
+        if use_himalaya:
+            rc, payload = _call_himalaya_readonly(
+                ["envelope", "list", "--folder", args.folder, "--page-size", str(args.limit), "--output", "json", args.query]
+            )
+        else:
+            rc, payload = call_hylki_mcp(
+                "search",
+                {"query": args.query, "folder": args.folder, "limit": int(args.limit)},
+            )
+    elif args.cmd == "read":
+        if use_himalaya:
+            rc, payload = _call_himalaya_readonly(["message", "read", args.message_id, "--output", "json"])
+        else:
+            rc, payload = call_hylki_mcp("read_message", {"id": args.message_id})
+    elif args.cmd == "open-thread":
+        rc, payload = call_hylki_mcp("read_open_thread", {})
+    elif args.cmd == "draft":
+        rc, payload = call_hylki_mcp("compose_message", {"to": args.to, "subject": args.subject, "body": args.body})
+    elif args.cmd == "reply":
+        rc, payload = call_hylki_mcp("reply_to_message", {"id": args.message_id, "body": args.body})
+    elif args.cmd == "mcp-call":
+        try:
+            parsed_args = json.loads(args.args)
+            if not isinstance(parsed_args, dict):
+                raise ValueError("args must be a JSON object")
+        except ValueError as exc:
+            _emit({"ok": False, "error": f"invalid_json_args:{exc}"}, as_json)
+            return 2
+        rc, payload = call_hylki_mcp(args.tool, parsed_args)
+    else:
+        parser.print_help()
+        return 2
+
+    _emit(payload, as_json)
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

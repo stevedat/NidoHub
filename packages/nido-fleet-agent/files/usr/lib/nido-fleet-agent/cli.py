@@ -92,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--state-dir", type=Path, default=None)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--allow-insecure-http", action="store_true", help="Development only: permit plaintext http:// fleet server URLs")
+    p.add_argument("--json", action="store_true", help="Emit structured JSON output")
     sub = p.add_subparsers(dest="cmd")
 
     pe = sub.add_parser("enroll", help="Enroll device with NidoOS Fleet Server")
@@ -102,16 +103,21 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--hostname", default=None)
     pe.add_argument("--ca-file", default=None)
     pe.add_argument("--apply-packages", action="store_true")
+    pe.add_argument("--json", action="store_true")
 
     ps = sub.add_parser("sync", help="Sync inventory and policy once")
     ps.add_argument("--no-packages", action="store_true")
+    ps.add_argument("--json", action="store_true")
 
-    sub.add_parser("unenroll", help="Leave Fleet Server and revert managed policies")
-    sub.add_parser("status", help="Show enrollment and compliance status")
+    pu = sub.add_parser("unenroll", help="Leave Fleet Server and revert managed policies")
+    pu.add_argument("--json", action="store_true")
+    pst = sub.add_parser("status", help="Show enrollment and compliance status")
+    pst.add_argument("--json", action="store_true")
 
     pa = sub.add_parser("apply-local", help="Apply a local policy JSON file (root/testing)")
     pa.add_argument("policy_file", type=Path)
     pa.add_argument("--no-packages", action="store_true")
+    pa.add_argument("--json", action="store_true")
 
     pd = sub.add_parser("daemon", help="Run continuous pull-based management daemon")
     pd.add_argument("--interval", type=int, default=30)

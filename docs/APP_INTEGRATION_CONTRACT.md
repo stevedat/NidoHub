@@ -30,17 +30,24 @@ Applications discover host integration capabilities in strict priority order:
 
 ### 2.1 Host Descriptor Schema (`/usr/share/nido-app-contract/host.json`)
 
+Validated against [`docs/schemas/host-contract-v1.schema.json`](./schemas/host-contract-v1.schema.json) alongside [`ai-policy-decision-v1.schema.json`](./schemas/ai-policy-decision-v1.schema.json) and [`app-manifest-v1.schema.json`](./schemas/app-manifest-v1.schema.json). Zero-dependency reference SDKs are available in [`sdk/python/nido_host.py`](../sdk/python/nido_host.py) and [`sdk/js/nido_host.mjs`](../sdk/js/nido_host.mjs) (see [`sdk/README.md`](../sdk/README.md)).
+
 ```json
 {
   "contractVersion": 1,
+  "platform": "linux",
+  "edition": "nidoos-distro",
   "hostName": "NidoOS",
   "hostUiName": "NidoHub",
   "bridgeBin": "/usr/libexec/ubuntu-nido/nido-host-bridge",
+  "transports": ["http-loopback", "uds", "cli-json", "mcp-unix", "uri-scheme"],
   "ai": {
     "policyFile": "~/.config/ubuntu-nido/ai-policy.json",
     "envFile": "~/.nidoai/.env.local",
     "runtimeFile": "~/.nidoai/runtime.json",
+    "managedPolicyFile": "/etc/ubuntu-nido/managed-policy.json",
     "defaultPort": 18090,
+    "stateCommand": ["/usr/libexec/ubuntu-nido/nido-host-bridge", "ai-state"],
     "wakeCommand": ["/usr/libexec/ubuntu-nido/nido-host-bridge", "wake-ai"],
     "settingsCommand": ["/usr/libexec/ubuntu-nido/nido-host-bridge", "open-ai-settings"]
   },
@@ -56,6 +63,11 @@ Applications discover host integration capabilities in strict priority order:
       "trayBin": "/usr/libexec/ubuntu-nido/nidobox-tray",
       "trayDbusName": "com.nidoholdings.NidoBoxTray",
       "uriHandler": "/usr/libexec/ubuntu-nido/nido-box-uri-open"
+    },
+    "email": {
+      "mcpBridgeBin": "/usr/libexec/ubuntu-nido/hylki-mcp-service",
+      "cliBin": "/usr/bin/nido-mail",
+      "socket": "$XDG_RUNTIME_DIR/hylki/mcp.sock"
     }
   }
 }
@@ -88,10 +100,10 @@ Emitted idempotently by:
 ### 2.3 Security Rules
 
 1. **No shell interpolation:** Command strings in `NIDO_HOST_*_CMD` or `host.json` MUST be parsed into an argv array via `shlex.split` (or JSON string lists) and executed directly without `shell=True`.
-2. **Loopback-only host gateway discovery:** URLs read from `NIDO_HOST_AI_RUNTIME_FILE` or `NIDOAI_HOME/runtime.json` MUST resolve to strict loopback (`127.0.0.1`, `localhost`, `::1`, or `[::1]`) before sending any `clientToken` bearer header.
-3. **Explicit `OPENAI_BASE_URL` transport guard:** User-supplied `OPENAI_BASE_URL` MAY target either strict loopback (`http://` / `https://`) or a remote `https://` endpoint (never plain-text `http://` over untrusted networks).
+2. **Loopback-only host gateway discovery & `clientToken` scoping:** URLs read from `NIDO_HOST_AI_RUNTIME_FILE` or `runtime.json` MUST resolve to strict loopback (`127.0.0.1`, `localhost`, `::1`, or `[::1]`). `readRuntimeDiscovery`, `nidoagent-cli`, and the thin Host SDKs MUST ignore non-loopback `runtime.json` entries and MUST NEVER attach a local `runtime.json` / `.env.local` `clientToken` to a remote `NIDOAI_BASE_URL` endpoint.
+3. **Explicit `OPENAI_BASE_URL` / `NIDOAI_BASE_URL` transport guard:** User-supplied `OPENAI_BASE_URL` or remote `NIDOAI_BASE_URL` MAY target either strict loopback (`http://` / `https://`) or a remote `https://` endpoint (never plain-text `http://` over untrusted networks).
 4. **Input sanitization in bridge helpers:** Optional `{app}` arguments passed to `nido-host-bridge open-updates` are strictly validated against `^[a-z0-9][a-z0-9-]{0,31}$`.
-5. **Unified AI Policy Precedence:** AI ON/OFF evaluation, fail-closed managed policy handling, and live gateway policy enforcement are specified in [`docs/AI_POLICY_CONTRACT.md`](./AI_POLICY_CONTRACT.md) and enforced identically by `nido-host-bridge`, `nido-hub`, and `nidoai-gateway`.
+5. **Unified AI Policy Precedence:** AI ON/OFF evaluation, fail-closed managed policy handling, and live gateway policy enforcement are specified in [`docs/AI_POLICY_CONTRACT.md`](./AI_POLICY_CONTRACT.md) and enforced identically by `nido-host-bridge`, `nido-hub`, `nidoai-gateway`, `aiStateModel.js`, and `nidoagent-cli`.
 
 ---
 
@@ -147,7 +159,7 @@ Validated automatically in CI (`make check`) via `scripts/validate_app_adapters.
 | `office` | NidoOffice Desktop & CLI | **Compliant (v1)** — clean upstream Linux runtime + external adapter | `upstream-release` | `install-runtime.sh`, `nidooffice-desktop`, `pkcs11-helper` |
 | `agent` | NidoAgent IDE & CLI | **Compliant (v1)** — clean upstream Linux runtime + external adapter | `upstream-release` | `install-runtime.sh`, `nidoagent-desktop` |
 | `nidocut` | NidoCut Video Editor | **Compliant (v1)** — zero OS coupling in Linux core (`nidocut-mcp` + CLI) | `vendor-deb-transitional` | *(none required beyond desktop entry)* |
-| `email` | Hylki MCP & Himalaya | **Compliant (v1)** — external socket bridge | `vendor-deb-transitional` | `hylki-mcp-service` |
+| `email` | Hylki MCP & Himalaya | **Compliant (v1)** — external socket bridge & read/draft CLI (`nido-mail`) | `vendor-deb-transitional` | `hylki-mcp-service`, `nido-mail` |
 | `browser` | Firefox & Browser Companion | **Compliant (v1)** — external policy sync | `vendor-deb-transitional` | `nido-browser-policy-sync` |
 | `system` | NidoOS System, SenBoard & Hub | **OS Native** — host contract provider | `os-native` | `nido-host-bridge`, `ensure-vietnamese-ime` |
 

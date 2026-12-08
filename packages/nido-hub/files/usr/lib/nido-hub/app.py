@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.18"
+NIDO_HUB_VERSION = "0.3.19"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -2965,7 +2965,7 @@ def build_hub_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--core-platform",
-        choices=("linux", "darwin", "win32"),
+        choices=("linux", "darwin", "win32", "ios", "android"),
         default=None,
         help="Target platform override for --core-json",
     )

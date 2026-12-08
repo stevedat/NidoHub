@@ -48,6 +48,7 @@ DEFAULT_SUITE_APP_IDS = (
     "nidoagent-desktop",
     "vielotus",
 )
+OPTIONAL_SUITE_APP_IDS = ("hylki",)
 
 _NON_SECRET_METADATA_KEYS = frozenset({"secretStoreMode", "secretStoreLabel", "tokenFile"})
 _SENSITIVE_KEY_RE = re.compile(
@@ -250,10 +251,12 @@ def dispatch_core_command(
         payload["account"] = be.get_nido_account_status(refresh_quota=False)
     elif command == "apps-status":
         targets = [x.strip() for x in (app_ids or list(DEFAULT_SUITE_APP_IDS)) if x and x.strip()]
+        opt_targets = [x for x in OPTIONAL_SUITE_APP_IDS if x not in targets]
         payload.update(
             {
                 "packageManager": adapter.packages.backend_name,
                 "apps": {pkg_id: bool(be.is_package_installed(pkg_id)) for pkg_id in targets},
+                "optionalApps": {pkg_id: bool(be.is_package_installed(pkg_id)) for pkg_id in opt_targets},
             }
         )
     elif command == "settings-panel-plan":
@@ -313,7 +316,7 @@ def build_core_arg_parser() -> argparse.ArgumentParser:
         description="Headless Nido Core JSON API (v1) for NidoOS and Nido Suite",
     )
     parser.add_argument("command", nargs="?", default=None, choices=CORE_API_COMMANDS)
-    parser.add_argument("--platform", choices=("linux", "darwin", "win32"), default=None)
+    parser.add_argument("--platform", choices=("linux", "darwin", "win32", "ios", "android"), default=None)
     parser.add_argument("--home", type=Path, default=None)
     parser.add_argument("--managed-policy", type=Path, default=None)
     parser.add_argument("--enabled", choices=("true", "false"), default=None)

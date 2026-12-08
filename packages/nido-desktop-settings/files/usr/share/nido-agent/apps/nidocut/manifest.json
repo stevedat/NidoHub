@@ -168,6 +168,157 @@
           "E_NOT_INSTALLED": "Chưa cài NidoCut CLI/MCP."
         }
       }
+    },
+    {
+      "id": "nidocut.media_list",
+      "summaryVi": "Liệt kê tài nguyên media và nhịp beat/transcript trong dự án NidoCut.",
+      "summaryEn": "List media inventory and analysis metadata in the active NidoCut project.",
+      "keywords": [
+        "nidocut media",
+        "danh sách media",
+        "media inventory",
+        "transcript nidocut",
+        "nidocut doctor"
+      ],
+      "risk": "read",
+      "preconditions": ["video.nidocut or video.mcp"],
+      "stepsVi": [
+        "1. Chạy `nidocut media list` (hoặc tool `nidocut_media_list` qua MCP)."
+      ],
+      "stepsEn": [
+        "1. Run `nidocut media list` (or `nidocut_media_list` via MCP)."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidocut", "media", "list"],
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "outputFields": ["ok", "items"],
+        "errors": {
+          "E_NOT_INSTALLED": "Chưa cài NidoCut CLI/MCP."
+        }
+      }
+    },
+    {
+      "id": "nidocut.review_run",
+      "summaryVi": "Kiểm tra lỗi khoảng trống, âm lượng và va chạm phụ đề trên timeline NidoCut.",
+      "summaryEn": "Run automated timeline quality review and loudness/caption checks in NidoCut.",
+      "keywords": [
+        "nidocut review",
+        "kiểm tra timeline",
+        "kiem tra timeline",
+        "review video",
+        "audio loudness nidocut"
+      ],
+      "risk": "read",
+      "preconditions": ["video.nidocut or video.mcp"],
+      "stepsVi": [
+        "1. Chạy `nidocut review run` (hoặc `nidocut review measure`)."
+      ],
+      "stepsEn": [
+        "1. Run `nidocut review run` (or `nidocut review measure`)."
+      ],
+      "askSlots": [],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidocut", "review", "run"],
+        "inputSchema": { "type": "object", "properties": {}, "required": [] },
+        "outputFields": ["ok", "issues", "metrics"],
+        "errors": {
+          "E_NOT_INSTALLED": "Chưa cài NidoCut CLI/MCP."
+        }
+      }
+    },
+    {
+      "id": "nidocut.clip_speed",
+      "summaryVi": "Điều chỉnh tốc độ hoặc hiệu ứng chuyển động cho clip trong dự án NidoCut.",
+      "summaryEn": "Adjust playback speed or motion preset for a clip in NidoCut.",
+      "keywords": [
+        "nidocut clip speed",
+        "tốc độ clip",
+        "toc do clip",
+        "nidocut clip",
+        "remove silences nidocut"
+      ],
+      "risk": "write",
+      "preconditions": ["video.nidocut or video.mcp"],
+      "stepsVi": [
+        "1. Đọc `nidocut timeline get` để lấy `clipId`.",
+        "2. Chạy `nidocut clip speed --clip <id> --speed <rate>`."
+      ],
+      "stepsEn": [
+        "1. Run `nidocut timeline get` to get `clipId`.",
+        "2. Run `nidocut clip speed --clip <id> --speed <rate>`."
+      ],
+      "askSlots": [
+        {
+          "name": "clipId",
+          "required": true,
+          "type": "string",
+          "askVi": "ID clip trong timeline anh muốn chỉnh là gì?",
+          "askEn": "Which clip ID on the timeline should be updated?"
+        },
+        {
+          "name": "speed",
+          "required": true,
+          "type": "number",
+          "askVi": "Anh muốn đặt tốc độ phát bao nhiêu (ví dụ 1.25)?",
+          "askEn": "What playback speed multiplier should be applied (for example 1.25)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidocut", "clip", "speed", "--clip", "{clipId}", "--speed", "{speed}"],
+        "inputSchema": {
+          "type": "object",
+          "properties": { "clipId": { "type": "string" }, "speed": { "type": "number" } },
+          "required": ["clipId", "speed"]
+        },
+        "outputFields": ["ok", "clipId"],
+        "errors": {
+          "E_NOT_INSTALLED": "Chưa cài NidoCut CLI/MCP."
+        }
+      }
+    },
+    {
+      "id": "nidocut.export_start",
+      "summaryVi": "Xuất video thành phẩm MP4 hoặc tệp dựng OTIO từ dự án NidoCut.",
+      "summaryEn": "Export final rendered video (MP4) or OTIO timeline from NidoCut.",
+      "keywords": [
+        "xuất video nidocut",
+        "xuat video nidocut",
+        "export nidocut",
+        "render video nidocut",
+        "nidocut otio"
+      ],
+      "risk": "confirm",
+      "preconditions": ["video.nidocut or video.mcp"],
+      "stepsVi": [
+        "1. Chạy `nidocut review run` để kiểm tra lỗi trước khi xuất.",
+        "2. Chạy `nidocut export start --preset <preset> --normalize` sau khi người dùng xác nhận."
+      ],
+      "stepsEn": [
+        "1. Run `nidocut review run` before exporting.",
+        "2. Run `nidocut export start --preset <preset> --normalize` after confirmation."
+      ],
+      "askSlots": [
+        {
+          "name": "preset",
+          "required": false,
+          "type": "string",
+          "askVi": "Anh muốn xuất theo cấu hình nào (ví dụ `youtube-1080p`)?",
+          "askEn": "Which export preset would you like (for example `youtube-1080p`)?"
+        }
+      ],
+      "ioContract": {
+        "transport": "cli-json",
+        "command": ["nidocut", "export", "start", "--preset", "{preset}"],
+        "inputSchema": { "type": "object", "properties": { "preset": { "type": "string" } }, "required": [] },
+        "outputFields": ["ok", "jobId", "outputPath"],
+        "errors": {
+          "E_NOT_INSTALLED": "Chưa cài NidoCut CLI/MCP."
+        }
+      }
     }
   ]
 }

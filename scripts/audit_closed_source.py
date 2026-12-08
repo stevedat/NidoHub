@@ -36,6 +36,7 @@ MAX_DEB_BYTES = int(24.5 * 1024 * 1024)
 
 HARDENED_SETTINGS_PY_BINS = (
     "./usr/bin/nido-doctor",
+    "./usr/bin/nido-mail",
     "./usr/bin/nido-recovery",
     "./usr/bin/nido-snapshot",
     "./usr/bin/nido-security-verify",

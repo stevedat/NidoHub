@@ -5,6 +5,8 @@ Verifies identical decision output across:
 1. NidoHub Python (`managed_policy.evaluate_ai_policy_state` + `NidoHubBackend.is_ai_enabled`)
 2. NidoAI Gateway Node.js (`cli.mjs policy-state` + live `startGatewayServer`)
 3. NidoOS Host Bridge (`nido-host-bridge ai-state` + `wake-ai`)
+4. Nido Calm Shell (`aiStateModel.js`)
+5. NidoAgent CLI (`packages/nidoagent-cli/files/usr/lib/nidoagent-cli/cli.mjs policy-state`)
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_PATH = REPO_ROOT / "tests" / "fixtures" / "ai_policy_cases.json"
 HUB_LIB_DIR = REPO_ROOT / "packages" / "nido-hub" / "files" / "usr" / "lib" / "nido-hub"
 DEFAULT_GATEWAY_SRC = REPO_ROOT / "packages" / "nidoai-gateway" / "src"
+AGENT_CLI = REPO_ROOT / "packages" / "nidoagent-cli" / "files" / "usr" / "lib" / "nidoagent-cli" / "cli.mjs"
 HOST_BRIDGE = REPO_ROOT / "packages" / "nido-desktop-settings" / "files" / "usr" / "libexec" / "ubuntu-nido" / "nido-host-bridge"
 SHELL_AI_MODEL = (
     REPO_ROOT
@@ -63,7 +66,7 @@ def _resolve_gateway_paths():
         stage_root = Path(td)
         shutil.copytree(DEFAULT_GATEWAY_SRC, stage_root / "src")
         (stage_root / "package.json").write_text(
-            json.dumps({"name": "nidoai-gateway", "version": "0.2.12", "type": "module"}),
+            json.dumps({"name": "nidoai-gateway", "version": "0.2.13", "type": "module"}),
             encoding="utf-8",
         )
         src_dir = stage_root / "src"
@@ -200,16 +203,29 @@ def _run_fixture_case(case: dict[str, Any], node_bin: str, gateway_cli: Path) ->
         assert shell_ui["reactive"] is (not expected["locked"]), f"{cid} [shell] reactive mismatch: {shell_ui}"
         assert str(shell_ui.get("subtitle") or "").strip(), f"{cid} [shell] empty subtitle: {shell_ui}"
 
+        # 5. NidoAgent CLI runtime (`cli.mjs policy-state`)
+        agent_res = subprocess.run(
+            [node_bin, str(AGENT_CLI), "policy-state"],
+            env=proc_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert agent_res.returncode == 0, f"{cid}: nidoagent policy-state failed: {agent_res.stderr}"
+        agent_state = json.loads(agent_res.stdout)
+
         for field in COMPARE_FIELDS:
             exp_val = expected[field]
             assert py_state[field] == exp_val, f"{cid} [python] {field}: got {py_state[field]!r}, expected {exp_val!r}"
             assert node_state[field] == exp_val, f"{cid} [node] {field}: got {node_state[field]!r}, expected {exp_val!r}"
             assert br_state[field] == exp_val, f"{cid} [bridge] {field}: got {br_state[field]!r}, expected {exp_val!r}"
+            assert agent_state[field] == exp_val, f"{cid} [agent-cli] {field}: got {agent_state[field]!r}, expected {exp_val!r}"
 
         if not expected["enabled"]:
             assert str(py_state.get("remediation") or "").strip(), f"{cid}: missing remediation in python"
             assert str(node_state.get("remediation") or "").strip(), f"{cid}: missing remediation in node"
             assert str(br_state.get("remediation") or "").strip(), f"{cid}: missing remediation in bridge"
+            assert str(agent_state.get("remediation") or "").strip(), f"{cid}: missing remediation in agent-cli"
 
             wake_res = subprocess.run(
                 ["bash", str(HOST_BRIDGE), "wake-ai"],
@@ -247,7 +263,8 @@ def _run_chmod000_test(node_bin: str, gateway_cli: Path) -> None:
             py_s = mp.evaluate_ai_policy_state(managed_policy_path=mpol_path, ai_disabled_marker=root / "no-marker", proc_env=proc_env)
             node_s = json.loads(subprocess.run([node_bin, str(gateway_cli), "policy-state"], env=proc_env, capture_output=True, text=True, check=True).stdout)
             br_s = json.loads(subprocess.run(["bash", str(HOST_BRIDGE), "ai-state"], env=proc_env, capture_output=True, text=True, check=True).stdout)
-            for label, st in (("python", py_s), ("node", node_s), ("bridge", br_s)):
+            ag_s = json.loads(subprocess.run([node_bin, str(AGENT_CLI), "policy-state"], env=proc_env, capture_output=True, text=True, check=True).stdout)
+            for label, st in (("python", py_s), ("node", node_s), ("bridge", br_s), ("agent-cli", ag_s)):
                 assert st["enabled"] is False and st["reason"] == "unreadable_managed_policy", f"chmod000 [{label}]: {st}"
         finally:
             mpol_path.chmod(0o644)
@@ -554,7 +571,7 @@ def main() -> int:
 
     chmod_note = " + chmod 000" if (not hasattr(os, "geteuid") or os.geteuid() != 0) else ""
     print(
-        f"Cross-runtime AI Policy parity passed cleanly ({len(cases)} shared fixtures{chmod_note} + ai-set + live-gateway 6-stage transition across Python, Node.js, Host Bridge, and Shell UI)."
+        f"Cross-runtime AI Policy parity passed cleanly ({len(cases)} shared fixtures{chmod_note} + ai-set + live-gateway 6-stage transition across Python, Node.js, Host Bridge, Shell UI, and NidoAgent CLI)."
     )
     return 0
 

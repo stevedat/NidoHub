@@ -36,10 +36,10 @@ KNOWN_APPS: dict[str, tuple[str, list[str]]] = {
     "nidoagent": ("NidoAgent IDE", ["nidoagent-desktop"]),
     "nidoagent-desktop": ("NidoAgent IDE", ["nidoagent-desktop"]),
     "nidoagent ide": ("NidoAgent IDE", ["nidoagent-desktop"]),
-    "senboard": ("Cài đặt SenBoard", ["vielotus-settings"]),
-    "vielotus": ("Cài đặt SenBoard", ["vielotus-settings"]),
-    "bộ gõ": ("Cài đặt SenBoard", ["vielotus-settings"]),
-    "bo go": ("Cài đặt SenBoard", ["vielotus-settings"]),
+    "senboard": ("Cài đặt SenBoard", ["nido-vielotus-settings", "vielotus-settings"]),
+    "vielotus": ("Cài đặt SenBoard", ["nido-vielotus-settings", "vielotus-settings"]),
+    "bộ gõ": ("Cài đặt SenBoard", ["nido-vielotus-settings", "vielotus-settings"]),
+    "bo go": ("Cài đặt SenBoard", ["nido-vielotus-settings", "vielotus-settings"]),
     "hylki": ("Hylki Email", ["hylki"]),
     "geary": ("Geary Email", ["geary"]),
     "email": ("Email", ["hylki", "geary"]),
@@ -1344,6 +1344,8 @@ def find_hylki_mcp_socket() -> Path | None:
             continue
         if my_uid is not None and st.st_uid != my_uid:
             continue
+        if (st.st_mode & 0o077) != 0:
+            continue
         return cand
     return None
 
@@ -1507,6 +1509,7 @@ def call_hylki_mcp(
             rem = deadline - time.monotonic()
             if rem <= 0:
                 return False, None, tx("Kết nối tới ứng dụng Thư quá thời gian phản hồi.", "Mail app connection timed out.")
+            # Note: select.select on anonymous pipes requires a reader thread when porting to Win32.
             ready, _, _ = select.select([fd], [], [], min(rem, 0.5))
             if not ready:
                 if proc.poll() is not None:

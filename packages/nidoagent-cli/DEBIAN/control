@@ -1,10 +1,10 @@
 Package: nidoagent-cli
-Version: 0.2.15
+Version: 0.2.16
 Section: utils
 Priority: optional
 Protected: yes
 Architecture: all
-Depends: nidoai-gateway (>= 0.2.12)
+Depends: nidoai-gateway (>= 0.2.13)
 Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com
 Description: NidoAgent CLI orchestrator for Ubuntu-Nido

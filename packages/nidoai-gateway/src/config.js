@@ -3,15 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { deleteSecretFromStore, detectSecretStoreMode, readSecretFromStore, writeSecretToStore, } from './security/secret-store.js';
-import { resolveNidoAiStateDir } from './runtime-discovery.js';
+import { resolveNidoAiStateDir, resolvePlatformPaths } from './runtime-discovery.js';
 import { DEFAULT_NIDO_MODEL, resolveNidoAccountProviderConfig, resolveNidoConfigDir, } from './gateway/nido-account-adapter.js';
 export const PKG_VERSION = (() => {
     try {
         const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-        return typeof pkg.version === 'string' ? pkg.version : '0.2.12';
+        return typeof pkg.version === 'string' ? pkg.version : '0.2.13';
     }
     catch {
-        return '0.2.12';
+        return '0.2.13';
     }
 })();
 export function isAllowedUpstreamUrl(rawUrl) {
@@ -185,8 +185,8 @@ function pathExistsOrInaccessible(filePath) {
         return code !== 'ENOENT' && code !== 'ENOTDIR';
     }
 }
-export function resolveManagedPolicyPath(procEnv = process.env) {
-    const sysPath = '/etc/ubuntu-nido/managed-policy.json';
+export function resolveManagedPolicyPath(procEnv = process.env, platform = undefined) {
+    const sysPath = resolvePlatformPaths({ env: procEnv, platform }).managedPolicyPath;
     if (pathExistsOrInaccessible(sysPath)) {
         return sysPath;
     }
@@ -196,8 +196,8 @@ export function resolveManagedPolicyPath(procEnv = process.env) {
     }
     return sysPath;
 }
-export function resolveAiDisabledMarkerPath(procEnv = process.env) {
-    const sysPath = '/etc/ubuntu-nido/ai-disabled';
+export function resolveAiDisabledMarkerPath(procEnv = process.env, platform = undefined) {
+    const sysPath = resolvePlatformPaths({ env: procEnv, platform }).aiDisabledMarkerPath;
     if (pathExistsOrInaccessible(sysPath)) {
         return sysPath;
     }
@@ -242,10 +242,10 @@ function validateManagedPolicyRaw(raw) {
     }
     return '';
 }
-export function loadManagedPolicy(procEnv = process.env) {
-    const markerPath = resolveAiDisabledMarkerPath(procEnv);
+export function loadManagedPolicy(procEnv = process.env, platform = undefined) {
+    const markerPath = resolveAiDisabledMarkerPath(procEnv, platform);
     const markerDisabled = pathExistsOrInaccessible(markerPath);
-    const policyPath = resolveManagedPolicyPath(procEnv);
+    const policyPath = resolveManagedPolicyPath(procEnv, platform);
     const out = {
         managed: markerDisabled,
         markerDisabled,
@@ -330,7 +330,7 @@ function remediationForReason(reason) {
 }
 export function evaluateAiPolicyState(options = {}) {
     const procEnv = options.env ?? process.env;
-    const managedPolicy = loadManagedPolicy(procEnv);
+    const managedPolicy = loadManagedPolicy(procEnv, options.platform);
     const managedFlag = Boolean(managedPolicy.managed);
     if (managedPolicy.markerDisabled) {
         const reason = 'ai_disabled_marker';
@@ -412,12 +412,12 @@ export function evaluateAiPolicyState(options = {}) {
             remediation: remediationForReason(reason),
         };
     }
-    const homeDir = String(procEnv.HOME ?? os.homedir()).trim() || os.homedir();
-    const xdgConfig = String(procEnv.XDG_CONFIG_HOME ?? '').trim() || path.join(homeDir, '.config');
+    const platPaths = resolvePlatformPaths({ env: procEnv, platform: options.platform, homeDir: options.homeDir });
+    const homeDir = platPaths.homeDir;
     const explicitUserPol = String(procEnv.NIDO_AI_POLICY_PATH ?? procEnv.NIDO_HOST_AI_POLICY_FILE ?? '').trim();
     const userPolicyPath = options.userPolicyPath ||
         explicitUserPol ||
-        path.join(options.configDir || path.join(xdgConfig, 'ubuntu-nido'), 'ai-policy.json');
+        path.join(options.configDir || platPaths.configDir, 'ai-policy.json');
     let userExplicitTrue = false;
     if (fs.existsSync(userPolicyPath)) {
         try {
@@ -445,7 +445,7 @@ export function evaluateAiPolicyState(options = {}) {
             // ignore malformed user ai-policy.json
         }
     }
-    const stateDir = options.stateDir || resolveNidoAiStateDir(homeDir, procEnv);
+    const stateDir = options.stateDir || platPaths.stateDir;
     const explicitEnvFile = String(procEnv.NIDO_HOST_AI_ENV_FILE ?? '').trim();
     const envFilePath = options.envFilePath ||
         (procEnv.NIDOAI_HOME ? path.join(String(procEnv.NIDOAI_HOME).trim(), '.env.local') : '') ||

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.15';
+const VERSION = '0.2.16';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -91,13 +91,140 @@ const IMAGE_EXTS = new Set([
   '.tif',
 ]);
 
-function stateDirCandidates() {
-  const dirs = [];
-  if (process.env.NIDOAI_HOME) {
-    dirs.push(process.env.NIDOAI_HOME);
+function normalizePlatformId(rawPlat = '') {
+  const raw = String(rawPlat || process.env.NIDO_PLATFORM || process.platform || 'linux').trim().toLowerCase();
+  if (raw.startsWith('linux')) return 'linux';
+  if (raw === 'darwin' || raw === 'macos' || raw === 'osx') return 'darwin';
+  if (raw.startsWith('win')) return 'win32';
+  return 'linux';
+}
+
+function expandHomePath(rawPath, homeDir = os.homedir()) {
+  const txt = String(rawPath || '').trim();
+  if (!txt) return '';
+  if (txt === '~') return homeDir;
+  if (txt.startsWith('~/') || txt.startsWith('~\\')) {
+    return path.join(homeDir, txt.slice(2));
   }
-  dirs.push(path.join(os.homedir(), '.nidoai'));
-  return [...new Set(dirs)];
+  return txt;
+}
+
+function readHostContractDescriptor(env = process.env) {
+  const rawOverride = env.NIDO_HOST_CONTRACT_FILE;
+  if (rawOverride !== undefined) {
+    const trimmed = String(rawOverride).trim();
+    const low = trimmed.toLowerCase();
+    if (!trimmed || low === 'none' || low === '0' || low === 'false') {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(trimmed, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  if (normalizePlatformId() !== 'linux') return null;
+  const defPath = '/usr/share/nido-app-contract/host.json';
+  try {
+    if (!fs.existsSync(defPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(defPath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolvePlatformDirs(env = process.env, platformOverride = '') {
+  const explicitPlat = String(platformOverride || env.NIDO_PLATFORM || '').trim();
+  const homeDir = String(env.HOME || os.homedir()).trim() || os.homedir();
+  const pid = normalizePlatformId(explicitPlat || process.platform);
+  if (pid === 'darwin') {
+    const appSupport = path.join(homeDir, 'Library', 'Application Support');
+    const nativeCfg = path.join(appSupport, 'NidoSuite');
+    const nativeState = path.join(appSupport, 'NidoAI');
+    const xdgCfg = String(env.XDG_CONFIG_HOME || '').trim();
+    const legacyCfg = xdgCfg ? path.join(xdgCfg, 'ubuntu-nido') : path.join(homeDir, '.config', 'ubuntu-nido');
+    const legacyState = path.join(homeDir, '.nidoai');
+    const useLegacy = !explicitPlat && (Boolean(xdgCfg) || (fs.existsSync(legacyState) && !fs.existsSync(nativeState)));
+    return {
+      platform: pid,
+      homeDir,
+      configDir: useLegacy ? legacyCfg : nativeCfg,
+      stateDir: useLegacy ? legacyState : nativeState,
+      managedPolicyPath: path.join('/Library', 'Application Support', 'NidoSuite', 'managed-policy.json'),
+      aiDisabledMarkerPath: path.join('/Library', 'Application Support', 'NidoSuite', 'ai-disabled'),
+    };
+  }
+  if (pid === 'win32') {
+    const appdata = String(env.APPDATA || '').trim() || path.join(homeDir, 'AppData', 'Roaming');
+    const localappdata = String(env.LOCALAPPDATA || '').trim() || path.join(homeDir, 'AppData', 'Local');
+    const progdata = String(env.PROGRAMDATA || 'C:/ProgramData').trim() || 'C:/ProgramData';
+    return {
+      platform: pid,
+      homeDir,
+      configDir: path.join(appdata, 'NidoSuite'),
+      stateDir: path.join(localappdata, 'NidoAI'),
+      managedPolicyPath: path.join(progdata, 'NidoSuite', 'managed-policy.json'),
+      aiDisabledMarkerPath: path.join(progdata, 'NidoSuite', 'ai-disabled'),
+    };
+  }
+  const xdgCfg = String(env.XDG_CONFIG_HOME || '').trim();
+  return {
+    platform: 'linux',
+    homeDir,
+    configDir: xdgCfg ? path.join(xdgCfg, 'ubuntu-nido') : path.join(homeDir, '.config', 'ubuntu-nido'),
+    stateDir: path.join(homeDir, '.nidoai'),
+    managedPolicyPath: '/etc/ubuntu-nido/managed-policy.json',
+    aiDisabledMarkerPath: '/etc/ubuntu-nido/ai-disabled',
+  };
+}
+
+function stateDirCandidates(env = process.env) {
+  const plat = resolvePlatformDirs(env);
+  const host = readHostContractDescriptor(env);
+  const dirs = [];
+  if (env.NIDOAI_HOME?.trim()) {
+    dirs.push(env.NIDOAI_HOME.trim());
+  }
+  if (env.NIDO_HOST_AI_RUNTIME_FILE?.trim()) {
+    dirs.push(path.dirname(expandHomePath(env.NIDO_HOST_AI_RUNTIME_FILE, plat.homeDir)));
+  }
+  const hostRt = host?.ai && typeof host.ai === 'object' ? expandHomePath(host.ai.runtimeFile, plat.homeDir) : '';
+  if (hostRt) {
+    dirs.push(path.dirname(hostRt));
+  }
+  dirs.push(plat.stateDir);
+  dirs.push(path.join(plat.homeDir, '.nidoai'));
+  return [...new Set(dirs.filter(Boolean))];
+}
+
+function resolveUserPolicyPath(env = process.env, platformOverride = '') {
+  const plat = resolvePlatformDirs(env, platformOverride);
+  const explicit = String(env.NIDO_AI_POLICY_PATH ?? env.NIDO_HOST_AI_POLICY_FILE ?? '').trim();
+  if (explicit) return expandHomePath(explicit, plat.homeDir);
+  const host = readHostContractDescriptor(env);
+  const hostPol = host?.ai && typeof host.ai === 'object' ? expandHomePath(host.ai.policyFile, plat.homeDir) : '';
+  if (hostPol) return hostPol;
+  return path.join(plat.configDir, 'ai-policy.json');
+}
+
+function resolveUserEnvFilePath(env = process.env, platformOverride = '') {
+  const plat = resolvePlatformDirs(env, platformOverride);
+  if (env.NIDOAI_HOME?.trim()) {
+    return path.join(env.NIDOAI_HOME.trim(), '.env.local');
+  }
+  if (env.NIDO_HOST_AI_ENV_FILE?.trim()) {
+    return expandHomePath(env.NIDO_HOST_AI_ENV_FILE, plat.homeDir);
+  }
+  const host = readHostContractDescriptor(env);
+  const hostEnv = host?.ai && typeof host.ai === 'object' ? expandHomePath(host.ai.envFile, plat.homeDir) : '';
+  if (hostEnv) return hostEnv;
+  for (const d of stateDirCandidates(env)) {
+    const p = path.join(d, '.env.local');
+    if (fs.existsSync(p)) return p;
+  }
+  return path.join(plat.stateDir, '.env.local');
 }
 
 function parseEnvFile(filePath) {
@@ -118,33 +245,91 @@ function isLoopbackGatewayUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   try {
     const u = new URL(rawUrl.trim());
+    const host = u.hostname.toLowerCase();
     return (
       (u.protocol === 'http:' || u.protocol === 'https:') &&
-      (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1' || u.hostname === '[::1]')
+      (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]')
     );
   } catch {
     return false;
   }
 }
 
-function resolveGatewayConnection() {
-  let baseUrl = process.env.NIDOAI_BASE_URL || '';
-  let clientToken = process.env.NIDOAI_CLIENT_TOKEN || '';
-  let runtimeFound = null;
+function isAllowedGatewayUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol === 'https:') return true;
+    return isLoopbackGatewayUrl(rawUrl);
+  } catch {
+    return false;
+  }
+}
 
-  for (const dir of stateDirCandidates()) {
-    const rtPath = path.join(dir, 'runtime.json');
-    if (fs.existsSync(rtPath)) {
-      try {
-        const rt = JSON.parse(fs.readFileSync(rtPath, 'utf8'));
-        runtimeFound = rtPath;
-        if (!baseUrl && typeof rt.baseUrl === 'string' && isLoopbackGatewayUrl(rt.baseUrl)) {
+function resolveGatewayConnection(env = process.env) {
+  const rawExplicitUrl = String(env.NIDOAI_BASE_URL ?? '').trim();
+  const explicitClientToken = String(env.NIDOAI_CLIENT_TOKEN ?? '').trim();
+  let baseUrl = '';
+  let clientToken = explicitClientToken;
+  let runtimeFound = null;
+  let invalidBaseUrlError = '';
+
+  if (rawExplicitUrl) {
+    if (!isAllowedGatewayUrl(rawExplicitUrl)) {
+      invalidBaseUrlError =
+        'NIDOAI_BASE_URL không hợp lệ hoặc dùng http:// không mã hóa tới máy chủ ngoài (chỉ cho phép loopback hoặc https://).';
+    } else {
+      baseUrl = rawExplicitUrl;
+    }
+    // Never attach local loopback clientToken when NIDOAI_BASE_URL targets a non-loopback endpoint
+    if (!isLoopbackGatewayUrl(rawExplicitUrl)) {
+      return {
+        baseUrl: baseUrl.replace(/\/+$/, ''),
+        clientToken: explicitClientToken,
+        runtimeFound: null,
+        isLoopback: false,
+        invalidBaseUrlError,
+      };
+    }
+  }
+
+  const tryRuntimeFile = (rtPath) => {
+    if (!rtPath || !fs.existsSync(rtPath)) return;
+    try {
+      const rt = JSON.parse(fs.readFileSync(rtPath, 'utf8'));
+      if (typeof rt.baseUrl === 'string' && isLoopbackGatewayUrl(rt.baseUrl)) {
+        if (!runtimeFound) runtimeFound = rtPath;
+        if (!baseUrl) {
           baseUrl = rt.baseUrl.trim();
         }
-        if (!clientToken && typeof rt.clientToken === 'string') clientToken = rt.clientToken;
-      } catch {
-        // ignore malformed runtime file
+        if (!clientToken && typeof rt.clientToken === 'string') {
+          clientToken = rt.clientToken;
+        }
       }
+    } catch {
+      // ignore malformed runtime file
+    }
+  };
+
+  const plat = resolvePlatformDirs(env);
+  const explicitRuntimeFile = env.NIDO_HOST_AI_RUNTIME_FILE?.trim()
+    ? expandHomePath(env.NIDO_HOST_AI_RUNTIME_FILE, plat.homeDir)
+    : '';
+  if (explicitRuntimeFile) {
+    tryRuntimeFile(explicitRuntimeFile);
+  }
+  const hostDesc = readHostContractDescriptor(env);
+  const hostRuntimeFile = hostDesc?.ai && typeof hostDesc.ai === 'object'
+    ? expandHomePath(hostDesc.ai.runtimeFile, plat.homeDir)
+    : '';
+  if (hostRuntimeFile && hostRuntimeFile !== explicitRuntimeFile) {
+    tryRuntimeFile(hostRuntimeFile);
+  }
+
+  for (const dir of stateDirCandidates(env)) {
+    const rtPath = path.join(dir, 'runtime.json');
+    if (rtPath !== explicitRuntimeFile && rtPath !== hostRuntimeFile) {
+      tryRuntimeFile(rtPath);
     }
     const envLocal = parseEnvFile(path.join(dir, '.env.local'));
     if (!clientToken && envLocal.NIDOAI_CLIENT_TOKEN) {
@@ -156,7 +341,7 @@ function resolveGatewayConnection() {
   }
 
   if (!baseUrl) {
-    const port = process.env.NIDOAI_GATEWAY_PORT || process.env.NIDOAI_PORT || '18090';
+    const port = env.NIDOAI_GATEWAY_PORT || env.NIDOAI_PORT || '18090';
     baseUrl = `http://127.0.0.1:${port}`;
   }
 
@@ -164,6 +349,8 @@ function resolveGatewayConnection() {
     baseUrl: baseUrl.replace(/\/+$/, ''),
     clientToken,
     runtimeFound,
+    isLoopback: isLoopbackGatewayUrl(baseUrl),
+    invalidBaseUrlError,
   };
 }
 
@@ -172,6 +359,7 @@ function printHelp() {
 
 Usage:
   nidoagent status | doctor                                            Kiểm tra kết nối NidoAI Gateway, Agent CLI & năng lực hệ thống
+  nidoagent policy-state [--json]                                      Kiểm tra trạng thái chính sách AI hợp nhất (fail-closed)
   nidoagent account [status|login|logout|sync] [--json]                Quản lý Tài khoản Nido (SSO, trạng thái gói & đồng bộ quota)
   nidoagent capabilities [--json]                                      Liệt kê công cụ bản địa & OS Skills sẵn sàng cho AI Agent
   nidoagent kb [sync|router|query|inspect|preflight|validate|mcp] [--json]
@@ -427,8 +615,8 @@ function sanitizeNidoAccountObject(raw) {
 }
 
 function readSanitizedNidoAccount() {
-  const xdgConfig = (process.env.XDG_CONFIG_HOME || '').trim() || path.join(os.homedir(), '.config');
-  const accountPath = path.join(xdgConfig, 'ubuntu-nido', 'account.json');
+  const cfgDir = resolvePlatformDirs().configDir;
+  const accountPath = path.join(cfgDir, 'account.json');
   if (!fs.existsSync(accountPath)) {
     return sanitizeNidoAccountObject(null);
   }
@@ -1212,75 +1400,286 @@ async function executeViaOfficialAgentCli(agent, messages, options = {}) {
   throw new Error(`Không hỗ trợ chạy trực tiếp Agent CLI: ${agent.id}`);
 }
 
-function readManagedPolicyForCli() {
-  const markerDisabled = fs.existsSync('/etc/ubuntu-nido/ai-disabled');
-  const sysPath = '/etc/ubuntu-nido/managed-policy.json';
-  const envTest = String(process.env.NIDO_TEST_MANAGED_POLICY ?? '').trim();
-  const targetPath = fs.existsSync(sysPath) ? sysPath : (envTest || sysPath);
-  const out = { managed: markerDisabled, examModeActive: false, aiMode: markerDisabled ? 'disabled' : 'user-managed' };
-  if (!fs.existsSync(targetPath)) return out;
+const VALID_MANAGED_AI_MODES = new Set(['user-managed', 'disabled', 'managed-proxy']);
+const OFF_FLAG_VALUES = new Set(['0', 'false', 'off', 'no']);
+
+function pathExistsOrInaccessible(filePath) {
   try {
-    const raw = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
-    if (raw && typeof raw === 'object') {
-      out.managed = Boolean(raw.managed) || markerDisabled;
-      out.examModeActive = Boolean(raw.examMode && typeof raw.examMode === 'object' && raw.examMode.active);
-      const aiObj = raw.ai && typeof raw.ai === 'object' ? raw.ai : {};
-      const m = String(aiObj.mode ?? 'user-managed').trim().toLowerCase();
-      out.aiMode = (out.examModeActive || markerDisabled) ? 'disabled' : m;
-    }
-  } catch {
-    // ignore malformed managed-policy.json
+    fs.lstatSync(filePath);
+    return true;
+  } catch (err) {
+    const code = err && typeof err === 'object' ? err.code : '';
+    return code !== 'ENOENT' && code !== 'ENOTDIR';
   }
-  return out;
+}
+
+function validateManagedPolicyRaw(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'invalid_managed_policy_schema';
+  }
+  if ('schemaVersion' in raw) {
+    const sv = raw.schemaVersion;
+    if (typeof sv !== 'number' || !Number.isInteger(sv) || sv !== 1) {
+      return 'invalid_managed_policy_schema';
+    }
+  }
+  if ('managed' in raw && typeof raw.managed !== 'boolean') {
+    return 'invalid_managed_policy_schema';
+  }
+  if ('examMode' in raw && raw.examMode !== null) {
+    if (typeof raw.examMode !== 'object' || Array.isArray(raw.examMode)) {
+      return 'invalid_managed_policy_schema';
+    }
+    if ('active' in raw.examMode && typeof raw.examMode.active !== 'boolean') {
+      return 'invalid_managed_policy_schema';
+    }
+  }
+  if ('ai' in raw && raw.ai !== null) {
+    if (typeof raw.ai !== 'object' || Array.isArray(raw.ai)) {
+      return 'invalid_managed_policy_schema';
+    }
+    if ('mode' in raw.ai && raw.ai.mode !== null) {
+      if (typeof raw.ai.mode !== 'string' || !VALID_MANAGED_AI_MODES.has(raw.ai.mode.trim().toLowerCase())) {
+        return 'invalid_managed_policy_schema';
+      }
+    }
+  }
+  return '';
+}
+
+function remediationForPolicyReason(reason) {
+  switch (reason) {
+    case 'ai_disabled_marker':
+      return 'Xóa marker khóa AI (/etc/ubuntu-nido/ai-disabled) bằng quyền quản trị để khôi phục.';
+    case 'unreadable_managed_policy':
+      return 'Kiểm tra quyền đọc tệp managed-policy.json (chown root:root, chmod 0644) và chạy sudo nido-doctor.';
+    case 'malformed_managed_policy':
+      return 'Sửa cú pháp JSON hợp lệ trong managed-policy.json (hoặc xóa trên máy cá nhân) và chạy nido-doctor.';
+    case 'invalid_managed_policy_schema':
+      return 'Sửa schema managed-policy.json (schemaVersion=1, ai.mode hợp lệ) và chạy nido-doctor.';
+    case 'exam_mode':
+      return 'Chế độ Thi (Exam Mode) đang bật bởi quản trị viên. Tắt examMode.active để sử dụng lại AI.';
+    case 'org_policy_disabled':
+      return 'Chính sách tổ chức/trường học đang tắt AI (ai.mode=disabled).';
+    case 'user_policy_disabled':
+      return 'Mở NidoHub -> Cài đặt AI và bật lại chế độ AI.';
+    case 'env_disabled':
+      return 'Gỡ NIDOAI_ENABLED=0 hoặc đặt NIDOAI_ENABLED=1 trong .env.local.';
+    default:
+      return '';
+  }
+}
+
+function evaluateAiPolicyState(env = process.env, platformOverride = '') {
+  const plat = resolvePlatformDirs(env, platformOverride);
+  const sysMarker = plat.aiDisabledMarkerPath;
+  const markerPath = pathExistsOrInaccessible(sysMarker)
+    ? sysMarker
+    : (String(env.NIDO_TEST_AI_DISABLED_MARKER ?? '').trim() || sysMarker);
+  const markerDisabled = pathExistsOrInaccessible(markerPath);
+
+  if (markerDisabled) {
+    const reason = 'ai_disabled_marker';
+    return {
+      enabled: false,
+      mode: 'disabled',
+      reason,
+      source: 'system_marker',
+      locked: true,
+      managed: true,
+      policyError: '',
+      remediation: remediationForPolicyReason(reason),
+    };
+  }
+
+  const sysPolicy = plat.managedPolicyPath;
+  const mpolPath = pathExistsOrInaccessible(sysPolicy)
+    ? sysPolicy
+    : (String(env.NIDO_TEST_MANAGED_POLICY ?? '').trim() || sysPolicy);
+
+  let managedFlag = false;
+  let examModeActive = false;
+  let managedAiMode = 'user-managed';
+
+  if (pathExistsOrInaccessible(mpolPath)) {
+    let rawText = '';
+    try {
+      rawText = fs.readFileSync(mpolPath, 'utf8');
+    } catch {
+      const reason = 'unreadable_managed_policy';
+      return {
+        enabled: false,
+        mode: 'disabled',
+        reason,
+        source: 'managed_policy',
+        locked: true,
+        managed: true,
+        policyError: reason,
+        remediation: remediationForPolicyReason(reason),
+      };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      const reason = 'malformed_managed_policy';
+      return {
+        enabled: false,
+        mode: 'disabled',
+        reason,
+        source: 'managed_policy',
+        locked: true,
+        managed: true,
+        policyError: reason,
+        remediation: remediationForPolicyReason(reason),
+      };
+    }
+    const schemaErr = validateManagedPolicyRaw(parsed);
+    if (schemaErr) {
+      return {
+        enabled: false,
+        mode: 'disabled',
+        reason: schemaErr,
+        source: 'managed_policy',
+        locked: true,
+        managed: true,
+        policyError: schemaErr,
+        remediation: remediationForPolicyReason(schemaErr),
+      };
+    }
+    managedFlag = Boolean(parsed.managed);
+    examModeActive = Boolean(parsed.examMode && typeof parsed.examMode === 'object' && parsed.examMode.active);
+    const aiObj = parsed.ai && typeof parsed.ai === 'object' ? parsed.ai : {};
+    const rawMode = String(aiObj.mode ?? 'user-managed').trim().toLowerCase();
+    managedAiMode = rawMode === 'disabled' || rawMode === 'managed-proxy' ? rawMode : 'user-managed';
+  }
+
+  if (examModeActive) {
+    const reason = 'exam_mode';
+    return {
+      enabled: false,
+      mode: 'disabled',
+      reason,
+      source: 'managed_policy',
+      locked: true,
+      managed: true,
+      policyError: '',
+      remediation: remediationForPolicyReason(reason),
+    };
+  }
+
+  if (managedFlag) {
+    if (managedAiMode === 'disabled') {
+      const reason = 'org_policy_disabled';
+      return {
+        enabled: false,
+        mode: 'disabled',
+        reason,
+        source: 'managed_policy',
+        locked: true,
+        managed: true,
+        policyError: '',
+        remediation: remediationForPolicyReason(reason),
+      };
+    }
+    if (managedAiMode === 'managed-proxy') {
+      return {
+        enabled: true,
+        mode: 'managed-proxy',
+        reason: 'managed_proxy',
+        source: 'managed_policy',
+        locked: true,
+        managed: true,
+        policyError: '',
+        remediation: '',
+      };
+    }
+  }
+
+  const procFlag = String(env.NIDOAI_ENABLED ?? '').trim().toLowerCase();
+  if (OFF_FLAG_VALUES.has(procFlag)) {
+    const reason = 'env_disabled';
+    return {
+      enabled: false,
+      mode: 'user-managed',
+      reason,
+      source: 'process_env',
+      locked: false,
+      managed: managedFlag,
+      policyError: '',
+      remediation: remediationForPolicyReason(reason),
+    };
+  }
+
+  const userPolicyPath = resolveUserPolicyPath(env, platformOverride);
+  let userExplicitTrue = false;
+  if (fs.existsSync(userPolicyPath)) {
+    try {
+      const policy = JSON.parse(fs.readFileSync(userPolicyPath, 'utf8'));
+      if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+        if (policy.aiEnabled === false) {
+          const reason = 'user_policy_disabled';
+          return {
+            enabled: false,
+            mode: 'user-managed',
+            reason,
+            source: 'user_policy',
+            locked: false,
+            managed: managedFlag,
+            policyError: '',
+            remediation: remediationForPolicyReason(reason),
+          };
+        }
+        if (policy.aiEnabled === true) {
+          userExplicitTrue = true;
+        }
+      }
+    } catch {
+      // ignore malformed user ai-policy.json
+    }
+  }
+
+  const envFilePath = resolveUserEnvFilePath(env, platformOverride);
+  if (fs.existsSync(envFilePath)) {
+    const envLocal = parseEnvFile(envFilePath);
+    const f = String(envLocal.NIDOAI_ENABLED ?? '').trim().toLowerCase();
+    if (OFF_FLAG_VALUES.has(f)) {
+      const reason = 'env_disabled';
+      return {
+        enabled: false,
+        mode: 'user-managed',
+        reason,
+        source: 'env_file',
+        locked: false,
+        managed: managedFlag,
+        policyError: '',
+        remediation: remediationForPolicyReason(reason),
+      };
+    }
+  }
+
+  return {
+    enabled: true,
+    mode: 'user-managed',
+    reason: 'user_enabled',
+    source: userExplicitTrue ? 'user_policy' : 'default',
+    locked: false,
+    managed: managedFlag,
+    policyError: '',
+    remediation: '',
+  };
 }
 
 function isAiEnabledByPolicy() {
-  const mp = readManagedPolicyForCli();
-  if (mp.managed) {
-    if (mp.examModeActive || mp.aiMode === 'disabled') {
-      return false;
-    }
-    if (mp.aiMode === 'managed-proxy') {
-      return true;
-    }
-  }
-  const envFlag = String(process.env.NIDOAI_ENABLED ?? '').trim().toLowerCase();
-  if (envFlag === '0' || envFlag === 'false' || envFlag === 'off' || envFlag === 'no') {
-    return false;
-  }
-  if (envFlag === '1' || envFlag === 'true' || envFlag === 'on' || envFlag === 'yes') {
-    return true;
-  }
-  const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
-  const policyPath = path.join(xdgConfig, 'ubuntu-nido', 'ai-policy.json');
-  if (fs.existsSync(policyPath)) {
-    try {
-      const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
-      if (policy && typeof policy.aiEnabled === 'boolean') {
-        return policy.aiEnabled;
-      }
-    } catch {
-      // ignore malformed policy file
-    }
-  }
-  for (const dir of stateDirCandidates()) {
-    const envLocal = parseEnvFile(path.join(dir, '.env.local'));
-    const f = String(envLocal.NIDOAI_ENABLED ?? '').trim().toLowerCase();
-    if (f === '0' || f === 'false' || f === 'off' || f === 'no') {
-      return false;
-    }
-    if (f === '1' || f === 'true' || f === 'on' || f === 'yes') {
-      return true;
-    }
-  }
-  return true;
+  return evaluateAiPolicyState().enabled;
 }
 
 const AI_DISABLED_MESSAGE =
   'Chế độ AI trên NidoOS hiện đang TẮT. Mở NidoHub (`nido-hub --onboarding` hoặc `nido-welcome --force`) để bật lại AI và đăng nhập Tài khoản Nido hoặc ít nhất 1 tài khoản (Google/Gemini, ChatGPT hoặc Claude).';
 
 async function cmdStatus() {
-  const aiEnabled = isAiEnabledByPolicy();
+  const aiPolicy = evaluateAiPolicyState();
+  const aiEnabled = aiPolicy.enabled;
   const capabilities = collectCapabilities();
   const localAccount = readSanitizedNidoAccount();
   if (!aiEnabled) {
@@ -1291,9 +1690,10 @@ async function cmdStatus() {
           version: VERSION,
           aiEnabled: false,
           aiReady: false,
+          aiPolicy,
           nidoAccount: localAccount,
           capabilities,
-          setupHint: AI_DISABLED_MESSAGE,
+          setupHint: aiPolicy.remediation || AI_DISABLED_MESSAGE,
         },
         null,
         2
@@ -1302,6 +1702,10 @@ async function cmdStatus() {
     return;
   }
   const conn = resolveGatewayConnection();
+  if (conn.invalidBaseUrlError) {
+    console.error(JSON.stringify({ ok: false, version: VERSION, error: conn.invalidBaseUrlError }, null, 2));
+    process.exit(2);
+  }
   const signedInAgents = readSignedInAgentClis();
   const healthUrl = `${conn.baseUrl}/healthz`;
   try {
@@ -1330,6 +1734,7 @@ async function cmdStatus() {
           ok: true,
           version: VERSION,
           aiEnabled: true,
+          aiPolicy,
           healthUrl,
           runtimeFound: conn.runtimeFound,
           tokenConfigured: conn.clientToken.length >= 16,
@@ -1358,6 +1763,7 @@ async function cmdStatus() {
           ok: true,
           version: VERSION,
           aiEnabled: true,
+          aiPolicy,
           healthUrl,
           runtimeFound: conn.runtimeFound,
           tokenConfigured: conn.clientToken.length >= 16,
@@ -1474,6 +1880,14 @@ async function cmdAccount(args = []) {
   }
 
   const conn = resolveGatewayConnection();
+  if (conn.invalidBaseUrlError) {
+    if (flagJson) {
+      console.error(JSON.stringify({ ok: false, error: conn.invalidBaseUrlError }, null, 2));
+    } else {
+      console.error(conn.invalidBaseUrlError);
+    }
+    process.exit(2);
+  }
   const authHeaders = conn.clientToken
     ? { Authorization: `Bearer ${conn.clientToken}` }
     : {};
@@ -1735,6 +2149,7 @@ function assertSafeAttachmentPath(filePath) {
     path.join(realHome, '.kube'),
     path.join(realHome, '.nidoai'),
     path.join(xdgConfig, 'ubuntu-nido'),
+    resolvePlatformDirs().configDir,
     '/etc/sudoers.d',
   ];
   for (const dir of stateDirCandidates()) {
@@ -1869,8 +2284,15 @@ const NOT_SIGNED_IN_AI_MESSAGE =
   'Chưa đăng nhập tài khoản AI hoặc chưa có nguồn AI sẵn sàng. Mở NidoHub (`nido-hub --onboarding` hoặc `nido-hub --page settings`) để đăng nhập Tài khoản Nido, Google/Gemini, ChatGPT, Claude hoặc cấu hình khóa API / Ollama.';
 
 async function ensureAiReadyForExecution(conn) {
-  if (!isAiEnabledByPolicy()) {
-    return { ready: false, message: AI_DISABLED_MESSAGE };
+  if (conn.invalidBaseUrlError) {
+    return { ready: false, message: conn.invalidBaseUrlError };
+  }
+  const st = evaluateAiPolicyState();
+  if (!st.enabled) {
+    const reasonMsg = st.remediation
+      ? `Chế độ AI đang TẮT (${st.reason}): ${st.remediation}`
+      : AI_DISABLED_MESSAGE;
+    return { ready: false, message: reasonMsg };
   }
   const signedInAgents = readSignedInAgentClis();
   const nidoAccount = readSanitizedNidoAccount();
@@ -1998,8 +2420,7 @@ function isHistoryEnabled(flagNoHistory = false) {
   if (flagNoHistory) return false;
   const envParsed = parseBoolFlagString(process.env.NIDOAGENT_HISTORY);
   if (envParsed !== null) return envParsed;
-  const xdgConfig = (process.env.XDG_CONFIG_HOME || '').trim() || path.join(os.homedir(), '.config');
-  const policyPath = path.join(xdgConfig, 'ubuntu-nido', 'ai-policy.json');
+  const policyPath = resolveUserPolicyPath();
   if (fs.existsSync(policyPath)) {
     try {
       const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
@@ -3154,6 +3575,10 @@ async function main() {
   }
   if (cmd === 'status' || cmd === 'doctor') {
     await cmdStatus();
+    return;
+  }
+  if (cmd === 'policy-state') {
+    console.log(JSON.stringify(evaluateAiPolicyState(), null, 2));
     return;
   }
   if (cmd === 'account') {

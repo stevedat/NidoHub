@@ -15,7 +15,8 @@
       "locale-sync"
     ],
     "osBridges": [
-      "/usr/libexec/ubuntu-nido/hylki-mcp-service"
+      "/usr/libexec/ubuntu-nido/hylki-mcp-service",
+      "/usr/bin/nido-mail"
     ],
     "upstreamRepo": "stevedat/hylki-releases"
   },
@@ -70,6 +71,7 @@
     "primary": {
       "type": "mcp-unix",
       "bin": "/usr/bin/hylki",
+      "cliBin": "/usr/bin/nido-mail",
       "mcpCommand": ["hylki", "--mcp"],
       "socket": "$XDG_RUNTIME_DIR/hylki/mcp.sock"
     },
