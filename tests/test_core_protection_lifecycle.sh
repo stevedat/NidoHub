@@ -115,7 +115,7 @@ printf 'nido-hub install\n' | dpkg --set-selections >/dev/null 2>&1 || dpkg -i "
 [ -x /usr/bin/nido-hub ] || { echo "FAIL: /usr/bin/nido-hub missing after blocked remove" >&2; exit 1; }
 
 # Verify nidobox vendor .deb conditional prerm guard directly under /etc/nido-release
-NIDOBOX_DEB="${VENDOR_DIR}/nidobox_1.5.17+nido3_${ARCH}.deb"
+NIDOBOX_DEB="${VENDOR_DIR}/nidobox_1.5.17+nido4_${ARCH}.deb"
 NIDOBOX_PRERM_TMP="$(mktemp -d /tmp/nidobox-prerm-check.XXXXXX)"
 dpkg-deb --control "$NIDOBOX_DEB" "$NIDOBOX_PRERM_TMP"
 if [ ! -f "${NIDOBOX_PRERM_TMP}/prerm" ]; then
