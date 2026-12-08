@@ -8,6 +8,7 @@
     "distribution": "upstream-release",
     "channels": [
       "cli-json",
+      "mcp-stdio",
       "uri-scheme"
     ],
     "hostCapabilities": [
