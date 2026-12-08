@@ -247,7 +247,17 @@ step_customize() {
   local pkg_dist="$SCRIPT_DIR/../packages/dist"
   local pkg_native="$SCRIPT_DIR/../packages/dist/native"
   local pkg_vendor="$SCRIPT_DIR/../packages/vendor"
-  if [ -x "$SCRIPT_DIR/../packages/build-all.sh" ]; then
+  if [ "${NIDO_SKIP_PACKAGE_BUILD:-0}" = "1" ]; then
+    compgen -G "${pkg_dist}/nido-desktop_*.deb" >/dev/null || {
+      error "NIDO_SKIP_PACKAGE_BUILD=1 set, but no prebuilt nido-desktop_*.deb found in ${pkg_dist}."
+      exit 1
+    }
+    compgen -G "${pkg_dist}/nidooffice-desktop_*.deb" >/dev/null || {
+      error "NIDO_SKIP_PACKAGE_BUILD=1 set, but no prebuilt nidooffice-desktop_*.deb found in ${pkg_dist}."
+      exit 1
+    }
+    info "  → Reusing prebuilt signed NidoOS .deb packages in ${pkg_dist} (NIDO_SKIP_PACKAGE_BUILD=1)."
+  elif [ -x "$SCRIPT_DIR/../packages/build-all.sh" ]; then
     info "  → Building Ubuntu-Nido .deb packages..."
     bash "$SCRIPT_DIR/../packages/build-all.sh"
   fi

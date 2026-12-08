@@ -178,10 +178,10 @@ apt-promote-snapshot:
 	$(MAKE) apt-check-expiry
 
 iso: assets packages
-	cd iso-builder && sudo TARGET_ARCH=amd64 UBUNTU_VERSION=$(UBUNTU_VERSION) NIDO_VERSION=$(NIDO_VERSION) ./build.sh
+	cd iso-builder && sudo TARGET_ARCH=amd64 UBUNTU_VERSION=$(UBUNTU_VERSION) NIDO_VERSION=$(NIDO_VERSION) NIDO_SKIP_PACKAGE_BUILD=1 ./build.sh
 
 iso-arm64: assets packages
-	cd iso-builder && sudo TARGET_ARCH=arm64 UBUNTU_VERSION=$(UBUNTU_VERSION) NIDO_VERSION=$(NIDO_VERSION) ./build.sh
+	cd iso-builder && sudo TARGET_ARCH=arm64 UBUNTU_VERSION=$(UBUNTU_VERSION) NIDO_VERSION=$(NIDO_VERSION) NIDO_SKIP_PACKAGE_BUILD=1 ./build.sh
 
 iso-arm64-fast:
 	UBUNTU_VERSION=$(UBUNTU_VERSION) NIDO_VERSION=$(NIDO_VERSION) bash iso-builder/scripts/local-arm64.sh --fast

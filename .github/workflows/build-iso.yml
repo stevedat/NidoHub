@@ -266,7 +266,10 @@ jobs:
                 gpg --batch --yes -u "$APT_GPG_KEY" --clearsign -o "apt-repo/dists/${suite}/InRelease" "$rel"
               fi
             done
-            echo "==> Signed apt-repo Release metadata & .deb integrity manifests with ${APT_GPG_KEY}."
+            python3 scripts/manage_apt_snapshot.py verify-snapshot \
+              --repo-dir apt-repo \
+              --keyring packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc
+            echo "==> Signed & verified apt-repo Release metadata & all .deb integrity manifests with ${APT_GPG_KEY}."
           fi
 
       - name: Cleanup ephemeral GPG signing keyring
@@ -282,10 +285,11 @@ jobs:
           cd iso-builder
           NIDO_VERSION="${{ needs.prepare.outputs.nido_version }}"
           export NIDO_INSTALLER_VI_DIR="${GITHUB_WORKSPACE}/iso-builder/work/installer-vi-bundle"
+          export NIDO_SKIP_PACKAGE_BUILD=1
           if [[ "${GITHUB_REF}" == refs/tags/v* || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            sudo -E NIDO_VERSION="$NIDO_VERSION" ./build.sh --release
+            sudo -E NIDO_VERSION="$NIDO_VERSION" NIDO_SKIP_PACKAGE_BUILD=1 ./build.sh --release
           else
-            sudo -E NIDO_VERSION="$NIDO_VERSION" ./build.sh
+            sudo -E NIDO_VERSION="$NIDO_VERSION" NIDO_SKIP_PACKAGE_BUILD=1 ./build.sh
           fi
 
       - name: Verify ISO Live Boot in QEMU
@@ -413,7 +417,8 @@ jobs:
             exit 1
           }
           KEYRING_GPG="$TMP_BOOT/ubuntu-nido.gpg"
-          gpg --dearmor < "$SQ_EXTRACT/etc/apt/keyrings/ubuntu-nido.asc" > "$KEYRING_GPG"
+          mkdir -m 700 "$TMP_BOOT/gnupg"
+          GNUPGHOME="$TMP_BOOT/gnupg" gpg --batch --no-tty --dearmor < "$SQ_EXTRACT/etc/apt/keyrings/ubuntu-nido.asc" > "$KEYRING_GPG"
           CORE_MF_PKGS=(
             nido-browser-companion
             nido-desktop
