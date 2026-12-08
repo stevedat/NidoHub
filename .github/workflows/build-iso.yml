@@ -102,6 +102,7 @@ jobs:
 
   build:
     needs: prepare
+    environment: release-signing
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -204,7 +205,24 @@ jobs:
             rm -rf "$GPG_DIR"
             exit 1
           fi
-          echo "Imported ephemeral GPG signing key matching ${EXPECTED_FPR}."
+          # Enforce least-privilege CI security: refuse unstripped primary [SC] secret keys.
+          # Upload ONLY a revocable, expiring [S] subkey exported via:
+          #   gpg --batch --armor --export-secret-subkeys <SUBKEY_FPR>!
+          SEC_COLONS="$(gpg --batch --no-tty --list-secret-keys --with-colons "$EXPECTED_FPR")"
+          if ! printf '%s\n' "$SEC_COLONS" | awk -F: '$1=="sec" { found=1; if ($15 != "#") exit 1 } END { if (!found) exit 1 }'; then
+            echo "ERROR: Refusing unstripped primary [SC] secret key in CI! Export subkey-only with 'gpg --export-secret-subkeys <SUBKEY_FPR>!' and keep primary key offline." >&2
+            gpgconf --homedir "$GPG_DIR" --kill gpg-agent >/dev/null 2>&1 || true
+            rm -rf "$GPG_DIR"
+            exit 1
+          fi
+          SUBKEY_INFO="$(printf '%s\n' "$SEC_COLONS" | awk -F: '$1=="ssb" && $12 ~ /s/ && $2 != "r" && $2 != "e" && $15 != "#" { print $5 " (exp=" $7 ")"; exit }')"
+          if [ -z "$SUBKEY_INFO" ]; then
+            echo "ERROR: Imported APT_GPG_PRIVATE_KEY has no active, non-expired signing [S] subkey secret." >&2
+            gpgconf --homedir "$GPG_DIR" --kill gpg-agent >/dev/null 2>&1 || true
+            rm -rf "$GPG_DIR"
+            exit 1
+          fi
+          echo "Imported ephemeral subkey-only GPG keyring (primary ${EXPECTED_FPR} stripped [sec#], active [S] subkey ${SUBKEY_INFO})."
           {
             echo "signing_enabled=true"
             echo "gpg_key=${EXPECTED_FPR}"

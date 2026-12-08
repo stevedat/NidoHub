@@ -4,6 +4,10 @@ UBUNTU_VERSION     ?= 26.04
 NIDO_VERSION       ?= 0.2.1
 DEB_VERSION_SUFFIX ?= +dev$(shell date -u +%Y%m%d%H%M)
 APT_GPG_KEY        ?= AC980631CB8BA9D2602A0990528AF2083F61DC2F
+# Force exact primary [SC] key (`!`) for local APT Release/InRelease signing so
+# pre-0.2.65 clients holding the original ubuntu-nido.asc never hit NO_PUBKEY
+# during CI signing-subkey rollout.
+APT_RELEASE_SIGN_KEY ?= $(APT_GPG_KEY)!
 APT_PAGES_PROJECT  ?= ubuntu-nido-apt
 APT_VALID_DAYS     ?= 90
 APT_PRIMARY_URL    ?= https://apt.nido-holdings.com
@@ -57,35 +61,35 @@ dev-apt:
 	DEB_VERSION_SUFFIX="$(DEB_VERSION_SUFFIX)" bash packages/build-all.sh
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
 	cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
-	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1; then \
+	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_RELEASE_SIGN_KEY)" >/dev/null 2>&1; then \
 		for suite in resolute noble; do \
 			rel="apt-repo/dists/$${suite}/Release"; \
-			gpg --batch --yes -u "$(APT_GPG_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
-			gpg --batch --yes -u "$(APT_GPG_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
+			gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
+			gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
 		done; \
-		echo "Signed apt-repo Release metadata with $(APT_GPG_KEY)."; \
+		echo "Signed apt-repo Release metadata with $(APT_RELEASE_SIGN_KEY)."; \
 	else \
-		echo "WARN: GPG secret key $(APT_GPG_KEY) not found; apt-repo left unsigned." >&2; \
+		echo "WARN: GPG secret key $(APT_RELEASE_SIGN_KEY) not found; apt-repo left unsigned." >&2; \
 	fi
 
 dev-apt-deploy: dev-apt
 	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
 
 release-apt:
-	@command -v gpg >/dev/null 2>&1 && gpg --batch --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1 || { \
-		echo "ERROR: GPG secret key $(APT_GPG_KEY) not found; refusing to build unsigned release APT repo." >&2; \
+	@command -v gpg >/dev/null 2>&1 && gpg --batch --list-secret-keys "$(APT_RELEASE_SIGN_KEY)" >/dev/null 2>&1 || { \
+		echo "ERROR: GPG secret key $(APT_RELEASE_SIGN_KEY) not found; refusing to build unsigned release APT repo." >&2; \
 		exit 1; \
 	}
-	NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash packages/build-all.sh
+	NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_RELEASE_SIGN_KEY)" DEB_VERSION_SUFFIX="" bash packages/build-all.sh
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
 	cp "$(APT_KEYRING_ASC)" apt-repo/ubuntu-nido.asc
 	@for suite in resolute noble; do \
 		rel="apt-repo/dists/$${suite}/Release"; \
-		gpg --batch --yes -u "$(APT_GPG_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
-		gpg --batch --yes -u "$(APT_GPG_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
+		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
+		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
 	done
 	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)"
-	@echo "Signed and verified clean release apt-repo Release metadata with $(APT_GPG_KEY)."
+	@echo "Signed and verified clean release apt-repo Release metadata with $(APT_RELEASE_SIGN_KEY)."
 
 release-apt-deploy: release-apt
 	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21
@@ -114,24 +118,24 @@ native-packages-arm64:
 	APT_GPG_KEY="$(APT_GPG_KEY)" bash scripts/native-build/build_native_debs.sh --arch arm64
 
 release-apt-native:
-	@command -v gpg >/dev/null 2>&1 && gpg --batch --list-secret-keys "$(APT_GPG_KEY)" >/dev/null 2>&1 || { \
-		echo "ERROR: GPG secret key $(APT_GPG_KEY) not found; refusing to build unsigned native release APT repo." >&2; \
+	@command -v gpg >/dev/null 2>&1 && gpg --batch --list-secret-keys "$(APT_RELEASE_SIGN_KEY)" >/dev/null 2>&1 || { \
+		echo "ERROR: GPG secret key $(APT_RELEASE_SIGN_KEY) not found; refusing to build unsigned native release APT repo." >&2; \
 		exit 1; \
 	}
-	NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash packages/build-all.sh
+	NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_RELEASE_SIGN_KEY)" DEB_VERSION_SUFFIX="" bash packages/build-all.sh
 	@if [ ! -f packages/dist/native/nidoai-gateway_0.2.12_arm64.deb ] || [ ! -f packages/dist/native/nidoai-gateway_0.2.12_amd64.deb ] || [ ! -f packages/dist/native/nido-hub_0.3.18_arm64.deb ] || [ ! -f packages/dist/native/nido-hub_0.3.18_amd64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.15_arm64.deb ] || [ ! -f packages/dist/native/nidoagent-cli_0.2.15_amd64.deb ] || [ ! -f packages/dist/native/nido-fleet-agent_0.1.5_arm64.deb ] || [ ! -f packages/dist/native/nido-fleet-agent_0.1.5_amd64.deb ] || [ ! -f packages/dist/native/nido-desktop-settings_0.2.65_arm64.deb ] || [ ! -f packages/dist/native/nido-desktop-settings_0.2.65_amd64.deb ] || [ ! -f packages/dist/native/nidooffice-cli_0.2.4_arm64.deb ] || [ ! -f packages/dist/native/nidooffice-cli_0.2.4_amd64.deb ]; then \
-		NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_GPG_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
+		NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_RELEASE_SIGN_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
 	fi
 	python3 scripts/audit_closed_source.py --native-dir packages/dist/native
 	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
 	cp "$(APT_KEYRING_ASC)" apt-repo/ubuntu-nido.asc
 	@for suite in resolute noble; do \
 		rel="apt-repo/dists/$${suite}/Release"; \
-		gpg --batch --yes -u "$(APT_GPG_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
-		gpg --batch --yes -u "$(APT_GPG_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
+		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
+		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
 	done
 	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)"
-	@echo "Signed and verified Stage 2 native release apt-repo Release metadata with $(APT_GPG_KEY)."
+	@echo "Signed and verified Stage 2 native release apt-repo Release metadata with $(APT_RELEASE_SIGN_KEY)."
 
 release-apt-native-deploy: release-apt-native
 	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21
@@ -148,7 +152,7 @@ apt-renew-metadata:
 	}
 	python3 scripts/manage_apt_snapshot.py renew-metadata \
 		--repo-dir "$(APT_SNAPSHOT_DIR)" \
-		--gpg-key "$(APT_GPG_KEY)" \
+		--gpg-key "$(APT_RELEASE_SIGN_KEY)" \
 		--keyring "$(APT_KEYRING_ASC)" \
 		--valid-days "$(APT_VALID_DAYS)"
 	python3 scripts/manage_apt_snapshot.py verify-snapshot \
