@@ -53,6 +53,7 @@ GRAMMAR_PROFILE="classic"
 SMART_BILINGUAL="true"
 MODERN_ORTHOGRAPHY="true"
 QUICK_TELEX="false"
+EXTENDED_TELEX_W="false"
 RELAXED_CODA="false"
 MACRO_ENABLED="false"
 DEVELOPER_MODE="false"
@@ -121,6 +122,12 @@ load_config() {
                 case "${val}" in
                     true|True|TRUE|1) QUICK_TELEX="true" ;;
                     *) QUICK_TELEX="false" ;;
+                esac
+                ;;
+            EXTENDED_TELEX_W)
+                case "${val}" in
+                    true|True|TRUE|1) EXTENDED_TELEX_W="true" ;;
+                    *) EXTENDED_TELEX_W="false" ;;
                 esac
                 ;;
             RELAXED_CODA)
@@ -234,7 +241,8 @@ merge_save_config_env() {
             "${ENABLED_LANGUAGES}" \
             "${LATIN_AUTO_ACCENT}" \
             "${NIDO_BS_BACKEND}" \
-            "${NIDO_BS_DELAY_US}" <<'MERGE_PYEOF'
+            "${NIDO_BS_DELAY_US}" \
+            "${EXTENDED_TELEX_W}" <<'MERGE_PYEOF'
 import os, sys, tempfile
 
 cfg_path = sys.argv[1]
@@ -244,6 +252,7 @@ ordered_keys = [
     ("SMART_BILINGUAL", sys.argv[4]),
     ("MODERN_ORTHOGRAPHY", sys.argv[5]),
     ("QUICK_TELEX", sys.argv[6]),
+    ("EXTENDED_TELEX_W", sys.argv[18] if len(sys.argv) > 18 else "false"),
     ("RELAXED_CODA", sys.argv[7]),
     ("MACRO_ENABLED", sys.argv[8]),
     ("DEVELOPER_MODE", sys.argv[9]),
@@ -304,7 +313,7 @@ MERGE_PYEOF
         (
             umask 077
             if [ -f "${CONFIG_FILE}" ]; then
-                grep -v -E '^[[:space:]]*(INPUT_METHOD|GRAMMAR_PROFILE|SMART_BILINGUAL|MODERN_ORTHOGRAPHY|QUICK_TELEX|RELAXED_CODA|MACRO_ENABLED|DEVELOPER_MODE|PREEDIT_UNDERLINE|AUTOSTART|UI_LANGUAGE|TYPING_LANGUAGE|ENABLED_LANGUAGES|LATIN_AUTO_ACCENT|DIRECT_BS_BACKEND|DIRECT_BS_DELAY_US|NIDO_BS_BACKEND|NIDO_BS_DELAY_US)[[:space:]]*=' "${CONFIG_FILE}" > "${TMP_ENV}" 2>/dev/null || : > "${TMP_ENV}"
+                grep -v -E '^[[:space:]]*(INPUT_METHOD|GRAMMAR_PROFILE|SMART_BILINGUAL|MODERN_ORTHOGRAPHY|QUICK_TELEX|EXTENDED_TELEX_W|RELAXED_CODA|MACRO_ENABLED|DEVELOPER_MODE|PREEDIT_UNDERLINE|AUTOSTART|UI_LANGUAGE|TYPING_LANGUAGE|ENABLED_LANGUAGES|LATIN_AUTO_ACCENT|DIRECT_BS_BACKEND|DIRECT_BS_DELAY_US|NIDO_BS_BACKEND|NIDO_BS_DELAY_US)[[:space:]]*=' "${CONFIG_FILE}" > "${TMP_ENV}" 2>/dev/null || : > "${TMP_ENV}"
             else
                 : > "${TMP_ENV}"
             fi
@@ -314,6 +323,7 @@ GRAMMAR_PROFILE="${GRAMMAR_PROFILE}"
 SMART_BILINGUAL="${SMART_BILINGUAL}"
 MODERN_ORTHOGRAPHY="${MODERN_ORTHOGRAPHY}"
 QUICK_TELEX="${QUICK_TELEX}"
+EXTENDED_TELEX_W="${EXTENDED_TELEX_W}"
 RELAXED_CODA="${RELAXED_CODA}"
 MACRO_ENABLED="${MACRO_ENABLED}"
 DEVELOPER_MODE="${DEVELOPER_MODE}"
@@ -391,6 +401,8 @@ write_fcitx5_addon_config() {
     [ "${MODERN_ORTHOGRAPHY}" = "false" ] && FCITX_MOD="False"
     FCITX_QT="False"
     [ "${QUICK_TELEX}" = "true" ] && FCITX_QT="True"
+    FCITX_ETW="False"
+    [ "${EXTENDED_TELEX_W}" = "true" ] && FCITX_ETW="True"
     FCITX_RC="False"
     [ "${RELAXED_CODA}" = "true" ] && FCITX_RC="True"
     FCITX_MC="True"
@@ -413,6 +425,8 @@ SmartBilingual=${FCITX_SB}
 ModernOrthography=${FCITX_MOD}
 # Gõ tắt phụ âm đầu (Quick Telex: cc=ch, gg=gi, kk=kh...)
 QuickTelex=${FCITX_QT}
+# Telex mở rộng (w -> ư sau phụ âm hợp lệ gồm cả đ)
+ExtendedTelexW=${FCITX_ETW}
 # Gõ tắt phụ âm cuối (Relaxed Coda: -g=-ng, -h=-nh, -k=-ch)
 RelaxedCoda=${FCITX_RC}
 # Bảng gõ tắt thông minh (Macro Expansion)
@@ -854,11 +868,12 @@ repair_and_sync_gnome_sources() {
     TARGET_ENGINE_ID="${1:-vielotus}"
     REPAIR_ONLY="${2:-0}"
     FORCE_REBIND="${3:-0}"
+    SET_DEFAULT="${4:-0}"
     if ! command -v gsettings >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
         return 0
     fi
-    python3 - "${TARGET_ENGINE_ID}" "${REPAIR_ONLY}" "${FORCE_REBIND}" <<'PYEOF' 2>/dev/null || true
-import ast, glob, os, subprocess, sys, time
+    python3 - "${TARGET_ENGINE_ID}" "${REPAIR_ONLY}" "${FORCE_REBIND}" "${SET_DEFAULT}" <<'PYEOF'
+import ast, glob, os, re, shutil, subprocess, sys, time
 use_nido = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
 telex_id = "nido-vielotus" if use_nido else "vielotus"
 vni_id = "nido-vielotus-vni" if use_nido else "vielotus-vni"
@@ -870,6 +885,107 @@ else:
     engine_id = raw_engine_id
 repair_only = sys.argv[2] == "1"
 force_rebind = sys.argv[3] == "1"
+set_default = len(sys.argv) > 4 and sys.argv[4] == "1"
+
+SCHEMA = "org.gnome.desktop.input-sources"
+desk_env = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " " + os.environ.get("DESKTOP_SESSION", "")).lower()
+is_gnome_session = ("gnome" in desk_env) or ("ubuntu" in desk_env)
+
+def fail(msg):
+    sys.stderr.write(f"Error: {msg}\n")
+    sys.exit(1)
+
+def get_raw(key):
+    try:
+        res = subprocess.run(
+            ["gsettings", "get", SCHEMA, key],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return res.returncode, res.stdout.strip(), res.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, "", str(exc)
+
+def parse_sources_strict(raw):
+    if raw is None:
+        return False, None
+    s = raw.strip()
+    if s in ("[]", "@a(ss) []"):
+        return True, []
+    if not s:
+        return False, None
+    if s.startswith("@a(ss) "):
+        s = s[len("@a(ss) "):].strip()
+    if not s:
+        return False, None
+    try:
+        parsed = ast.literal_eval(s)
+    except Exception:
+        return False, None
+    if not isinstance(parsed, list):
+        return False, None
+    out = []
+    for item in parsed:
+        if not (
+            isinstance(item, tuple)
+            and len(item) == 2
+            and isinstance(item[0], str)
+            and isinstance(item[1], str)
+        ):
+            return False, None
+        out.append((item[0], item[1]))
+    return True, out
+
+def esc_gv(val):
+    return val.replace("\\", "\\\\").replace("'", "\\'")
+
+def fmt_sources(lst):
+    if not lst:
+        return "@a(ss) []"
+    return "[" + ", ".join(f"('{esc_gv(k)}', '{esc_gv(v)}')" for k, v in lst) + "]"
+
+def try_set_gsettings(key, val):
+    try:
+        res = subprocess.run(
+            ["gsettings", "set", SCHEMA, key, val],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return res.returncode, res.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, str(exc)
+
+def set_gsettings(key, val, rollback_sources=None):
+    rc, err = try_set_gsettings(key, val)
+    if rc != 0:
+        rb_note = ""
+        if rollback_sources is not None:
+            rb_rc, rb_err = try_set_gsettings("sources", fmt_sources(rollback_sources))
+            if rb_rc == 0:
+                rb_note = " (rolled back sources)"
+            else:
+                rb_detail = f": {rb_err}" if rb_err else ""
+                rb_note = f" (rollback failed rc={rb_rc}{rb_detail})"
+        detail = f": {err}" if err else ""
+        fail(f"gsettings set {SCHEMA} {key} failed (rc={rc}){detail}{rb_note}.")
+
+src_rc, src_raw, src_err = get_raw("sources")
+if src_rc != 0:
+    if is_gnome_session:
+        detail = f": {src_err}" if src_err else ""
+        fail(f"failed to read GNOME input sources via gsettings (rc={src_rc}){detail} — leaving input sources unchanged.")
+    sys.exit(0)
+
+src_ok, sources = parse_sources_strict(src_raw)
+if not src_ok:
+    fail(f"failed to parse GNOME input sources value {src_raw!r} — leaving input sources unchanged.")
+
+mru_rc, orig_mru_raw, mru_err = get_raw("mru-sources")
+mru_ok, mru = parse_sources_strict(orig_mru_raw) if mru_rc == 0 else (False, None)
+cur_rc, orig_current_raw, cur_err = get_raw("current")
+cur_valid = (cur_rc == 0 and bool(re.fullmatch(r"uint32 \d+", orig_current_raw)))
 
 # Ensure user IBus component cache has the latest '🇻🇳T' / '🇻🇳V' symbols
 ibus_cache_dir = os.path.expanduser("~/.cache/ibus/bus")
@@ -884,44 +1000,22 @@ if os.path.isdir(ibus_cache_dir):
                 cache_refreshed = True
         except Exception:
             pass
-if cache_refreshed:
+if cache_refreshed and shutil.which("ibus"):
     subprocess.call(["ibus", "write-cache"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-def get_sources_list(key):
-    try:
-        raw = subprocess.check_output(
-            ["gsettings", "get", "org.gnome.desktop.input-sources", key],
-            stderr=subprocess.DEVNULL
-        ).decode().strip()
-        if raw.startswith("@a(ss) "):
-            raw = raw[len("@a(ss) "):]
-        return list(ast.literal_eval(raw)) if raw else []
-    except Exception:
-        return []
-
-def fmt_sources(lst):
-    return "[" + ", ".join(f"('{k}', '{v}')" for k, v in lst) + "]"
-
-def set_gsettings(key, val):
-    subprocess.call(
-        ["gsettings", "set", "org.gnome.desktop.input-sources", key, val],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-sources = get_sources_list("sources")
+target_tuple = ("ibus", engine_id)
 vl_indices = [i for i, s in enumerate(sources) if s[0] == "ibus" and s[1] in all_vl_ids]
+new_sources = list(sources)
+
 if not vl_indices:
     if repair_only:
         sys.exit(0)
-    desk_env = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " " + os.environ.get("DESKTOP_SESSION", "")).lower()
-    if not sources and "gnome" not in desk_env and "ubuntu" not in desk_env:
+    if not sources and not is_gnome_session:
         sys.exit(0)
-    new_sources = list(sources) if sources else [("xkb", "us")]
-    new_sources.append(("ibus", engine_id))
-    vl_indices = [len(new_sources) - 1]
+    if not new_sources:
+        new_sources = [("xkb", "us")]
+    new_sources.append(target_tuple)
 else:
-    new_sources = list(sources)
     if len(vl_indices) >= 2:
         # Auto-repair duplicate entries so entry #1 is Telex and entry #2 is VNI (preserving NidoOS zero-underline IDs)
         repaired = []
@@ -939,27 +1033,65 @@ else:
         new_sources = repaired
     elif len(vl_indices) == 1:
         idx = vl_indices[0]
-        if not repair_only:
-            new_sources[idx] = ("ibus", engine_id)
-        elif use_nido and sources[idx][1] in ("vielotus", "vielotus-vni"):
+        if use_nido and sources[idx][1] in ("vielotus", "vielotus-vni"):
             new_sources[idx] = ("ibus", vni_id if "vni" in sources[idx][1] else telex_id)
+        if not repair_only and target_tuple not in new_sources:
+            new_sources[idx] = target_tuple
 
-if repair_only:
-    if new_sources != sources:
-        set_gsettings("sources", fmt_sources(new_sources))
-    elif (cache_refreshed or force_rebind) and vl_indices:
-        without_vl = [s for s in new_sources if not (s[0] == "ibus" and s[1] in all_vl_ids)]
-        if not without_vl:
-            without_vl = [("xkb", "us")]
-        set_gsettings("sources", fmt_sources(without_vl))
-        time.sleep(0.15)
+need_rebind_toggle = bool(vl_indices and (force_rebind or cache_refreshed))
+
+def ensure_active_state_readable_for_restore():
+    if mru_rc == 0 and not mru_ok:
+        fail(f"failed to parse GNOME mru-sources value {orig_mru_raw!r} before rebind — leaving input sources unchanged.")
+    if mru_rc != 0 and "no such key" not in mru_err.lower():
+        detail = f": {mru_err}" if mru_err else ""
+        fail(f"failed to read GNOME mru-sources before rebind (rc={mru_rc}){detail} — leaving input sources unchanged.")
+    if cur_rc == 0 and not cur_valid:
+        fail(f"failed to parse GNOME current input source value {orig_current_raw!r} before rebind — leaving input sources unchanged.")
+    if cur_rc != 0 and "no such key" not in cur_err.lower():
+        detail = f": {cur_err}" if cur_err else ""
+        fail(f"failed to read GNOME current input source before rebind (rc={cur_rc}){detail} — leaving input sources unchanged.")
+
+def restore_active_state():
+    errors = []
+    if mru_ok:
+        rc, err = try_set_gsettings("mru-sources", fmt_sources(mru))
+        if rc != 0:
+            detail = f": {err}" if err else ""
+            errors.append(f"mru-sources (rc={rc}){detail}")
+    if cur_valid:
+        rc, err = try_set_gsettings("current", orig_current_raw)
+        if rc != 0:
+            detail = f": {err}" if err else ""
+            errors.append(f"current (rc={rc}){detail}")
+    if errors:
+        fail(
+            f"rebound {SCHEMA} sources, but best-effort active-state restore failed for "
+            + "; ".join(errors)
+            + "."
+        )
+
+def rebind_sources_list():
+    without_vl = [s for s in new_sources if not (s[0] == "ibus" and s[1] in all_vl_ids)]
+    if not without_vl:
+        without_vl = [("xkb", "us")]
+    set_gsettings("sources", fmt_sources(without_vl))
+    time.sleep(0.15)
+    set_gsettings("sources", fmt_sources(new_sources), rollback_sources=sources)
+
+if repair_only or not set_default:
+    if need_rebind_toggle:
+        ensure_active_state_readable_for_restore()
+        rebind_sources_list()
+        restore_active_state()
+    elif new_sources != sources:
         set_gsettings("sources", fmt_sources(new_sources))
     sys.exit(0)
 
-# Update mru-sources so ('ibus', engine_id) is the top-priority active input source
-mru = get_sources_list("mru-sources")
-target_tuple = ("ibus", engine_id)
-base_for_mru = mru if mru else new_sources
+# --set-default: promote ('ibus', engine_id) to active/top MRU
+if mru_rc == 0 and not mru_ok:
+    fail(f"failed to parse GNOME mru-sources value {orig_mru_raw!r} — leaving input sources unchanged.")
+base_for_mru = mru if (mru_ok and mru) else new_sources
 new_mru = [target_tuple]
 for s in base_for_mru:
     if s != target_tuple and s in new_sources and s not in new_mru:
@@ -968,33 +1100,19 @@ for s in new_sources:
     if s not in new_mru:
         new_mru.append(s)
 
-if force_rebind and vl_indices:
-    # Force GNOME Shell & gnome-control-center to drop stale raw IDs and re-resolve IBusEngineDesc
-    without_vl = [s for s in new_sources if not (s[0] == "ibus" and s[1] in all_vl_ids)]
-    if not without_vl:
-        without_vl = [("xkb", "us")]
-    set_gsettings("sources", fmt_sources(without_vl))
-    time.sleep(0.15)
+if need_rebind_toggle:
+    rebind_sources_list()
+elif new_sources != sources:
     set_gsettings("sources", fmt_sources(new_sources))
-    set_gsettings("mru-sources", fmt_sources(new_mru))
-    if target_tuple in new_sources:
-        set_gsettings("current", f"uint32 {new_sources.index(target_tuple)}")
-    sys.exit(0)
-
-set_gsettings("mru-sources", fmt_sources(new_mru))
-
-if target_tuple in new_sources:
-    target_idx = new_sources.index(target_tuple)
-    set_gsettings("current", f"uint32 {target_idx}")
-
-if new_sources != sources:
-    set_gsettings("sources", fmt_sources(new_sources))
-elif len(vl_indices) >= 2 and (not mru or mru[0] != target_tuple):
-    # Trigger GNOME Shell _inputSourcesChanged to activate new_mru[0] while keeping both Telex & VNI
+elif len(vl_indices) >= 2 and (not mru_ok or not mru or mru[0] != target_tuple):
     temp_sources = [s for s in new_sources if not (s[0] == "ibus" and s[1] in all_vl_ids and s != target_tuple)]
     set_gsettings("sources", fmt_sources(temp_sources))
-    set_gsettings("mru-sources", fmt_sources(new_mru))
-    set_gsettings("sources", fmt_sources(new_sources))
+    set_gsettings("mru-sources", fmt_sources(new_mru), rollback_sources=sources)
+    set_gsettings("sources", fmt_sources(new_sources), rollback_sources=sources)
+
+set_gsettings("mru-sources", fmt_sources(new_mru))
+if target_tuple in new_sources:
+    set_gsettings("current", f"uint32 {new_sources.index(target_tuple)}")
 PYEOF
 }
 
@@ -1055,7 +1173,7 @@ save_and_apply() {
     fi
 
     # 3. Register / sync GNOME Input Sources when explicitly requested
-    repair_and_sync_gnome_sources "${ENGINE_ID}" "0" "${REBIND_FLAG}"
+    repair_and_sync_gnome_sources "${ENGINE_ID}" "0" "${REBIND_FLAG}" "${SET_DEFAULT_ARG}" || return $?
 
     # 4. Switch active IBus engine only if explicitly requested and ibus-daemon is running
     if [ "${SWITCH_NOW_ARG}" = "1" ] && command -v ibus >/dev/null 2>&1; then
@@ -1667,7 +1785,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.12"
+NIDO_BRIDGE_VERSION = "0.2.16"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -1675,6 +1793,7 @@ CANONICAL_KEYS = (
     "SMART_BILINGUAL",
     "MODERN_ORTHOGRAPHY",
     "QUICK_TELEX",
+    "EXTENDED_TELEX_W",
     "RELAXED_CODA",
     "MACRO_ENABLED",
     "DEVELOPER_MODE",
@@ -1887,6 +2006,7 @@ def reload_cfg_from_disk():
         "SMART_BILINGUAL": "true",
         "MODERN_ORTHOGRAPHY": "true",
         "QUICK_TELEX": "false",
+        "EXTENDED_TELEX_W": "false",
         "RELAXED_CODA": "false",
         "MACRO_ENABLED": "false",
         "DEVELOPER_MODE": "false",
@@ -1926,6 +2046,7 @@ def reload_cfg_from_disk():
         ("SMART_BILINGUAL", "true"),
         ("MODERN_ORTHOGRAPHY", "true"),
         ("QUICK_TELEX", "false"),
+        ("EXTENDED_TELEX_W", "false"),
         ("RELAXED_CODA", "false"),
         ("MACRO_ENABLED", "false"),
         ("DEVELOPER_MODE", "false"),
@@ -3712,24 +3833,29 @@ def on_toggle_dev(*_):
 btn_tile2.connect("clicked", on_toggle_dev)
 refresh_tile2()
 
-# Tile 3: Tốc gõ phụ âm (2 clean chips: Đầu (cc/gg/qq) & Cuối (-g/-h/-k))
+# Tile 3: Tốc gõ phụ âm & Telex mở rộng (3 clean chips)
 tile3 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
 t3_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 t3_chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 t3_chips.set_homogeneous(True)
-chk_qt = Gtk.ToggleButton(label=tr("Đầu (cc/gg/qq)", "Initial (cc/gg/qq)"))
+chk_qt = Gtk.ToggleButton(label=tr("Đầu (cc/gg)", "Initial (cc/gg)"))
 chk_qt.get_style_context().add_class("bento-chip")
 chk_qt.set_active(cfg["QUICK_TELEX"] == "true")
-chk_rc = Gtk.ToggleButton(label=tr("Cuối (-g/-h/-k)", "Final (-g/-h/-k)"))
+chk_etw = Gtk.ToggleButton(label=tr("Telex w→ư", "Ext. w→ư"))
+chk_etw.set_tooltip_text(tr("Telex mở rộng: gõ w → ư sau phụ âm hợp lệ (gồm cả đ, vd ddwocj → được)", "Extended Telex: w → ư after valid consonant onsets (incl. đ, e.g. ddwocj → được)"))
+chk_etw.get_style_context().add_class("bento-chip")
+chk_etw.set_active(cfg["EXTENDED_TELEX_W"] == "true")
+chk_rc = Gtk.ToggleButton(label=tr("Cuối (-g/-h)", "Final (-g/-h)"))
 chk_rc.get_style_context().add_class("bento-chip")
 chk_rc.set_active(cfg["RELAXED_CODA"] == "true")
 t3_chips.pack_start(chk_qt, True, True, 0)
+t3_chips.pack_start(chk_etw, True, True, 0)
 t3_chips.pack_start(chk_rc, True, True, 0)
 tile3.pack_start(t3_top, False, False, 0)
 tile3.pack_start(t3_chips, False, False, 0)
 
 def refresh_tile3_chrome():
-    any_on = chk_qt.get_active() or chk_rc.get_active()
+    any_on = chk_qt.get_active() or chk_etw.get_active() or chk_rc.get_active()
     ctx = tile3.get_style_context()
     ctx.remove_class("bento-card")
     ctx.remove_class("bento-card-orange")
@@ -3744,14 +3870,23 @@ def refresh_tile3_chrome():
     tl.set_markup(f"<span size='9600' weight='bold' foreground='{P['fg_primary']}'>{tr('Tốc gõ phụ âm', 'Quick Consonants')}</span>")
     tl.set_xalign(0)
     t3_top.pack_start(tl, True, True, 0)
-    chk_qt.set_label(tr("Đầu (cc/gg/qq)", "Initial (cc/gg/qq)"))
-    chk_rc.set_label(tr("Cuối (-g/-h/-k)", "Final (-g/-h/-k)"))
+    chk_qt.set_label(tr("Đầu (cc/gg)", "Initial (cc/gg)"))
+    chk_etw.set_label(tr("Telex w→ư", "Ext. w→ư"))
+    chk_etw.set_tooltip_text(tr("Telex mở rộng: gõ w → ư sau phụ âm hợp lệ (gồm cả đ, vd ddwocj → được)", "Extended Telex: w → ư after valid consonant onsets (incl. đ, e.g. ddwocj → được)"))
+    chk_rc.set_label(tr("Cuối (-g/-h)", "Final (-g/-h)"))
     tile3.show_all()
 
 def on_qt_toggled(btn):
     if _syncing_from_disk:
         return
     cfg["QUICK_TELEX"] = "true" if btn.get_active() else "false"
+    refresh_tile3_chrome()
+    save_current_config()
+
+def on_etw_toggled(btn):
+    if _syncing_from_disk:
+        return
+    cfg["EXTENDED_TELEX_W"] = "true" if btn.get_active() else "false"
     refresh_tile3_chrome()
     save_current_config()
 
@@ -3763,6 +3898,7 @@ def on_rc_toggled(btn):
     save_current_config()
 
 chk_qt.connect("toggled", on_qt_toggled)
+chk_etw.connect("toggled", on_etw_toggled)
 chk_rc.connect("toggled", on_rc_toggled)
 refresh_tile3_chrome()
 
@@ -4952,7 +5088,7 @@ def open_feedback_sheet(*_, auto_close=False):
             f"- **Chính tả chuẩn mới (oà, uý):** `{on_s if cfg['MODERN_ORTHOGRAPHY'] == 'true' else off_s}`",
             f"- **Bảng gõ tắt (Macros):** `{on_s if cfg['MACRO_ENABLED'] == 'true' else off_s}` (`{len(macros_data)}` items)",
             f"- **Chế độ Code (Developer Mode):** `{on_s if cfg['DEVELOPER_MODE'] == 'true' else off_s}`",
-            f"- **Tốc gõ phụ âm (QuickTelex / RelaxedCoda):** `{cfg['QUICK_TELEX']} / {cfg['RELAXED_CODA']}`",
+            f"- **Tốc gõ (QuickTelex / ExtendedTelexW / RelaxedCoda):** `{cfg['QUICK_TELEX']} / {cfg['EXTENDED_TELEX_W']} / {cfg['RELAXED_CODA']}`",
             f"- **Cầu nối NidoOS Không gạch chân:** `{'nido-ime-bridge v' + NIDO_BRIDGE_VERSION + ' (backend=' + cfg.get('NIDO_BS_BACKEND', 'auto') + ', delay=' + cfg.get('NIDO_BS_DELAY_US', '22000') + 'us)' if NIDO_BRIDGE_ACTIVE else 'Không dùng (upstream)'}`",
             f"- **Hiện gạch chân Preedit:** `{off_s + ' (0% trên NidoOS)' if NIDO_BRIDGE_ACTIVE else (on_s if cfg['PREEDIT_UNDERLINE'] == 'true' else off_s)}`",
             f"- **Trạng thái Daemon Linux:** `{st_t} — {st_s}`",
@@ -5371,6 +5507,7 @@ def _on_remote_activate(_app):
         _syncing_from_disk = True
         reload_cfg_from_disk()
         chk_qt.set_active(cfg["QUICK_TELEX"] == "true")
+        chk_etw.set_active(cfg["EXTENDED_TELEX_W"] == "true")
         chk_rc.set_active(cfg["RELAXED_CODA"] == "true")
         refresh_all_ui_strings()
     except Exception:
@@ -5480,7 +5617,7 @@ case "${1:-}" in
         load_config
         SET_DEF="0"
         [ "${2:-}" = "--set-default" ] && SET_DEF="1"
-        save_and_apply "${INPUT_METHOD}" "1" "1" "${SET_DEF}" "1"
+        save_and_apply "${INPUT_METHOD}" "1" "1" "${SET_DEF}" "${SET_DEF}" || exit $?
         if vl_cli_is_en; then
             echo "✅ Enabled SenBoard IME (${INPUT_METHOD})."
             echo "ℹ Ubuntu/GNOME (Wayland) note: if '🇻🇳T' is missing in the top bar or Settings shows 'vielotus', Log Out & Log Back In once."
@@ -5518,22 +5655,28 @@ case "${1:-}" in
             _repair_eng="nido-vielotus"
             [ "${INPUT_METHOD}" = "vni" ] && _repair_eng="nido-vielotus-vni"
         fi
-        repair_and_sync_gnome_sources "${_repair_eng}" "1" "${IBUS_WAS_RELOADED:-0}"
+        repair_and_sync_gnome_sources "${_repair_eng}" "1" "${IBUS_WAS_RELOADED:-0}" "0" || exit $?
         exit 0
         ;;
     --doctor)
         load_config
+        DOC_RC=0
         if [ "${2:-}" = "--fix" ]; then
-            save_and_apply "${INPUT_METHOD}" "1" "1" "0" "1"
+            DOC_SET_DEF="0"
+            [ "${3:-}" = "--set-default" ] && DOC_SET_DEF="1"
             _fix_eng="vielotus"
             if has_nido_ime_bridge; then
                 _fix_eng="nido-vielotus"
                 [ "${INPUT_METHOD}" = "vni" ] && _fix_eng="nido-vielotus-vni"
             fi
-            repair_and_sync_gnome_sources "${_fix_eng}" "1" "1"
+            if save_and_apply "${INPUT_METHOD}" "1" "1" "${DOC_SET_DEF}" "${DOC_SET_DEF}"; then
+                repair_and_sync_gnome_sources "${_fix_eng}" "1" "1" "${DOC_SET_DEF}" || DOC_RC=$?
+            else
+                DOC_RC=$?
+            fi
         fi
         run_doctor
-        exit 0
+        exit "${DOC_RC}"
         ;;
     --login-start)
         load_config
@@ -5563,6 +5706,7 @@ case "${1:-}" in
         echo "SMART_BILINGUAL=${SMART_BILINGUAL}"
         echo "MODERN_ORTHOGRAPHY=${MODERN_ORTHOGRAPHY}"
         echo "QUICK_TELEX=${QUICK_TELEX}"
+        echo "EXTENDED_TELEX_W=${EXTENDED_TELEX_W}"
         echo "RELAXED_CODA=${RELAXED_CODA}"
         echo "MACRO_ENABLED=${MACRO_ENABLED}"
         echo "DEVELOPER_MODE=${DEVELOPER_MODE}"
@@ -5984,7 +6128,7 @@ from tkinter import ttk
 
 config_path = sys.argv[1]
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.12"
+NIDO_BRIDGE_VERSION = "0.2.16"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -5992,6 +6136,7 @@ CANONICAL_KEYS = (
     "SMART_BILINGUAL",
     "MODERN_ORTHOGRAPHY",
     "QUICK_TELEX",
+    "EXTENDED_TELEX_W",
     "RELAXED_CODA",
     "MACRO_ENABLED",
     "DEVELOPER_MODE",
@@ -6010,6 +6155,7 @@ cfg = {
     "SMART_BILINGUAL": "true",
     "MODERN_ORTHOGRAPHY": "true",
     "QUICK_TELEX": "false",
+    "EXTENDED_TELEX_W": "false",
     "RELAXED_CODA": "false",
     "MACRO_ENABLED": "false",
     "DEVELOPER_MODE": "false",
@@ -6053,12 +6199,13 @@ def tr(vi_text, en_text):
     return en_text if _tk_is_english() else vi_text
 
 root = tk.Tk()
-root.title(tr("SenBoard (VieLotusIM v2.0.11) — Cài đặt", "SenBoard (VieLotusIM v2.0.11) — Settings"))
-root.geometry("460x350")
+root.title(tr("SenBoard (VieLotusIM v2.0.13) — Cài đặt", "SenBoard (VieLotusIM v2.0.13) — Settings"))
+root.geometry("460x380")
 root.resizable(False, False)
 
 im_var = tk.StringVar(value="vni" if cfg.get("INPUT_METHOD", "").lower() == "vni" else "telex")
 qt_var = tk.BooleanVar(value=cfg.get("QUICK_TELEX", "false").lower() == "true")
+etw_var = tk.BooleanVar(value=cfg.get("EXTENDED_TELEX_W", "false").lower() == "true")
 rc_var = tk.BooleanVar(value=cfg.get("RELAXED_CODA", "false").lower() == "true")
 mc_var = tk.BooleanVar(value=cfg.get("MACRO_ENABLED", "false").lower() == "true")
 dv_var = tk.BooleanVar(value=cfg.get("DEVELOPER_MODE", "false").lower() == "true")
@@ -6088,6 +6235,7 @@ def sync_tk_autostart(enabled, settings_bin):
 def apply_changes(*_):
     cfg["INPUT_METHOD"] = im_var.get()
     cfg["QUICK_TELEX"] = "true" if qt_var.get() else "false"
+    cfg["EXTENDED_TELEX_W"] = "true" if etw_var.get() else "false"
     cfg["RELAXED_CODA"] = "true" if rc_var.get() else "false"
     cfg["MACRO_ENABLED"] = "true" if mc_var.get() else "false"
     cfg["DEVELOPER_MODE"] = "true" if dv_var.get() else "false"
@@ -6134,6 +6282,7 @@ ttk.Radiobutton(frm, text=tr("Telex Tự Do (s f r x j w — vieetj → việt)"
 ttk.Radiobutton(frm, text=tr("VNI Chuẩn (phím số 1–9 — vie65t → việt)", "VNI (keys 1–9 — vie65t → việt)"), variable=im_var, value="vni", command=apply_changes).pack(anchor="w")
 ttk.Separator(frm, orient="horizontal").pack(fill="x", pady=10)
 ttk.Checkbutton(frm, text=tr("Gõ tắt phụ âm đầu (Quick Telex: cc=ch, gg=gi, kk=kh)", "Quick initial consonants (cc=ch, gg=gi, kk=kh)"), variable=qt_var, command=apply_changes).pack(anchor="w")
+ttk.Checkbutton(frm, text=tr("Telex mở rộng (w → ư sau phụ âm, vd ddwocj → được)", "Extended Telex (w → ư after consonant, e.g. ddwocj → được)"), variable=etw_var, command=apply_changes).pack(anchor="w")
 ttk.Checkbutton(frm, text=tr("Gõ tắt phụ âm cuối (Relaxed Coda: -g=-ng, -h=-nh, -k=-ch)", "Relaxed coda (-g=-ng, -h=-nh, -k=-ch)"), variable=rc_var, command=apply_changes).pack(anchor="w")
 ttk.Checkbutton(frm, text=tr("Bảng gõ tắt thông minh (dc → được, tphcm → TP. Hồ Chí Minh)", "Text shortcuts (dc → được, tphcm → TP. Hồ Chí Minh)"), variable=mc_var, command=apply_changes).pack(anchor="w")
 ttk.Checkbutton(frm, text=tr("Chế độ Code (tự ngắt dấu trong `code`)", "Code mode (auto-pause tones in `code`)"), variable=dv_var, command=apply_changes).pack(anchor="w")

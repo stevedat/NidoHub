@@ -6,7 +6,7 @@
 <component>
     <name>org.nidoos.IBus.VieLotus</name>
     <description>NidoOS SenBoard Zero-Underline Global Keyboard</description>
-    <version>0.2.15</version>
+    <version>0.2.16</version>
     <author>Nido Holdings</author>
     <homepage>https://nido-holdings.com</homepage>
     <license>MIT</license>

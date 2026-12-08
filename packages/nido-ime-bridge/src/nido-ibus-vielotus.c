@@ -39,7 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.13"
+#define NIDO_IME_VERSION "0.2.16"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -122,6 +122,7 @@ typedef struct {
     void (*set_smart_bilingual)(vielotus_session_t, bool);
     void (*set_modern_orthography)(vielotus_session_t, bool);
     void (*set_quick_telex)(vielotus_session_t, bool);
+    void (*set_extended_telex_w)(vielotus_session_t, bool);
     void (*set_relaxed_coda)(vielotus_session_t, bool);
     void (*set_typing_language)(vielotus_session_t, vielotus_typing_language_t);
     vielotus_typing_language_t (*get_typing_language)(vielotus_session_t);
@@ -222,6 +223,7 @@ static bool vielotus_api_load(const char *override_path) {
     load_sym_opt(h, "vielotus_set_smart_bilingual", (void **)&g_vl.set_smart_bilingual);
     load_sym_opt(h, "vielotus_set_modern_orthography", (void **)&g_vl.set_modern_orthography);
     load_sym_opt(h, "vielotus_set_quick_telex", (void **)&g_vl.set_quick_telex);
+    load_sym_opt(h, "vielotus_set_extended_telex_w", (void **)&g_vl.set_extended_telex_w);
     load_sym_opt(h, "vielotus_set_relaxed_coda", (void **)&g_vl.set_relaxed_coda);
     load_sym_opt(h, "vielotus_set_typing_language", (void **)&g_vl.set_typing_language);
     load_sym_opt(h, "vielotus_get_typing_language", (void **)&g_vl.get_typing_language);
@@ -1096,6 +1098,7 @@ typedef struct {
     bool smart_bilingual;
     bool modern_orthography;
     bool quick_telex;
+    bool extended_telex_w;
     bool relaxed_coda;
     bool macro_enabled;
     bool developer_mode;
@@ -1115,6 +1118,7 @@ static void nido_config_defaults(NidoConfig *cfg) {
     cfg->smart_bilingual = true;
     cfg->modern_orthography = true;
     cfg->quick_telex = false;
+    cfg->extended_telex_w = false;
     cfg->relaxed_coda = false;
     cfg->macro_enabled = false;
     cfg->developer_mode = false;
@@ -1578,6 +1582,8 @@ static void parse_config_env_text(const char *text, NidoConfig *cfg) {
             cfg->modern_orthography = parse_bool_val(val, cfg->modern_orthography);
         } else if (strcmp(key, "QUICK_TELEX") == 0) {
             cfg->quick_telex = parse_bool_val(val, cfg->quick_telex);
+        } else if (strcmp(key, "EXTENDED_TELEX_W") == 0) {
+            cfg->extended_telex_w = parse_bool_val(val, cfg->extended_telex_w);
         } else if (strcmp(key, "RELAXED_CODA") == 0) {
             cfg->relaxed_coda = parse_bool_val(val, cfg->relaxed_coda);
         } else if (strcmp(key, "MACRO_ENABLED") == 0) {
@@ -2009,6 +2015,9 @@ static void core_apply_config(NidoCoreState *st) {
     }
     if (g_vl.set_quick_telex) {
         g_vl.set_quick_telex(st->session, st->cfg.quick_telex);
+    }
+    if (g_vl.set_extended_telex_w) {
+        g_vl.set_extended_telex_w(st->session, st->cfg.extended_telex_w);
     }
     if (g_vl.set_relaxed_coda) {
         g_vl.set_relaxed_coda(st->session, st->cfg.relaxed_coda);
@@ -3462,6 +3471,7 @@ struct _NidoVielotusEngine {
     IBusProperty *prop_bilingual;
     IBusProperty *prop_modern;
     IBusProperty *prop_quick;
+    IBusProperty *prop_ext_w;
     IBusProperty *prop_relaxed;
     IBusProperty *prop_macro;
     IBusProperty *prop_dev;
@@ -3976,6 +3986,7 @@ static void sync_properties_ui(NidoVielotusEngine *self) {
     update_prop_toggle(self, self->prop_bilingual, self->core.cfg.smart_bilingual);
     update_prop_toggle(self, self->prop_modern, self->core.cfg.modern_orthography);
     update_prop_toggle(self, self->prop_quick, self->core.cfg.quick_telex);
+    update_prop_toggle(self, self->prop_ext_w, self->core.cfg.extended_telex_w);
     update_prop_toggle(self, self->prop_relaxed, self->core.cfg.relaxed_coda);
     update_prop_toggle(self, self->prop_macro, self->core.cfg.macro_enabled);
     update_prop_toggle(self, self->prop_dev, self->core.cfg.developer_mode);
@@ -4130,6 +4141,7 @@ static void build_properties(NidoVielotusEngine *self) {
     self->prop_bilingual = NULL;
     self->prop_modern = NULL;
     self->prop_quick = NULL;
+    self->prop_ext_w = NULL;
     self->prop_relaxed = NULL;
     self->prop_macro = NULL;
     self->prop_dev = NULL;
@@ -4247,6 +4259,11 @@ static void build_properties(NidoVielotusEngine *self) {
             is_en ? "Quick Consonants (cc=ch, gg=gi...)" : "Gõ tắt phụ âm (Quick Telex)",
             self->core.cfg.quick_telex
         );
+        self->prop_ext_w = make_toggle_prop(
+            "extended-telex-w",
+            is_en ? "Extended Telex (w → ư after consonant, ddwocj → được)" : "Telex mở rộng (w → ư sau phụ âm, ddwocj → được)",
+            self->core.cfg.extended_telex_w
+        );
         self->prop_relaxed = make_toggle_prop(
             "relaxed-coda",
             is_en ? "Relaxed Coda (-g→-ng, -h, -k)" : "Gõ nhanh vần cuối (-g→-ng, -h, -k)",
@@ -4269,6 +4286,7 @@ static void build_properties(NidoVielotusEngine *self) {
         ibus_prop_list_append(self->prop_list, self->prop_modern);
         ibus_prop_list_append(self->prop_list, self->prop_macro);
         ibus_prop_list_append(self->prop_list, self->prop_quick);
+        ibus_prop_list_append(self->prop_list, self->prop_ext_w);
         ibus_prop_list_append(self->prop_list, self->prop_relaxed);
         ibus_prop_list_append(self->prop_list, self->prop_dev);
     } else if (tlang != VIELOTUS_LANG_INDONESIAN) {
@@ -5124,6 +5142,9 @@ static void engine_property_activate(IBusEngine *engine, const gchar *prop_name,
     } else if (strcmp(prop_name, "quick-telex") == 0) {
         self->core.cfg.quick_telex = checked;
         env_key = "QUICK_TELEX";
+    } else if (strcmp(prop_name, "extended-telex-w") == 0) {
+        self->core.cfg.extended_telex_w = checked;
+        env_key = "EXTENDED_TELEX_W";
     } else if (strcmp(prop_name, "relaxed-coda") == 0) {
         self->core.cfg.relaxed_coda = checked;
         env_key = "RELAXED_CODA";
@@ -6087,56 +6108,105 @@ static int run_self_test(const char *capi_path) {
         st.cfg.developer_mode = false;
         st.cfg.latin_auto_accent = true;
 
-        /* 7a. English Auto-Fix (`dont ` -> `don't `) + 1-key BackSpace Undo (`don't ` + BS -> `dont `) */
-        st.cfg.typing_lang = VIELOTUS_LANG_ENGLISH;
-        core_apply_config(&st);
-        ok &= test_type_sequence(&st, "dont ", "don't ", "EN Auto-Fix dont", NULL);
-        {
-            TestScreen sc = { .buf = g_string_new(NULL) };
-            const NidoSink sink = { .commit_text = test_sink_commit, .delete_and_commit = test_sink_delete_and_commit };
-            core_reset(&st);
-            const char *seq = "dont ";
-            for (const char *p = seq; *p; p++) {
-                bool c = core_process_key_press(&st, (guint)(unsigned char)*p, 0, &sink, &sc, false);
-                if (!c) g_string_append_c(sc.buf, *p);
-            }
-            bool undo_c = core_process_key_press(&st, IBUS_KEY_BackSpace, 0, &sink, &sc, false);
-            if (!undo_c || strcmp(sc.buf->str, "dont") != 0) {
-                fprintf(stderr, "[FAIL] EN 1-BS Undo: expected \"dont\" (cons=1), got \"%s\" (cons=%d)\n",
-                        sc.buf->str, undo_c ? 1 : 0);
-                ok = false;
-            }
-            bool sp_after = core_process_key_press(&st, ' ', 0, &sink, &sc, false);
-            if (!sp_after) {
-                g_string_append_c(sc.buf, ' ');
-            }
-            if (strcmp(sc.buf->str, "dont ") != 0) {
-                fprintf(stderr, "[FAIL] EN post-undo space: expected \"dont \", got \"%s\"\n", sc.buf->str);
-                ok = false;
-            }
-            g_string_free(sc.buf, TRUE);
+        /* 6b. Extended Telex W toggle (default OFF; ON enables ddw -> đư, ddwocj -> được) */
+        if (g_vl.set_extended_telex_w) {
+            st.cfg.typing_lang = VIELOTUS_LANG_VIETNAMESE;
+            st.method = VIELOTUS_INPUT_TELEX;
+            st.cfg.smart_bilingual = true;
+            st.cfg.extended_telex_w = false;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "ddwocj ", "đợc ", "Extended Telex OFF ddwocj", NULL);
+
+            st.cfg.extended_telex_w = true;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "w ww ", "w ww ", "Extended Telex ON standalone w/ww", NULL);
+            ok &= test_type_sequence(&st, "ddw ddww ", "đư đw ", "Extended Telex ON ddw/ddww", NULL);
+            ok &= test_type_sequence(&st, "ddwocj ddwjoc ", "được được ", "Extended Telex ON ddwocj/ddwjoc", NULL);
+
+            st.cfg.extended_telex_w = false;
+            core_apply_config(&st);
         }
 
-        /* 7b. ES / PT / FR / DE / IT Auto-Accent + ID Clean Mode */
-        st.cfg.typing_lang = VIELOTUS_LANG_SPANISH;
+        /* 7a. Probe whether optional 12_global_latin_autocorrect table is compiled in
+         * (public VieLotus 2.0.13+ builds default to -DVIELOTUS_ENABLE_GLOBAL_LATIN=OFF). */
+        st.cfg.typing_lang = VIELOTUS_LANG_ENGLISH;
         core_apply_config(&st);
-        ok &= test_type_sequence(&st, "espanol ", "español ", "ES Auto-Accent", NULL);
+        bool has_global_latin = false;
+        {
+            TestScreen probe_sc = { .buf = g_string_new(NULL) };
+            const NidoSink probe_sink = { .commit_text = test_sink_commit, .delete_and_commit = test_sink_delete_and_commit };
+            core_reset(&st);
+            for (const char *p = "dont "; *p; p++) {
+                bool c = core_process_key_press(&st, (guint)(unsigned char)*p, 0, &probe_sink, &probe_sc, false);
+                if (!c) g_string_append_c(probe_sc.buf, *p);
+            }
+            has_global_latin = (strcmp(probe_sc.buf->str, "don't ") == 0);
+            if (!has_global_latin && strcmp(probe_sc.buf->str, "dont ") != 0) {
+                fprintf(stderr, "[FAIL] EN probe unexpected output: \"%s\"\n", probe_sc.buf->str);
+                ok = false;
+            }
+            g_string_free(probe_sc.buf, TRUE);
+        }
 
-        st.cfg.typing_lang = VIELOTUS_LANG_PORTUGUESE;
-        core_apply_config(&st);
-        ok &= test_type_sequence(&st, "voce ", "você ", "PT Auto-Accent", NULL);
+        if (has_global_latin) {
+            /* English Auto-Fix (`dont ` -> `don't `) + 1-key BackSpace Undo (`don't ` + BS -> `dont `) */
+            ok &= test_type_sequence(&st, "dont ", "don't ", "EN Auto-Fix dont", NULL);
+            {
+                TestScreen sc = { .buf = g_string_new(NULL) };
+                const NidoSink sink = { .commit_text = test_sink_commit, .delete_and_commit = test_sink_delete_and_commit };
+                core_reset(&st);
+                const char *seq = "dont ";
+                for (const char *p = seq; *p; p++) {
+                    bool c = core_process_key_press(&st, (guint)(unsigned char)*p, 0, &sink, &sc, false);
+                    if (!c) g_string_append_c(sc.buf, *p);
+                }
+                bool undo_c = core_process_key_press(&st, IBUS_KEY_BackSpace, 0, &sink, &sc, false);
+                if (!undo_c || strcmp(sc.buf->str, "dont") != 0) {
+                    fprintf(stderr, "[FAIL] EN 1-BS Undo: expected \"dont\" (cons=1), got \"%s\" (cons=%d)\n",
+                            sc.buf->str, undo_c ? 1 : 0);
+                    ok = false;
+                }
+                bool sp_after = core_process_key_press(&st, ' ', 0, &sink, &sc, false);
+                if (!sp_after) {
+                    g_string_append_c(sc.buf, ' ');
+                }
+                if (strcmp(sc.buf->str, "dont ") != 0) {
+                    fprintf(stderr, "[FAIL] EN post-undo space: expected \"dont \", got \"%s\"\n", sc.buf->str);
+                    ok = false;
+                }
+                g_string_free(sc.buf, TRUE);
+            }
 
-        st.cfg.typing_lang = VIELOTUS_LANG_FRENCH;
-        core_apply_config(&st);
-        ok &= test_type_sequence(&st, "l'etat ", "l'état ", "FR Auto-Accent", NULL);
+            /* 7b. ES / PT / FR / DE / IT Auto-Accent */
+            st.cfg.typing_lang = VIELOTUS_LANG_SPANISH;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "espanol ", "español ", "ES Auto-Accent", NULL);
 
-        st.cfg.typing_lang = VIELOTUS_LANG_GERMAN;
-        core_apply_config(&st);
-        ok &= test_type_sequence(&st, "uber ", "über ", "DE Auto-Accent", NULL);
+            st.cfg.typing_lang = VIELOTUS_LANG_PORTUGUESE;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "voce ", "você ", "PT Auto-Accent", NULL);
 
-        st.cfg.typing_lang = VIELOTUS_LANG_ITALIAN;
-        core_apply_config(&st);
-        ok &= test_type_sequence(&st, "perche ", "perché ", "IT Auto-Accent", NULL);
+            st.cfg.typing_lang = VIELOTUS_LANG_FRENCH;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "l'etat ", "l'état ", "FR Auto-Accent", NULL);
+
+            st.cfg.typing_lang = VIELOTUS_LANG_GERMAN;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "uber ", "über ", "DE Auto-Accent", NULL);
+
+            st.cfg.typing_lang = VIELOTUS_LANG_ITALIAN;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "perche ", "perché ", "IT Auto-Accent", NULL);
+        } else {
+            /* Clean direct pass-through when optional global Latin table is omitted */
+            st.cfg.typing_lang = VIELOTUS_LANG_SPANISH;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "espanol ", "espanol ", "ES Direct Pass-Through (table omitted)", NULL);
+
+            st.cfg.typing_lang = VIELOTUS_LANG_FRENCH;
+            core_apply_config(&st);
+            ok &= test_type_sequence(&st, "l'etat ", "l'etat ", "FR Direct Pass-Through (table omitted)", NULL);
+        }
 
         st.cfg.typing_lang = VIELOTUS_LANG_INDONESIAN;
         core_apply_config(&st);
@@ -6179,7 +6249,7 @@ static int run_self_test(const char *capi_path) {
         {
             NidoConfig lcfg;
             parse_config_env_text(
-                "TYPING_LANGUAGE=\"fr\"\nENABLED_LANGUAGES=\"vi,en,fr,de\"\nLATIN_AUTO_ACCENT=\"false\"\nUI_LANGUAGE=\"es\"\n",
+                "TYPING_LANGUAGE=\"fr\"\nENABLED_LANGUAGES=\"vi,en,fr,de\"\nLATIN_AUTO_ACCENT=\"false\"\nEXTENDED_TELEX_W=\"true\"\nUI_LANGUAGE=\"es\"\n",
                 &lcfg
             );
             char csv[48];
@@ -6187,6 +6257,7 @@ static int run_self_test(const char *capi_path) {
             if (lcfg.typing_lang != VIELOTUS_LANG_FRENCH ||
                 strcmp(csv, "vi,en,fr,de") != 0 ||
                 lcfg.latin_auto_accent != false ||
+                lcfg.extended_telex_w != true ||
                 strcmp(lcfg.ui_language, "es") != 0 ||
                 !vl_ui_is_english(lcfg.ui_language)) {
                 fprintf(stderr, "[FAIL] 8-language config.env parse check failed (lang=%d csv=%s ui=%s)\n",
