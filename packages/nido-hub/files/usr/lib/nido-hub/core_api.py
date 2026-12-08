@@ -252,11 +252,14 @@ def dispatch_core_command(
     elif command == "apps-status":
         targets = [x.strip() for x in (app_ids or list(DEFAULT_SUITE_APP_IDS)) if x and x.strip()]
         opt_targets = [x for x in OPTIONAL_SUITE_APP_IDS if x not in targets]
+        combined = targets + opt_targets
+        batch_fn = getattr(be, "are_packages_installed", None)
+        statuses = batch_fn(combined) if callable(batch_fn) else {pkg_id: bool(be.is_package_installed(pkg_id)) for pkg_id in combined}
         payload.update(
             {
                 "packageManager": adapter.packages.backend_name,
-                "apps": {pkg_id: bool(be.is_package_installed(pkg_id)) for pkg_id in targets},
-                "optionalApps": {pkg_id: bool(be.is_package_installed(pkg_id)) for pkg_id in opt_targets},
+                "apps": {pkg_id: bool(statuses.get(pkg_id, False)) for pkg_id in targets},
+                "optionalApps": {pkg_id: bool(statuses.get(pkg_id, False)) for pkg_id in opt_targets},
             }
         )
     elif command == "settings-panel-plan":
@@ -284,6 +287,8 @@ def dispatch_core_command(
             )
     elif command == "suite-health":
         targets = [x.strip() for x in (app_ids or list(DEFAULT_SUITE_APP_IDS)) if x and x.strip()]
+        batch_fn = getattr(be, "are_packages_installed", None)
+        statuses = batch_fn(targets) if callable(batch_fn) else {pkg_id: bool(be.is_package_installed(pkg_id)) for pkg_id in targets}
         payload.update(
             {
                 "capabilities": dict(adapter.capabilities),
@@ -291,7 +296,7 @@ def dispatch_core_command(
                 "secretStoreMode": store.detect_mode(),
                 "ai": be.load_ai_policy(),
                 "onboardingRequired": be.is_onboarding_required(),
-                "apps": {pkg_id: bool(be.is_package_installed(pkg_id)) for pkg_id in targets},
+                "apps": {pkg_id: bool(statuses.get(pkg_id, False)) for pkg_id in targets},
                 "hostContract": build_host_contract_descriptor(adapter),
             }
         )

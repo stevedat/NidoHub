@@ -395,3 +395,6 @@ class NidoCoreEngine:
 
     def is_package_installed(self, pkg_name: str) -> bool:
         return bool(self._platform_adapter.packages.is_package_installed(pkg_name))
+
+    def are_packages_installed(self, pkg_names: list[str] | tuple[str, ...]) -> dict[str, bool]:
+        return dict(self._platform_adapter.packages.are_packages_installed(pkg_names))

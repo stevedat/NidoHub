@@ -386,6 +386,9 @@ class PackageManagerAdapter:
     def is_package_installed(self, pkg_name: str) -> bool:
         return False
 
+    def are_packages_installed(self, pkg_names: list[str] | tuple[str, ...]) -> dict[str, bool]:
+        return {str(p): bool(self.is_package_installed(str(p))) for p in pkg_names}
+
     def run_privileged_helper(
         self,
         subcmd: list[str],
@@ -425,6 +428,41 @@ class LinuxAptPackageAdapter(PackageManagerAdapter):
             text=True,
         )
         return res.returncode == 0 and "install ok installed" in (res.stdout or "")
+
+    def are_packages_installed(self, pkg_names: list[str] | tuple[str, ...]) -> dict[str, bool]:
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for raw in pkg_names:
+            name = str(raw).strip()
+            if name and name not in seen:
+                seen.add(name)
+                ordered.append(name)
+        if not ordered:
+            return {}
+        if len(ordered) == 1:
+            return {ordered[0]: self.is_package_installed(ordered[0])}
+        dpkg_query = self._which("dpkg-query")
+        if not dpkg_query:
+            return {name: False for name in ordered}
+        result = {name: False for name in ordered}
+        try:
+            res = self._runner(
+                [dpkg_query, "-W", "-f=${Package}\t${Status}\n", *ordered],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            # dpkg-query exits 1 when any requested package is missing while still emitting stdout for installed ones.
+            for line in (res.stdout or "").splitlines():
+                if "\t" not in line:
+                    continue
+                pkg_id, status = line.split("\t", 1)
+                pkg_id = pkg_id.strip()
+                if pkg_id in result:
+                    result[pkg_id] = "install ok installed" in status
+        except Exception:
+            return {name: False for name in ordered}
+        return result
 
     def run_privileged_helper(
         self,

@@ -13,4 +13,70 @@ else
   APP_ENTRY="${NIDOHUB_APP_ENTRY:-/usr/lib/nido-hub/app.py}"
 fi
 
+CORE_ENTRY="$(dirname "$APP_ENTRY")/core_api.py"
+if [ "${1:-}" = "--core-json" ] && [ -f "$CORE_ENTRY" ] && [ $# -ge 2 ]; then
+  _fast=0
+  case "$2" in
+    capabilities|host-contract|host-contract-export|ai-status|account-status|apps-status|settings-panel-plan|suite-health)
+      _fast=1
+      ;;
+  esac
+  if [ "$_fast" -eq 1 ]; then
+    _expect_val=0
+    _idx=0
+    for _a in "$@"; do
+      _idx=$((_idx + 1))
+      if [ "$_idx" -le 2 ]; then
+        continue
+      fi
+      if [ "$_expect_val" -eq 1 ]; then
+        _expect_val=0
+        continue
+      fi
+      case "$_a" in
+        --core-platform|--core-home|--core-panel|--core-apps|--core-out)
+          _expect_val=1
+          ;;
+        --core-platform=*|--core-home=*|--core-panel=*|--core-apps=*|--core-out=*)
+          ;;
+        *)
+          _fast=0
+          break
+          ;;
+      esac
+    done
+    if [ "$_fast" -eq 1 ] && [ "$_expect_val" -eq 0 ]; then
+      shift
+      _cmd="$1"
+      shift
+      _n=$#
+      _val=0
+      while [ "$_n" -gt 0 ]; do
+        _arg="$1"
+        shift
+        _n=$((_n - 1))
+        if [ "$_val" -eq 1 ]; then
+          _val=0
+          set -- "$@" "$_arg"
+          continue
+        fi
+        case "$_arg" in
+          --core-platform) _val=1; set -- "$@" --platform ;;
+          --core-platform=*) set -- "$@" "--platform=${_arg#--core-platform=}" ;;
+          --core-home) _val=1; set -- "$@" --home ;;
+          --core-home=*) set -- "$@" "--home=${_arg#--core-home=}" ;;
+          --core-panel) _val=1; set -- "$@" --panel ;;
+          --core-panel=*) set -- "$@" "--panel=${_arg#--core-panel=}" ;;
+          --core-apps) _val=1; set -- "$@" --apps ;;
+          --core-apps=*) set -- "$@" "--apps=${_arg#--core-apps=}" ;;
+          --core-out) _val=1; set -- "$@" --out ;;
+          --core-out=*) set -- "$@" "--out=${_arg#--core-out=}" ;;
+          *) set -- "$@" "$_arg" ;;
+        esac
+      done
+      exec python3 "$CORE_ENTRY" "$_cmd" "$@"
+    fi
+  fi
+fi
+
 exec python3 "$APP_ENTRY" "$@"

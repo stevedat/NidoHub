@@ -5,11 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { ensureClientTokenBootstrapped, evaluateAiPolicyState, loadConfig, maskSecret } from './config.js';
-import { runDoctor } from './doctor/doctor.js';
-import { startGatewayServer } from './gateway/server.js';
 import { getRuntimeDiscoveryPath, readRuntimeDiscovery, resolveNidoAiStateDir, } from './runtime-discovery.js';
 
-const GATEWAY_VERSION = '0.2.13';
+const GATEWAY_VERSION = '0.2.14';
 let gatewayCrashReported = false;
 function reportGatewayCrash(err) {
     if (gatewayCrashReported)
@@ -97,12 +95,17 @@ function removeStaleRuntimeDiscovery() {
 }
 async function main() {
     const cmd = process.argv[2] ?? 'doctor';
+    if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
+        console.log(`nidoai ${GATEWAY_VERSION}`);
+        return;
+    }
     if (cmd === 'policy-state') {
         const stateDir = resolveConfigCwd();
         console.log(JSON.stringify(evaluateAiPolicyState({ stateDir, env: process.env })));
         return;
     }
     if (cmd === 'doctor') {
+        const { runDoctor } = await import('./doctor/doctor.js');
         const config = loadConfig({
             cwd: resolveConfigCwd(),
             useSecretStore: process.env.NIDOAI_SECRET_STORE !== 'file',
@@ -169,6 +172,7 @@ async function main() {
                 process.exit(0);
             });
         };
+        const { startGatewayServer } = await import('./gateway/server.js');
         handle = await startGatewayServer(config, {
             writeRuntimeDiscovery: true,
             stateDir,
@@ -276,7 +280,7 @@ async function main() {
         console.log(`✓ Deactivated NidoAI Pro (removed ${runtimePath}).`);
         return;
     }
-    console.error(`Unknown command: ${cmd}. Usage: nidoai <doctor|serve|status|deactivate|exec>`);
+    console.error(`Unknown command: ${cmd}. Usage: nidoai <doctor|serve|status|policy-state|deactivate|exec|version>`);
     process.exit(1);
 }
 main().catch((err) => {

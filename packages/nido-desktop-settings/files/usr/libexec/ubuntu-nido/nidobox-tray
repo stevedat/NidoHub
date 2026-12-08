@@ -1436,8 +1436,9 @@ def run_tray(*, force: bool = False) -> int:
         if state["releasing_name"] or not state["sni_advertised"]:
             return
         state["conn"] = conn
+        reg_fn = getattr(conn, "register_object_with_closures2", None) or conn.register_object
         if not state["sni_reg_id"]:
-            state["sni_reg_id"] = conn.register_object(
+            state["sni_reg_id"] = reg_fn(
                 SNI_PATH,
                 sni_info.interfaces[0],
                 _sni_method_call,
@@ -1445,7 +1446,7 @@ def run_tray(*, force: bool = False) -> int:
                 None,
             )
         if not state["menu_reg_id"]:
-            state["menu_reg_id"] = conn.register_object(
+            state["menu_reg_id"] = reg_fn(
                 MENU_PATH,
                 menu_info.interfaces[0],
                 _menu_method_call,

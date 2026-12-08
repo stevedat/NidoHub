@@ -332,6 +332,41 @@ def test_cli_json_contracts() -> None:
         fl_json = json.loads(fl_res.stdout)
         assert fl_json["enrolled"] is False and "inventory" in fl_json, fl_json
 
+    # Batched LinuxAptPackageAdapter.are_packages_installed parses stdout even when dpkg-query exits 1
+    calls: list[list[str]] = []
+
+    def _fake_runner(argv, **_kw):
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(
+            argv,
+            1,
+            stdout="nidobox\tinstall ok installed\nvielotus\tdeinstall ok config-files\n",
+            stderr="dpkg-query: no packages found matching hylki\n",
+        )
+
+    apt_pkg = pa.LinuxAptPackageAdapter(runner=_fake_runner, which_fn=lambda _b: "/usr/bin/dpkg-query")
+    batch_res = apt_pkg.are_packages_installed(["nidobox", "vielotus", "hylki", "nidobox"])
+    assert len(calls) == 1, f"Expected single batched dpkg-query call, got {calls}"
+    assert batch_res == {"nidobox": True, "vielotus": False, "hylki": False}, batch_res
+
+    # nidoai --version works cleanly without loading gateway server
+    gw_cli_js = REPO_ROOT / "packages" / "nidoai-gateway" / "src" / "cli.js"
+    gw_ver = subprocess.run([shutil.which("node") or "node", str(gw_cli_js), "--version"], check=True, capture_output=True, text=True).stdout.strip()
+    assert gw_ver.startswith("nidoai 0.2."), gw_ver
+
+    # /usr/bin/nido-hub --core-json read-only fast-path dispatches cleanly without loading app.py
+    hub_wrapper = REPO_ROOT / "packages" / "nido-hub" / "files" / "usr" / "bin" / "nido-hub"
+    hub_env = {**os.environ, "NIDOHUB_APP_ENTRY": str(HUB_LIB_DIR / "app.py")}
+    hw_res = subprocess.run(
+        ["sh", str(hub_wrapper), "--core-json", "capabilities", "--core-platform", "ios"],
+        env=hub_env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    hw_json = json.loads(hw_res.stdout)
+    assert hw_json["ok"] is True and hw_json["platform"] == "ios" and hw_json["edition"] == "nido-mobile-client", hw_json
+
 
 def main() -> int:
     test_3os_path_parity()

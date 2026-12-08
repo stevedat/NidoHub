@@ -56,11 +56,11 @@
       "ubuntuDeps": {
         "noble": [
           "nidoagent-cli (>= 0.2.16)",
-          "nido-hub (>= 0.3.19)"
+          "nido-hub (>= 0.3.20)"
         ],
         "resolute": [
           "nidoagent-cli (>= 0.2.16)",
-          "nido-hub (>= 0.3.19)"
+          "nido-hub (>= 0.3.20)"
         ],
         "sharedAlternatives": []
       },

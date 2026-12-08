@@ -1493,7 +1493,11 @@ def collect_checks(
     _, vm_type, _ = _run(["systemd-detect-virt", "--vm"])
     if vm_type and vm_type != "none":
         gen_path = Path("/usr/lib/systemd/user-environment-generators/60-nido-vm-gsk")
-        gsk_val = os.environ.get("GSK_RENDERER", "")
+        gsk_val = os.environ.get("GSK_RENDERER", "").strip()
+        if not gsk_val and shutil.which("systemctl"):
+            rc_u, out_u, _ = _run(["systemctl", "--user", "show-environment"], timeout=3.0)
+            if rc_u == 0:
+                gsk_val = _extract_gsk_renderer_from_env(out_u)
         if gsk_val == "cairo":
             results.append(CheckResult("VM GTK4 Renderer", "PASS", f"GSK_RENDERER=cairo active ({vm_type})"))
         elif gen_path.is_file() and os.access(gen_path, os.X_OK):
