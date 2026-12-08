@@ -187,7 +187,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoagent-cli_0.2.16${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoagent-cli_0.2.17${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 4. Native nido-fleet-agent_<ver>_<arch>.deb (all 6 Cython .so modules + thin shims)
   local fl_work="${work_tmp}/nido-fleet-agent"
@@ -259,7 +259,10 @@ PY
       ibus-setup-Unikey.desktop \
       ibus-setup-hangul.desktop \
       org.freedesktop.IBus.Setup.desktop \
-      im-config.desktop; do
+      im-config.desktop \
+      info.desktop \
+      vim.desktop \
+      org.gnome.Sysprof.desktop; do
       printf '[Desktop Entry]\nType=Application\nHidden=true\nNoDisplay=true\n' \
         > "${st_extra}/usr/local/share/applications/${hidden_desktop}"
     done
@@ -308,7 +311,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.67${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.68${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 6. Native nidooffice-cli_<ver>_<arch>.deb (Cython _engine_native.so + thin shim)
   local oc_work="${work_tmp}/nidooffice-cli"

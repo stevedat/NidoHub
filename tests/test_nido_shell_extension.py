@@ -1230,6 +1230,14 @@ def main() -> int:
     test_polling_backoff_and_timeout_contracts()
     test_wallpaper_provenance_and_fail_fast()
     test_theme_palettes_text_tones_and_wcag_contrast()
+    ext_js = (
+        Path(__file__).resolve().parent.parent
+        / "packages/nido-desktop-settings/files/usr/share/gnome-shell/extensions/nido-shell@nidoholdings.com/extension.js"
+    ).read_text(encoding="utf-8")
+    assert "_panelDestroyed" in ext_js and "Main.panel.connect('destroy'" in ext_js, (
+        "extension.js must guard Main.panel disposal on GNOME Shell teardown"
+    )
+    assert "_isPanelAlive()" in ext_js and "this._enabled = false;" in ext_js
     print("OK: Nido Calm Shell contracts, theme palettes/text tones (WCAG AAA), dpkg-divert P1 safety, adaptive polling, wallpaper provenance, default-on layout, zero-% CSS, deduplication, tray handover & branding hygiene verified.")
     return 0
 

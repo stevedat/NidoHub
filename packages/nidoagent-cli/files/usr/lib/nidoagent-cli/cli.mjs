@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.16';
+const VERSION = '0.2.17';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -1739,6 +1739,7 @@ async function cmdStatus() {
           runtimeFound: conn.runtimeFound,
           tokenConfigured: conn.clientToken.length >= 16,
           gatewayReady,
+          gatewayReachable: true,
           nidoAccount,
           signedInAgents: signedInAgents.map((a) => a.id),
           aiReady,

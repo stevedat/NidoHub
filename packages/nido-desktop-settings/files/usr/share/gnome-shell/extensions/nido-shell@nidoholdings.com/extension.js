@@ -32,6 +32,19 @@ export default class NidoShellExtension extends Extension {
         this._winSignals = new Map();
         this._hiddenActivities = false;
         this._keybindingAdded = false;
+        this._enabled = true;
+        this._panelDestroyed = false;
+        this._uiGroupDestroyed = false;
+        this._panelDestroySid = Main.panel.connect('destroy', () => {
+            this._panelDestroyed = true;
+            this._panelDestroySid = 0;
+        });
+        this._uiGroupDestroySid = Main.layoutManager?.uiGroup
+            ? Main.layoutManager.uiGroup.connect('destroy', () => {
+                this._uiGroupDestroyed = true;
+                this._uiGroupDestroySid = 0;
+            })
+            : 0;
 
         this._nidoMenu = new NidoMenuButton(this._settings);
         Main.panel.addToStatusArea('nido-menu', this._nidoMenu, 0, 'left');
@@ -109,7 +122,17 @@ export default class NidoShellExtension extends Extension {
         this._signals.push([Main.overview, Main.overview.connect('hidden', () => this._updateMaximizedState())]);
     }
 
+    _isPanelAlive() {
+        return Boolean(this._enabled && !this._panelDestroyed && Main.panel);
+    }
+
+    _isUiGroupAlive() {
+        return Boolean(!this._uiGroupDestroyed && Main.layoutManager?.uiGroup);
+    }
+
     _setStockActorHidden(areaKey, hide, flagName) {
+        if (this._panelDestroyed || !Main.panel?.statusArea)
+            return;
         const actor = Main.panel.statusArea[areaKey];
         if (!actor)
             return;
@@ -125,6 +148,8 @@ export default class NidoShellExtension extends Extension {
     }
 
     _applyAllSettings() {
+        if (!this._isPanelAlive() || !this._settings)
+            return;
         const barStyle = this._settings.get_string('bar-style');
         const wantBlur = this._settings.get_boolean('enable-blur') && !isSoftwareRenderer();
         const showWs = this._settings.get_boolean('show-workspace-dots');
@@ -161,7 +186,11 @@ export default class NidoShellExtension extends Extension {
         Main.panel.remove_style_class_name('nido-solid-bar');
         Main.panel.add_style_class_name(barStyle === 'solid' ? 'nido-solid-bar' : 'nido-floating-bar');
 
-        for (const target of [Main.layoutManager.uiGroup, Main.panel]) {
+        const styleTargets = [];
+        if (this._isUiGroupAlive())
+            styleTargets.push(Main.layoutManager.uiGroup);
+        styleTargets.push(Main.panel);
+        for (const target of styleTargets) {
             for (const cls of [...MODE_CLASSES, ...ACCENT_CLASSES, ...TEXT_TONE_CLASSES])
                 target.remove_style_class_name(cls);
             target.add_style_class_name(isLight ? 'nido-light' : 'nido-dark');
@@ -174,10 +203,12 @@ export default class NidoShellExtension extends Extension {
         else
             Main.panel.remove_style_class_name('nido-blur');
 
-        if (compactDock)
-            Main.layoutManager.uiGroup.add_style_class_name('nido-compact-dock');
-        else
-            Main.layoutManager.uiGroup.remove_style_class_name('nido-compact-dock');
+        if (this._isUiGroupAlive()) {
+            if (compactDock)
+                Main.layoutManager.uiGroup.add_style_class_name('nido-compact-dock');
+            else
+                Main.layoutManager.uiGroup.remove_style_class_name('nido-compact-dock');
+        }
 
         if (this._wsDots)
             this._wsDots.visible = showWs;
@@ -210,11 +241,13 @@ export default class NidoShellExtension extends Extension {
     }
 
     _updateMaximizedState() {
-        if (Main.overview.visible) {
+        if (!this._isPanelAlive())
+            return;
+        if (Main.overview?.visible) {
             Main.panel.remove_style_class_name('nido-maximized');
             return;
         }
-        const ws = global.workspace_manager.get_active_workspace();
+        const ws = global.workspace_manager?.get_active_workspace();
         const windows = ws ? ws.list_windows() : [];
         const hasMax = windows.some(w =>
             w && !w.minimized && w.is_on_primary_monitor() && isWindowMaximized(w)
@@ -226,6 +259,24 @@ export default class NidoShellExtension extends Extension {
     }
 
     disable() {
+        this._enabled = false;
+        if (this._panelDestroySid && !this._panelDestroyed && Main.panel) {
+            try {
+                Main.panel.disconnect(this._panelDestroySid);
+            } catch {
+                // Ignore
+            }
+        }
+        this._panelDestroySid = 0;
+        if (this._uiGroupDestroySid && this._isUiGroupAlive()) {
+            try {
+                Main.layoutManager.uiGroup.disconnect(this._uiGroupDestroySid);
+            } catch {
+                // Ignore
+            }
+        }
+        this._uiGroupDestroySid = 0;
+
         if (this._keybindingAdded) {
             try {
                 Main.wm.removeKeybinding('quickbar-shortcut');
@@ -245,15 +296,18 @@ export default class NidoShellExtension extends Extension {
         this._signals = [];
         this._winSignals.clear();
 
-        this._setStockActorHidden('activities', false, '_hiddenActivities');
-
-        for (const cls of PANEL_CLASSES)
-            Main.panel.remove_style_class_name(cls);
-        for (const target of [Main.layoutManager.uiGroup, Main.panel]) {
+        if (!this._panelDestroyed && Main.panel) {
+            this._setStockActorHidden('activities', false, '_hiddenActivities');
+            for (const cls of PANEL_CLASSES)
+                Main.panel.remove_style_class_name(cls);
             for (const cls of [...MODE_CLASSES, ...ACCENT_CLASSES, ...TEXT_TONE_CLASSES])
-                target.remove_style_class_name(cls);
+                Main.panel.remove_style_class_name(cls);
         }
-        Main.layoutManager.uiGroup.remove_style_class_name('nido-compact-dock');
+        if (this._isUiGroupAlive()) {
+            for (const cls of [...MODE_CLASSES, ...ACCENT_CLASSES, ...TEXT_TONE_CLASSES])
+                Main.layoutManager.uiGroup.remove_style_class_name(cls);
+            Main.layoutManager.uiGroup.remove_style_class_name('nido-compact-dock');
+        }
 
         this._nidoMenu?.destroy();
         this._nidoMenu = null;
