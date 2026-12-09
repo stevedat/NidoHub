@@ -113,8 +113,16 @@ def resolve_platform_paths(
         mpol = Path("/Library/Application Support/NidoSuite/managed-policy.json")
         marker = Path("/Library/Application Support/NidoSuite/ai-disabled")
     elif pid == "win32":
-        appdata = Path(env_map.get("APPDATA") or str(home / "AppData" / "Roaming"))
-        localappdata = Path(env_map.get("LOCALAPPDATA") or str(home / "AppData" / "Local"))
+        appdata = (
+            (home / "AppData" / "Roaming")
+            if home_dir is not None
+            else Path(env_map.get("APPDATA") or str(home / "AppData" / "Roaming"))
+        )
+        localappdata = (
+            (home / "AppData" / "Local")
+            if home_dir is not None
+            else Path(env_map.get("LOCALAPPDATA") or str(home / "AppData" / "Local"))
+        )
         progdata = Path((env_map.get("PROGRAMDATA") or "C:/ProgramData").strip() or "C:/ProgramData")
         cfg_dir = appdata / "NidoSuite"
         state_dir = localappdata / "NidoAI"
@@ -133,7 +141,7 @@ def resolve_platform_paths(
         mpol = base / "managed-policy.json"
         marker = base / "ai-disabled"
     else:
-        xdg_cfg = (env_map.get("XDG_CONFIG_HOME") or "").strip()
+        xdg_cfg = "" if home_dir is not None else (env_map.get("XDG_CONFIG_HOME") or "").strip()
         cfg_dir = (Path(xdg_cfg) if xdg_cfg else home / ".config") / "ubuntu-nido"
         state_dir = home / ".nidoai"
         mpol = Path("/etc/ubuntu-nido/managed-policy.json")

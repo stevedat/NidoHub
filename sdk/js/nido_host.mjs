@@ -138,8 +138,8 @@ export function resolvePlatformPaths(options = {}) {
     managedPolicyPath = '/Library/Application Support/NidoSuite/managed-policy.json';
     aiDisabledMarkerPath = '/Library/Application Support/NidoSuite/ai-disabled';
   } else if (pid === 'win32') {
-    const appdata = String(env.APPDATA ?? '').trim() || path.join(homeDir, 'AppData', 'Roaming');
-    const localappdata = String(env.LOCALAPPDATA ?? '').trim() || path.join(homeDir, 'AppData', 'Local');
+    const appdata = (!isCustomHome && String(env.APPDATA ?? '').trim()) || path.join(homeDir, 'AppData', 'Roaming');
+    const localappdata = (!isCustomHome && String(env.LOCALAPPDATA ?? '').trim()) || path.join(homeDir, 'AppData', 'Local');
     const progdata = String(env.PROGRAMDATA ?? 'C:/ProgramData').trim() || 'C:/ProgramData';
     configDir = path.join(appdata, 'NidoSuite');
     stateDir = path.join(localappdata, 'NidoAI');
@@ -158,7 +158,7 @@ export function resolvePlatformPaths(options = {}) {
     managedPolicyPath = path.join(base, 'managed-policy.json');
     aiDisabledMarkerPath = path.join(base, 'ai-disabled');
   } else {
-    const xdgCfg = String(env.XDG_CONFIG_HOME ?? '').trim();
+    const xdgCfg = isCustomHome ? '' : String(env.XDG_CONFIG_HOME ?? '').trim();
     configDir = xdgCfg ? path.join(xdgCfg, 'ubuntu-nido') : path.join(homeDir, '.config', 'ubuntu-nido');
     stateDir = path.join(homeDir, '.nidoai');
     managedPolicyPath = '/etc/ubuntu-nido/managed-policy.json';

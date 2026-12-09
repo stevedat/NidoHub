@@ -35,11 +35,11 @@ import nido_host  # noqa: E402
 import platform_adapter as pa  # noqa: E402
 
 
-def _run_node_module(js_code: str, *, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _run_node_module(js_code: str, *, env: dict[str, str] | None = None, check: bool = True, isolate_env: bool = False) -> subprocess.CompletedProcess[str]:
     node_bin = shutil.which("node")
     if not node_bin:
         raise RuntimeError("node binary required for test_host_sdk_and_contracts.py")
-    merged_env = {**os.environ, **(env or {})}
+    merged_env = dict(env or {}) if isolate_env else {**os.environ, **(env or {})}
     return subprocess.run(
         [node_bin, "--input-type=module", "-e", js_code],
         env=merged_env,
@@ -70,6 +70,7 @@ def test_3os_path_parity() -> None:
                     f"import {{ resolvePlatformPaths }} from {json.dumps(SDK_JS_FILE.as_uri())};\n"
                     f"console.log(JSON.stringify(resolvePlatformPaths({{ platformName: {plat!r}, homeDir: {str(home)!r}, env: process.env }})));\n",
                     env=env,
+                    isolate_env=True,
                 ).stdout
             )
             gw_paths = json.loads(
@@ -77,6 +78,7 @@ def test_3os_path_parity() -> None:
                     f"import {{ resolvePlatformPaths }} from {json.dumps(GATEWAY_DISCOVERY_JS.as_uri())};\n"
                     f"console.log(JSON.stringify(resolvePlatformPaths({{ platform: {plat!r}, homeDir: {str(home)!r}, env: process.env }})));\n",
                     env=env,
+                    isolate_env=True,
                 ).stdout
             )
 
@@ -84,6 +86,36 @@ def test_3os_path_parity() -> None:
             assert str(py_pa.nidoai_dir) == py_sdk["stateDir"] == js_sdk["stateDir"] == gw_paths["stateDir"], f"{plat} stateDir mismatch"
             assert str(py_pa.managed_policy_path) == py_sdk["managedPolicyPath"] == js_sdk["managedPolicyPath"] == gw_paths["managedPolicyPath"], f"{plat} managedPolicyPath mismatch"
             assert str(py_pa.ai_disabled_marker_path) == py_sdk["aiDisabledMarkerPath"] == js_sdk["aiDisabledMarkerPath"] == gw_paths["aiDisabledMarkerPath"], f"{plat} aiDisabledMarkerPath mismatch"
+
+            # Polluted XDG / Windows / NIDOAI env vars must be ignored when home_dir/homeDir is overridden
+            polluted_env = {
+                **env,
+                "XDG_CONFIG_HOME": str(Path(td) / "leaked-xdg"),
+                "APPDATA": str(Path(td) / "leaked-appdata"),
+                "LOCALAPPDATA": str(Path(td) / "leaked-localappdata"),
+                "NIDOAI_HOME": str(Path(td) / "leaked-nidoai"),
+            }
+            p_pa = pa.resolve_platform_paths(plat, home_dir=home, env=polluted_env)
+            p_sdk = nido_host.resolve_platform_paths(platform_name=plat, home_dir=home, env=polluted_env)
+            p_js = json.loads(
+                _run_node_module(
+                    f"import {{ resolvePlatformPaths }} from {json.dumps(SDK_JS_FILE.as_uri())};\n"
+                    f"console.log(JSON.stringify(resolvePlatformPaths({{ platformName: {plat!r}, homeDir: {str(home)!r}, env: process.env }})));\n",
+                    env=polluted_env,
+                    isolate_env=True,
+                ).stdout
+            )
+            p_gw = json.loads(
+                _run_node_module(
+                    f"import {{ resolvePlatformPaths }} from {json.dumps(GATEWAY_DISCOVERY_JS.as_uri())};\n"
+                    f"console.log(JSON.stringify(resolvePlatformPaths({{ platform: {plat!r}, homeDir: {str(home)!r}, env: process.env }})));\n",
+                    env=polluted_env,
+                    isolate_env=True,
+                ).stdout
+            )
+            assert str(p_pa.config_dir) == p_sdk["configDir"] == p_js["configDir"] == p_gw["configDir"] == str(py_pa.config_dir), f"{plat} polluted configDir leak"
+            assert str(p_pa.nidoai_dir) == p_sdk["stateDir"] == p_js["stateDir"] == p_gw["stateDir"] == str(py_pa.nidoai_dir), f"{plat} polluted stateDir leak"
+            assert "leaked-" not in p_sdk["configDir"] and "leaked-" not in p_sdk["stateDir"]
 
             # NidoAgent CLI honours forced NIDO_PLATFORM cleanly without crashing
             ag_res = subprocess.run(
