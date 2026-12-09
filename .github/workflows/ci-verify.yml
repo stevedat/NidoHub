@@ -77,13 +77,13 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck dpkg-dev python3-pil dconf-cli libglib2.0-bin
 
       - name: Download amd64 vendor artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vendor-nido-ime-bridge-amd64
           path: packages/vendor
 
       - name: Download arm64 vendor artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vendor-nido-ime-bridge-arm64
           path: packages/vendor
@@ -128,7 +128,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dpkg-dev
 
       - name: Download matching vendor artifact (${{ matrix.arch }})
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vendor-nido-ime-bridge-${{ matrix.arch }}
           path: packages/vendor
