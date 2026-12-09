@@ -3494,7 +3494,7 @@ pass "Nido Calm Shell GNOME 46-50 extension, GSettings schema, CSS, tray dedup &
 
 echo "=== 7. Public Repo Hygiene, Secret & Binary Leak Audit ==="
 python3 - "${ROOT_DIR}" <<'PY'
-import subprocess, sys
+import re, subprocess, sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -3503,8 +3503,17 @@ lic_text = (root / "LICENSE").read_text(encoding="utf-8")
 assert "All Rights Reserved" in lic_text and "GNU GENERAL PUBLIC LICENSE" not in lic_text[:400], "LICENSE must be Proprietary"
 assert (root / "THIRD_PARTY_PROVENANCE.md").is_file(), "Missing THIRD_PARTY_PROVENANCE.md"
 assert (root / "docs/INCIDENTS.md").is_file(), "Missing docs/INCIDENTS.md"
+sec_path = root / "docs/SECURITY.md"
+assert sec_path.is_file(), "Missing docs/SECURITY.md"
+assert "support@nido-holdings.com" in sec_path.read_text(encoding="utf-8"), "docs/SECURITY.md must include private reporting contact"
+assert (root / ".github/dependabot.yml").is_file(), "Missing .github/dependabot.yml"
+assert (root / ".github/PULL_REQUEST_TEMPLATE.md").is_file(), "Missing .github/PULL_REQUEST_TEMPLATE.md"
+assert (root / ".github/ISSUE_TEMPLATE/config.yml").is_file(), "Missing .github/ISSUE_TEMPLATE/config.yml"
 readme_text = (root / "README.md").read_text(encoding="utf-8")
+readme_vi_text = (root / "docs/README.vi.md").read_text(encoding="utf-8")
 assert '<a href="docs/README.vi.md">' in readme_text, "README.md must use pure HTML <a> language switcher"
+assert "GNU General Public License v3.0" not in readme_text, "README.md must not misstate license as GPL-3.0"
+assert "GNU General Public License v3.0" not in readme_vi_text, "docs/README.vi.md must not misstate license as GPL-3.0"
 
 # Query non-gitignored files (tracked + untracked-not-ignored)
 res = subprocess.run(
@@ -3515,6 +3524,19 @@ res = subprocess.run(
 rel_paths = [p for p in res.stdout.decode("utf-8").split("\0") if p]
 assert rel_paths, "No non-ignored files found in repo"
 assert "AGENTS.md" not in rel_paths, "AGENTS.md must be gitignored from public repo"
+assert not any(p == ".agents" or p.startswith(".agents/") for p in rel_paths), ".agents/ must be gitignored from public repo"
+
+nido_vl_txt = (root / "packages/nido-ime-bridge/files/usr/bin/nido-vielotus-settings").read_text(encoding="utf-8")
+assert "eduflows.app@gmail.com" not in nido_vl_txt, "Cross-project email must not appear in nido-vielotus-settings"
+
+for wf_path in sorted((root / ".github/workflows").glob("*.yml")):
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert re.search(r"^permissions:", wf_text, re.M), f"{wf_path.relative_to(root)} must declare explicit top-level permissions:"
+    for line_no, wf_line in enumerate(wf_text.splitlines(), 1):
+        m_use = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+(?:/[^\s#@]+)@[^\s#]+)", wf_line)
+        if m_use:
+            ref = m_use.group(1)
+            assert re.search(r"@[0-9a-f]{40}$", ref), f"{wf_path.relative_to(root)}:{line_no} unpinned action reference: {ref}"
 
 forbidden_exts = (
     ".deb", ".dmg", ".pkg", ".iso", ".exe", ".msi", ".appimage",

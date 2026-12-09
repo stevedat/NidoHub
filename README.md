@@ -23,6 +23,8 @@ Verify checksums with [`SHA256SUMS.txt`](https://pub-1972d169061247c2aec05aa7ba6
 sha256sum -c SHA256SUMS.txt
 ```
 
+> **Note:** As of 2026-12-09, `NidoOS-desktop-arm64.iso` and its entry in `latest/SHA256SUMS.txt` are published; `NidoOS-desktop-amd64.iso` and `latest.json` are pending the next dual-arch promotion.
+
 ## System Requirements
 
 | Component | Official Minimum | Recommended |
@@ -58,5 +60,6 @@ EXT_DIR=/path/to/external-workspace make iso-arm64-fast
 
 ## Trademark & License
 
-- Licensed under the [GNU General Public License v3.0](LICENSE).
+- Licensed under the [NidoOS & NidoHub Proprietary Software License](LICENSE) (`All Rights Reserved`). Aggregated independent third-party open-source packages remain governed by their own original licenses as listed in [THIRD_PARTY_PROVENANCE.md](THIRD_PARTY_PROVENANCE.md).
+- Security architecture and vulnerability reporting policy: [docs/SECURITY.md](docs/SECURITY.md).
 - NidoOS is an independent distribution built on Ubuntu LTS packages and is not affiliated with or endorsed by Canonical Ltd. Ubuntu is a registered trademark of Canonical Ltd.

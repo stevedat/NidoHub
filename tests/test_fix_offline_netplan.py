@@ -86,9 +86,9 @@ class TestFixOfflineNetplan(unittest.TestCase):
         for snippet in (
             "      dhcp4: false\n",
             "      dhcp6: true\n",
-            "      addresses:\n        - 192.168.54.10/24\n",
+            "      addresses:\n        - 192.0.2.10/24\n",
             "      link-local: []\n",
-            "      routes:\n        - to: default\n          via: 192.168.54.1\n",
+            "      routes:\n        - to: default\n          via: 192.0.2.1\n",
         ):
             raw = (
                 "# This is the network config written by 'subiquity'\n"

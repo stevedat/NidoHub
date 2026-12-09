@@ -23,6 +23,8 @@ Kiểm tra toàn vẹn tệp bằng [`SHA256SUMS.txt`](https://pub-1972d16906124
 sha256sum -c SHA256SUMS.txt
 ```
 
+> **Lưu ý:** Tính đến 2026-12-09, `NidoOS-desktop-arm64.iso` và checksum tương ứng trong `latest/SHA256SUMS.txt` đã sẵn sàng; `NidoOS-desktop-amd64.iso` và `latest.json` đang chờ đợt promote dual-arch kế tiếp.
+
 ## Yêu cầu phần cứng
 
 | Thành phần | Tối thiểu chính thức | Khuyến nghị |
@@ -58,5 +60,6 @@ EXT_DIR=/duong/dan/o-ngoai make iso-arm64-fast
 
 ## Nhãn hiệu & Giấy phép
 
-- Phát hành theo giấy phép [GNU General Public License v3.0](../LICENSE).
+- Phát hành theo [Giấy phép Phần mềm Độc quyền NidoOS & NidoHub](../LICENSE) (`All Rights Reserved`). Các gói mã nguồn mở bên thứ ba đi kèm vẫn tuân theo giấy phép gốc trong [THIRD_PARTY_PROVENANCE.md](../THIRD_PARTY_PROVENANCE.md).
+- Kiến trúc bảo mật và hướng dẫn báo cáo lỗ hổng: [SECURITY.md](SECURITY.md).
 - NidoOS là bản phân phối độc lập xây dựng trên nền tảng gói Ubuntu LTS, không liên kết hay được bảo chứng bởi Canonical Ltd. Ubuntu là nhãn hiệu đã đăng ký của Canonical Ltd.

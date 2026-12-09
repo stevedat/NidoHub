@@ -4878,7 +4878,7 @@ def get_feedback_kinds():
     )
 FEEDBACK_WEB_URL = "https://senboard.app/feedback"
 COMMUNITY_ZALO_URL = "https://zalo.me/g/6wwyvywyvhsb0n6rwkze"
-SUPPORT_EMAIL = "eduflows.app@gmail.com"
+SUPPORT_EMAIL = "support@nido-holdings.com"
 
 def detect_os_pretty_name():
     try:

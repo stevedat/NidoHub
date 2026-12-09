@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/stevedat/NidoHub/security/policy
+    about: Please do not report security vulnerabilities in public issues. Follow the private disclosure instructions here.
+  - name: Documentation (Tiếng Việt)
+    url: https://github.com/stevedat/NidoHub/blob/main/docs/README.vi.md
+    about: System requirements, installation links, and build instructions.

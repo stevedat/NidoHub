@@ -10,7 +10,7 @@ Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com
 Description: NidoOS zero-underline IBus bridge for SenBoard (VieLotus Engine)
  Native IBus engine for NidoOS that dynamically loads libVieLotusCAPI.so.0
- from upstream vielotus (>= 2.0.11+senboard1) and commits Vietnamese plus 7
+ from upstream vielotus (>= 2.0.13) and commits Vietnamese plus 7
  global Latin languages directly without ever activating IBus/Wayland preedit
  underlines.
  .

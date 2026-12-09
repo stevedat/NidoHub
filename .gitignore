@@ -50,6 +50,7 @@ SHA256SUMS*.txt
 # Internal Agent Instructions (local only, never publish)
 AGENTS.md
 CLAUDE.md
+.agents/
 
 # OS & Toolchain Metadata
 .DS_Store

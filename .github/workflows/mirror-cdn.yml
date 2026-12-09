@@ -33,6 +33,7 @@ permissions:
 
 jobs:
   mirror:
+    environment: release-signing
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -54,8 +55,9 @@ jobs:
 
     steps:
       - name: Checkout manifest helper
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           sparse-checkout: |
             scripts/iso_release_manifest.py
           sparse-checkout-cone-mode: false

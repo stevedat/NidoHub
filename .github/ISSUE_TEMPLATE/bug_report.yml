@@ -1,13 +1,13 @@
 name: Bug Report
-description: Report a bug in Ubuntu-Nido ISO, Sen Việt IM, NidoAI Gateway, or NidoAgent CLI
+description: Report a bug in NidoOS ISO, Sen Việt IM, NidoAI Gateway, or NidoAgent CLI
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: input
     id: version
     attributes:
-      label: Ubuntu-Nido Version
-      placeholder: "e.g. 0.1.0"
+      label: NidoOS Version
+      placeholder: "e.g. 0.2.1 (Ubuntu 26.04 LTS)"
     validations:
       required: true
   - type: dropdown
@@ -30,6 +30,6 @@ body:
     id: description
     attributes:
       label: Describe the bug and steps to reproduce
-      placeholder: "What happened? Include output of `nidoagent status` or `cat /etc/nido-release` if relevant."
+      placeholder: "What happened? Include output of `nido-doctor` or `cat /etc/nido-release` (with any personal details redacted)."
     validations:
       required: true

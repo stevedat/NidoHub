@@ -4,6 +4,25 @@ NidoOS v0.2.0 implements a 4-layer defense-in-depth architecture to protect user
 
 ---
 
+## Reporting a Vulnerability
+
+| Version / Base | Status |
+| --- | --- |
+| NidoOS `0.2.x` (`Ubuntu 26.04 LTS resolute`) | Supported |
+| `< 0.2.0` | Unsupported |
+
+**Please do not open public GitHub Issues or Pull Requests for suspected security vulnerabilities.**
+
+Instead, report vulnerabilities privately via:
+- Email: `support@nido-holdings.com`
+- GitHub Security Advisories / Private Vulnerability Reporting (when enabled on the repository)
+
+Include the affected package name and version, sanitized `nido-doctor` output (without tokens or personal data), minimal reproduction steps, and expected impact. Target initial acknowledgement is within 72 hours.
+
+Official release artifacts and APT integrity manifests are signed with OpenPGP primary key fingerprint `AC980631CB8BA9D2602A0990528AF2083F61DC2F` ([`packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc`](../packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc)).
+
+---
+
 ## Layer 1 — Privilege Boundaries & Launcher Integrity
 
 - **Polkit Admin Prompting**:
@@ -60,11 +79,11 @@ NidoOS v0.2.0 implements a 4-layer defense-in-depth architecture to protect user
 
 1. **Stage 1 (Default `Architecture: all` Distribution)**:
    - Triggered automatically by `packages/build-all.sh` (`NIDO_HARDEN_DIST=1`) without altering readable source files in Git.
-   - `scripts/harden_dist.py` strips docstrings/comments via Python `ast` and wraps staged `.py` payloads with `zlib` + deterministic XOR + `base85` (compiled with `-OO` bytecode in `postinst`).
+   - `scripts/harden_dist.py` strips docstrings/comments via Python `ast` and transforms staged `.py` payloads using build-time payload encoding (compiled to `-OO` bytecode in `postinst`).
    - `scripts/harden_js.mjs` lexically strips comments/whitespace and validates output via `node --check`.
 2. **Stage 2 (Native `amd64` + `arm64` Commercial Builds)**:
    - Triggered via `make native-packages` (`native-packages-amd64` / `native-packages-arm64`) and deployed to APT (`resolute` native, `noble` fallback) via `make release-apt-native-deploy`.
-   - `compile_hub_cython.py` compiles **25 proprietary Python modules** across 4 native packages (`nido-hub`: 17, `nido-fleet-agent`: 6, `nido_kb`: 1, `nidooffice-cli`: 1) into stripped ELF `.so` extensions (`-O2 -fvisibility=hidden`, Python 3.14 ABI) with thin proxy shims (`<= 700 B`). All 8 `nido-desktop-settings` Python CLIs (`nido-doctor`, `nido-recovery`, `nido-snapshot`, `nido-security-verify`, `nido-telemetry`, `nido-update-check`, `nidobox-tray`, `nido-core-dpkg-guard`) and `nido-pkg-helper` are AST/zlib/XOR/b85 hardened, and all 9 `nido-shell@nidoholdings.com` ESM `.js` files are comment-stripped and compacted via `harden_js.mjs` (enforced by `scripts/audit_closed_source.py`).
+   - `compile_hub_cython.py` compiles **25 proprietary Python modules** across 4 native packages (`nido-hub`: 17, `nido-fleet-agent`: 6, `nido_kb`: 1, `nidooffice-cli`: 1) into stripped ELF `.so` extensions (`-O2 -fvisibility=hidden`, Python 3.14 ABI) with thin proxy shims (`<= 700 B`). All 8 `nido-desktop-settings` Python CLIs (`nido-doctor`, `nido-recovery`, `nido-snapshot`, `nido-security-verify`, `nido-telemetry`, `nido-update-check`, `nidobox-tray`, `nido-core-dpkg-guard`) and `nido-pkg-helper` use build-time AST stripping and payload encoding, and all 9 `nido-shell@nidoholdings.com` ESM `.js` files are comment-stripped and compacted via `harden_js.mjs` (enforced by `scripts/audit_closed_source.py`).
    - `build_gateway_sea.sh` bundles both `nidoai-gateway` and `nidoagent-cli` into ONE stripped multi-call Node 22.23.5 Single Executable Application (SEA) ELF binary (`/usr/libexec/nidoai/nidoai-sea`, V8 bytecode cache enabled, zero raw JS source shipped in native `.deb`s) and runs an in-container live E2E smoke test.
    - Commercial proprietary IP and server-side quota/licensing logic live on private backend services (`ai-proxy` + RLS) and private release repositories rather than client-side trust checks.
 

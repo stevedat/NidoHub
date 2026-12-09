@@ -1,4 +1,4 @@
-# Third-Party & Upstream Provenance (NidoOS v0.2.0)
+# Third-Party & Upstream Provenance (NidoOS v0.2.x)
 
 This ledger records every upstream base system, first-party external package, bundled binary/asset, and curated vendor repository consumed by NidoOS (`amd64` and `arm64`).
 
@@ -7,16 +7,18 @@ This ledger records every upstream base system, first-party external package, bu
 | Component | Version / Suite | Upstream Source | License | Integrity Verification |
 | --- | --- | --- | --- | --- |
 | Ubuntu Desktop LTS | `26.04` (`resolute`) / `24.04` (`noble`) | `https://ubuntu.com` | Mixed OSI | Official Ubuntu archive GPG keys (`archive.ubuntu.com`, `ports.ubuntu.com`, `security.ubuntu.com`; optional `mirror.bizflycloud.vn` on `amd64` only) |
-| Sen Việt (`vielotus`) | `>= 2.0.8` | `https://github.com/stevedat/VieLotus-IM` | MIT | GPG-signed NidoOS APT repo + release SHA-256 check (`0150-vielotus-im.hook.chroot`) |
-| NidoBox (`nidobox`) | `>= 1.4.7` | `https://apt.nido-holdings.com` | NidoOS First-Party | GPG-signed NidoOS APT repo (`0160-nidobox.hook.chroot`) |
-| NidoOffice Desktop | `0.13.1` (tracks latest release) | `https://github.com/stevedat/nidooffice-releases` | NidoOS First-Party | Release `SHA256SUMS.txt` verification in `install-runtime.sh` (`0170-nidooffice-desktop.hook.chroot`) |
+| Sen Việt (`vielotus`) | `>= 2.0.13` | `https://github.com/stevedat/VieLotus-IM` | GPL-3.0 (commercial dual-license available upstream) | GPG-signed NidoOS APT repo + release SHA-256 check (`0150-vielotus-im.hook.chroot`) |
+| NidoBox (`nidobox`) | `>= 1.5.17+nido4` | `https://apt.nido-holdings.com` / `https://github.com/stevedat/nidobox-releases` | NidoOS First-Party | GPG-signed NidoOS APT repo (`0160-nidobox.hook.chroot`) |
+| NidoOffice Desktop | `>= 0.13.3-1` (tracks latest release) | `https://github.com/stevedat/nidooffice-releases` | NidoOS First-Party | Release `SHA256SUMS.txt` verification in `install-runtime.sh` (`0170-nidooffice-desktop.hook.chroot`) |
+| NidoCut (`nidocut`) | `0.4.0` | `https://apt.nido-holdings.com` / `https://github.com/stevedat/nidocut-releases` | NidoOS First-Party | GPG-signed NidoOS APT repo |
+| Nido Browser Companion (`nido-browser-companion`) | `0.1.5` | `https://apt.nido-holdings.com` | NidoOS First-Party | GPG-signed NidoOS APT repo + signed AMO extension |
 
 ## 2. Bundled Upstream Tools, Fonts & Artwork
 
 | Component | Version / Ref | Upstream Source | License | Integrity / Hygiene Rule |
 | --- | --- | --- | --- | --- |
 | Geary | Ubuntu archive | `https://gitlab.gnome.org/GNOME/geary` | LGPL-2.1-or-later | Ubuntu APT signed archive (`0180-nido-email-stack.hook.chroot`) |
-| Hylki | `v1.50.1` (`1.50.1-1+nido1`) | `https://github.com/hyprlab/hylki` | AGPL-3.0-or-later | Pinned `amd64` & `arm64` SHA-256 digests, zero maintainer scripts, third-party `/etc/apt/sources.list.d/hylki*.sources` stripped (`scripts/build_hylki_deb.sh`) |
+| Hylki | `v2.0.0` (`2.0.0-1+nido1`) | `https://github.com/hyprlab/hylki` | AGPL-3.0-or-later | Pinned `amd64` & `arm64` SHA-256 digests, zero maintainer scripts, third-party `/etc/apt/sources.list.d/hylki*.sources` stripped (`scripts/build_hylki_deb.sh`) |
 | Himalaya CLI | `v2.2.1` | `https://github.com/pimalaya/himalaya` | MIT | Pinned `amd64` & `arm64` SHA-256 digests in `0180-nido-email-stack.hook.chroot` |
 | Node.js | `>= 22.x` | `https://nodejs.org` / `https://deb.nodesource.com` | MIT | Ubuntu APT preferred; NodeSource 22.x fallback (`customize.sh`, `0200-nido-ai-stack.hook.chroot`) |
 | Be Vietnam Pro | Static TTF (`main`) | `https://github.com/bettergui/BeVietnamPro` | SIL OFL 1.1 | Static `fonts/ttf/*.ttf` only; variable `*[wght].ttf` excluded (`0100-nido-gnome-setup.hook.chroot`) |
