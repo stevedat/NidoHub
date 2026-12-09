@@ -9,6 +9,9 @@ APT_GPG_KEY        ?= AC980631CB8BA9D2602A0990528AF2083F61DC2F
 # during CI signing-subkey rollout.
 APT_RELEASE_SIGN_KEY ?= $(APT_GPG_KEY)!
 APT_PAGES_PROJECT  ?= ubuntu-nido-apt
+APT_R2_BUCKET      ?= nidoos-apt-pool
+APT_WARN_DEB_MB    ?= 200
+APT_MAX_DEB_MB     ?= 500
 APT_VALID_DAYS     ?= 90
 APT_PRIMARY_URL    ?= https://apt.nido-holdings.com
 APT_FALLBACK_URL   ?= https://ubuntu-nido-apt.pages.dev
@@ -59,7 +62,7 @@ apt-repo: packages
 dev-apt:
 	@test -n "$(DEB_VERSION_SUFFIX)" || { echo "DEB_VERSION_SUFFIX must be non-empty"; exit 1; }
 	DEB_VERSION_SUFFIX="$(DEB_VERSION_SUFFIX)" bash packages/build-all.sh
-	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
+	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --warn-size-mb "$(APT_WARN_DEB_MB)" --max-size-mb "$(APT_MAX_DEB_MB)" --out-dir apt-repo
 	cp packages/nido-desktop-settings/files/etc/apt/keyrings/ubuntu-nido.asc apt-repo/ubuntu-nido.asc
 	@if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$(APT_RELEASE_SIGN_KEY)" >/dev/null 2>&1; then \
 		for suite in resolute noble; do \
@@ -73,7 +76,7 @@ dev-apt:
 	fi
 
 dev-apt-deploy: dev-apt
-	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+	python3 scripts/deploy_apt_r2.py --repo-dir apt-repo --project-name "$(APT_PAGES_PROJECT)" --r2-bucket "$(APT_R2_BUCKET)" --branch main --skip-existing-url "$(APT_PRIMARY_URL)"
 
 release-apt:
 	@command -v gpg >/dev/null 2>&1 && gpg --batch --list-secret-keys "$(APT_RELEASE_SIGN_KEY)" >/dev/null 2>&1 || { \
@@ -81,19 +84,19 @@ release-apt:
 		exit 1; \
 	}
 	NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_RELEASE_SIGN_KEY)" DEB_VERSION_SUFFIX="" bash packages/build-all.sh
-	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
+	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --valid-days "$(APT_VALID_DAYS)" --warn-size-mb "$(APT_WARN_DEB_MB)" --max-size-mb "$(APT_MAX_DEB_MB)" --out-dir apt-repo
 	cp "$(APT_KEYRING_ASC)" apt-repo/ubuntu-nido.asc
 	@for suite in resolute noble; do \
 		rel="apt-repo/dists/$${suite}/Release"; \
 		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
 		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
 	done
-	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)"
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --max-size-mb "$(APT_MAX_DEB_MB)"
 	@echo "Signed and verified clean release apt-repo Release metadata with $(APT_RELEASE_SIGN_KEY)."
 
 release-apt-deploy: release-apt
-	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21
-	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21 --max-size-mb "$(APT_MAX_DEB_MB)"
+	python3 scripts/deploy_apt_r2.py --repo-dir apt-repo --project-name "$(APT_PAGES_PROJECT)" --r2-bucket "$(APT_R2_BUCKET)" --branch main --skip-existing-url "$(APT_PRIMARY_URL)"
 	$(MAKE) apt-check-expiry
 
 check:
@@ -104,6 +107,8 @@ security-audit:
 	python3 packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/fix-offline-netplan --self-test
 	bash packages/nido-desktop-settings/files/usr/libexec/ubuntu-nido/configure-firewall --self-test
 	python3 scripts/manage_apt_snapshot.py --self-test
+	python3 scripts/deploy_apt_r2.py --self-test
+	node --check scripts/apt-pages/_worker.js
 	python3 scripts/harden_dist.py --self-test
 	node scripts/harden_js.mjs --self-test
 	bash scripts/native-build/build_native_debs.sh --dry-run
@@ -127,19 +132,19 @@ release-apt-native:
 		NIDO_REQUIRE_SIGNED_MANIFEST=1 APT_GPG_KEY="$(APT_RELEASE_SIGN_KEY)" DEB_VERSION_SUFFIX="" bash scripts/native-build/build_native_debs.sh --arch all; \
 	fi
 	python3 scripts/audit_closed_source.py --native-dir packages/dist/native
-	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --valid-days "$(APT_VALID_DAYS)" --out-dir apt-repo
+	python3 scripts/build_apt_repo.py --dist-dir packages/dist --vendor-dir packages/vendor --native-dir packages/dist/native --valid-days "$(APT_VALID_DAYS)" --warn-size-mb "$(APT_WARN_DEB_MB)" --max-size-mb "$(APT_MAX_DEB_MB)" --out-dir apt-repo
 	cp "$(APT_KEYRING_ASC)" apt-repo/ubuntu-nido.asc
 	@for suite in resolute noble; do \
 		rel="apt-repo/dists/$${suite}/Release"; \
 		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" -abs -o "apt-repo/dists/$${suite}/Release.gpg" "$$rel"; \
 		gpg --batch --yes -u "$(APT_RELEASE_SIGN_KEY)" --clearsign -o "apt-repo/dists/$${suite}/InRelease" "$$rel"; \
 	done
-	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)"
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --max-size-mb "$(APT_MAX_DEB_MB)"
 	@echo "Signed and verified Stage 2 native release apt-repo Release metadata with $(APT_RELEASE_SIGN_KEY)."
 
 release-apt-native-deploy: release-apt-native
-	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21
-	wrangler pages deploy apt-repo --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+	python3 scripts/manage_apt_snapshot.py verify-snapshot --repo-dir apt-repo --keyring "$(APT_KEYRING_ASC)" --prod-url "$(APT_PRIMARY_URL)" --min-days 21 --max-size-mb "$(APT_MAX_DEB_MB)"
+	python3 scripts/deploy_apt_r2.py --repo-dir apt-repo --project-name "$(APT_PAGES_PROJECT)" --r2-bucket "$(APT_R2_BUCKET)" --branch main --skip-existing-url "$(APT_PRIMARY_URL)"
 	$(MAKE) apt-check-expiry
 
 apt-check-expiry:
@@ -160,8 +165,9 @@ apt-renew-metadata:
 		--keyring "$(APT_KEYRING_ASC)" \
 		--prod-url "$(APT_PRIMARY_URL)" \
 		--min-days 21 \
+		--max-size-mb "$(APT_MAX_DEB_MB)" \
 		--require-exact-pool-match
-	wrangler pages deploy "$(APT_SNAPSHOT_DIR)" --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+	python3 scripts/deploy_apt_r2.py --repo-dir "$(APT_SNAPSHOT_DIR)" --project-name "$(APT_PAGES_PROJECT)" --r2-bucket "$(APT_R2_BUCKET)" --branch main --skip-existing-url "$(APT_PRIMARY_URL)"
 	$(MAKE) apt-check-expiry
 
 apt-promote-snapshot:
@@ -173,8 +179,9 @@ apt-promote-snapshot:
 		--repo-dir "$(APT_SNAPSHOT_DIR)" \
 		--keyring "$(APT_KEYRING_ASC)" \
 		--prod-url "$(APT_PRIMARY_URL)" \
-		--min-days 21
-	wrangler pages deploy "$(APT_SNAPSHOT_DIR)" --project-name="$(APT_PAGES_PROJECT)" --branch=main --commit-dirty=true
+		--min-days 21 \
+		--max-size-mb "$(APT_MAX_DEB_MB)"
+	python3 scripts/deploy_apt_r2.py --repo-dir "$(APT_SNAPSHOT_DIR)" --project-name "$(APT_PAGES_PROJECT)" --r2-bucket "$(APT_R2_BUCKET)" --branch main --skip-existing-url "$(APT_PRIMARY_URL)"
 	$(MAKE) apt-check-expiry
 
 iso: assets packages

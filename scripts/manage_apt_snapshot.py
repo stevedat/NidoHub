@@ -448,6 +448,7 @@ def verify_snapshot(
     min_days: float = DEFAULT_MIN_DAYS,
     require_signed_debs: bool = True,
     require_exact_pool_match: bool = False,
+    max_size_mb: float = 24.5,
     suites: tuple[str, ...] = SUITES,
     arches: tuple[str, ...] = ARCHES,
     now_utc: datetime | None = None,
@@ -540,9 +541,10 @@ def verify_snapshot(
                         continue
                     referenced_debs.add(deb_p)
                     raw = deb_p.read_bytes()
-                    if len(raw) > MAX_DEB_BYTES:
+                    max_bytes = int(max_size_mb * 1024 * 1024) if max_size_mb > 0 else 0
+                    if max_bytes > 0 and len(raw) > max_bytes:
                         errors.append(
-                            f"{fn}: size {len(raw) / (1024 * 1024):.2f} MiB exceeds 24.50 MiB static Pages limit"
+                            f"{fn}: size {len(raw) / (1024 * 1024):.2f} MiB exceeds {max_size_mb:.2f} MiB limit"
                         )
                     md5, sha1, sha256 = _hashes(raw)
                     if st.get("Size") != str(len(raw)):
@@ -837,6 +839,12 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--min-days", type=float, default=DEFAULT_MIN_DAYS)
     p_ver.add_argument("--allow-unsigned-debs", action="store_true")
     p_ver.add_argument(
+        "--max-size-mb",
+        type=float,
+        default=24.5,
+        help="Fail when a .deb exceeds this MiB size (0 disables).",
+    )
+    p_ver.add_argument(
         "--require-exact-pool-match",
         action="store_true",
         help="Require snapshot /pool/* file map to match --prod-url identically (metadata-only renewal).",
@@ -861,6 +869,7 @@ def main(argv: list[str] | None = None) -> int:
             min_days=args.min_days,
             require_signed_debs=not args.allow_unsigned_debs,
             require_exact_pool_match=args.require_exact_pool_match,
+            max_size_mb=args.max_size_mb,
         )
         if res["ok"]:
             print(
