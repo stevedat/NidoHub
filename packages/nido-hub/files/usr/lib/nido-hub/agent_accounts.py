@@ -722,6 +722,9 @@ def install_antigravity_cli(
     except Exception:
         pass
 
+    # Sync NidoOS OS Skills + built-in local MCP servers immediately into ~/.gemini/config
+    sync_agent_os_skills_and_mcp(home_dir)
+
     ver_lbl = f" {version}" if version else ""
     return (
         True,
@@ -908,7 +911,61 @@ def install_managed_agent_cli(
     final_bin = str(installed_bin) if installed_bin.exists() else resolve_agent_binary(provider_id, home_dir)
     if not final_bin:
         return False, tx(f"Đã cài {spec.npm_package} nhưng không tìm thấy tệp thực thi {spec.binary_name}.", f"Installed {spec.npm_package}, but {spec.binary_name} executable was not found."), None
+    if runner is None:
+        sync_agent_os_skills_and_mcp(home_dir)
     return True, tx(f"Đã cài đặt {spec.npm_package} vào thư mục người dùng.", f"Installed {spec.npm_package} in user directory."), final_bin
+
+
+def _needs_agent_skills_or_mcp_sync(home_dir: Path, entries: list[dict[str, Any]]) -> bool:
+    """Fast O(1) stat check for installed agent CLIs missing OS skills or MCP config."""
+    for ent in entries:
+        if not ent.get("installed"):
+            continue
+        pid = str(ent.get("id") or "")
+        if pid == "agy":
+            skills_dir = home_dir / ".gemini" / "config" / "skills"
+            mcp_cfg = home_dir / ".gemini" / "config" / "mcp_config.json"
+            if not skills_dir.is_dir():
+                return True
+            try:
+                if not mcp_cfg.is_file() or mcp_cfg.stat().st_size == 0:
+                    return True
+            except OSError:
+                return True
+        elif pid == "claude":
+            if not (home_dir / ".claude" / "skills").is_dir():
+                return True
+        elif pid == "codex":
+            if not (home_dir / ".codex" / "skills").is_dir():
+                return True
+    return False
+
+
+def sync_agent_os_skills_and_mcp(
+    home_dir: Path,
+    nidoagent_bin: str | None = None,
+    runner: CommandRunner | None = None,
+) -> bool:
+    """Non-fatal sync of NidoOS OS Skills and local MCP servers for active agent CLIs."""
+    abin = nidoagent_bin or shutil.which("nidoagent")
+    if not abin and Path("/usr/bin/nidoagent").is_file():
+        abin = "/usr/bin/nidoagent"
+    if not abin:
+        return False
+    argv = [abin, "skills", "sync", "--json"]
+    if runner is not None:
+        try:
+            res = runner(argv, None, 15.0)
+            return res.returncode == 0
+        except Exception:
+            return False
+    env = dict(os.environ)
+    env["HOME"] = str(home_dir)
+    try:
+        res = default_command_runner(argv, None, 15.0, env=env)
+        return res.returncode == 0
+    except Exception:
+        return False
 
 
 def probe_provider_status(
@@ -1044,6 +1101,12 @@ def probe_all_agents(
         ordered.append(entry)
     if persist:
         write_agents_status(nidoai_dir, updates, merge=False)
+    if (
+        runner is None
+        and os.environ.get("NIDO_HUB_SELF_TEST") != "1"
+        and _needs_agent_skills_or_mcp_sync(home_dir, ordered)
+    ):
+        sync_agent_os_skills_and_mcp(home_dir)
     return ordered
 
 

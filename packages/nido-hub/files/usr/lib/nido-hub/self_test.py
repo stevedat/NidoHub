@@ -26,12 +26,14 @@ import i18n  # noqa: E402
 from agent_accounts import (  # noqa: E402
     CommandResult,
     NidoSecretStore,
+    _needs_agent_skills_or_mcp_sync,
     default_command_runner,
     plan_managed_install_command,
     plan_sign_in_command,
     probe_provider_status,
     read_agents_status,
     resolve_antigravity_platform,
+    sync_agent_os_skills_and_mcp,
     verify_sha512_hex,
     write_agents_status,
 )
@@ -383,6 +385,29 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         assert st_agy_auth["installed"] is True and st_agy_auth["signedIn"] is True
         assert "2 models" in st_agy_auth["accountLabel"]
         fake_agy_bin.unlink()
+
+        # Verify automatic OS skills + MCP sync need detection for post-install agy/claude/codex
+        sync_home = root / "agent-sync-home"
+        (sync_home / ".gemini" / "config").mkdir(parents=True, exist_ok=True)
+        (sync_home / ".gemini" / "config" / "mcp_config.json").write_text("", encoding="utf-8")
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "agy", "installed": True}]) is True
+        (sync_home / ".gemini" / "config" / "skills").mkdir(parents=True, exist_ok=True)
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "agy", "installed": True}]) is True
+        (sync_home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "agy", "installed": True}]) is False
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "claude", "installed": True}]) is True
+        (sync_home / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "claude", "installed": True}]) is False
+        _sync_calls: list[list[str]] = []
+        assert (
+            sync_agent_os_skills_and_mcp(
+                sync_home,
+                nidoagent_bin="/usr/bin/nidoagent",
+                runner=lambda argv, _in, _to: (_sync_calls.append(list(argv)) or CommandResult(0, '{"ok":true}', "")),
+            )
+            is True
+        )
+        assert _sync_calls == [["/usr/bin/nidoagent", "skills", "sync", "--json"]], _sync_calls
         status_path = write_agents_status(
             backend.nidoai_dir,
             {

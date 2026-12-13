@@ -40,11 +40,15 @@ nidoagent skills list --json
 ```
 
 Sync OS skill symlinks into user agent directories (`~/.agents/skills`,
-`~/.gemini/config/skills`, `~/.claude/skills`, `~/.codex/skills`) without
-overwriting user-created custom skills:
+`~/.gemini/config/skills`, `~/.claude/skills`, `~/.codex/skills`) AND register
+built-in local NidoOS MCP servers (`nido-kb`, `nidooffice`, `hylki`, `nidocut`
+when installed) into Antigravity (`~/.gemini/config/mcp_config.json`) without
+overwriting user overrides or re-enabling disabled servers:
 
 ```bash
 nidoagent skills sync --json
+nidoagent mcp list --json
+nidoagent mcp sync --json
 ```
 
 ## PA4 App Control RAG & Dual-Store (`nidoagent kb` / `nido-kb`)

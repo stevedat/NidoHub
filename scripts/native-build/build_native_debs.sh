@@ -63,7 +63,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     python3 "${SCRIPT_DIR}/compile_hub_cython.py" \
       --arch "$a" \
       --target all \
-      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.20_${a}.deb" \
+      --out-deb "${REPO_ROOT}/packages/dist/native/nido-hub_0.3.21_${a}.deb" \
       --dry-run
     bash "${SCRIPT_DIR}/build_gateway_sea.sh" "$a" "${REPO_ROOT}/packages/dist/native/${a}" --dry-run
   done
@@ -143,7 +143,7 @@ assemble_native_debs() {
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-hub_0.3.20${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-hub_0.3.21${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 2. Native nidoai-gateway_<ver>_<arch>.deb (Sealed V8 bytecode + AES-256-GCM SEA ELF, zero raw JS)
   local gw_work="${work_tmp}/nidoai-gateway"
@@ -168,7 +168,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoai-gateway_0.2.14${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoai-gateway_0.2.15${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 3. Native nidoagent-cli_<ver>_<arch>.deb (delegates to unified sealed SEA binary, zero raw JS)
   local ag_work="${work_tmp}/nidoagent-cli"
@@ -187,7 +187,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nidoagent-cli_0.2.17${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nidoagent-cli_0.2.18${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 4. Native nido-fleet-agent_<ver>_<arch>.deb (all 6 Cython .so modules + thin shims)
   local fl_work="${work_tmp}/nido-fleet-agent"
@@ -311,7 +311,7 @@ PY
     --compression xz \
     "${manifest_args[@]}" \
     ${ver_args[@]+"${ver_args[@]}"} \
-    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.69${DEB_VERSION_SUFFIX}_${arch}.deb"
+    --output "${NATIVE_OUT}/nido-desktop-settings_0.2.70${DEB_VERSION_SUFFIX}_${arch}.deb"
 
   # 6. Native nidooffice-cli_<ver>_<arch>.deb (Cython _engine_native.so + thin shim)
   local oc_work="${work_tmp}/nidooffice-cli"

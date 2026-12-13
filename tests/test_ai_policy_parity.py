@@ -66,7 +66,7 @@ def _resolve_gateway_paths():
         stage_root = Path(td)
         shutil.copytree(DEFAULT_GATEWAY_SRC, stage_root / "src")
         (stage_root / "package.json").write_text(
-            json.dumps({"name": "nidoai-gateway", "version": "0.2.14", "type": "module"}),
+            json.dumps({"name": "nidoai-gateway", "version": "0.2.15", "type": "module"}),
             encoding="utf-8",
         )
         src_dir = stage_root / "src"

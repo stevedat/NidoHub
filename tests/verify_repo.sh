@@ -146,13 +146,13 @@ from pathlib import Path
 
 dist = Path(sys.argv[1])
 expected = [
-    "nidoai-gateway_0.2.14_all.deb",
-    "nidoagent-cli_0.2.17_all.deb",
-    "nido-desktop-settings_0.2.69_all.deb",
-    "nido-hub_0.3.20_all.deb",
+    "nidoai-gateway_0.2.15_all.deb",
+    "nidoagent-cli_0.2.18_all.deb",
+    "nido-desktop-settings_0.2.70_all.deb",
+    "nido-hub_0.3.21_all.deb",
     "nidooffice-cli_0.2.5_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
-    "nido-desktop_0.2.85_all.deb",
+    "nido-desktop_0.2.86_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -208,7 +208,7 @@ for fname in expected:
         names = [m.name for m in tf.getmembers()]
         leaked = [n for n in names if n.endswith("/.env") or n.endswith("/.env.local") or n == "./.env" or n == "./.env.local"]
         assert not leaked, f"{fname}: SECRET LEAKED: {leaked}"
-        if fname == "nidoai-gateway_0.2.14_all.deb":
+        if fname == "nidoai-gateway_0.2.15_all.deb":
             assert "./usr/lib/nidoai/src/cli.mjs" in names, f"{fname}: missing pure JS cli.mjs entry"
             assert "./usr/lib/nidoai/src/gateway/anthropic-adapter.js" in names, f"{fname}: missing unified anthropic-adapter.js"
             assert "./usr/lib/nidoai/src/gateway/nido-account-adapter.js" in names, f"{fname}: missing nido-account-adapter.js"
@@ -220,7 +220,7 @@ for fname in expected:
             assert "./usr/lib/nidoai/src/cli.ts" not in names, f"{fname}: stale cli.ts found (breaks stock Ubuntu nodejs)"
             srv_js = tf.extractfile("./usr/lib/nidoai/src/gateway/server.js").read().decode("utf-8")
             assert "// Rule 1:" not in srv_js, f"{fname}: Stage 1 JS hardening did not strip comments"
-        elif fname == "nido-desktop-settings_0.2.69_all.deb":
+        elif fname == "nido-desktop-settings_0.2.70_all.deb":
             for req_cfg in (
                 "./etc/apt/apt.conf.d/50-nidoos-never-autoremove",
                 "./etc/apt/apt.conf.d/80-nidoos-btrfs-snapshot",
@@ -381,7 +381,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-hub_0.3.20_all.deb":
+        elif fname == "nido-hub_0.3.21_all.deb":
             for req_hub in (
                 "./usr/lib/nido-hub/i18n.py",
                 "./usr/lib/nido-hub/agent_accounts.py",
@@ -427,7 +427,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.85_all.deb":
+        elif fname == "nido-desktop_0.2.86_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -441,7 +441,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.69)", "nido-hub (>= 0.3.20)", "nidoagent-cli (>= 0.2.17)", "nidoai-gateway (>= 0.2.14)", "nidooffice-cli (>= 0.2.5)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.1.3)", "nido-ime-bridge (>= 0.2.18)", "nidobox (>= 1.5.19)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.70)", "nido-hub (>= 0.3.21)", "nidoagent-cli (>= 0.2.18)", "nidoai-gateway (>= 0.2.15)", "nidooffice-cli (>= 0.2.5)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.1.3)", "nido-ime-bridge (>= 0.2.18)", "nidobox (>= 1.5.19)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -630,7 +630,7 @@ python3 "${ROOT_DIR}/scripts/build_deb_portable.py" \
   --source-dir "${ROOT_DIR}/packages/nido-hub" \
   --extra-files "${ROOT_DIR}/packages/nido-hub/stage" \
   --version-suffix "+dev1" \
-  --output "${DEV_TEST_DIR}/nido-hub_0.3.20+dev1_all.deb"
+  --output "${DEV_TEST_DIR}/nido-hub_0.3.21+dev1_all.deb"
 python3 "${ROOT_DIR}/scripts/build_apt_repo.py" \
   --dist-dir "${DEV_TEST_DIR}" \
   --out-dir "${DEV_TEST_DIR}/apt" >/dev/null
@@ -639,9 +639,9 @@ import gzip, sys
 from pathlib import Path
 tmp = Path(sys.argv[1])
 ctrl = Path(sys.argv[2]).read_text(encoding="utf-8")
-assert "Version: 0.3.20\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.20"
+assert "Version: 0.3.21\n" in ctrl, "Source DEBIAN/control must stay untouched at 0.3.21"
 pkg_txt = gzip.decompress((tmp / "apt/dists/resolute/main/binary-arm64/Packages.gz").read_bytes()).decode("utf-8")
-assert "Version: 0.3.20+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
+assert "Version: 0.3.21+dev1\n" in pkg_txt, f"Expected dev suffix in APT metadata: {pkg_txt}"
 print("Verified --version-suffix +dev1 non-mutating dev APT build.")
 PY
 rm -rf "${DEV_TEST_DIR}"
@@ -671,10 +671,10 @@ extract_root = sandbox / "rootfs"
 extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
-    "nidoai-gateway_0.2.14_all.deb",
-    "nidoagent-cli_0.2.17_all.deb",
-    "nido-desktop-settings_0.2.69_all.deb",
-    "nido-hub_0.3.20_all.deb",
+    "nidoai-gateway_0.2.15_all.deb",
+    "nidoagent-cli_0.2.18_all.deb",
+    "nido-desktop-settings_0.2.70_all.deb",
+    "nido-hub_0.3.21_all.deb",
     "nidooffice-cli_0.2.5_all.deb",
     "nidooffice-desktop_0.13.3-1_all.deb",
 ):
@@ -1839,6 +1839,81 @@ by_target2 = {t["target"]: {i["skill"]: i["status"] for i in t["items"]} for t i
 assert by_target2["agents"]["ubuntu-nido-office"] == "unchanged"
 assert by_target2["claude"]["ubuntu-nido-office"] == "skipped_user_override"
 
+# Verify built-in local MCP sync (0-byte file healing, user custom preservation, disabled respect, stale path repair, malformed JSON safety)
+mcp_home = sandbox / "mcp-home"
+mcp_cfg_dir = mcp_home / ".gemini" / "config"
+mcp_cfg_dir.mkdir(parents=True, exist_ok=True)
+mcp_cfg_file = mcp_cfg_dir / "mcp_config.json"
+mcp_cfg_file.write_text("", encoding="utf-8")  # simulate 0-byte file created by `agy`
+fake_mcp_bins = sandbox / "fake-mcp-bins"
+fake_mcp_bins.mkdir(parents=True, exist_ok=True)
+fake_office_mcp = fake_mcp_bins / "nidooffice"
+fake_hylki_mcp = fake_mcp_bins / "hylki"
+fake_cut_mcp = fake_mcp_bins / "nidocut-mcp"
+for _fb in (fake_office_mcp, fake_hylki_mcp, fake_cut_mcp):
+    _fb.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    _fb.chmod(0o755)
+mcp_env = dict(agent_env)
+mcp_env["HOME"] = str(mcp_home)
+mcp_env["NIDOOFFICE_MCP_BIN"] = str(fake_office_mcp)
+mcp_env["NIDO_HYLKI_BIN"] = str(fake_hylki_mcp)
+mcp_env["NIDOCUT_MCP_EXECUTABLE"] = str(fake_cut_mcp)
+
+mcp_list_out = _json.loads(
+    subprocess.run([nidoagent_bin, "mcp", "list", "--json"], text=True, check=True, env=mcp_env, capture_output=True).stdout
+)
+assert mcp_list_out["ok"] is True and {s["name"] for s in mcp_list_out["servers"]} == {"nido-kb", "nidooffice", "hylki", "nidocut"}, mcp_list_out
+
+mcp_sync1 = _json.loads(
+    subprocess.run([nidoagent_bin, "skills", "sync", "--json"], text=True, check=True, env=mcp_env, capture_output=True).stdout
+)
+assert mcp_sync1["ok"] is True and mcp_sync1["mcp"]["ok"] is True, mcp_sync1
+agy_mcp_res = next(t for t in mcp_sync1["mcp"]["targets"] if t["target"] == "agy")
+assert agy_mcp_res["active"] is True
+assert {i["server"]: i["status"] for i in agy_mcp_res["items"]} == {
+    "nido-kb": "added",
+    "nidooffice": "added",
+    "hylki": "added",
+    "nidocut": "added",
+}, agy_mcp_res
+assert (mcp_cfg_file.stat().st_mode & 0o777) == 0o600, oct(mcp_cfg_file.stat().st_mode)
+mcp_doc1 = _json.loads(mcp_cfg_file.read_text(encoding="utf-8"))
+assert mcp_doc1["mcpServers"]["nido-kb"] == {"args": ["mcp"], "command": agent_env["NIDO_KB_BIN"], "disabled": False}
+assert mcp_doc1["mcpServers"]["nidooffice"] == {"args": ["mcp"], "command": str(fake_office_mcp), "disabled": False}
+assert mcp_doc1["mcpServers"]["hylki"] == {"args": ["--mcp"], "command": str(fake_hylki_mcp), "disabled": False}
+assert mcp_doc1["mcpServers"]["nidocut"] == {"args": [], "command": str(fake_cut_mcp), "disabled": False}
+
+# Second sync must be idempotent; then test custom server + disabled server + stale binary healing
+mcp_sync2 = _json.loads(
+    subprocess.run([nidoagent_bin, "mcp", "sync", "--json"], text=True, check=True, env=mcp_env, capture_output=True).stdout
+)
+agy_mcp_res2 = next(t for t in mcp_sync2["targets"] if t["target"] == "agy")
+assert all(i["status"] == "unchanged" for i in agy_mcp_res2["items"]), agy_mcp_res2
+
+mcp_doc1["mcpServers"]["custom-user-srv"] = {"command": "/bin/echo", "args": ["hi"], "disabled": False}
+mcp_doc1["mcpServers"]["hylki"]["disabled"] = True
+mcp_doc1["mcpServers"]["nidocut"]["command"] = "/nonexistent/old/nidocut-mcp"
+mcp_cfg_file.write_text(_json.dumps(mcp_doc1, indent=2) + "\n", encoding="utf-8")
+mcp_sync3 = _json.loads(
+    subprocess.run([nidoagent_bin, "mcp", "sync", "--json"], text=True, check=True, env=mcp_env, capture_output=True).stdout
+)
+agy_mcp_res3 = next(t for t in mcp_sync3["targets"] if t["target"] == "agy")
+st3 = {i["server"]: i["status"] for i in agy_mcp_res3["items"]}
+assert st3 == {"nido-kb": "unchanged", "nidooffice": "unchanged", "hylki": "skipped_user_override", "nidocut": "updated"}, st3
+mcp_doc3 = _json.loads(mcp_cfg_file.read_text(encoding="utf-8"))
+assert mcp_doc3["mcpServers"]["custom-user-srv"]["command"] == "/bin/echo"
+assert mcp_doc3["mcpServers"]["hylki"]["disabled"] is True
+assert mcp_doc3["mcpServers"]["nidocut"]["command"] == str(fake_cut_mcp)
+
+# Malformed JSON must never be clobbered
+mcp_cfg_file.write_text("{broken json", encoding="utf-8")
+mcp_sync_bad = _json.loads(
+    subprocess.run([nidoagent_bin, "mcp", "sync", "--json"], text=True, check=True, env=mcp_env, capture_output=True).stdout
+)
+agy_mcp_bad = next(t for t in mcp_sync_bad["targets"] if t["target"] == "agy")
+assert agy_mcp_bad.get("error") == "invalid_json", agy_mcp_bad
+assert mcp_cfg_file.read_text(encoding="utf-8") == "{broken json"
+
 # Verify nidoagent ask --json against a lightweight loopback OpenAI-compatible mock server + DOCX->XLSX pipeline + history/search/resume
 import http.server as _http_srv, threading as _threading, stat as _stat
 _received_chat_requests = []
@@ -2956,6 +3031,22 @@ with tempfile.TemporaryDirectory() as wtmp:
     subprocess.run(["bash", str(welcome_script)], env=wenv, check=True)
     time.sleep(0.15)
     assert skills_log.read_text(encoding="utf-8").splitlines() == ["skills sync"]
+    # Post-install agy (creating ~/.gemini/config with 0-byte mcp_config.json and no skills/) MUST trigger re-sync
+    agy_cfg_dir = wtmp_path / ".gemini" / "config"
+    agy_cfg_dir.mkdir(parents=True, exist_ok=True)
+    (agy_cfg_dir / "mcp_config.json").write_text("", encoding="utf-8")
+    subprocess.run(["bash", str(welcome_script)], env=wenv, check=True)
+    for _ in range(30):
+        if len(skills_log.read_text(encoding="utf-8").splitlines()) >= 2:
+            break
+        time.sleep(0.05)
+    assert skills_log.read_text(encoding="utf-8").splitlines() == ["skills sync", "skills sync"]
+    # Once skills/ and non-empty mcp_config.json exist, subsequent login must skip again
+    (agy_cfg_dir / "skills").mkdir(parents=True, exist_ok=True)
+    (agy_cfg_dir / "mcp_config.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
+    subprocess.run(["bash", str(welcome_script)], env=wenv, check=True)
+    time.sleep(0.15)
+    assert skills_log.read_text(encoding="utf-8").splitlines() == ["skills sync", "skills sync"]
     # False-positive nested/string "setupCompleted": true MUST still launch onboarding (strict JSON parse)
     (cfg_dir / "ai-policy.json").write_text(
         '{"setupCompleted": false, "nested": {"setupCompleted": true}, "note": "\\"setupCompleted\\": true"}\n',

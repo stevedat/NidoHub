@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.17';
+const VERSION = '0.2.18';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -365,7 +365,8 @@ Usage:
   nidoagent kb [sync|router|query|inspect|preflight|validate|mcp] [--json]
                                                                        Tra cứu & kiểm chứng Kho tri thức điều khiển App (PA4 RAG + Live State)
   nidoagent memory [list|get|set|delete] [--json]                      Quản lý bộ nhớ sở thích cá nhân không chứa bí mật (Kho B, quyền 0600)
-  nidoagent skills [list|sync] [--all] [--json]                        Liệt kê hoặc đồng bộ OS Skills cho agy / codex / claude
+  nidoagent skills [list|sync] [--all] [--json]                        Liệt kê hoặc đồng bộ OS Skills & MCP bản địa cho agy / codex / claude
+  nidoagent mcp [list|sync] [--all] [--json]                           Liệt kê hoặc đăng ký các MCP server bản địa NidoOS (nido-kb, nidooffice, hylki)
   nidoagent ask [--model <id>] [--effort <lvl>] [--kb] [--json|--plain|--raw] [--no-history] [--file <p>] [--out <p>] <prompt>
                                                                        Gửi câu hỏi / tệp (streaming nhanh) & xuất báo cáo
   nidoagent chat [--model <id>] [--effort <lvl>] [--kb] [--resume [<id|last>]] [--no-history] [--plain|--raw]
@@ -571,6 +572,285 @@ function syncOsSkills(options = {}) {
     ok: true,
     sourceDir: skillsDir,
     skillsCount: skills.length,
+    targets: results,
+  };
+}
+
+function isExecutableFile(filePath) {
+  if (!filePath) return false;
+  try {
+    fs.accessSync(filePath, fs.constants.X_OK);
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function resolveExecutableBin(overrideVal, binName, fallbackPaths = []) {
+  const override = String(overrideVal || '').trim();
+  if (override) {
+    return isExecutableFile(override) ? path.resolve(override) : null;
+  }
+  const found = binName ? whichBinary(binName) : null;
+  if (found && isExecutableFile(found)) return found;
+  for (const cand of fallbackPaths) {
+    if (isExecutableFile(cand)) return path.resolve(cand);
+  }
+  return null;
+}
+
+function listBuiltInMcpServers() {
+  const servers = [];
+
+  const kbBin = resolveExecutableBin(process.env.NIDO_KB_BIN, 'nido-kb', ['/usr/bin/nido-kb']);
+  if (kbBin) {
+    servers.push({
+      name: 'nido-kb',
+      command: kbBin,
+      args: ['mcp'],
+      description: 'NidoOS App Control Knowledge Base (PA4 RAG & Preflight)',
+    });
+  }
+
+  const officeMcpOverride = (process.env.NIDOOFFICE_MCP_BIN || '').trim();
+  let officeBin = null;
+  if (officeMcpOverride) {
+    officeBin = isExecutableFile(officeMcpOverride) ? path.resolve(officeMcpOverride) : null;
+  } else {
+    const desktopCli =
+      (process.env.NIDOOFFICE_DESKTOP_CLI || '').trim() || '/opt/NidoOffice/resources/cli/nidooffice';
+    const hasOfficeMcpRuntime =
+      isExecutableFile(desktopCli) || fs.existsSync('/usr/lib/nidooffice-cli/nidooffice.cjs');
+    if (hasOfficeMcpRuntime) {
+      officeBin = resolveExecutableBin(process.env.NIDOOFFICE_BIN, 'nidooffice', [
+        '/usr/bin/nidooffice',
+        desktopCli,
+      ]);
+    }
+  }
+  if (officeBin) {
+    servers.push({
+      name: 'nidooffice',
+      command: officeBin,
+      args: ['mcp'],
+      description: 'NidoOffice local document engine (DOCX/XLSX/PPTX/PDF)',
+    });
+  }
+
+  const hylkiBin = resolveExecutableBin(process.env.NIDO_HYLKI_BIN, 'hylki', ['/usr/bin/hylki']);
+  if (hylkiBin) {
+    servers.push({
+      name: 'hylki',
+      command: hylkiBin,
+      args: ['--mcp'],
+      description: 'Hylki local email reader & safe draft composer',
+    });
+  }
+
+  const nidocutOverride = (
+    process.env.NIDOCUT_MCP_EXECUTABLE ||
+    process.env.NIDOCUT_MCP_BIN ||
+    ''
+  ).trim();
+  const nidocutBin = resolveExecutableBin(nidocutOverride, 'nidocut-mcp', ['/usr/bin/nidocut-mcp']);
+  if (nidocutBin) {
+    servers.push({
+      name: 'nidocut',
+      command: nidocutBin,
+      args: [],
+      description: 'NidoCut video timeline & media review server',
+    });
+  }
+
+  return servers;
+}
+
+function syncOsMcpServers(options = {}) {
+  const syncAll = Boolean(options.syncAll);
+  const home = os.homedir();
+  const servers = listBuiltInMcpServers();
+
+  const targets = [
+    {
+      id: 'agy',
+      parentDir: path.join(home, '.gemini', 'config'),
+      configPath: path.join(home, '.gemini', 'config', 'mcp_config.json'),
+      isActive: () =>
+        fs.existsSync(path.join(home, '.gemini', 'config')) || Boolean(whichBinary('agy')),
+    },
+    {
+      id: 'antigravity-ide',
+      parentDir: path.join(home, '.gemini', 'antigravity'),
+      configPath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+      isActive: () =>
+        fs.existsSync(path.join(home, '.gemini', 'antigravity', 'mcp_config.json')) ||
+        fs.existsSync('/usr/share/antigravity') ||
+        fs.existsSync('/opt/Antigravity') ||
+        Boolean(whichBinary('antigravity')),
+    },
+  ];
+
+  const results = [];
+  for (const target of targets) {
+    const active = syncAll || target.isActive();
+    if (!active) {
+      results.push({ target: target.id, configPath: target.configPath, active: false, items: [] });
+      continue;
+    }
+
+    let doc = null;
+    let dirty = false;
+    const existed = fs.existsSync(target.configPath);
+    if (existed) {
+      let raw = '';
+      try {
+        raw = fs.readFileSync(target.configPath, 'utf8');
+      } catch (err) {
+        results.push({
+          target: target.id,
+          configPath: target.configPath,
+          active: true,
+          error: err instanceof Error ? err.message : 'read_error',
+          items: [],
+        });
+        continue;
+      }
+      if (!raw.trim()) {
+        doc = { mcpServers: {} };
+        dirty = true;
+      } else {
+        try {
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            results.push({
+              target: target.id,
+              configPath: target.configPath,
+              active: true,
+              error: 'invalid_json',
+              items: [],
+            });
+            continue;
+          }
+          doc = parsed;
+        } catch {
+          results.push({
+            target: target.id,
+            configPath: target.configPath,
+            active: true,
+            error: 'invalid_json',
+            items: [],
+          });
+          continue;
+        }
+      }
+    } else {
+      doc = { mcpServers: {} };
+      dirty = true;
+    }
+
+    if (!doc.mcpServers || typeof doc.mcpServers !== 'object' || Array.isArray(doc.mcpServers)) {
+      if (doc.mcpServers !== undefined) {
+        results.push({
+          target: target.id,
+          configPath: target.configPath,
+          active: true,
+          error: 'invalid_mcp_servers_field',
+          items: [],
+        });
+        continue;
+      }
+      doc.mcpServers = {};
+      dirty = true;
+    }
+
+    const mcpServers = doc.mcpServers;
+    const items = [];
+    for (const srv of servers) {
+      const existing = mcpServers[srv.name];
+      if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
+        mcpServers[srv.name] = {
+          args: [...srv.args],
+          command: srv.command,
+          disabled: false,
+        };
+        dirty = true;
+        items.push({ server: srv.name, status: 'added', command: srv.command });
+        continue;
+      }
+
+      const existingArgs = Array.isArray(existing.args) ? existing.args.map((x) => String(x)) : [];
+      const sameCmd = existing.command === srv.command;
+      const sameArgs =
+        existingArgs.length === srv.args.length &&
+        existingArgs.every((v, idx) => v === srv.args[idx]);
+      const isDisabled = existing.disabled === true;
+      const hasCustomExtras = Boolean(existing.url || existing.env || existing.headers);
+
+      if (!isDisabled && !hasCustomExtras && sameCmd && sameArgs) {
+        items.push({ server: srv.name, status: 'unchanged', command: srv.command });
+        continue;
+      }
+
+      if (
+        !isDisabled &&
+        !hasCustomExtras &&
+        typeof existing.command === 'string' &&
+        existing.command &&
+        !isExecutableFile(existing.command)
+      ) {
+        mcpServers[srv.name] = {
+          ...existing,
+          args: [...srv.args],
+          command: srv.command,
+          disabled: false,
+        };
+        dirty = true;
+        items.push({ server: srv.name, status: 'updated', command: srv.command });
+        continue;
+      }
+
+      items.push({
+        server: srv.name,
+        status: 'skipped_user_override',
+        command: existing.command || existing.url || '',
+      });
+    }
+
+    if (dirty) {
+      fs.mkdirSync(path.dirname(target.configPath), { recursive: true });
+      const tmpPath = `${target.configPath}.tmp.${process.pid}.${Date.now()}`;
+      try {
+        fs.writeFileSync(tmpPath, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
+        try {
+          fs.chmodSync(tmpPath, 0o600);
+        } catch {
+          // ignore chmod failures on exotic filesystems
+        }
+        fs.renameSync(tmpPath, target.configPath);
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore cleanup failure
+        }
+        results.push({
+          target: target.id,
+          configPath: target.configPath,
+          active: true,
+          error: err instanceof Error ? err.message : 'write_error',
+          items: [],
+        });
+        continue;
+      }
+    }
+
+    results.push({ target: target.id, configPath: target.configPath, active: true, items });
+  }
+
+  return {
+    ok: true,
+    serversCount: servers.length,
+    servers: servers.map((s) => ({ name: s.name, command: s.command, args: s.args })),
     targets: results,
   };
 }
@@ -799,6 +1079,13 @@ function collectCapabilities() {
         ...(avail ? { binPath: kbBin } : {}),
         appsDir,
         manifestsCount,
+      };
+    })(),
+    mcp: (() => {
+      const builtIn = listBuiltInMcpServers();
+      return {
+        count: builtIn.length,
+        servers: builtIn.map((s) => ({ name: s.name, command: s.command, args: s.args })),
       };
     })(),
   };
@@ -2093,8 +2380,10 @@ function cmdSkills(args = []) {
   }
   if (sub === 'sync') {
     const res = syncOsSkills({ syncAll: flagAll });
+    const mcpRes = syncOsMcpServers({ syncAll: flagAll });
+    const combined = { ...res, mcp: mcpRes };
     if (flagJson) {
-      console.log(JSON.stringify(res, null, 2));
+      console.log(JSON.stringify(combined, null, 2));
       return;
     }
     const activeTargets = res.targets.filter((t) => t.active);
@@ -2108,6 +2397,24 @@ function cmdSkills(args = []) {
         .map(([k, v]) => `${k}=${v}`)
         .join(', ');
       console.log(`  - [${t.target}] ${t.dir}: ${summary || 'none'}`);
+    }
+    const activeMcpTargets = mcpRes.targets.filter((t) => t.active);
+    if (activeMcpTargets.length > 0) {
+      console.log(`NidoOS Local MCP Servers (${mcpRes.serversCount} máy chủ bản địa):`);
+      for (const t of activeMcpTargets) {
+        if (t.error) {
+          console.log(`  - [${t.target}] ${t.configPath}: error=${t.error}`);
+          continue;
+        }
+        const counts = t.items.reduce((acc, item) => {
+          acc[item.status] = (acc[item.status] || 0) + 1;
+          return acc;
+        }, {});
+        const summary = Object.entries(counts)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(', ');
+        console.log(`  - [${t.target}] ${t.configPath}: ${summary || 'none'}`);
+      }
     }
     return;
   }
@@ -2124,6 +2431,60 @@ function cmdSkills(args = []) {
   console.log(`NidoOS OS Skills (${skills.length} từ ${dir}):`);
   for (const s of skills) {
     console.log(`  - ${s.name}: ${s.description || s.skillFile}`);
+  }
+}
+
+function cmdMcp(args = []) {
+  let sub = 'list';
+  let flagJson = false;
+  let flagAll = false;
+  for (const arg of args) {
+    if (arg === 'list' || arg === 'sync') {
+      sub = arg;
+    } else if (arg === '--json') {
+      flagJson = true;
+    } else if (arg === '--all') {
+      flagAll = true;
+    }
+  }
+  if (sub === 'sync') {
+    const res = syncOsMcpServers({ syncAll: flagAll });
+    if (flagJson) {
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    const activeTargets = res.targets.filter((t) => t.active);
+    console.log(`NidoOS Local MCP Servers (${res.serversCount} máy chủ bản địa):`);
+    for (const t of activeTargets) {
+      if (t.error) {
+        console.log(`  - [${t.target}] ${t.configPath}: error=${t.error}`);
+        continue;
+      }
+      const counts = t.items.reduce((acc, item) => {
+        acc[item.status] = (acc[item.status] || 0) + 1;
+        return acc;
+      }, {});
+      const summary = Object.entries(counts)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', ');
+      console.log(`  - [${t.target}] ${t.configPath}: ${summary || 'none'}`);
+    }
+    return;
+  }
+
+  const servers = listBuiltInMcpServers();
+  if (flagJson) {
+    console.log(JSON.stringify({ ok: true, count: servers.length, servers }, null, 2));
+    return;
+  }
+  if (servers.length === 0) {
+    console.log('Không tìm thấy MCP server bản địa NidoOS nào trên máy này.');
+    return;
+  }
+  console.log(`NidoOS Local MCP Servers (${servers.length}):`);
+  for (const s of servers) {
+    const cmdLine = [s.command, ...s.args].join(' ');
+    console.log(`  - ${s.name}: ${cmdLine} (${s.description})`);
   }
 }
 
@@ -3600,6 +3961,10 @@ async function main() {
   }
   if (cmd === 'skills') {
     cmdSkills(rest);
+    return;
+  }
+  if (cmd === 'mcp') {
+    cmdMcp(rest);
     return;
   }
   if (cmd === 'history' || cmd === 'hist') {

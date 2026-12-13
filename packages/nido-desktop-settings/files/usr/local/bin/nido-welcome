@@ -182,11 +182,21 @@ PY
   fi
 fi
 
-# Sync NidoAgent skills in background (once, on first login; check stamp before invoking)
+# Sync NidoAgent OS skills & built-in MCP configs in background (first login, skills update, or newly installed agent CLI)
 SKILLS_SRC="${NIDO_SKILLS_SRC:-/usr/share/ubuntu-nido/skills}"
 SKILLS_STAMP="${CONFIG_DIR}/skills-synced.stamp"
-if [[ "$MANAGED_AI_OFF" -eq 0 && "$USER_AI_OFF" -eq 0 ]] \
-  && { [[ ! -f "$SKILLS_STAMP" ]] || { [[ -d "$SKILLS_SRC" ]] && [[ "$SKILLS_SRC" -nt "$SKILLS_STAMP" ]]; }; } \
+NEEDS_AGENT_SYNC=0
+if [[ ! -f "$SKILLS_STAMP" ]] || { [[ -d "$SKILLS_SRC" ]] && [[ "$SKILLS_SRC" -nt "$SKILLS_STAMP" ]]; }; then
+  NEEDS_AGENT_SYNC=1
+elif { [[ -d "${HOME}/.gemini/config" ]] || [[ -x "${HOME}/.local/bin/agy" ]]; } \
+  && { [[ ! -d "${HOME}/.gemini/config/skills" ]] || [[ ! -s "${HOME}/.gemini/config/mcp_config.json" ]]; }; then
+  NEEDS_AGENT_SYNC=1
+elif [[ -d "${HOME}/.claude" && ! -d "${HOME}/.claude/skills" ]]; then
+  NEEDS_AGENT_SYNC=1
+elif [[ -d "${HOME}/.codex" && ! -d "${HOME}/.codex/skills" ]]; then
+  NEEDS_AGENT_SYNC=1
+fi
+if [[ "$MANAGED_AI_OFF" -eq 0 && "$USER_AI_OFF" -eq 0 && "$NEEDS_AGENT_SYNC" -eq 1 ]] \
   && command -v nidoagent >/dev/null 2>&1; then
   (
     if command -v timeout >/dev/null 2>&1; then
