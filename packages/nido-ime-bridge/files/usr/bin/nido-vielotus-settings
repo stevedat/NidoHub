@@ -1785,7 +1785,7 @@ FACTORY_DEFAULT_MACROS = {
 }
 
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.16"
+NIDO_BRIDGE_VERSION = "0.2.17"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -2966,7 +2966,7 @@ ver_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
 ver_box.get_style_context().add_class("bento-ver-pill")
 ver_box.set_valign(Gtk.Align.CENTER)
 ver_lbl = Gtk.Label()
-ver_badge_txt = "v2.0.11 • NidoOS" if NIDO_BRIDGE_ACTIVE else "v2.0.11"
+ver_badge_txt = "v2.1.1 • NidoOS" if NIDO_BRIDGE_ACTIVE else "v2.1.1"
 ver_lbl.set_markup(f"<span size='8500' weight='bold' foreground='{P['accent']}'>{ver_badge_txt}</span>")
 ver_box.pack_start(ver_lbl, False, False, 0)
 brand_top.pack_start(title_lbl, False, False, 0)
@@ -4930,7 +4930,7 @@ def open_feedback_sheet(*_, auto_close=False):
     sess_type = (os.environ.get("XDG_SESSION_TYPE") or ("wayland" if os.environ.get("WAYLAND_DISPLAY") else "x11")).upper()
     os_name = detect_os_pretty_name()
     arch_name = platform.machine() or "linux"
-    sys_badge_str = f"SenBoard v2.0.11 • {os_name} ({arch_name}) • {sess_type} • {im_title}"
+    sys_badge_str = f"SenBoard v2.1.1 • {os_name} ({arch_name}) • {sess_type} • {im_title}"
 
     meta_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     meta_pill.get_style_context().add_class("bento-pill")
@@ -5126,7 +5126,7 @@ def open_feedback_sheet(*_, auto_close=False):
             hdr_topic = k_title
             issue_sum = k_title
 
-        issue_title = f"{k_prefix} {issue_sum} (Linux v2.0.11)"
+        issue_title = f"{k_prefix} {issue_sum} (Linux v2.1.1)"
         lines = [f"### {k_prefix} {hdr_topic}", ""]
         if t_keys or t_act or t_exp:
             lines.append(f"- **Chuỗi phím đã gõ (Typed Keys):** `{t_keys or '—'}`")
@@ -5205,7 +5205,7 @@ def open_feedback_sheet(*_, auto_close=False):
         rep_md, iss_title = copy_report()
         params = {
             "platform": "linux",
-            "version": "2.0.11",
+            "version": "2.1.1",
             "kind": fb_state["kind"],
             "lang": normalize_typing_language(cfg.get("TYPING_LANGUAGE", "vi")),
             "subject": iss_title,
@@ -6096,9 +6096,9 @@ SYNC_EXP_PYEOF
     --check-update|--update)
         load_config
         if vl_cli_is_en; then
-            echo "ℹ SenBoard (VieLotusIM v2.0.11): Updates are managed by your system package manager."
+            echo "ℹ SenBoard (VieLotusIM v2.1.1): Updates are managed by your system package manager."
         else
-            echo "ℹ SenBoard (VieLotusIM v2.0.11): Bản cập nhật được quản lý qua trình quản lý gói hệ thống."
+            echo "ℹ SenBoard (VieLotusIM v2.1.1): Bản cập nhật được quản lý qua trình quản lý gói hệ thống."
         fi
         if command -v apt-get >/dev/null 2>&1; then
             echo "  • Debian / Ubuntu : sudo apt update && sudo apt upgrade"
@@ -6128,7 +6128,7 @@ from tkinter import ttk
 
 config_path = sys.argv[1]
 NIDO_BRIDGE_ACTIVE = os.path.exists("/usr/lib/ibus/nido-ibus-vielotus") or os.path.exists("/usr/share/ibus/component/nido-vielotus.xml")
-NIDO_BRIDGE_VERSION = "0.2.16"
+NIDO_BRIDGE_VERSION = "0.2.17"
 
 CANONICAL_KEYS = (
     "INPUT_METHOD",
@@ -6199,7 +6199,7 @@ def tr(vi_text, en_text):
     return en_text if _tk_is_english() else vi_text
 
 root = tk.Tk()
-root.title(tr("SenBoard (VieLotusIM v2.0.13) — Cài đặt", "SenBoard (VieLotusIM v2.0.13) — Settings"))
+root.title(tr("SenBoard (VieLotusIM v2.1.1) — Cài đặt", "SenBoard (VieLotusIM v2.1.1) — Settings"))
 root.geometry("460x380")
 root.resizable(False, False)
 
@@ -6276,7 +6276,7 @@ def apply_changes(*_):
 
 frm = ttk.Frame(root, padding=16)
 frm.pack(fill="both", expand=True)
-ttk.Label(frm, text="SenBoard (VieLotusIM v2.0.11)", font=("Sans", 13, "bold")).pack(anchor="w")
+ttk.Label(frm, text="SenBoard (VieLotusIM v2.1.1)", font=("Sans", 13, "bold")).pack(anchor="w")
 ttk.Label(frm, text=tr("Kiểu gõ Tiếng Việt (tự động lưu & áp dụng):", "Vietnamese Input Method (auto-saved):")).pack(anchor="w", pady=(10, 4))
 ttk.Radiobutton(frm, text=tr("Telex Tự Do (s f r x j w — vieetj → việt)", "Telex (s f r x j w — vieetj → việt)"), variable=im_var, value="telex", command=apply_changes).pack(anchor="w")
 ttk.Radiobutton(frm, text=tr("VNI Chuẩn (phím số 1–9 — vie65t → việt)", "VNI (keys 1–9 — vie65t → việt)"), variable=im_var, value="vni", command=apply_changes).pack(anchor="w")

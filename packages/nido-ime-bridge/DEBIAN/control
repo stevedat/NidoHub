@@ -1,16 +1,16 @@
 Package: nido-ime-bridge
-Version: 0.2.16
+Version: 0.2.17
 Section: utils
 Priority: optional
 Protected: yes
 Architecture: @ARCH@
-Depends: libc6 (>= 2.38), libglib2.0-0t64 | libglib2.0-0, libibus-1.0-5 (>= 1.5.25), vielotus (>= 2.0.13)
+Depends: libc6 (>= 2.38), libglib2.0-0t64 | libglib2.0-0, libibus-1.0-5 (>= 1.5.25), vielotus (>= 2.1.1)
 Recommends: ibus
 Maintainer: Nido Holdings <support@nido-holdings.com>
 Homepage: https://nido-holdings.com
 Description: NidoOS zero-underline IBus bridge for SenBoard (VieLotus Engine)
  Native IBus engine for NidoOS that dynamically loads libVieLotusCAPI.so.0
- from upstream vielotus (>= 2.0.13) and commits Vietnamese plus 7
+ from upstream vielotus (>= 2.1.1) and commits Vietnamese plus 7
  global Latin languages directly without ever activating IBus/Wayland preedit
  underlines.
  .

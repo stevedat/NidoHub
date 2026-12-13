@@ -39,7 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.16"
+#define NIDO_IME_VERSION "0.2.17"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -113,6 +113,7 @@ typedef struct {
     vielotus_session_t (*create_session)(void);
     void (*destroy_session)(vielotus_session_t);
     void (*reset_session)(vielotus_session_t);
+    void (*clear_context)(vielotus_session_t);
     void (*set_input_method)(vielotus_session_t, vielotus_input_method_t);
     void (*set_grammar_profile)(vielotus_session_t, int32_t);
     int32_t (*get_grammar_profile)(vielotus_session_t);
@@ -224,6 +225,7 @@ static bool vielotus_api_load(const char *override_path) {
     load_sym_opt(h, "vielotus_set_modern_orthography", (void **)&g_vl.set_modern_orthography);
     load_sym_opt(h, "vielotus_set_quick_telex", (void **)&g_vl.set_quick_telex);
     load_sym_opt(h, "vielotus_set_extended_telex_w", (void **)&g_vl.set_extended_telex_w);
+    load_sym_opt(h, "vielotus_clear_context", (void **)&g_vl.clear_context);
     load_sym_opt(h, "vielotus_set_relaxed_coda", (void **)&g_vl.set_relaxed_coda);
     load_sym_opt(h, "vielotus_set_typing_language", (void **)&g_vl.set_typing_language);
     load_sym_opt(h, "vielotus_get_typing_language", (void **)&g_vl.get_typing_language);
@@ -4911,6 +4913,9 @@ static void engine_focus_out_common(NidoVielotusEngine *self) {
     nido_queue_clear(&self->queue);
     self->core.active_presentation_mode = VL_PRESENTATION_AUTOMATIC;
     core_reset(&self->core);
+    if (self->core.session && g_vl.clear_context) {
+        g_vl.clear_context(self->core.session);
+    }
     sur_cache_clear(&self->sur_cache);
     sur_guard_clear(&self->sur_guard);
     tier1_probe_clear(&self->tier1_probe);
@@ -6283,6 +6288,9 @@ static int run_self_test(const char *capi_path) {
 
         st.cfg.typing_lang = VIELOTUS_LANG_VIETNAMESE;
         core_apply_config(&st);
+        if (g_vl.clear_context) {
+            g_vl.clear_context(st.session);
+        }
     }
 
     g_vl.destroy_session(st.session);
