@@ -39,7 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NIDO_IME_VERSION "0.2.17"
+#define NIDO_IME_VERSION "0.2.18"
 #define NIDO_COMPONENT_XML "/usr/share/ibus/component/nido-vielotus.xml"
 #define NIDO_BUS_NAME "org.nidoos.IBus.VieLotus"
 #define NIDO_SHADOW_MAX 512
@@ -451,6 +451,31 @@ static size_t vl_encode_utf8_cp(uint32_t cp, char out[5]) {
     return 0;
 }
 
+/*
+ * Returns true only for precomposed Vietnamese codepoints emitted directly by
+ * Linux `xkb:vn` keys (top-row 1..4/0 and brackets `[`/`]`: ă â ê ô đ ơ ư) or
+ * the Vietnamese-exclusive Latin Extended Additional block (U+1EA0..U+1EFF).
+ * Explicitly excludes Western European layout keys (e.g. French AZERTY é/è/à/ù/ç,
+ * German ä/ö/ü/ß, Spanish ñ, Italian ì/ò) so EU hardware keyboards pass through cleanly.
+ */
+static bool vl_is_vietnamese_xkb_precomposed_cp(uint32_t cp) {
+    if (cp >= 0x1EA0u && cp <= 0x1EFFu) {
+        return true;
+    }
+    switch (cp) {
+        case 0x0102u: case 0x0103u: /* Ă / ă (xkb:vn key 1) */
+        case 0x00C2u: case 0x00E2u: /* Â / â (xkb:vn key 2) */
+        case 0x00CAu: case 0x00EAu: /* Ê / ê (xkb:vn key 3) */
+        case 0x00D4u: case 0x00F4u: /* Ô / ô (xkb:vn key 4) */
+        case 0x0110u: case 0x0111u: /* Đ / đ (xkb:vn key 0) */
+        case 0x01A0u: case 0x01A1u: /* Ơ / ơ (xkb:vn key ]) */
+        case 0x01AFu: case 0x01B0u: /* Ư / ư (xkb:vn key [) */
+            return true;
+        default:
+            return false;
+    }
+}
+
 static bool vl_keysym_to_raw_seq(
     uint32_t keysym,
     uint32_t unicode_cp,
@@ -463,12 +488,12 @@ static bool vl_keysym_to_raw_seq(
     }
     out_seq[0] = '\0';
 
-    if (unicode_cp == 0x0300 || keysym == 0xFE50) {
+    if (unicode_cp == 0x0300) {
         out_seq[0] = is_vni ? '2' : 'f';
         out_seq[1] = '\0';
         return true;
     }
-    if (unicode_cp == 0x0301 || keysym == 0xFE51) {
+    if (unicode_cp == 0x0301) {
         out_seq[0] = is_vni ? '1' : 's';
         out_seq[1] = '\0';
         return true;
@@ -478,7 +503,7 @@ static bool vl_keysym_to_raw_seq(
         out_seq[1] = '\0';
         return true;
     }
-    if (unicode_cp == 0x0303 || keysym == 0xFE53) {
+    if (unicode_cp == 0x0303) {
         out_seq[0] = is_vni ? '4' : 'x';
         out_seq[1] = '\0';
         return true;
@@ -493,13 +518,13 @@ static bool vl_keysym_to_raw_seq(
         out_seq[1] = '\0';
         return true;
     }
-    if (unicode_cp == 0x0306 || keysym == 0xFE55) {
+    if (unicode_cp == 0x0306) {
         out_seq[0] = is_vni ? '8' : 'w';
         out_seq[1] = '\0';
         return true;
     }
 
-    if (unicode_cp >= 0x00C0 && unicode_cp <= 0x1EFF) {
+    if (vl_is_vietnamese_xkb_precomposed_cp(unicode_cp)) {
         char utf8_ch[5];
         size_t ulen = vl_encode_utf8_cp(unicode_cp, utf8_ch);
         if (ulen > 1) {
@@ -2754,6 +2779,14 @@ static bool keyval_is_boundary_commit_key(guint keyval) {
             keyval == IBUS_KEY_KP_Tab || keyval == '\t');
 }
 
+static bool keyval_is_ime_switch_key(guint keyval) {
+    return (keyval >= 0xFF21u && keyval <= 0xFF3Fu);
+}
+
+static bool keyval_is_dead_key(guint keyval) {
+    return (keyval >= 0xFE50u && keyval <= 0xFE6Fu);
+}
+
 static bool keyval_is_navigation_reset_key(guint keyval) {
     if ((keyval >= IBUS_KEY_Home && keyval <= IBUS_KEY_Insert) ||
         (keyval >= IBUS_KEY_KP_Home && keyval <= IBUS_KEY_KP_Delete)) {
@@ -2839,6 +2872,18 @@ static bool core_process_key_press(
     /* Navigation / escape keys clear active word composition */
     if (keyval_is_navigation_reset_key(keyval)) {
         core_reset(st);
+        if (g_vl.append_context) {
+            g_vl.append_context(st->session, "");
+        }
+        return false;
+    }
+
+    /* JIS / Korean / Chinese hardware IME switch keys commit cleanly and pass through */
+    if (keyval_is_ime_switch_key(keyval)) {
+        core_clear_post_commit(st);
+        core_commit_active_diff(st, sink, sink_ctx);
+        st->latin_raw_word[0] = '\0';
+        st->latin_last_committed[0] = '\0';
         if (g_vl.append_context) {
             g_vl.append_context(st->session, "");
         }
@@ -3034,6 +3079,11 @@ static bool core_process_key_press(
         ? (gunichar)norm_kv
         : ibus_keyval_to_unicode(norm_kv);
     if (ch == 0 || ch < 0x20 || ch == 0x7F) {
+        if (keyval_is_dead_key(keyval)) {
+            core_clear_post_commit(st);
+            core_commit_active_diff(st, sink, sink_ctx);
+            return false;
+        }
         core_reset(st);
         return false;
     }
@@ -4637,7 +4687,7 @@ static gboolean engine_process_key_event(
                        !self->sur_guard.transient_sink &&
                        self->sur_cache.valid;
 
-        if (!(state & shortcut_mask) && !keyval_is_navigation_reset_key(keyval) && has_sur) {
+        if (!(state & shortcut_mask) && !keyval_is_navigation_reset_key(keyval) && !keyval_is_ime_switch_key(keyval) && has_sur) {
             const char *sur_str = self->sur_cache.text;
             guint cursor_pos = self->sur_cache.cursor_pos;
             guint anchor_pos = self->sur_cache.anchor_pos;
@@ -4747,7 +4797,7 @@ static gboolean engine_process_key_event(
             }
         }
 
-        if ((state & shortcut_mask) || keyval_is_navigation_reset_key(keyval)) {
+        if ((state & shortcut_mask) || keyval_is_navigation_reset_key(keyval) || keyval_is_ime_switch_key(keyval)) {
             self->sur_guard.expect_updates = false;
         } else {
             self->sur_guard.expect_updates = true;
@@ -5944,6 +5994,16 @@ static int run_self_test(const char *capi_path) {
         }
         if (strcmp(sc.buf->str, "thử") != 0) {
             fprintf(stderr, "[FAIL] XKB dead-key NFC normalization: expected \"thử\", got \"%s\"\n", sc.buf->str);
+            ok = false;
+        }
+        /* v2.1.3 parity: JIS/Korean IME switch keys & EU dead keys pass through without swallowing */
+        bool ime_sw_c = core_process_key_press(&st, 0xFF2Au /* Zenkaku_Hankaku */, 0, &sink, &sc, false);
+        bool eu_dead_c = core_process_key_press(&st, 0xFE51u /* dead_acute */, 0, &sink, &sc, false);
+        char eu_seq[16] = {0};
+        bool eu_mapped = vl_keysym_to_raw_seq(0x00E9u /* é */, 0x00E9u, false, eu_seq, sizeof(eu_seq));
+        if (ime_sw_c || eu_dead_c || eu_mapped) {
+            fprintf(stderr, "[FAIL] v2.1.3 JIS/EU passthrough guard failed (ime_sw=%d eu_dead=%d eu_mapped=%d)\n",
+                    ime_sw_c ? 1 : 0, eu_dead_c ? 1 : 0, eu_mapped ? 1 : 0);
             ok = false;
         }
         g_string_free(sc.buf, TRUE);

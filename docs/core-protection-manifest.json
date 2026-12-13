@@ -116,13 +116,13 @@
           "libc6 (>= 2.38)",
           "libglib2.0-0t64",
           "libibus-1.0-5 (>= 1.5.25)",
-          "vielotus (>= 2.1.1)"
+          "vielotus (>= 2.1.3)"
         ],
         "resolute": [
           "libc6 (>= 2.38)",
           "libglib2.0-0t64",
           "libibus-1.0-5 (>= 1.5.25)",
-          "vielotus (>= 2.1.1)"
+          "vielotus (>= 2.1.3)"
         ],
         "sharedAlternatives": [
           "libglib2.0-0t64 | libglib2.0-0"
