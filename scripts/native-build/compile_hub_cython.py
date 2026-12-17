@@ -389,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
                 modules=OFFICE_CLI_MODULES,
                 dry_run=True,
             )
-            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nidooffice-cli_0.2.5_{args.arch}.deb")
+            print(f"[DRY-RUN] Would assemble Architecture={args.arch} native .deb -> nidooffice-cli_0.2.6_{args.arch}.deb")
         return 0
 
     if args.stage_only is not None:

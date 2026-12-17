@@ -92,15 +92,29 @@ _nido_is_software_gpu_vm() {
 }
 
 export NIDO_OS_MANAGED="${NIDO_OS_MANAGED:-1}"
-export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
 EXTRA_ARGS=()
 
+IS_HEADLESS=0
+HAS_OZONE_FLAG=0
 HAS_GPU_FLAG=0
 for arg in "$@"; do
   case "$arg" in
-    --disable-gpu|--enable-gpu|--use-gl=*) HAS_GPU_FLAG=1; break ;;
+    --headless-export|--headless-*) IS_HEADLESS=1 ;;
+    --ozone-platform=*|--ozone-platform-hint=*) HAS_OZONE_FLAG=1 ;;
+    --disable-gpu|--enable-gpu|--use-gl=*) HAS_GPU_FLAG=1 ;;
   esac
 done
+
+if [ "$IS_HEADLESS" -eq 1 ] && [ "$HAS_OZONE_FLAG" -eq 0 ] && [ -n "${DISPLAY:-}" ]; then
+  # Hidden BrowserWindows on Wayland never receive compositor vsync frame callbacks,
+  # causing slides --headless-export requestAnimationFrame to hang indefinitely.
+  # Force XWayland (x11) for headless exports when $DISPLAY is available.
+  export ELECTRON_OZONE_PLATFORM_HINT="x11"
+  EXTRA_ARGS+=(--ozone-platform=x11)
+else
+  export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+fi
+
 if [ "$HAS_GPU_FLAG" -eq 0 ] && _nido_is_software_gpu_vm; then
   EXTRA_ARGS+=(--disable-gpu)
 fi
@@ -115,7 +129,7 @@ for arg in "$@"; do
   esac
 done
 
-if [ -n "${WAYLAND_DISPLAY:-}" ] && [ "$FORCE_X11" -eq 0 ]; then
+if [ "$IS_HEADLESS" -eq 0 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && [ "$FORCE_X11" -eq 0 ]; then
   HAS_IME=0
   HAS_TI_VER=0
   for arg in "$@"; do

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.20';
+const VERSION = '0.2.21';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -479,6 +479,29 @@ function listOsSkills() {
       skillFile,
     });
   }
+  // Include bundled first-party app skills (e.g. NidoOffice v2.73.0+) when present on disk
+  const officeSkillOverride = (process.env.NIDOOFFICE_SKILL_DIR || '').trim();
+  if (officeSkillOverride.toLowerCase() !== 'none') {
+    const officeSkillDir = officeSkillOverride
+      ? path.resolve(officeSkillOverride)
+      : '/opt/NidoOffice/resources/cli/skills/nidooffice';
+    const officeSkillFile = path.join(officeSkillDir, 'SKILL.md');
+    if (fs.existsSync(officeSkillFile) && !skills.some((s) => s.dirName === 'nidooffice')) {
+      let front = { name: '', description: '' };
+      try {
+        front = parseSkillFrontmatter(fs.readFileSync(officeSkillFile, 'utf8'));
+      } catch {
+        // ignore unreadable frontmatter
+      }
+      skills.push({
+        name: front.name || 'nidooffice',
+        dirName: 'nidooffice',
+        description: front.description || 'NidoOffice full document & presentation engineering workflow',
+        dir: officeSkillDir,
+        skillFile: officeSkillFile,
+      });
+    }
+  }
   return { dir: skillsDir, skills };
 }
 
@@ -554,9 +577,14 @@ function syncOsSkills(options = {}) {
         items.push({ skill: skill.dirName, status: 'unchanged', path: dest });
         continue;
       }
+      const skillParentRoot = fs.existsSync(path.dirname(expectedTarget))
+        ? fs.realpathSync(path.dirname(expectedTarget))
+        : path.dirname(expectedTarget);
       if (
         resolvedLink === resolvedSkillsRoot ||
-        resolvedLink.startsWith(`${resolvedSkillsRoot}${path.sep}`)
+        resolvedLink.startsWith(`${resolvedSkillsRoot}${path.sep}`) ||
+        resolvedLink === skillParentRoot ||
+        resolvedLink.startsWith(`${skillParentRoot}${path.sep}`)
       ) {
         fs.unlinkSync(dest);
         fs.symlinkSync(expectedTarget, dest);
@@ -614,6 +642,33 @@ function hylkiHasConfiguredAccount(homeDir = os.homedir()) {
   }
 }
 
+function safeRealpath(filePath) {
+  if (!filePath || typeof filePath !== 'string') return '';
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return '';
+  }
+}
+
+function isLegacyEquivalentMcpCommand(srv, existingCmd) {
+  if (!existingCmd || typeof existingCmd !== 'string' || existingCmd === srv.command) return false;
+  const realExisting = safeRealpath(existingCmd);
+  const realCanonical = safeRealpath(srv.command);
+  if (realExisting && realCanonical && realExisting === realCanonical) {
+    return true;
+  }
+  if (
+    srv.name === 'nidooffice' &&
+    (existingCmd === '/usr/bin/nidooffice' ||
+      existingCmd.endsWith(`${path.sep}.local${path.sep}bin${path.sep}nidooffice`)) &&
+    srv.command.endsWith(`${path.sep}resources${path.sep}cli${path.sep}nidooffice`)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function listBuiltInMcpServers(options = {}) {
   const includeUnconfigured = Boolean(options.includeUnconfigured);
   const servers = [];
@@ -636,13 +691,15 @@ function listBuiltInMcpServers(options = {}) {
   } else {
     const desktopCli =
       (process.env.NIDOOFFICE_DESKTOP_CLI || '').trim() || '/opt/NidoOffice/resources/cli/nidooffice';
-    const hasOfficeMcpRuntime =
-      isExecutableFile(desktopCli) || fs.existsSync('/usr/lib/nidooffice-cli/nidooffice.cjs');
-    if (hasOfficeMcpRuntime) {
-      officeBin = resolveExecutableBin(process.env.NIDOOFFICE_BIN, 'nidooffice', [
-        '/usr/bin/nidooffice',
-        desktopCli,
-      ]);
+    const explicitOfficeBin = (process.env.NIDOOFFICE_BIN || '').trim();
+    if (explicitOfficeBin) {
+      officeBin = isExecutableFile(explicitOfficeBin) ? path.resolve(explicitOfficeBin) : null;
+    } else if (isExecutableFile(desktopCli)) {
+      // Match `nidooffice mcp install/list` canonical launcher path directly so
+      // neither tool reports stale / skipped_user_override drift.
+      officeBin = path.resolve(desktopCli);
+    } else if (fs.existsSync('/usr/lib/nidooffice-cli/nidooffice.cjs')) {
+      officeBin = resolveExecutableBin('', 'nidooffice', ['/usr/bin/nidooffice']);
     }
   }
   if (officeBin) {
@@ -839,7 +896,12 @@ function syncCodexTomlMcpTarget(target, servers) {
       continue;
     }
 
-    if (!hasCustomKeys && typeof existingCmd === 'string' && existingCmd && !isExecutableFile(existingCmd)) {
+    if (
+      !hasCustomKeys &&
+      typeof existingCmd === 'string' &&
+      existingCmd &&
+      (!isExecutableFile(existingCmd) || (sameArgs && isLegacyEquivalentMcpCommand(srv, existingCmd)))
+    ) {
       const blockLines = formatTomlMcpServerBlock(srv.name, srv.command, srv.args).trimEnd().split('\n');
       let replaceEnd = range.end;
       while (replaceEnd > range.start + 1 && lines[replaceEnd - 1].trim() === '') {
@@ -1032,22 +1094,21 @@ function syncOsMcpServers(options = {}) {
       const existing = mcpServers[srv.name];
       if (!srv.ready) {
         // Unconfigured optional server (e.g. hylki with 0 email accounts):
-        // never enable by default; if an unmodified Nido-managed agy entry was left enabled,
-        // auto-disable it cleanly to avoid ListTools session errors on every CLI launch.
+        // remove unmodified Nido-managed entries cleanly (agy still probes entries
+        // marked disabled:true and logs ListTools exit-1 warnings on every CLI launch).
         if (
           target.format === 'json-agy' &&
           existing &&
           typeof existing === 'object' &&
           !Array.isArray(existing) &&
-          existing.disabled !== true &&
           !existing.url &&
           !existing.env &&
           !existing.headers &&
           existing.command === srv.command
         ) {
-          mcpServers[srv.name] = { ...existing, disabled: true };
+          delete mcpServers[srv.name];
           dirty = true;
-          items.push({ server: srv.name, status: 'disabled_unconfigured', command: srv.command });
+          items.push({ server: srv.name, status: 'removed_unconfigured', command: srv.command });
         } else {
           items.push({ server: srv.name, status: 'skipped_unconfigured', command: srv.command });
         }
@@ -1081,7 +1142,7 @@ function syncOsMcpServers(options = {}) {
         !hasCustomExtras &&
         typeof existing.command === 'string' &&
         existing.command &&
-        !isExecutableFile(existing.command)
+        (!isExecutableFile(existing.command) || (sameArgs && isLegacyEquivalentMcpCommand(srv, existing.command)))
       ) {
         mcpServers[srv.name] = {
           ...existing,
@@ -2975,6 +3036,12 @@ async function ensureAiReadyForExecution(conn) {
 
 async function sendChatCompletion(conn, messages, options = {}) {
   const fallbackAgents = readSignedInAgentClis();
+  // Fast-fail (0 ms) when /healthz already confirmed Nido Free 0/0 quota exhausted
+  // and a signed-in local Agent CLI is available, avoiding a ~1.5s cloud 429 round-trip.
+  if (options.gatewayProbe?.nidoQuotaExhausted && fallbackAgents.length > 0) {
+    const cliRes = await executeViaOfficialAgentCli(fallbackAgents[0], messages, options);
+    return { ...cliRes, backend: fallbackAgents[0].id, model: options.model || 'default' };
+  }
   if (conn.clientToken && conn.clientToken.length >= 16) {
     try {
       const res = await fetch(`${conn.baseUrl}/v1/chat/completions`, {
@@ -3903,6 +3970,7 @@ async function cmdAsk(args) {
       {
         model,
         effort,
+        gatewayProbe: readiness.gw,
         ...(flagJson ? {} : { onDelta: (delta) => writer.push(delta) }),
       }
     );
@@ -4199,6 +4267,7 @@ async function cmdChat(args = []) {
           resObj = await sendChatCompletion(conn, messages, {
             model,
             effort,
+            gatewayProbe: readiness.gw,
             onDelta: (delta) => {
               if (!writer.wroteAny) process.stdout.write('\n');
               writer.push(delta);

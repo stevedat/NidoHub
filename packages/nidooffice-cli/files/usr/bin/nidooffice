@@ -46,6 +46,9 @@ if [ "${NIDOOFFICE_FORCE_PYTHON:-0}" != "1" ]; then
         esac
       done
     fi
+    if [ "$SYSTEM_INSTALLED" -eq 1 ] && [ -z "${NIDOOFFICE_APP_BIN:-}" ] && [ -x /usr/bin/nidooffice-desktop ]; then
+      export NIDOOFFICE_APP_BIN=/usr/bin/nidooffice-desktop
+    fi
     exec "$DESKTOP_CLI" "$@"
   fi
   if [ -f "$CLI_ENTRY" ] && command -v node >/dev/null 2>&1; then

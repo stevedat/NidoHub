@@ -41,11 +41,11 @@ fi
 
 # 1. Fresh install of portable Stage 1 core stack + arch-matched vendor browser companion
 CORE_DEBS=(
-  "${DIST_DIR}/nidoai-gateway_0.2.17_all.deb"
-  "${DIST_DIR}/nidoagent-cli_0.2.20_all.deb"
+  "${DIST_DIR}/nidoai-gateway_0.2.18_all.deb"
+  "${DIST_DIR}/nidoagent-cli_0.2.21_all.deb"
   "${DIST_DIR}/nido-hub_0.3.22_all.deb"
   "${DIST_DIR}/nido-desktop-settings_0.2.71_all.deb"
-  "${DIST_DIR}/nidooffice-cli_0.2.5_all.deb"
+  "${DIST_DIR}/nidooffice-cli_0.2.6_all.deb"
   "${VENDOR_DIR}/nido-browser-companion_0.1.5_${ARCH}.deb"
 )
 
@@ -133,7 +133,7 @@ echo "[PASS] 3/5 Accidental removal blocked for apt-get, dpkg, nido-browser-comp
 
 # 4. Broken / half-configured recovery test
 echo "[4/5] Unpacked / broken dependency repair test..."
-dpkg --unpack "${DIST_DIR}/nidooffice-cli_0.2.5_all.deb" >/dev/null
+dpkg --unpack "${DIST_DIR}/nidooffice-cli_0.2.6_all.deb" >/dev/null
 st_unpacked="$(dpkg-query -W -f='${Status}\n' nidooffice-cli)"
 if [ "$st_unpacked" = "install ok installed" ]; then
   echo "FAIL: expected unpacked state for nidooffice-cli before repair, got '$st_unpacked'" >&2

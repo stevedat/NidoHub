@@ -146,13 +146,13 @@ from pathlib import Path
 
 dist = Path(sys.argv[1])
 expected = [
-    "nidoai-gateway_0.2.17_all.deb",
-    "nidoagent-cli_0.2.20_all.deb",
+    "nidoai-gateway_0.2.18_all.deb",
+    "nidoagent-cli_0.2.21_all.deb",
     "nido-desktop-settings_0.2.71_all.deb",
     "nido-hub_0.3.22_all.deb",
-    "nidooffice-cli_0.2.5_all.deb",
-    "nidooffice-desktop_0.13.3-1_all.deb",
-    "nido-desktop_0.2.88_all.deb",
+    "nidooffice-cli_0.2.6_all.deb",
+    "nidooffice-desktop_0.13.4-1_all.deb",
+    "nido-desktop_0.2.89_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -208,7 +208,7 @@ for fname in expected:
         names = [m.name for m in tf.getmembers()]
         leaked = [n for n in names if n.endswith("/.env") or n.endswith("/.env.local") or n == "./.env" or n == "./.env.local"]
         assert not leaked, f"{fname}: SECRET LEAKED: {leaked}"
-        if fname == "nidoai-gateway_0.2.17_all.deb":
+        if fname == "nidoai-gateway_0.2.18_all.deb":
             assert "./usr/lib/nidoai/src/cli.mjs" in names, f"{fname}: missing pure JS cli.mjs entry"
             assert "./usr/lib/nidoai/src/gateway/anthropic-adapter.js" in names, f"{fname}: missing unified anthropic-adapter.js"
             assert "./usr/lib/nidoai/src/gateway/nido-account-adapter.js" in names, f"{fname}: missing nido-account-adapter.js"
@@ -427,7 +427,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.88_all.deb":
+        elif fname == "nido-desktop_0.2.89_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -441,7 +441,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.71)", "nido-hub (>= 0.3.22)", "nidoagent-cli (>= 0.2.20)", "nidoai-gateway (>= 0.2.17)", "nidooffice-cli (>= 0.2.5)", "nidooffice-desktop (>= 0.13.3-1)", "vielotus (>= 2.1.3)", "nido-ime-bridge (>= 0.2.18)", "nidobox (>= 1.5.19)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.71)", "nido-hub (>= 0.3.22)", "nidoagent-cli (>= 0.2.21)", "nidoai-gateway (>= 0.2.18)", "nidooffice-cli (>= 0.2.6)", "nidooffice-desktop (>= 0.13.4-1)", "vielotus (>= 2.1.3)", "nido-ime-bridge (>= 0.2.18)", "nidobox (>= 1.5.19)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -452,9 +452,10 @@ for fname in expected:
                 "./usr/lib/systemd/system/nido-native-first-cleanup.service",
             ):
                 assert req_st in names, f"{fname}: missing {req_st}"
-        elif fname == "nidooffice-desktop_0.13.3-1_all.deb":
+        elif fname == "nidooffice-desktop_0.13.4-1_all.deb":
             for req_od in (
                 "./etc/apparmor.d/nidooffice",
+                "./etc/environment.d/61-nidooffice-app-bin.conf",
                 "./usr/bin/nidooffice-desktop",
                 "./usr/bin/pkcs11-helper",
                 "./usr/lib/nidooffice-desktop/install-runtime.sh",
@@ -671,12 +672,12 @@ extract_root = sandbox / "rootfs"
 extract_root.mkdir(parents=True, exist_ok=True)
 
 for deb_name in (
-    "nidoai-gateway_0.2.17_all.deb",
-    "nidoagent-cli_0.2.20_all.deb",
+    "nidoai-gateway_0.2.18_all.deb",
+    "nidoagent-cli_0.2.21_all.deb",
     "nido-desktop-settings_0.2.71_all.deb",
     "nido-hub_0.3.22_all.deb",
-    "nidooffice-cli_0.2.5_all.deb",
-    "nidooffice-desktop_0.13.3-1_all.deb",
+    "nidooffice-cli_0.2.6_all.deb",
+    "nidooffice-desktop_0.13.4-1_all.deb",
 ):
     raw = (dist / deb_name).read_bytes()
     pos = 8
@@ -1872,14 +1873,61 @@ mcp_list_all_flags = _json.loads(
 hylki_meta = next(s for s in mcp_list_all_flags["servers"] if s["name"] == "hylki")
 assert hylki_meta["ready"] is False, hylki_meta
 
-# Simulate an unmodified legacy enabled hylki entry in agy -> sync MUST auto-disable it when 0 accounts exist
+# Simulate an unmodified legacy enabled (or disabled) hylki entry in agy -> sync MUST remove it when 0 accounts exist
 mcp_cfg_file.write_text(_json.dumps({"mcpServers": {"hylki": {"command": str(fake_hylki_mcp), "args": ["--mcp"], "disabled": False}}}), encoding="utf-8")
 mcp_sync_nomail = _json.loads(
     subprocess.run([nidoagent_bin, "mcp", "sync", "--all", "--json"], text=True, check=True, env=mcp_env, capture_output=True).stdout
 )
 agy_nomail = next(t for t in mcp_sync_nomail["targets"] if t["target"] == "agy")
-assert {i["server"]: i["status"] for i in agy_nomail["items"]}["hylki"] == "disabled_unconfigured", agy_nomail
-assert _json.loads(mcp_cfg_file.read_text(encoding="utf-8"))["mcpServers"]["hylki"]["disabled"] is True
+assert {i["server"]: i["status"] for i in agy_nomail["items"]}["hylki"] == "removed_unconfigured", agy_nomail
+assert "hylki" not in _json.loads(mcp_cfg_file.read_text(encoding="utf-8"))["mcpServers"]
+
+# Verify canonical /opt/NidoOffice/resources/cli/nidooffice path resolution, symlink migration, & bundled nidooffice skill sync
+canon_home = sandbox / "canon-mcp-home"
+canon_cfg_dir = canon_home / ".gemini" / "config"
+canon_cfg_dir.mkdir(parents=True, exist_ok=True)
+canon_cfg_file = canon_cfg_dir / "mcp_config.json"
+fake_opt_cli = sandbox / "fake-opt-nidooffice" / "resources" / "cli"
+fake_opt_cli.mkdir(parents=True, exist_ok=True)
+canonical_office = fake_opt_cli / "nidooffice"
+canonical_office.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+canonical_office.chmod(0o755)
+legacy_office_link = fake_mcp_bins / "nidooffice-symlink"
+legacy_office_link.symlink_to(canonical_office)
+fake_office_skill = fake_opt_cli / "skills" / "nidooffice"
+fake_office_skill.mkdir(parents=True, exist_ok=True)
+(fake_office_skill / "SKILL.md").write_text("---\nname: nidooffice\ndescription: NidoOffice bundled workflow skill\n---\n", encoding="utf-8")
+canon_cfg_file.write_text(_json.dumps({"mcpServers": {"nidooffice": {"command": str(legacy_office_link), "args": ["mcp"], "disabled": False}}}), encoding="utf-8")
+canon_env = dict(mcp_env)
+canon_env["HOME"] = str(canon_home)
+canon_env["XDG_CONFIG_HOME"] = str(canon_home / ".config")
+canon_env.pop("NIDOOFFICE_MCP_BIN", None)
+canon_env.pop("NIDOOFFICE_BIN", None)
+canon_env["NIDOOFFICE_DESKTOP_CLI"] = str(canonical_office)
+canon_env["NIDOOFFICE_SKILL_DIR"] = str(fake_office_skill)
+canon_sync = _json.loads(
+    subprocess.run([nidoagent_bin, "skills", "sync", "--all", "--json"], text=True, check=True, env=canon_env, capture_output=True).stdout
+)
+agy_canon_mcp = next(t for t in canon_sync["mcp"]["targets"] if t["target"] == "agy")
+assert {i["server"]: i["status"] for i in agy_canon_mcp["items"]}["nidooffice"] == "updated", agy_canon_mcp
+assert _json.loads(canon_cfg_file.read_text(encoding="utf-8"))["mcpServers"]["nidooffice"]["command"] == str(canonical_office)
+assert (canon_home / ".agents" / "skills" / "nidooffice").is_symlink()
+assert (canon_home / ".gemini" / "config" / "skills" / "nidooffice").is_symlink()
+
+# Verify nidooffice-desktop wrapper forces --ozone-platform=x11 for --headless-export on Wayland when DISPLAY is set
+fake_office_electron = sandbox / "fake-office-electron"
+office_electron_log = sandbox / "fake-office-electron.argv"
+fake_office_electron.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {office_electron_log}\n", encoding="utf-8")
+fake_office_electron.chmod(0o755)
+od_wrapper = str(sandbox / "rootfs" / "usr" / "bin" / "nidooffice-desktop")
+od_env = dict(os.environ)
+od_env["NIDOOFFICE_BIN"] = str(fake_office_electron)
+od_env["WAYLAND_DISPLAY"] = "wayland-0"
+od_env["DISPLAY"] = ":0"
+od_env["NIDO_VM_VIRT_TYPE"] = "none"
+subprocess.run([od_wrapper, "--headless-export", "deck.pptx", "--to", "pdf", "--out", "deck.pdf"], check=True, env=od_env)
+od_argv = office_electron_log.read_text(encoding="utf-8").splitlines()
+assert "--ozone-platform=x11" in od_argv and "--enable-wayland-ime" not in od_argv, od_argv
 
 # Verify claude (~/.claude.json), codex (~/.codex/config.toml), gemini (~/.gemini/settings.json) synced cleanly without hylki
 claude_doc = _json.loads((mcp_home / ".claude.json").read_text(encoding="utf-8"))
@@ -1957,14 +2005,20 @@ agy_mcp_bad = next(t for t in mcp_sync_bad["targets"] if t["target"] == "agy")
 assert agy_mcp_bad.get("error") == "invalid_json", agy_mcp_bad
 assert mcp_cfg_file.read_text(encoding="utf-8") == "{broken json"
 
-# Verify 429 quota_exceeded fallback to signed-in `agy` CLI with default model gemini-4-hydrogen-low and NO --effort flag
+# Verify Free 0/0 fast-fail (0 ms, 0 cloud POSTs) AND live 429 quota_exceeded fallback to signed-in `agy` CLI
 import http.server as _http_srv429, threading as _threading429
+_srv429_state = {"is_pro": False, "remaining": 0, "post_count": 0}
 class _Mock429Handler(_http_srv429.BaseHTTPRequestHandler):
     def do_GET(self):
         body = _json.dumps({
             "status": "ok",
             "primaryBackend": {"kind": "nido", "configured": True, "reachable": True},
-            "nidoAccount": {"signedIn": True, "isPro": False, "aiCreditsRemaining": 0, "aiCreditsQuota": 0},
+            "nidoAccount": {
+                "signedIn": True,
+                "isPro": _srv429_state["is_pro"],
+                "aiCreditsRemaining": _srv429_state["remaining"],
+                "aiCreditsQuota": _srv429_state["remaining"],
+            },
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -1972,6 +2026,7 @@ class _Mock429Handler(_http_srv429.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_POST(self):
+        _srv429_state["post_count"] += 1
         _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         body = _json.dumps({"error": {"type": "quota_exceeded", "message": "Free quota exhausted"}}).encode("utf-8")
         self.send_response(429)
@@ -2011,13 +2066,24 @@ try:
     env_429.pop("NIDO_AGY_MODEL", None)
     env_429.pop("NIDO_AGY_EFFORT", None)
     env_429.pop("NIDO_MODEL", None)
+    # Path A: /healthz already shows Free 0/0 -> fast-fail directly to agy with 0 gateway POST round-trips
+    p_fast = subprocess.run([nidoagent_bin, "ask", "--no-history", "--json", "Say hi"], text=True, check=False, env=env_429, capture_output=True)
+    assert p_fast.returncode == 0, f"nidoagent free fast-fail failed (rc={p_fast.returncode}): stdout={p_fast.stdout!r} stderr={p_fast.stderr!r}"
+    ask_fast = _json.loads(p_fast.stdout)
+    assert ask_fast["ok"] is True and ask_fast["backend"] == "agy" and ask_fast["reply"] == "FALLBACK_OK", ask_fast
+    assert _srv429_state["post_count"] == 0, f"Expected 0 cloud POSTs on Free 0/0 fast-fail, got {_srv429_state['post_count']}"
+    captured_argv = agy_argv_log.read_text(encoding="utf-8").splitlines()
+    assert "--model" in captured_argv and captured_argv[captured_argv.index("--model") + 1] == "gemini-4-hydrogen-low", captured_argv
+    assert "--effort" not in captured_argv, f"--effort must NOT be passed for effort-encoded model ID: {captured_argv}"
+
+    # Path B: /healthz shows Pro remaining > 0, then POST returns HTTP 429 -> falls back to agy cleanly
+    _srv429_state["is_pro"] = True
+    _srv429_state["remaining"] = 5
     p429 = subprocess.run([nidoagent_bin, "ask", "--no-history", "--json", "Say hi"], text=True, check=False, env=env_429, capture_output=True)
     assert p429.returncode == 0, f"nidoagent 429 fallback failed (rc={p429.returncode}): stdout={p429.stdout!r} stderr={p429.stderr!r}"
     ask429 = _json.loads(p429.stdout)
     assert ask429["ok"] is True and ask429["backend"] == "agy" and ask429["reply"] == "FALLBACK_OK", ask429
-    captured_argv = agy_argv_log.read_text(encoding="utf-8").splitlines()
-    assert "--model" in captured_argv and captured_argv[captured_argv.index("--model") + 1] == "gemini-4-hydrogen-low", captured_argv
-    assert "--effort" not in captured_argv, f"--effort must NOT be passed for effort-encoded model ID: {captured_argv}"
+    assert _srv429_state["post_count"] == 1, f"Expected 1 POST before 429 fallback, got {_srv429_state['post_count']}"
 
     # Verify early-exit invalid-model retry does not crash with unhandled EPIPE on stdin
     fake_agy_429.write_text(
