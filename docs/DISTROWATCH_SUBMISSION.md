@@ -77,7 +77,7 @@ NidoOS is an independent desktop Linux distribution originating from Vietnam, bu
 
 Key technical components include:
 - A loopback-only centralized AI gateway (nidoai-gateway, 127.0.0.1:18090, AppArmor-confined) supporting optional offline Ollama models or cloud providers, paired with an explicit post-install AI ON/OFF choice (suppressed during Live ISO sessions).
-- Bilingual English/Vietnamese boot support (English default in GRUB, plus a dedicated Vietnamese boot entry and installer language switcher) with native IBus Vietnamese input (Sen Việt / VieLotusIM) pre-configured on Wayland and X11.
+- **SenBoard Global Multilingual Keyboard (15+ languages):** Native GNOME IBus input engine with US/EU/JIS keyboard parity on Wayland and X11, paired with English-first GRUB boot (plus secondary locale boot option and full multilingual installer selection).
 - Integrated desktop applications (NidoOffice, NidoBox, NidoHub) and lightweight email (Geary + Himalaya CLI), replacing heavy pre-seeded Snaps.
 - Open-source OS build recipes (Apache-2.0 under iso-builder/), free end-user desktop distribution terms, and a GPG-signed APT repository with Btrfs snapshot support.
 

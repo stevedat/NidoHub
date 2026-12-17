@@ -9,7 +9,7 @@ To keep DistroWatch reviewers and new users confident in what NidoOS looks like 
 | `desktop.webp` | Clean Nido Calm Shell desktop (Ha Long Jade wallpaper, Top Bar with Nido Menu + NidoBox + Sen Việt badge, floating Nido Stage Capsule) |
 | `nidohub-ai.webp` | NidoHub Control Center showing the explicit **AI ON/OFF** toggle / provider setup |
 | `nidooffice.webp` | NidoOffice open with a sample `.docx` / `.xlsx` or PDF document |
-| `nidobox-senviet.webp` | NidoBox utility window or `Super+Shift+S` Capture/OCR alongside Sen Việt Vietnamese input |
+| `senboard-box.webp` | NidoBox utility window or `Super+Shift+S` Capture/OCR alongside SenBoard (EN) / Sen Việt (VI) input |
 
 ## Quick Optimization Command
 
@@ -17,7 +17,7 @@ If you have captured `.png` files in a temporary folder (e.g. `~/Pictures/nidoos
 
 ```sh
 mkdir -p website/assets/screenshots
-for name in desktop nidohub-ai nidooffice nidobox-senviet; do
+for name in desktop nidohub-ai nidooffice senboard-box; do
   python3 -c "
 from PIL import Image
 im = Image.open('~/Pictures/nidoos-shots/${name}.png'.replace('~', __import__('os').path.expanduser('~')))

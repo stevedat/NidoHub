@@ -8,7 +8,7 @@
   <strong>English</strong> · <a href="docs/README.vi.md">Tiếng Việt</a> · <a href="https://nidoos.nido-holdings.com">Website</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://nidoos.nido-holdings.com/en/rss.xml">RSS</a>
 </p>
 
-**NidoOS** is a free-to-use, AI-native Linux desktop operating system built on Ubuntu 26.04 LTS with **GNOME Wayland (Nido Calm Shell)**, **Sen Việt** Vietnamese input (native IBus Telex & VNI), **NidoOffice**, **NidoBox**, **Geary + Himalaya AI Email**, and **NidoAgent** built in.
+**NidoOS** is a free-to-use, global AI-native Linux desktop operating system built on Ubuntu 26.04 LTS with **GNOME Wayland (Nido Calm Shell)**, **SenBoard** global multilingual keyboard (15+ languages on native IBus), **NidoOffice**, **NidoBox**, **Geary + Himalaya AI Email**, and **NidoAgent** built in.
 
 - **Official Website:** [nidoos.nido-holdings.com](https://nidoos.nido-holdings.com) ([Tiếng Việt](https://nidoos.nido-holdings.com/vi/))
 - **Official APT Repository:** [apt.nido-holdings.com](https://apt.nido-holdings.com/) (GPG-signed `resolute` & `noble`, `amd64` & `arm64`)
@@ -54,12 +54,12 @@ sha256sum -c SHA256SUMS.txt
 
 ## Highlights
 
-- **NidoOS Minimal Desktop (Teal/Emerald GNOME):** Clean GNOME Wayland desktop (floating bottom dock, 1-page organized App Grid, Teal accent theme, GDM, Nautilus, PipeWire) with full Vietnamese diacritic typography across both the Live Installer (`Noto Sans`) and Desktop (`Be Vietnam Pro`), zero Canonical/Ubuntu desktop branding or telemetry clutter, and full package compatibility via `nido-desktop`.
-- **Sen Việt Input (IBus Telex & VNI):** Pre-activated Vietnamese Telex and VNI over native GNOME IBus across Wayland and X11 on first login — zero manual setup required (`Super+Space`).
+- **NidoOS Minimal Desktop (Nido Calm Shell):** Clean GNOME Wayland desktop (floating bottom Stage Capsule, 1-page organized App Grid, adaptive Obsidian/Mist Jade themes, GDM, Nautilus, PipeWire) with crisp static `Be Vietnam Pro` + `Noto Sans` typography, zero Canonical/Ubuntu desktop branding or telemetry clutter, and full package compatibility via `nido-desktop`.
+- **SenBoard Global Multilingual Keyboard (IBus):** Built-in multilingual input engine ([senboard.app](https://senboard.app)) supporting 15+ languages with US/EU/JIS keyboard parity across Wayland and X11 on first login (`Super+Space`) — zero manual configuration required.
 - **Mandatory AI ON/OFF Setup:** First-login guided onboarding (runs automatically after installation, staying unobtrusive during the Live ISO installer) lets users turn AI ON (signing in to at least one provider: Google/Gemini, ChatGPT, or Claude, plus optional API keys) or turn AI OFF completely.
 - **Lightweight AI-Ready Email (`Geary` + `Himalaya CLI`):** Replaces heavy Thunderbird Snap with native GTK **Geary** plus the **Himalaya CLI** and `ubuntu-nido-email` OS skill so NidoAgent can summarize inboxes, inspect attachments with NidoOffice, and prepare safe Drafts.
 - **NidoOffice Suite:** Pre-installed default AI-native office suite for Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF (including PAdES PKCS#11 USB Token signing), and Markdown — replacing LibreOffice out of the box.
-- **NidoBox Suite:** Native GTK4/Libadwaita & Rust utilities (`Super+Shift+S` Capture Studio + offline Vietnamese OCR, NidoDrop LAN QR transfer, Batch Image, Vietnamese/CJK-safe Archive, and 1-click NTFS dirty-bit unlock).
+- **NidoBox Suite:** Native GTK4/Libadwaita & Rust utilities (`Super+Shift+S` Capture Studio + offline OCR, NidoDrop LAN QR transfer, Batch Image, UTF-8/CJK-safe Archive, and 1-click NTFS dirty-bit unlock).
 - **NidoAgent:** Trigger AI-assisted tasks from keyboard (`Super+Shift+A`), terminal (`nidoagent`), dock/hub, or Files.
 
 ## Build

@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#07090E" />
-  <title>NidoOS — Quiet Linux Desktop Based on Ubuntu 26.04 LTS</title>
-  <meta name="description" content="NidoOS is a free desktop Linux distribution built on Ubuntu 26.04 LTS with GNOME Wayland (Nido Calm Shell), an explicit ON/OFF local AI gateway, native Vietnamese input (Sen Việt), NidoOffice, and amd64/arm64 installers." />
+  <title>NidoOS — Quiet Linux Desktop with Optional Local-First AI</title>
+  <meta name="description" content="NidoOS is a free, global desktop Linux distribution built on Ubuntu 26.04 LTS with GNOME Wayland (Nido Calm Shell), an explicit ON/OFF local AI gateway, SenBoard multilingual keyboard (15+ languages), NidoOffice, NidoBox, and amd64/arm64 installers." />
   <link rel="canonical" href="https://nidoos.nido-holdings.com/" />
   <link rel="alternate" hreflang="en" href="https://nidoos.nido-holdings.com/" />
   <link rel="alternate" hreflang="vi" href="https://nidoos.nido-holdings.com/vi/" />
@@ -16,8 +16,8 @@
   <meta property="og:site_name" content="NidoOS" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://nidoos.nido-holdings.com/" />
-  <meta property="og:title" content="NidoOS — Quiet Linux Desktop Based on Ubuntu 26.04 LTS" />
-  <meta property="og:description" content="Ubuntu 26.04 LTS with GNOME Wayland, an explicit ON/OFF local AI gateway, native Vietnamese input (Sen Việt), and NidoOffice for amd64 and arm64." />
+  <meta property="og:title" content="NidoOS — Quiet Linux Desktop with Optional Local-First AI" />
+  <meta property="og:description" content="Ubuntu 26.04 LTS with GNOME Wayland, an explicit ON/OFF local AI gateway, SenBoard global multilingual keyboard, NidoOffice, and NidoBox for amd64 and arm64." />
   <meta property="og:image" content="https://nidoos.nido-holdings.com/assets/wallpaper-halong.jpg" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:locale:alternate" content="vi_VN" />
@@ -120,7 +120,7 @@
           <h1>A calm Linux desktop. Optional AI.</h1>
           <p class="hero-sub">
             Built on Ubuntu 26.04 LTS and GNOME Wayland with a local loopback AI gateway you can turn completely off,
-            native Vietnamese input (Sen Việt), and NidoOffice ready out of the box.
+            the SenBoard global keyboard (15+ languages), and NidoOffice ready out of the box.
           </p>
 
           <div class="download-dock" role="region" aria-label="Download installer">
@@ -166,7 +166,7 @@
                 <span class="shell-pill">Thu 14:30</span>
                 <div class="shell-right">
                   <span class="shell-pill">NidoBox</span>
-                  <span class="shell-pill">VI &middot; Telex</span>
+                  <span class="shell-pill">EN &middot; SenBoard</span>
                 </div>
               </div>
 
@@ -194,16 +194,16 @@
                   <span class="shell-tag">Pre-installed</span>
                 </div>
                 <h3>Documents, PDF signing, and lightweight mail</h3>
-                <p>Native DOCX, XLSX, PPTX, PDF (with PKCS#11 USB token digital signatures), and Markdown replace LibreOffice, paired with GTK Geary + Himalaya CLI.</p>
+                <p>Native DOCX, XLSX, PPTX, PDF (with PAdES PKCS#11 hardware token signatures), and Markdown replace LibreOffice, paired with GTK Geary + Himalaya CLI.</p>
               </div>
 
-              <div class="shell-card" data-shot-panel="nidobox-senviet" hidden>
+              <div class="shell-card" data-shot-panel="senboard-box" hidden>
                 <div class="shell-card-head">
-                  <span>Sen Việt &amp; NidoBox</span>
-                  <span class="shell-tag">Native IBus</span>
+                  <span>SenBoard &amp; NidoBox</span>
+                  <span class="shell-tag">15+ Languages · IBus</span>
                 </div>
-                <h3>Effortless Vietnamese typing and daily utilities</h3>
-                <p>IBus Telex &amp; VNI work on Wayland and X11 immediately (Super+Space), alongside Super+Shift+S screenshot + offline OCR, LAN QR sharing, and NTFS unlock.</p>
+                <h3>Global multilingual typing and daily utilities</h3>
+                <p>SenBoard delivers smooth native IBus typing across 15+ languages and US/EU/JIS keyboards on Wayland and X11, paired with NidoBox capture + offline OCR, LAN QR sharing, and NTFS repair.</p>
               </div>
 
               <div style="height:8px;"></div>
@@ -215,9 +215,9 @@
               <button type="button" class="tab-btn" role="tab" aria-selected="true" data-shot="desktop">Desktop</button>
               <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="nidohub-ai">AI ON/OFF</button>
               <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="nidooffice">NidoOffice</button>
-              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="nidobox-senviet">Sen Việt &amp; Box</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="senboard-box">SenBoard &amp; Box</button>
             </div>
-            <span class="showcase-note" data-showcase-note data-real-note="Real unedited capture from NidoOS 0.2.1">Adaptive Ha Long Jade preview &middot; Toggle Light/Dark above</span>
+            <span class="showcase-note" data-showcase-note data-real-note="Real unedited capture from NidoOS 0.2.1">Adaptive Obsidian &amp; Mist preview &middot; Toggle Light/Dark above</span>
           </div>
         </div>
       </div>
@@ -233,11 +233,11 @@
           </div>
           <div class="pillar">
             <h3>Nido Calm Shell on GNOME</h3>
-            <p>Refined Wayland desktop with Be Vietnam Pro typography, adaptive Vietnamese nature wallpapers, and automatic safe fallback to stock GNOME if the shell extension is disabled.</p>
+            <p>Refined Wayland desktop with crisp typography, adaptive light and dark wallpapers, and automatic safe fallback to stock GNOME if the shell extension is disabled.</p>
           </div>
           <div class="pillar">
-            <h3>Bilingual boot &amp; native Sen Việt</h3>
-            <p>GRUB boots in English by default with a direct Vietnamese entry one key down. Native IBus Telex and VNI work immediately across Wayland and X11 via <code>Super+Space</code>.</p>
+            <h3>Global SenBoard multilingual keyboard</h3>
+            <p>Ships <a href="https://senboard.app">SenBoard</a> on native GNOME IBus supporting 15+ languages with US, EU, and JIS keyboard parity across Wayland and X11 (<code>Super+Space</code>), plus full multilingual installer support.</p>
           </div>
           <div class="pillar">
             <h3>Standard Ubuntu APT + GPG updates</h3>
@@ -262,8 +262,8 @@
             <li>
               <span class="step-idx">02</span>
               <div>
-                <strong>Pick English or Vietnamese at boot</strong>
-                <span>Default GRUB boots English cleanly; press Down once for Vietnamese. Screen 1 of the installer also switches language anytime.</span>
+                <strong>Boot straight into English or switch locale</strong>
+                <span>Default GRUB boots English cleanly for global desktops and VMs. Screen 1 of the installer lets you select your preferred system language and keyboard layout.</span>
               </div>
             </li>
             <li>
@@ -296,8 +296,8 @@
               <dd>16 GB+ RAM recommended for offline Ollama models</dd>
             </div>
             <div class="spec-row">
-              <dt>Origin</dt>
-              <dd>Vietnam &middot; Built by Nido Holdings</dd>
+              <dt>Input &amp; Suite</dt>
+              <dd>SenBoard (15+ languages), NidoOffice, NidoBox, Geary + Himalaya</dd>
             </div>
           </dl>
         </div>
@@ -310,8 +310,8 @@
           <h2>Release 0.2.1</h2>
           <ul class="release-bullets">
             <li>Dual-arch <code>amd64</code> &amp; <code>arm64</code> ISOs with immutable links, <code>SHA256SUMS.txt</code>, and sorted Debian <code>.manifest</code> package lists.</li>
-            <li>Bilingual English/Vietnamese GRUB boot menu and full installer language switching.</li>
-            <li>Updated Sen Việt (<code>vielotus 2.1.3</code>), NidoOffice <code>0.13.4</code>, NidoBox <code>1.5.19</code>, and Geary + Himalaya CLI.</li>
+            <li>English-first GRUB boot menu with secondary locale option and full multilingual installer selection.</li>
+            <li>Updated SenBoard input engine (<code>vielotus 2.1.3</code> with US/EU/JIS keyboard parity), NidoOffice <code>0.13.4</code>, NidoBox <code>1.5.19</code>, and Geary + Himalaya CLI.</li>
             <li>Hardened AI gateway with multi-CLI MCP sync and strict fail-closed AI OFF mode.</li>
           </ul>
           <div class="inline-links">

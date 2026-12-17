@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - **OS Release Identity:** Updated `HOME_URL`, `SUPPORT_URL`, and Debian package `Homepage:` metadata from the corporate site to `https://nidoos.nido-holdings.com`.
-- **Sen Việt Input & Nido Suite Upgrades:** Updated `vielotus` to `2.1.3` (JIS/EU keyboard parity), `nido-ime-bridge` to `0.2.18`, `nidobox` to `1.5.19`, `nidooffice-desktop` to `0.13.4-2`, and `nido-desktop` to `0.2.90`.
+- **SenBoard Global Input & Nido Suite Upgrades:** Updated SenBoard input engine (`vielotus` `2.1.3` with US/EU/JIS keyboard parity & `nido-ime-bridge` `0.2.18`), `nidobox` to `1.5.19`, `nidooffice-desktop` to `0.13.4-2`, and `nido-desktop` to `0.2.90`.
 - **AI Gateway & Agent Hardening:** Added automatic multi-CLI MCP/OS-skills sync, 30-minute warm gateway lifecycle, Free 0 ms fast-fail guard, Wayland headless X11 guard, and `EPIPE` process handling.
 - **Atomic Release Promotion:** Verified `latest.json` pointers via `verify_pointer` in `promote-iso.yml` and retired redundant mirror jobs.
 
