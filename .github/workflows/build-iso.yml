@@ -37,9 +37,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-iso-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   prepare:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       arch_mode: ${{ steps.set-matrix.outputs.arch_mode }}
@@ -103,6 +108,7 @@ jobs:
   build:
     needs: prepare
     environment: release-signing
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -136,7 +142,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y squashfs-tools xorriso rsync wget curl dpkg-dev python3 p7zip-full zstd rclone \
-            clang cmake jq libgtk-3-dev ninja-build pkg-config unzip zip gnupg gpgv
+            clang cmake file gcc make jq libgtk-3-dev libibus-1.0-dev libglib2.0-dev ninja-build pkg-config unzip zip gnupg gpgv
           if [ "${TARGET_ARCH}" = "amd64" ]; then
             sudo apt-get install -y isolinux syslinux-utils grub-pc-bin qemu-system-x86
           else
@@ -246,8 +252,8 @@ jobs:
             export NIDO_REQUIRE_SIGNED_MANIFEST=0
           fi
           APT_GPG_KEY="${APT_GPG_KEY}" make assets packages
-          echo "==> Building NidoOS zero-underline Sen Viet bridge (nido-ime-bridge) for ${TARGET_ARCH}..."
-          APT_GPG_KEY="${APT_GPG_KEY}" bash scripts/build_ime_bridge.sh --arch "${TARGET_ARCH}" --out-dir packages/vendor
+          echo "==> Building NidoOS zero-underline Sen Viet bridge (nido-ime-bridge) natively for ${TARGET_ARCH}..."
+          APT_GPG_KEY="${APT_GPG_KEY}" bash scripts/build_ime_bridge.sh --arch "${TARGET_ARCH}" --native --out-dir packages/vendor
           if [ "${UBUNTU_VERSION}" = "26.04" ]; then
             echo "==> Building Stage 2 native Cython .so + Node 22 SEA ELF for ${TARGET_ARCH}..."
             APT_GPG_KEY="${APT_GPG_KEY}" bash scripts/native-build/build_native_debs.sh --arch "${TARGET_ARCH}"
@@ -663,8 +669,8 @@ jobs:
   finalize-candidate:
     needs: [prepare, build]
     if: needs.build.result == 'success'
-    environment: release-signing
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       ARCH_MODE: ${{ needs.prepare.outputs.arch_mode }}
       IMMUTABLE_PREFIX: ${{ needs.prepare.outputs.immutable_prefix }}
@@ -672,16 +678,7 @@ jobs:
       NIDO_VERSION: ${{ needs.prepare.outputs.nido_version }}
       UBUNTU_VERSION: ${{ needs.prepare.outputs.ubuntu_version }}
       UPLOAD_STAGING: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_staging || false }}
-      CDN_BUCKET: ${{ vars.CDN_BUCKET || 'nidoos-releases' }}
       CDN_PUBLIC_URL: ${{ vars.CDN_PUBLIC_URL }}
-      RCLONE_CONFIG_CDN_TYPE: s3
-      RCLONE_CONFIG_CDN_PROVIDER: Other
-      RCLONE_CONFIG_CDN_REGION: auto
-      RCLONE_CONFIG_CDN_ENDPOINT: ${{ secrets.CDN_S3_ENDPOINT }}
-      RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
-      RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
-      RCLONE_CONFIG_CDN_ACL: private
-      RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"
     steps:
       - name: Checkout manifest tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -733,8 +730,47 @@ jobs:
             cdn-checksums/release-manifest.json
           retention-days: 7
 
+      - name: Candidate Summary (latest/ untouched)
+        run: |
+          {
+            echo "### Candidate ISO Summary"
+            echo "- Run ID: \`${GITHUB_RUN_ID}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Architecture mode: \`${ARCH_MODE}\`"
+            echo "- Production \`latest/\` and \`latest.json\`: **UNTOUCHED** (candidate only)"
+            if [ "${UPLOAD_STAGING}" = "true" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "- Immutable CDN prefix: \`${IMMUTABLE_PREFIX}\`"
+              echo "- To promote after VM verification, run \`promote-iso.yml\` with \`source_mode=staging_prefix\` (\`staging_prefix=${IMMUTABLE_PREFIX}\`) or \`source_mode=github_run\` (\`run_id=${GITHUB_RUN_ID}\`)."
+            else
+              echo "- Artifacts only (\`upload_staging=false\`). After VM verification, run \`promote-iso.yml\` with \`source_mode=github_run\`, \`run_id=${GITHUB_RUN_ID}\`, and an immutable \`release_id\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-staging-manifest:
+    needs: [prepare, build, finalize-candidate]
+    if: needs.finalize-candidate.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.upload_staging))
+    environment: release-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IMMUTABLE_PREFIX: ${{ needs.prepare.outputs.immutable_prefix }}
+      CDN_BUCKET: ${{ vars.CDN_BUCKET || 'nidoos-releases' }}
+      RCLONE_CONFIG_CDN_TYPE: s3
+      RCLONE_CONFIG_CDN_PROVIDER: Other
+      RCLONE_CONFIG_CDN_REGION: auto
+      RCLONE_CONFIG_CDN_ENDPOINT: ${{ secrets.CDN_S3_ENDPOINT }}
+      RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_CDN_ACL: private
+      RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"
+    steps:
+      - name: Download candidate manifest artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nidoos-release-manifest
+          path: cdn-checksums
+
       - name: Verify uploaded ISOs & publish manifest to immutable CDN prefix (never touches latest/)
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.upload_staging)
         run: |
           set -euo pipefail
           if [ -z "${RCLONE_CONFIG_CDN_ACCESS_KEY_ID:-}" ] || [ -z "${RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY:-}" ] || [ -z "${RCLONE_CONFIG_CDN_ENDPOINT:-}" ]; then
@@ -764,25 +800,10 @@ jobs:
             --header-upload "Content-Type: application/json; charset=utf-8" \
             --header-upload "Cache-Control: no-cache"
 
-      - name: Candidate Summary (latest/ untouched)
-        run: |
-          {
-            echo "### Candidate ISO Summary"
-            echo "- Run ID: \`${GITHUB_RUN_ID}\`"
-            echo "- Commit: \`${GITHUB_SHA}\`"
-            echo "- Architecture mode: \`${ARCH_MODE}\`"
-            echo "- Production \`latest/\` and \`latest.json\`: **UNTOUCHED** (candidate only)"
-            if [ "${UPLOAD_STAGING}" = "true" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-              echo "- Immutable CDN prefix: \`${IMMUTABLE_PREFIX}\`"
-              echo "- To promote after VM verification, run \`promote-iso.yml\` with \`source_mode=staging_prefix\` (\`staging_prefix=${IMMUTABLE_PREFIX}\`) or \`source_mode=github_run\` (\`run_id=${GITHUB_RUN_ID}\`)."
-            else
-              echo "- Artifacts only (\`upload_staging=false\`). After VM verification, run \`promote-iso.yml\` with \`source_mode=github_run\`, \`run_id=${GITHUB_RUN_ID}\`, and an immutable \`release_id\`."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [prepare, build, finalize-candidate]
+    needs: [prepare, build, finalize-candidate, publish-staging-manifest]
+    timeout-minutes: 15
     permissions:
       contents: write
     runs-on: ubuntu-24.04

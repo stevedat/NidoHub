@@ -31,19 +31,24 @@ on:
         default: false
         type: boolean
       sync_legacy_latest_files:
-        description: "Legacy compatibility: also copy latest/*.iso and latest/SHA256SUMS.txt (non-atomic multi-object copy; latest.json is always atomic)"
+        description: "Keep evergreen latest/*.iso and latest/SHA256SUMS.txt in sync for README/web download links (latest.json is always atomic)"
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
   actions: read
   contents: read
 
+concurrency:
+  group: nidoos-iso-promote
+  cancel-in-progress: false
+
 jobs:
   promote:
     environment: release-signing
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
       SOURCE_MODE: ${{ inputs.source_mode }}
@@ -141,9 +146,11 @@ jobs:
               exit 1
             fi
             build_run_id="${RUN_ID}"
-            nido_version="${RELEASE_ID#v}"
+            nido_version="$(printf '%s' "${RELEASE_ID#v}" | sed -nE 's/^([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/p')"
+            if [ -z "${nido_version}" ]; then
+              nido_version="0.2.1"
+            fi
             ubuntu_version="26.04"
-            if [ -f "${WORK_DIR}/none" ]; then true; fi
             if gh run download "${RUN_ID}" -R "${GITHUB_REPOSITORY}" -n "nidoos-release-manifest" -D "${WORK_DIR}/cand-manifest" 2>/dev/null; then
               if [ -f "${WORK_DIR}/cand-manifest/release-manifest.json" ]; then
                 nido_version="$(jq -r '.version // "0.2.1"' "${WORK_DIR}/cand-manifest/release-manifest.json")"
@@ -335,6 +342,51 @@ jobs:
               --header-upload "Content-Type: text/plain; charset=utf-8" \
               --header-upload "Cache-Control: no-cache"
           fi
+
+          # Post-promotion public CDN verification (HTTP 200 + exact Content-Length + atomic pointer check)
+          echo "==> Verifying live public CDN endpoints under ${PUB_BASE}..."
+          python3 - "${PUB_BASE}" "${RELEASE_ID}" "${TARGET_PREFIX}" "${WORK_DIR}/release-manifest.json" "${WORK_DIR}/SHA256SUMS.txt" "${SYNC_LEGACY}" <<'PY'
+          import json, sys, urllib.request
+          from pathlib import Path
+
+          pub_base, rel_id, target_prefix, man_path, sums_path, sync_legacy = sys.argv[1:7]
+          manifest = json.loads(Path(man_path).read_text(encoding="utf-8"))
+          expected_sums = Path(sums_path).read_text(encoding="utf-8").strip()
+          ua = {"User-Agent": "nidoos-promote-verify/1.0"}
+
+          def http_get(url: str) -> str:
+              req = urllib.request.Request(url, headers=ua)
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  if r.status != 200:
+                      raise SystemExit(f"ERROR: GET {url} returned HTTP {r.status}")
+                  return r.read().decode("utf-8")
+
+          def http_head_len(url: str) -> int:
+              req = urllib.request.Request(url, headers=ua, method="HEAD")
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  if r.status != 200:
+                      raise SystemExit(f"ERROR: HEAD {url} returned HTTP {r.status}")
+                  return int(r.headers.get("Content-Length") or -1)
+
+          ptr = json.loads(http_get(f"{pub_base}/latest.json"))
+          if ptr.get("release_id") != rel_id or ptr.get("complete_dual_arch") is not True:
+              raise SystemExit(f"ERROR: Public latest.json mismatch: {ptr}")
+          for arch, art in manifest["artifacts"].items():
+              iso_name = art["filename"]
+              expected_len = int(art["size_bytes"])
+              rel_len = http_head_len(f"{pub_base}/{target_prefix}/{iso_name}")
+              if rel_len != expected_len:
+                  raise SystemExit(f"ERROR: Public {target_prefix}/{iso_name} length {rel_len} != {expected_len}")
+              if sync_legacy == "true":
+                  lat_len = http_head_len(f"{pub_base}/latest/{iso_name}")
+                  if lat_len != expected_len:
+                      raise SystemExit(f"ERROR: Public latest/{iso_name} length {lat_len} != {expected_len}")
+          if http_get(f"{pub_base}/{target_prefix}/SHA256SUMS.txt").strip() != expected_sums:
+              raise SystemExit(f"ERROR: Public {target_prefix}/SHA256SUMS.txt content mismatch")
+          if sync_legacy == "true" and http_get(f"{pub_base}/latest/SHA256SUMS.txt").strip() != expected_sums:
+              raise SystemExit("ERROR: Public latest/SHA256SUMS.txt content mismatch")
+          print(f"Verified live public CDN endpoints cleanly (release_id={rel_id}, sync_legacy={sync_legacy}).")
+          PY
 
           {
             echo "### Promoted NidoOS ISO (\`${RELEASE_ID}\`)"

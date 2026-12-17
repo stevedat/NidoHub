@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-vendor:
     name: Build nido-ime-bridge (${{ matrix.arch }})
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +65,7 @@ jobs:
     name: Verify dual-arch gates (make check)
     needs: [build-vendor]
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,12 +102,15 @@ jobs:
           test "$(ls -1 packages/vendor/nido-ime-bridge_*_arm64.deb | wc -l)" -eq 1
           ls -lh packages/vendor/
 
-      - name: Run full dual-arch verification suite (make check)
-        run: make check
+      - name: Run full dual-arch verification suite (make check & security-audit)
+        run: |
+          make check
+          make security-audit
 
   install-verify:
     name: Native Ubuntu install (${{ matrix.arch }})
     needs: [build-vendor]
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
