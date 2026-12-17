@@ -5,10 +5,14 @@
 <h1 align="center">NidoOS</h1>
 
 <p align="center">
-  <a href="../README.md">English</a> · <strong>Tiếng Việt</strong>
+  <a href="../README.md">English</a> · <strong>Tiếng Việt</strong> · <a href="https://nidoos.nido-holdings.com/vi/">Trang chủ</a> · <a href="../CHANGELOG.md">Changelog</a> · <a href="https://nidoos.nido-holdings.com/vi/rss.xml">RSS</a>
 </p>
 
-**NidoOS** là hệ điều hành máy tính để bàn AI-Native xây dựng trên nền tảng Ubuntu 26.04 LTS, tích hợp sẵn bộ gõ tiếng Việt **Sen Việt** (IBus Telex & VNI mặc định), **NidoOffice**, **NidoBox**, **Email Geary + Himalaya AI** và **NidoAgent**.
+**NidoOS** là hệ điều hành máy tính để bàn AI-Native miễn phí tải và cài đặt, xây dựng trên nền tảng Ubuntu 26.04 LTS, tích hợp sẵn giao diện **GNOME Wayland (Nido Calm Shell)**, bộ gõ tiếng Việt **Sen Việt** (IBus Telex & VNI mặc định), **NidoOffice**, **NidoBox**, **Email Geary + Himalaya AI** và **NidoAgent**.
+
+- **Trang chủ chính thức:** [nidoos.nido-holdings.com/vi/](https://nidoos.nido-holdings.com/vi/) ([English](https://nidoos.nido-holdings.com/))
+- **Kho cập nhật APT ký GPG:** [apt.nido-holdings.com](https://apt.nido-holdings.com/) (`resolute` & `noble`, `amd64` & `arm64`)
+- **Cộng đồng & Hỗ trợ:** [GitHub Issues](https://github.com/stevedat/NidoHub/issues) · [GitHub Discussions](https://github.com/stevedat/NidoHub/discussions)
 
 ## Tải Bộ Cài
 
@@ -60,6 +64,7 @@ EXT_DIR=/duong/dan/o-ngoai make iso-arm64-fast
 
 ## Nhãn hiệu & Giấy phép
 
-- Phát hành theo [Giấy phép Phần mềm Độc quyền NidoOS & NidoHub](../LICENSE) (`All Rights Reserved`). Các gói mã nguồn mở bên thứ ba đi kèm vẫn tuân theo giấy phép gốc trong [THIRD_PARTY_PROVENANCE.md](../THIRD_PARTY_PROVENANCE.md).
-- Kiến trúc bảo mật và hướng dẫn báo cáo lỗ hổng: [SECURITY.md](SECURITY.md).
+- **Giấy phép hai lớp & quyền sử dụng miễn phí:** Phát hành theo [LICENSE](../LICENSE). Người dùng cá nhân, trường học và tổ chức được tải xuống, kiểm thử, cài đặt và cập nhật NidoOS miễn phí; toàn bộ kịch bản build ISO trong [`iso-builder/`](../iso-builder/LICENSE) dùng giấy phép mã nguồn mở **Apache License 2.0**; các ứng dụng first-party biên dịch sẵn thuộc bản quyền Nido Holdings (`All Rights Reserved`, miễn phí sử dụng trên NidoOS).
+- **Nguồn gốc mã nguồn bên thứ ba:** Mọi gói mã nguồn mở đi kèm tuân theo giấy phép gốc tại [THIRD_PARTY_PROVENANCE.md](../THIRD_PARTY_PROVENANCE.md).
+- **Bảo mật & Phát hành:** [SECURITY.md](SECURITY.md) · [CHANGELOG.md](../CHANGELOG.md) · [DISTROWATCH_SUBMISSION.md](DISTROWATCH_SUBMISSION.md).
 - NidoOS là bản phân phối độc lập xây dựng trên nền tảng gói Ubuntu LTS, không liên kết hay được bảo chứng bởi Canonical Ltd. Ubuntu là nhãn hiệu đã đăng ký của Canonical Ltd.

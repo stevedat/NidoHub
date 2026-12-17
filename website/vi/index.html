@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NidoOS — Hệ điều hành Linux AI-Native trên nền Ubuntu 26.04 LTS</title>
+  <meta name="description" content="NidoOS là hệ điều hành Linux máy tính để bàn miễn phí trên nền Ubuntu 26.04 LTS với giao diện GNOME (Nido Calm Shell), AI Gateway cục bộ có tùy chọn Bật/Tắt chủ động, bộ gõ tiếng Việt Sen Việt, NidoOffice, NidoBox và bộ cài amd64 &amp; arm64." />
+  <link rel="canonical" href="https://nidoos.nido-holdings.com/vi/" />
+  <link rel="alternate" hreflang="en" href="https://nidoos.nido-holdings.com/" />
+  <link rel="alternate" hreflang="vi" href="https://nidoos.nido-holdings.com/vi/" />
+  <link rel="alternate" hreflang="x-default" href="https://nidoos.nido-holdings.com/" />
+  <link rel="alternate" type="application/rss+xml" title="Bản phát hành NidoOS (Tiếng Việt)" href="https://nidoos.nido-holdings.com/vi/rss.xml" />
+  <link rel="alternate" type="application/rss+xml" title="NidoOS Releases (English)" href="https://nidoos.nido-holdings.com/en/rss.xml" />
+
+  <meta property="og:site_name" content="NidoOS" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://nidoos.nido-holdings.com/vi/" />
+  <meta property="og:title" content="NidoOS — Hệ điều hành Linux AI-Native trên nền Ubuntu 26.04 LTS" />
+  <meta property="og:description" content="Nền Ubuntu 26.04 LTS với Nido Calm Shell, AI Gateway dùng chung có nút Bật/Tắt minh bạch, bộ gõ Sen Việt, NidoOffice, NidoBox và bộ cài amd64/arm64." />
+  <meta property="og:image" content="https://nidoos.nido-holdings.com/assets/wallpaper-halong.jpg" />
+  <meta property="og:locale" content="vi_VN" />
+  <meta property="og:locale:alternate" content="en_US" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./" aria-label="Trang chủ NidoOS">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" aria-hidden="true">
+          <defs>
+            <linearGradient id="nidoBgVi" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#1E293B" />
+              <stop offset="100%" stop-color="#0B1120" />
+            </linearGradient>
+            <linearGradient id="nidoAmberVi" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FBBF24" />
+              <stop offset="100%" stop-color="#EA580C" />
+            </linearGradient>
+            <linearGradient id="nidoEmeraldVi" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#059669" />
+              <stop offset="100%" stop-color="#34D399" />
+            </linearGradient>
+          </defs>
+          <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#nidoBgVi)" stroke="#334155" stroke-width="4" />
+          <rect x="64" y="64" width="28" height="128" rx="14" fill="url(#nidoEmeraldVi)" />
+          <rect x="164" y="64" width="28" height="128" rx="14" fill="#E2E8F0" />
+          <path d="M78 78 L178 178" stroke="url(#nidoAmberVi)" stroke-width="30" stroke-linecap="round" />
+          <circle cx="178" cy="78" r="11" fill="#FBBF24" />
+        </svg>
+        <span>NidoOS</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Điều hướng chính">
+        <a href="#downloads">Tải xuống</a>
+        <a href="#architecture">Kiến trúc</a>
+        <a href="#features">Tính năng</a>
+        <a href="#install">Cài đặt</a>
+        <a href="#releases">Phiên bản</a>
+        <a href="#license">Giấy phép</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="rss-link" href="./rss.xml" title="Nguồn cấp RSS phát hành">RSS</a>
+        <div class="lang-switch" role="navigation" aria-label="Chọn ngôn ngữ">
+          <a href="../" lang="en">EN</a>
+          <span class="is-active" aria-current="page">VI</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <div class="hero-meta">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>NidoOS <strong data-release-version>0.2.1</strong> trên nền Ubuntu <span data-ubuntu-version>26.04</span> LTS</span>
+          </div>
+          <h1>Hệ điều hành Linux tinh gọn với hạ tầng AI chủ động</h1>
+          <p class="hero-lead">
+            NidoOS kết hợp nền tảng Ubuntu 26.04 LTS và GNOME Wayland với AI Gateway dùng chung tại máy,
+            quyền Bật/Tắt AI minh bạch ngay lần đăng nhập đầu tiên, bộ gõ tiếng Việt Sen Việt, NidoOffice, NidoBox và email Geary nhẹ mượt — hỗ trợ cả amd64 và arm64.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" data-iso-link="amd64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-amd64.iso">
+              Tải ISO amd64
+            </a>
+            <a class="btn btn-secondary" data-iso-link="arm64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-arm64.iso">
+              Tải ISO arm64
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/stevedat/NidoHub">Mã nguồn &amp; Báo lỗi</a>
+          </div>
+          <div class="hero-facts">
+            <span><strong>Xuất xứ:</strong> Việt Nam</span>
+            <span><strong>Giao diện:</strong> GNOME (Nido Calm Shell)</span>
+            <span><strong>Cập nhật:</strong> Ubuntu APT + Kho Nido ký GPG</span>
+            <span><strong>Chi phí:</strong> Miễn phí tải &amp; cài đặt</span>
+          </div>
+        </div>
+
+        <div class="stage-frame" aria-label="Xem trước giao diện Nido Calm Shell">
+          <div class="stage-viewport">
+            <div class="gnome-topbar">
+              <span class="topbar-pill">Menu Nido</span>
+              <span class="topbar-pill">17 Th12 &nbsp; 14:30</span>
+              <div class="topbar-right">
+                <span class="topbar-pill">NidoBox</span>
+                <span class="topbar-pill">VI · Telex</span>
+                <span class="topbar-pill">NidoAI</span>
+              </div>
+            </div>
+
+            <div class="stage-window" data-stage-panel="desktop">
+              <div class="stage-window-bar">
+                <span class="stage-window-title">Nido Calm Shell</span>
+                <span class="stage-badge">GNOME Wayland</span>
+              </div>
+              <h3>Màn hình tập trung, sạch telemetry</h3>
+              <p>
+                Thanh Viên nang (Stage Capsule) nổi ở đáy chỉ hiển thị ứng dụng đang mở. Loại bỏ telemetry Canonical, lời nhắc Ubuntu Pro
+                và các gói Snap nặng nề trong khi giữ nguyên tương thích 100% kho phần mềm Ubuntu APT.
+              </p>
+              <div class="stage-pills">
+                <span class="stage-chip">Super+K Tìm nhanh</span>
+                <span class="stage-chip">Be Vietnam Pro</span>
+                <span class="stage-chip">Snapshot Btrfs</span>
+              </div>
+            </div>
+
+            <div class="stage-window" data-stage-panel="ai" hidden>
+              <div class="stage-window-bar">
+                <span class="stage-window-title">Nido AI Gateway · 127.0.0.1:18090</span>
+                <span class="stage-badge">Bật / Tắt chủ động</span>
+              </div>
+              <h3>Người dùng toàn quyền quyết định</h3>
+              <p>
+                Lần đăng nhập đầu sau khi cài đặt hỏi rõ ràng: Bật AI (mô hình cục bộ Ollama hoặc tài khoản Gemini, ChatGPT, Claude)
+                hoặc Tắt hoàn toàn AI theo cơ chế đóng an toàn trên toàn bộ NidoHub, NidoOffice và NidoAgent.
+              </p>
+              <div class="stage-pills">
+                <span class="stage-chip">Ollama ngoại tuyến</span>
+                <span class="stage-chip">Systemd Socket</span>
+                <span class="stage-chip">Cách ly AppArmor</span>
+              </div>
+            </div>
+
+            <div class="stage-window" data-stage-panel="office" hidden>
+              <div class="stage-window-bar">
+                <span class="stage-window-title">NidoOffice &amp; NidoBox</span>
+                <span class="stage-badge">Cài sẵn mặc định</span>
+              </div>
+              <h3>Sẵn sàng cho văn phòng, ký số PDF &amp; tiện ích</h3>
+              <p>
+                Mở mượt Word, Excel, PowerPoint, PDF (hỗ trợ ký số USB Token PKCS#11 chuẩn PAdES) và Markdown ngay sau khi cài.
+                NidoBox tích hợp chụp màn hình + OCR tiếng Việt ngoại tuyến (Super+Shift+S), gửi tệp LAN qua QR và sửa lỗi ổ NTFS.
+              </p>
+              <div class="stage-pills">
+                <span class="stage-chip">Chuẩn OOXML</span>
+                <span class="stage-chip">Ký số PKCS#11</span>
+                <span class="stage-chip">OCR ngoại tuyến</span>
+              </div>
+            </div>
+
+            <div class="stage-window" data-stage-panel="input" hidden>
+              <div class="stage-window-bar">
+                <span class="stage-window-title">Sen Việt (VieLotusIM)</span>
+                <span class="stage-badge">IBus bản địa</span>
+              </div>
+              <h3>Khởi động song ngữ và gõ tiếng Việt mượt ngay</h3>
+              <p>
+                Menu GRUB hỗ trợ chọn nhanh tiếng Anh hoặc tiếng Việt. Cả Telex và VNI chạy sẵn trên GNOME IBus ở cả Wayland lẫn X11
+                (chuyển nhanh Super+Space) không cần cài thêm Fcitx5, hiển thị dấu tiếng Việt sắc nét.
+              </p>
+              <div class="stage-pills">
+                <span class="stage-chip">IBus Telex &amp; VNI</span>
+                <span class="stage-chip">Wayland + X11</span>
+                <span class="stage-chip">Mã nguồn GPL-3.0</span>
+              </div>
+            </div>
+
+            <div class="stage-capsule" role="tablist" aria-label="Xem trước các lớp hệ thống">
+              <div class="capsule-bar">
+                <button type="button" class="capsule-btn" role="tab" aria-selected="true" data-stage-tab="desktop">Giao diện</button>
+                <button type="button" class="capsule-btn" role="tab" aria-selected="false" data-stage-tab="ai">AI Bật/Tắt</button>
+                <button type="button" class="capsule-btn" role="tab" aria-selected="false" data-stage-tab="office">Office &amp; Box</button>
+                <button type="button" class="capsule-btn" role="tab" aria-selected="false" data-stage-tab="input">Sen Việt</button>
+              </div>
+            </div>
+          </div>
+          <div class="stage-caption">
+            <span>Hình nền: Vịnh Ngọc Hạ Long (tác phẩm QHD gốc của NidoOS)</span>
+            <span>Chọn các mục trên thanh dưới để xem từng lớp tính năng</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="downloads">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Tải xuống &amp; xác thực toàn vẹn</h2>
+          <p>
+            Liên kết tải ISO trực tiếp qua HTTPS với đường dẫn bất biến theo bản phát hành, mã kiểm tra SHA-256 và con trỏ JSON nguyên tử.
+            Mã bản phát hành: <code class="mono" data-release-id>v0.2.1-20261217-7284aae</code>.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Kiến trúc</th>
+                <th>Thiết bị phù hợp</th>
+                <th>Dung lượng</th>
+                <th>Mã SHA-256</th>
+                <th>Tệp tải về</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>amd64 (x86_64)</strong></td>
+                <td>PC, laptop Intel / AMD, QEMU, VirtualBox, VMware (Khuyên dùng)</td>
+                <td class="mono" data-iso-size="amd64">5.25 GiB</td>
+                <td>
+                  <div class="digest-cell">
+                    <span class="digest-code" data-iso-sha="amd64">2df3638d7a50f96e6ee7c5bd0a3e6e0e42b74930452653c02ce3f0d6a701abd8</span>
+                    <button type="button" class="btn btn-secondary btn-small" data-copy-sha="amd64" data-copy-value="2df3638d7a50f96e6ee7c5bd0a3e6e0e42b74930452653c02ce3f0d6a701abd8" data-copied-label="Đã sao chép">Sao chép</button>
+                  </div>
+                </td>
+                <td>
+                  <a class="btn btn-primary btn-small" data-iso-link="amd64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-amd64.iso">Tải ISO</a>
+                  <a data-pkg-manifest-link="amd64" href="#" hidden style="display:inline-block;margin-top:6px;font-size:0.82rem;">Danh sách gói</a>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>arm64 (aarch64)</strong></td>
+                <td>Máy ảo Apple Silicon (UTM, VMware Fusion, Parallels) &amp; máy UEFI ARM64 (Beta)</td>
+                <td class="mono" data-iso-size="arm64">3.50 GiB</td>
+                <td>
+                  <div class="digest-cell">
+                    <span class="digest-code" data-iso-sha="arm64">09467cc3076688fa2be702d643e6d63882067d4193b3c24022656beead7f803b</span>
+                    <button type="button" class="btn btn-secondary btn-small" data-copy-sha="arm64" data-copy-value="09467cc3076688fa2be702d643e6d63882067d4193b3c24022656beead7f803b" data-copied-label="Đã sao chép">Sao chép</button>
+                  </div>
+                </td>
+                <td>
+                  <a class="btn btn-secondary btn-small" data-iso-link="arm64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-arm64.iso">Tải ISO</a>
+                  <a data-pkg-manifest-link="arm64" href="#" hidden style="display:inline-block;margin-top:6px;font-size:0.82rem;">Danh sách gói</a>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="verify-box">
+          <div>
+            <strong>Kiểm tra tính toàn vẹn tệp ISO sau khi tải</strong>
+            <pre><code>curl -fsSLO https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest/SHA256SUMS.txt
+sha256sum --ignore-missing -c SHA256SUMS.txt</code></pre>
+            <div class="meta-links">
+              <a data-checksums-link href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/SHA256SUMS.txt">SHA256SUMS.txt</a>
+              <a data-release-manifest-link href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/release-manifest.json">release-manifest.json</a>
+              <a href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest.json">Con trỏ latest.json</a>
+              <a href="https://apt.nido-holdings.com/">Kho APT chính thức</a>
+              <a href="https://github.com/stevedat/NidoHub/releases">GitHub Releases</a>
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-small" data-copy-value="sha256sum --ignore-missing -c SHA256SUMS.txt" data-copied-label="Đã sao chép">Sao chép lệnh</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Kiến trúc hệ thống</h2>
+          <p>
+            NidoOS giữ nguyên nhân Linux, systemd và cơ chế cập nhật bảo mật APT của Ubuntu LTS, bổ sung lớp AI Gateway dùng chung,
+            giao diện GNOME tinh gọn và bộ ứng dụng làm việc đồng nhất phía trên.
+          </p>
+        </div>
+
+        <div class="arch-stack">
+          <div class="arch-layer">
+            <div>
+              <div class="arch-layer-name">Ứng dụng &amp; Bộ gõ</div>
+              <div class="arch-layer-sub">Lớp làm việc hằng ngày</div>
+            </div>
+            <div class="arch-items">
+              <span class="arch-tag">NidoOffice (DOCX / XLSX / PPTX / PDF)</span>
+              <span class="arch-tag">NidoBox (Chụp màn hình / OCR / NidoDrop)</span>
+              <span class="arch-tag">Email Geary + Himalaya CLI</span>
+              <span class="arch-tag">Sen Việt (VieLotusIM IBus)</span>
+              <span class="arch-tag">NidoAgent CLI</span>
+            </div>
+          </div>
+
+          <div class="arch-layer is-amber">
+            <div>
+              <div class="arch-layer-name">Điều phối &amp; AI Gateway</div>
+              <div class="arch-layer-sub">Cục bộ 127.0.0.1:18090</div>
+            </div>
+            <div class="arch-items">
+              <span class="arch-tag">Trung tâm điều khiển NidoHub (GTK4)</span>
+              <span class="arch-tag">nidoai-gateway (AppArmor + systemd socket)</span>
+              <span class="arch-tag">Ollama ngoại tuyến tại máy</span>
+              <span class="arch-tag">Tùy chọn OAuth / API Key đám mây</span>
+              <span class="arch-tag">Chính sách tắt AI tuyệt đối</span>
+            </div>
+          </div>
+
+          <div class="arch-layer">
+            <div>
+              <div class="arch-layer-name">Môi trường Desktop</div>
+              <div class="arch-layer-sub">GNOME Wayland</div>
+            </div>
+            <div class="arch-items">
+              <span class="arch-tag">Nido Calm Shell</span>
+              <span class="arch-tag">Thanh Viên nang (Stage Capsule)</span>
+              <span class="arch-tag">Font Be Vietnam Pro &amp; Noto Sans</span>
+              <span class="arch-tag">Âm thanh PipeWire</span>
+              <span class="arch-tag">Không telemetry Canonical</span>
+            </div>
+          </div>
+
+          <div class="arch-layer is-slate">
+            <div>
+              <div class="arch-layer-name">Nền tảng Hệ điều hành</div>
+              <div class="arch-layer-sub">LTS đa kiến trúc</div>
+            </div>
+            <div class="arch-items">
+              <span class="arch-tag">Ubuntu 26.04 LTS (resolute)</span>
+              <span class="arch-tag">Linux Kernel tiêu chuẩn</span>
+              <span class="arch-tag">Ubuntu APT + apt.nido-holdings.com ký GPG</span>
+              <span class="arch-tag">amd64 &amp; arm64</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Điểm khác biệt kỹ thuật của NidoOS</h2>
+          <p>
+            Thiết kế cho văn phòng, nhà trường, lập trình viên và người dùng muốn làm chủ dữ liệu cũng như công cụ AI ngay trên máy cá nhân.
+          </p>
+        </div>
+
+        <div class="spec-list">
+          <div class="spec-item">
+            <h3>AI Gateway dùng chung với quyền Bật/Tắt rõ ràng</h3>
+            <p>
+              Thay vì nhồi chatbot rời rạc vào từng ứng dụng, NidoOS vận hành daemon <code>nidoai-gateway</code> chỉ lắng nghe cục bộ trong sandbox AppArmor.
+              Người dùng chọn Bật AI (Ollama offline hoặc Gemini/ChatGPT/Claude) hoặc Tắt hoàn toàn AI ngay lần đăng nhập đầu tiên.
+            </p>
+          </div>
+          <div class="spec-item">
+            <h3>Giao diện GNOME Wayland tối giản (Nido Calm Shell)</h3>
+            <p>
+              Gỡ bỏ quảng bá Ubuntu Pro, telemetry và các gói Snap nặng, đồng thời giữ nguyên cấu trúc GNOME chuẩn mực và cơ chế fallback an toàn nếu người dùng tắt extension.
+            </p>
+          </div>
+          <div class="spec-item">
+            <h3>Bộ gõ Sen Việt &amp; chữ tiếng Việt chuẩn ngay sau khi cài</h3>
+            <p>
+              Tích hợp sẵn Sen Việt (VieLotusIM) trên GNOME IBus cho cả Telex và VNI (<code>Super+Space</code>) trên Wayland lẫn X11, kết hợp bộ font tĩnh Be Vietnam Pro và Noto Sans hiển thị dấu tiếng Việt rõ nét.
+            </p>
+          </div>
+          <div class="spec-item">
+            <h3>Trọn bộ NidoOffice, NidoBox &amp; Email nhẹ mượt</h3>
+            <p>
+              Cài sẵn NidoOffice (Word, Excel, PowerPoint, PDF ký số USB Token PKCS#11), NidoBox (chụp ảnh + OCR ngoại tuyến, NidoDrop LAN QR, giải nén chuẩn tiếng Việt, mở khóa NTFS) và Geary + Himalaya CLI.
+            </p>
+          </div>
+          <div class="spec-item">
+            <h3>Cập nhật APT tiêu chuẩn kết hợp kho Nido ký GPG</h3>
+            <p>
+              Bản vá bảo mật hệ thống tải trực tiếp từ Ubuntu, các gói NidoOS cập nhật qua <a href="https://apt.nido-holdings.com/">apt.nido-holdings.com</a> kèm hỗ trợ tự động tạo snapshot Btrfs trước khi nâng cấp.
+            </p>
+          </div>
+          <div class="spec-item">
+            <h3>Hỗ trợ đồng thời cả PC x86_64 và hệ thống ARM64</h3>
+            <p>
+              Mỗi bản phát hành đều được đóng gói và kiểm thử khởi động QEMU tự động cho cả <code>amd64</code> lẫn <code>arm64</code> (máy ảo Apple Silicon, laptop ARM64 UEFI).
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Hướng dẫn cài đặt &amp; kiểm thử</h2>
+          <p>
+            Hỗ trợ khởi động Live USB trên máy thật (UEFI/BIOS) và các trình ảo hóa phổ biến (QEMU/KVM, VirtualBox, VMware, UTM).
+          </p>
+        </div>
+
+        <ol class="steps-grid">
+          <li class="step-item">
+            <span class="step-num">Bước 1</span>
+            <h3>Tải tệp ISO và kiểm tra SHA-256</h3>
+            <p>
+              Tải bản <code>amd64</code> hoặc <code>arm64</code> tương ứng với thiết bị, sau đó đối chiếu mã kiểm tra trong tệp <code>SHA256SUMS.txt</code>.
+            </p>
+          </li>
+          <li class="step-item">
+            <span class="step-num">Bước 2</span>
+            <h3>Tạo USB cài đặt hoặc gắn vào máy ảo</h3>
+            <p>
+              Ghi ISO ra USB 8 GB trở lên bằng Ventoy, BalenaEtcher, Rufus (chế độ DD) hoặc <code>dd</code>. Với máy ảo, cấp tối thiểu 6 GB RAM (khuyên dùng 8 GB) và ổ đĩa 25 GB bật UEFI.
+            </p>
+          </li>
+          <li class="step-item">
+            <span class="step-num">Bước 3</span>
+            <h3>Chọn ngôn ngữ ngay tại GRUB hoặc màn hình cài đặt</h3>
+            <p>
+              Chọn <code>Start NidoOS (Vietnamese)</code> để vào thẳng giao diện tiếng Việt, hoặc <code>Start NidoOS</code> (tiếng Anh mặc định) và đổi ngôn ngữ ở bước đầu của trình cài đặt.
+            </p>
+          </li>
+          <li class="step-item">
+            <span class="step-num">Bước 4</span>
+            <h3>Thiết lập AI Bật/Tắt &amp; cập nhật hệ thống</h3>
+            <p>
+              Sau khi cài xong và đăng nhập lần đầu, chọn Bật hoặc Tắt AI trong NidoHub. Các bản cập nhật mới về tự động qua NidoHub hoặc lệnh <code>sudo apt update &amp;&amp; sudo apt upgrade</code>.
+            </p>
+          </li>
+        </ol>
+
+        <div class="two-col" style="margin-top:32px;">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Thành phần</th>
+                  <th>Tối thiểu</th>
+                  <th>Khuyến nghị</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>CPU</strong></td>
+                  <td>Intel Core thế hệ 6+ / AMD Ryzen 1000+ / ARM64 UEFI</td>
+                  <td>Intel Core thế hệ 8+ / Ryzen 2000+ / Apple Silicon VM</td>
+                </tr>
+                <tr>
+                  <td><strong>RAM</strong></td>
+                  <td>6 GB (Bản tiêu chuẩn + AI đám mây / Tắt AI)</td>
+                  <td>8–16 GB+ (16 GB+ để chạy Ollama offline)</td>
+                </tr>
+                <tr>
+                  <td><strong>Ổ cứng</strong></td>
+                  <td>SSD 25 GB</td>
+                  <td>SSD 64 GB+</td>
+                </tr>
+                <tr>
+                  <td><strong>Firmware</strong></td>
+                  <td>UEFI hoặc BIOS 64-bit (<code>amd64</code>), UEFI (<code>arm64</code>)</td>
+                  <td>UEFI + TPM 2.0</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout">
+            <h3>Ghi chú khi dùng thử Live ISO</h3>
+            <p>
+              Trong phiên Live ISO, màn hình thiết lập AI được ẩn tự động để bạn trải nghiệm ngay giao diện hoặc tiến hành cài đặt mà không bị gián đoạn.
+            </p>
+            <p>
+              Sau khi cài xong, chọn <strong>Tắt AI</strong> sẽ vô hiệu hóa toàn bộ kết nối AI cục bộ/đám mây trong khi NidoOffice, NidoBox, Geary, Sen Việt và GNOME vẫn hoạt động đầy đủ ngoại tuyến.
+            </p>
+            <p>
+              Báo lỗi tại <a href="https://github.com/stevedat/NidoHub/issues">GitHub Issues</a> hoặc trao đổi tại <a href="https://github.com/stevedat/NidoHub/discussions">GitHub Discussions</a>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="releases">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Phiên bản &amp; Nhật ký thay đổi</h2>
+          <p>
+            Theo dõi bản phát hành mới qua <a href="./rss.xml">RSS Tiếng Việt</a>, <a href="https://github.com/stevedat/NidoHub/blob/main/CHANGELOG.md">CHANGELOG.md</a> hoặc <a href="https://github.com/stevedat/NidoHub/releases.atom">GitHub Releases Atom</a>.
+          </p>
+        </div>
+
+        <article class="release-entry">
+          <div class="release-top">
+            <h3>NidoOS 0.2.1 — Bản xem trước công khai đa kiến trúc</h3>
+            <span class="release-date">17/12/2026 · Nền Ubuntu 26.04 LTS</span>
+          </div>
+          <ul>
+            <li>Phát hành đồng thời ISO <code>amd64</code> và <code>arm64</code> với URL bất biến, <code>SHA256SUMS.txt</code> và con trỏ nguyên tử <code>latest.json</code>.</li>
+            <li>Menu khởi động GRUB song ngữ (tiếng Anh mặc định + mục tiếng Việt riêng) thân thiện với cả người dùng Việt Nam và cộng đồng quốc tế.</li>
+            <li>Nâng cấp bộ gõ Sen Việt (<code>vielotus 2.1.3</code>, <code>nido-ime-bridge 0.2.18</code>), NidoOffice <code>0.13.4</code> và NidoBox <code>1.5.19</code>.</li>
+            <li>Tự động xuất danh sách gói Debian (<code>.manifest</code>) đi kèm bản phát hành để minh bạch toàn bộ thành phần trong ISO.</li>
+          </ul>
+        </article>
+
+        <article class="release-entry">
+          <div class="release-top">
+            <h3>NidoOS 0.2.0 — Nền tảng Ubuntu 26.04 LTS &amp; Nido Calm Shell</h3>
+            <span class="release-date">01/12/2026 · Nền Ubuntu 26.04 LTS</span>
+          </div>
+          <ul>
+            <li>Chuyển nền tảng sang Ubuntu 26.04 LTS (<code>resolute</code>) với giao diện Nido Calm Shell và thanh Nido Stage Capsule.</li>
+            <li>Thay Thunderbird Snap và LibreOffice bằng Geary + Himalaya CLI cùng bộ văn phòng NidoOffice.</li>
+            <li>Ra mắt kho cập nhật APT ký GPG (<code>apt.nido-holdings.com</code>) và bộ hình nền thiên nhiên Việt Nam độ phân giải QHD.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="license">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Giấy phép, nguồn gốc mã nguồn &amp; bảo mật</h2>
+          <p>
+            NidoOS miễn phí tải xuống, cài đặt và cập nhật cho cá nhân, trường học và tổ chức, tách bạch rõ ràng giữa lớp xây dựng hệ điều hành mã nguồn mở và ứng dụng độc quyền của Nido Holdings.
+          </p>
+        </div>
+
+        <div class="two-col">
+          <div class="callout">
+            <h3>Mô hình giấy phép hai lớp</h3>
+            <p>
+              <strong>Quyền sử dụng miễn phí (Desktop EULA):</strong> Mọi cá nhân, trường học và tổ chức đều được quyền tải xuống, kiểm tra, cài đặt, sử dụng và nhận bản cập nhật APT cho NidoOS hoàn toàn miễn phí.
+            </p>
+            <p>
+              <strong>Lớp build hệ điều hành mã nguồn mở (Apache-2.0):</strong> Toàn bộ công cụ tạo ISO, kịch bản bootloader và cấu hình phân phối trong <code>iso-builder/</code> được phát hành theo giấy phép <a href="https://github.com/stevedat/NidoHub/blob/main/iso-builder/LICENSE">Apache License 2.0</a>.
+            </p>
+            <p>
+              <strong>Thành phần độc quyền &amp; gói bên thứ ba:</strong> Các ứng dụng first-party biên dịch sẵn thuộc bản quyền Nido Holdings (miễn phí sử dụng trên NidoOS). Mọi gói mã nguồn mở bên thứ ba (Ubuntu, GNOME, VieLotus-IM GPL-3.0, Geary LGPL-2.1+, Hylki AGPL-3.0+, Himalaya MIT, font SIL OFL 1.1) giữ nguyên giấy phép gốc.
+            </p>
+          </div>
+
+          <div class="callout">
+            <h3>Tài liệu kiểm chứng</h3>
+            <p><a href="https://github.com/stevedat/NidoHub/blob/main/LICENSE">Giấy phép phân phối &amp; sử dụng (LICENSE)</a></p>
+            <p><a href="https://github.com/stevedat/NidoHub/blob/main/THIRD_PARTY_PROVENANCE.md">Danh mục nguồn gốc thành phần bên thứ ba</a></p>
+            <p><a href="https://github.com/stevedat/NidoHub/blob/main/docs/SECURITY.md">Kiến trúc bảo mật &amp; Báo cáo lỗ hổng</a></p>
+            <p><a href="https://github.com/stevedat/NidoHub/blob/main/docs/RECOVERY_GUIDE.md">Hướng dẫn khôi phục &amp; Snapshot Btrfs</a></p>
+            <p><a href="https://apt.nido-holdings.com/ubuntu-nido.asc">Khóa công khai GPG của kho APT</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div>
+          <strong style="color:#edf3f2;">Dự án NidoOS</strong>
+          <div>Phát triển bởi <a href="https://nido-holdings.com">Nido Holdings</a> · Liên hệ: <a href="mailto:support@nido-holdings.com">support@nido-holdings.com</a></div>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/stevedat/NidoHub">GitHub</a>
+          <a href="https://github.com/stevedat/NidoHub/issues">Báo lỗi</a>
+          <a href="https://github.com/stevedat/NidoHub/discussions">Thảo luận</a>
+          <a href="https://apt.nido-holdings.com/">Kho APT</a>
+          <a href="./rss.xml">RSS (VI)</a>
+          <a href="../">English</a>
+        </div>
+      </div>
+      <div class="footer-note">
+        NidoOS là bản phân phối Linux độc lập xây dựng trên nền tảng gói Ubuntu LTS, không liên kết hay được bảo chứng bởi Canonical Ltd. Ubuntu là nhãn hiệu đã đăng ký của Canonical Ltd.
+      </div>
+    </div>
+  </footer>
+
+  <script src="../assets/app.js" defer></script>
+</body>
+</html>

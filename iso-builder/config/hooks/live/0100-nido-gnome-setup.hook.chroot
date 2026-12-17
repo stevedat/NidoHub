@@ -79,7 +79,7 @@ UBUNTU_CODENAME="${UBUNTU_CODENAME}"
 ID=nidoos
 ID_LIKE="ubuntu debian"
 PRETTY_NAME="NidoOS ${NIDO_VERSION}"
-HOME_URL="https://nido-holdings.com"
+HOME_URL="https://nidoos.nido-holdings.com"
 NIDOREL
 
 ensure_divert_backup() {
@@ -143,8 +143,8 @@ ID_LIKE="ubuntu debian"
 ANSI_COLOR="0;36"
 VENDOR_NAME="Nido Holdings"
 VENDOR_URL="https://nido-holdings.com"
-HOME_URL="https://nido-holdings.com"
-SUPPORT_URL="https://nido-holdings.com"
+HOME_URL="https://nidoos.nido-holdings.com"
+SUPPORT_URL="https://nidoos.nido-holdings.com"
 BUG_REPORT_URL="https://github.com/stevedat/NidoHub/issues"
 UBUNTU_CODENAME=${UBUNTU_CODENAME}
 LOGO=nidoos-logo

@@ -8,7 +8,7 @@ Depends: nidoagent-cli (>= 0.2.19), nido-hub (>= 0.3.22)
 Recommends: zenity, libnotify-bin
 Suggests: btrfs-progs
 Maintainer: Nido Holdings <support@nido-holdings.com>
-Homepage: https://nido-holdings.com
+Homepage: https://nidoos.nido-holdings.com
 Description: NidoOS desktop integration, Teal GNOME layout, and setup assistant
  NidoOS branding, Teal GNOME Minimal layout (floating bottom dock & 1-page
  app grid), Vietnamese typography & SenBoard IME sync, white-label installer

@@ -6,7 +6,7 @@ Architecture: all
 Depends: python3, openssl, ca-certificates, adduser
 Recommends: systemd, ufw
 Maintainer: Nido Holdings <support@nido-holdings.com>
-Homepage: https://nido-holdings.com
+Homepage: https://nidoos.nido-holdings.com
 Description: NidoOS Fleet & Lab Control Server (Web Console & Org AI Proxy)
  Turnkey HTTPS endpoint management server, RBAC teacher/IT admin Web Console,
  Ed25519 policy signer, atomic quota-enforced NidoAI organization proxy, and

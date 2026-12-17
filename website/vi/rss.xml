@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Bản phát hành NidoOS</title>
+    <link>https://nidoos.nido-holdings.com/vi/</link>
+    <atom:link href="https://nidoos.nido-holdings.com/vi/rss.xml" rel="self" type="application/rss+xml" />
+    <description>Thông báo phát hành chính thức, cập nhật ISO và nhật ký thay đổi của NidoOS — hệ điều hành Linux máy tính để bàn tích hợp AI dựa trên Ubuntu 26.04 LTS.</description>
+    <language>vi-VN</language>
+    <lastBuildDate>Thu, 17 Dec 2026 12:00:00 +0000</lastBuildDate>
+    <item>
+      <title>NidoOS 0.2.1 (Nền Ubuntu 26.04 LTS — Hỗ trợ amd64 &amp; arm64)</title>
+      <link>https://nidoos.nido-holdings.com/vi/#releases</link>
+      <guid isPermaLink="false">nidoos-release-v0.2.1-20261217-vi</guid>
+      <pubDate>Thu, 17 Dec 2026 09:34:35 +0000</pubDate>
+      <description>NidoOS 0.2.1 phát hành bộ cài ISO amd64 và arm64 dựa trên Ubuntu 26.04 LTS với giao diện Nido Calm Shell (GNOME Wayland), menu khởi động song ngữ Anh/Việt, bộ gõ Sen Việt IBus Telex/VNI (vielotus 2.1.3), NidoOffice 0.13.4, NidoBox 1.5.19, Email Geary + Himalaya CLI, Nido AI Gateway dùng chung với thiết lập Bật/Tắt AI minh bạch và kho cập nhật APT ký GPG.</description>
+    </item>
+    <item>
+      <title>NidoOS 0.2.0 — Nền tảng Ubuntu 26.04 LTS &amp; Nido Calm Shell</title>
+      <link>https://nidoos.nido-holdings.com/vi/#releases</link>
+      <guid isPermaLink="false">nidoos-release-v0.2.0-vi</guid>
+      <pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate>
+      <description>Phiên bản đầu tiên của nhánh NidoOS 0.2 chuyển lên Ubuntu 26.04 LTS (resolute) với Nido Calm Shell, font tiếng Việt Be Vietnam Pro chuẩn, loại bỏ telemetry Canonical và hỗ trợ build dual-arch amd64/arm64.</description>
+    </item>
+  </channel>
+</rss>

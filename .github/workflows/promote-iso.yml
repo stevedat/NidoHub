@@ -175,15 +175,31 @@ jobs:
                 exit 1
               fi
               size_bytes="$(stat -c%s "$ISO_PATH")"
-              python3 - "$arch" "$actual_sha" "$size_bytes" "${META_DIR}/NidoOS-desktop-${arch}.json" <<'PY'
+              MF_PATH="${ART_DIR}/NidoOS-desktop-${arch}.manifest"
+              mf_sha=""
+              mf_count="0"
+              if [ -s "$MF_PATH" ]; then
+                mf_sha="$(sha256sum "$MF_PATH" | cut -d' ' -f1)"
+                mf_count="$(wc -l < "$MF_PATH" | tr -d ' ')"
+              fi
+              python3 - "$arch" "$actual_sha" "$size_bytes" "${META_DIR}/NidoOS-desktop-${arch}.json" "$mf_sha" "$mf_count" <<'PY'
           import json, sys
           from pathlib import Path
-          Path(sys.argv[4]).write_text(json.dumps({
-              "arch": sys.argv[1],
-              "filename": f"NidoOS-desktop-{sys.argv[1]}.iso",
-              "sha256": sys.argv[2],
-              "size_bytes": int(sys.argv[3]),
-          }, indent=2) + "\n", encoding="utf-8")
+          arch, sha, size_bytes, out_path, mf_sha, mf_count = (
+              sys.argv[1], sys.argv[2], int(sys.argv[3]), Path(sys.argv[4]), sys.argv[5], int(sys.argv[6])
+          )
+          payload = {
+              "arch": arch,
+              "filename": f"NidoOS-desktop-{arch}.iso",
+              "sha256": sha,
+              "size_bytes": size_bytes,
+          }
+          if mf_sha:
+              payload["package_manifest_filename"] = f"NidoOS-desktop-{arch}.manifest"
+              payload["package_manifest_sha256"] = mf_sha
+              if mf_count > 0:
+                  payload["package_count"] = mf_count
+          out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
           PY
             done
 
@@ -191,6 +207,7 @@ jobs:
               ISO_NAME="NidoOS-desktop-${arch}.iso"
               ISO_PATH="${WORK_DIR}/${arch}/${ISO_NAME}"
               SHA_PATH="${WORK_DIR}/${arch}/NidoOS-desktop-${arch}.sha256"
+              MF_PATH="${WORK_DIR}/${arch}/NidoOS-desktop-${arch}.manifest"
               rclone copyto "$ISO_PATH" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/${ISO_NAME}" \
                 --s3-chunk-size 64M \
                 --s3-upload-concurrency 8 \
@@ -204,6 +221,12 @@ jobs:
                 --s3-no-check-bucket \
                 --header-upload "Content-Type: text/plain; charset=utf-8" \
                 --header-upload "Cache-Control: public, max-age=31536000, immutable"
+              if [ -s "$MF_PATH" ]; then
+                rclone copyto "$MF_PATH" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/NidoOS-desktop-${arch}.manifest" \
+                  --s3-no-check-bucket \
+                  --header-upload "Content-Type: text/plain; charset=utf-8" \
+                  --header-upload "Cache-Control: public, max-age=31536000, immutable"
+              fi
             done
           else
             CLEAN_STAGING="${STAGING_PREFIX#/}"
@@ -238,15 +261,26 @@ jobs:
                 echo "ERROR: Staging ${ISO_NAME} SHA-256 mismatch (${streamed_sha} != ${expected_sha})." >&2
                 exit 1
               fi
-              python3 - "$arch" "$streamed_sha" "$expected_bytes" "${META_DIR}/NidoOS-desktop-${arch}.json" <<'PY'
+              mf_sha="$(jq -r --arg a "$arch" '.artifacts[$a].package_manifest_sha256 // ""' "${STG_DIR}/release-manifest.json")"
+              mf_count="$(jq -r --arg a "$arch" '.artifacts[$a].package_count // 0' "${STG_DIR}/release-manifest.json")"
+              python3 - "$arch" "$streamed_sha" "$expected_bytes" "${META_DIR}/NidoOS-desktop-${arch}.json" "$mf_sha" "$mf_count" <<'PY'
           import json, sys
           from pathlib import Path
-          Path(sys.argv[4]).write_text(json.dumps({
-              "arch": sys.argv[1],
-              "filename": f"NidoOS-desktop-{sys.argv[1]}.iso",
-              "sha256": sys.argv[2],
-              "size_bytes": int(sys.argv[3]),
-          }, indent=2) + "\n", encoding="utf-8")
+          arch, sha, size_bytes, out_path, mf_sha, mf_count = (
+              sys.argv[1], sys.argv[2], int(sys.argv[3]), Path(sys.argv[4]), sys.argv[5], int(sys.argv[6])
+          )
+          payload = {
+              "arch": arch,
+              "filename": f"NidoOS-desktop-{arch}.iso",
+              "sha256": sha,
+              "size_bytes": size_bytes,
+          }
+          if mf_sha:
+              payload["package_manifest_filename"] = f"NidoOS-desktop-{arch}.manifest"
+              payload["package_manifest_sha256"] = mf_sha
+              if mf_count > 0:
+                  payload["package_count"] = mf_count
+          out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
           PY
               printf '%s  %s\n' "$streamed_sha" "$ISO_NAME" > "${STG_DIR}/NidoOS-desktop-${arch}.sha256"
             done
@@ -262,6 +296,12 @@ jobs:
                 --s3-no-check-bucket \
                 --header-upload "Content-Type: text/plain; charset=utf-8" \
                 --header-upload "Cache-Control: public, max-age=31536000, immutable"
+              if jq -e --arg a "$arch" '.artifacts[$a].package_manifest_filename != null' "${STG_DIR}/release-manifest.json" >/dev/null 2>&1; then
+                rclone copyto "cdn:${CDN_BUCKET}/${CLEAN_STAGING}/NidoOS-desktop-${arch}.manifest" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/NidoOS-desktop-${arch}.manifest" \
+                  --s3-no-check-bucket \
+                  --header-upload "Content-Type: text/plain; charset=utf-8" \
+                  --header-upload "Cache-Control: public, max-age=31536000, immutable"
+              fi
             done
           fi
 
@@ -336,6 +376,12 @@ jobs:
                 --s3-no-check-bucket \
                 --header-upload "Content-Type: text/plain; charset=utf-8" \
                 --header-upload "Cache-Control: no-cache"
+              if jq -e --arg a "$arch" '.artifacts[$a].package_manifest_filename != null' "${WORK_DIR}/release-manifest.json" >/dev/null 2>&1; then
+                rclone copyto "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/NidoOS-desktop-${arch}.manifest" "cdn:${CDN_BUCKET}/latest/NidoOS-desktop-${arch}.manifest" \
+                  --s3-no-check-bucket \
+                  --header-upload "Content-Type: text/plain; charset=utf-8" \
+                  --header-upload "Cache-Control: no-cache"
+              fi
             done
             rclone copyto "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/SHA256SUMS.txt" "cdn:${CDN_BUCKET}/latest/SHA256SUMS.txt" \
               --s3-no-check-bucket \
@@ -394,6 +440,12 @@ jobs:
                   lat_len = http_head_len(f"{pub_base}/latest/{iso_name}")
                   if lat_len != expected_len:
                       raise SystemExit(f"ERROR: Public latest/{iso_name} length {lat_len} != {expected_len}")
+              if art.get("package_manifest_filename"):
+                  mf_name = art["package_manifest_filename"]
+                  if http_head_len(f"{pub_base}/{target_prefix}/{mf_name}") <= 0:
+                      raise SystemExit(f"ERROR: Public {target_prefix}/{mf_name} is missing or empty")
+                  if sync_legacy == "true" and http_head_len(f"{pub_base}/latest/{mf_name}") <= 0:
+                      raise SystemExit(f"ERROR: Public latest/{mf_name} is missing or empty")
           if http_get(f"{pub_base}/{target_prefix}/SHA256SUMS.txt").strip() != expected_sums:
               raise SystemExit(f"ERROR: Public {target_prefix}/SHA256SUMS.txt content mismatch")
           if sync_legacy == "true" and http_get(f"{pub_base}/latest/SHA256SUMS.txt").strip() != expected_sums:

@@ -72,12 +72,29 @@ def _load_arch_metadata(meta_dir: Path) -> dict[str, dict[str, object]]:
         size_bytes = data.get("size_bytes")
         if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes <= 0:
             raise ValueError(f"{json_path}: size_bytes must be a positive integer, got {size_bytes!r}")
-        artifacts_meta[arch] = {
+        entry: dict[str, object] = {
             "arch": arch,
             "filename": expected_filename,
             "sha256": sha256,
             "size_bytes": size_bytes,
         }
+        pkg_mf_name = data.get("package_manifest_filename")
+        if pkg_mf_name is not None:
+            expected_mf_name = f"NidoOS-desktop-{arch}.manifest"
+            if pkg_mf_name != expected_mf_name:
+                raise ValueError(
+                    f"{json_path}: expected package_manifest_filename={expected_mf_name!r}, got {pkg_mf_name!r}"
+                )
+            entry["package_manifest_filename"] = expected_mf_name
+            entry["package_manifest_sha256"] = _validate_sha256(
+                data.get("package_manifest_sha256"), f"{json_path}.package_manifest_sha256"
+            )
+            pkg_count = data.get("package_count")
+            if pkg_count is not None:
+                if not isinstance(pkg_count, int) or isinstance(pkg_count, bool) or pkg_count <= 0:
+                    raise ValueError(f"{json_path}: package_count must be a positive integer, got {pkg_count!r}")
+                entry["package_count"] = pkg_count
+        artifacts_meta[arch] = entry
     return artifacts_meta
 
 
@@ -114,13 +131,23 @@ def build_manifest(
         size_bytes = int(entry["size_bytes"])  # type: ignore[arg-type]
         rel_path = f"{clean_prefix}/{filename}"
         sums_lines.append(f"{sha256}  {filename}\n")
-        artifacts[arch] = {
+        art_obj: dict[str, object] = {
             "filename": filename,
             "path": rel_path,
             "url": _join_url(public_base, rel_path),
             "sha256": sha256,
             "size_bytes": size_bytes,
         }
+        if "package_manifest_filename" in entry:
+            mf_name = str(entry["package_manifest_filename"])
+            mf_rel = f"{clean_prefix}/{mf_name}"
+            art_obj["package_manifest_filename"] = mf_name
+            art_obj["package_manifest_path"] = mf_rel
+            art_obj["package_manifest_url"] = _join_url(public_base, mf_rel)
+            art_obj["package_manifest_sha256"] = str(entry["package_manifest_sha256"])
+            if "package_count" in entry:
+                art_obj["package_count"] = int(entry["package_count"])  # type: ignore[arg-type]
+        artifacts[arch] = art_obj
 
     sums_text = "".join(sums_lines)
     sums_bytes = sums_text.encode("utf-8")

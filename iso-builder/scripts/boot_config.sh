@@ -74,14 +74,18 @@ step_boot_config() {
 
   local cfg
   while IFS= read -r -d '' cfg; do
-    python3 - "$cfg" "$brand_name" "$brand_title" "$NIDO_VERSION" "${DEBUG_BOOT:-0}" <<'PY'
+    python3 - "$cfg" "$brand_name" "$brand_title" "$NIDO_VERSION" "${DEBUG_BOOT:-0}" "${NIDO_DEFAULT_LOCALE:-en_US.UTF-8}" <<'PY'
 import re
 import sys
 from pathlib import Path
 
 cfg_path = Path(sys.argv[1])
-brand_name, brand_title, nido_ver, debug_flag = sys.argv[2:6]
+brand_name, brand_title, nido_ver, debug_flag, default_locale = sys.argv[2:7]
 is_debug = debug_flag == "1"
+if default_locale not in ("en_US.UTF-8", "vi_VN.UTF-8"):
+    default_locale = "en_US.UTF-8"
+alt_locale = "vi_VN.UTF-8" if default_locale == "en_US.UTF-8" else "en_US.UTF-8"
+alt_label = "Vietnamese" if alt_locale == "vi_VN.UTF-8" else "English"
 raw = cfg_path.read_text(encoding="utf-8", errors="replace")
 is_main_grub = (
     cfg_path.name == "grub.cfg"
@@ -89,9 +93,14 @@ is_main_grub = (
     and "menuentry" in raw.lower()
 )
 
-# Strip any previous NidoOS theme block so repeated runs remain 100% idempotent
+# Strip any previous NidoOS theme or secondary locale blocks so repeated runs remain 100% idempotent
 raw = re.sub(
     r"(?ms)^# BEGIN NIDOOS GRUB THEME\n.*?^# END NIDOOS GRUB THEME\n*",
+    "",
+    raw,
+)
+raw = re.sub(
+    r"(?ms)^# BEGIN NIDOOS SECONDARY LOCALE ENTRY\n.*?^# END NIDOOS SECONDARY LOCALE ENTRY\n*",
     "",
     raw,
 )
@@ -167,13 +176,31 @@ for line in raw.splitlines():
                         line = f"{line.rstrip()} {quiet_arg}"
         if not re.search(r"(?<!\S)locale=", line):
             if re.search(r"(?<!\S)---(?=\s|$)", line):
-                line = re.sub(r"\s+---(?=\s|$)", " locale=vi_VN.UTF-8 ---", line, count=1)
+                line = re.sub(r"\s+---(?=\s|$)", f" locale={default_locale} ---", line, count=1)
             else:
-                line = f"{line.rstrip()} locale=vi_VN.UTF-8"
+                line = f"{line.rstrip()} locale={default_locale}"
 
     out_lines.append(line)
 
 body = "\n".join(out_lines).lstrip("\n")
+
+# Emit an explicit secondary locale GRUB entry directly after the primary boot entry
+# so both international (English) and Vietnamese live/installer sessions are 1 keystroke away.
+if cfg_path.suffix == ".cfg" and cfg_path.name in ("grub.cfg", "loopback.cfg"):
+    primary_re = re.compile(
+        rf'(?ms)^([ \t]*menuentry[ \t]+["\']{re.escape(brand_title)}["\'][^\{{]*\{{.*?\n[ \t]*\}})'
+    )
+    m_primary = primary_re.search(body)
+    if m_primary:
+        primary_block = m_primary.group(1)
+        alt_block = primary_block.replace(brand_title, f"{brand_title} ({alt_label})", 1)
+        alt_block = re.sub(r"(?<!\S)locale=\S+", f"locale={alt_locale}", alt_block)
+        wrapped_alt = (
+            "\n# BEGIN NIDOOS SECONDARY LOCALE ENTRY\n"
+            f"{alt_block}\n"
+            "# END NIDOOS SECONDARY LOCALE ENTRY"
+        )
+        body = body[: m_primary.end()] + wrapped_alt + body[m_primary.end() :]
 
 if is_main_grub:
     theme_block = (

@@ -5,10 +5,15 @@
 <h1 align="center">NidoOS</h1>
 
 <p align="center">
-  <strong>English</strong> · <a href="docs/README.vi.md">Tiếng Việt</a>
+  <strong>English</strong> · <a href="docs/README.vi.md">Tiếng Việt</a> · <a href="https://nidoos.nido-holdings.com">Website</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://nidoos.nido-holdings.com/en/rss.xml">RSS</a>
 </p>
 
-**NidoOS** is an AI-native Linux desktop operating system built on Ubuntu 26.04 LTS with **Sen Việt** Vietnamese input (native IBus Telex & VNI), **NidoOffice**, **NidoBox**, **Geary + Himalaya AI Email**, and **NidoAgent** built in.
+**NidoOS** is a free-to-use, AI-native Linux desktop operating system built on Ubuntu 26.04 LTS with **GNOME Wayland (Nido Calm Shell)**, **Sen Việt** Vietnamese input (native IBus Telex & VNI), **NidoOffice**, **NidoBox**, **Geary + Himalaya AI Email**, and **NidoAgent** built in.
+
+- **Official Website:** [nidoos.nido-holdings.com](https://nidoos.nido-holdings.com) ([Tiếng Việt](https://nidoos.nido-holdings.com/vi/))
+- **Official APT Repository:** [apt.nido-holdings.com](https://apt.nido-holdings.com/) (GPG-signed `resolute` & `noble`, `amd64` & `arm64`)
+- **Release Feeds:** [English RSS](https://nidoos.nido-holdings.com/en/rss.xml) · [GitHub Releases Atom](https://github.com/stevedat/NidoHub/releases.atom)
+- **Community & Support:** [GitHub Issues](https://github.com/stevedat/NidoHub/issues) · [GitHub Discussions](https://github.com/stevedat/NidoHub/discussions)
 
 ## Downloads
 
@@ -23,7 +28,14 @@ Verify checksums with [`SHA256SUMS.txt`](https://pub-1972d169061247c2aec05aa7ba6
 sha256sum -c SHA256SUMS.txt
 ```
 
-> **Release metadata:** Atomic dual-arch release pointer (version, commit SHA, immutable URLs, and checksums): [`latest.json`](https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest.json).
+> **Release metadata & package lists:** Atomic dual-arch release pointer (version, commit SHA, immutable URLs, checksums, and Debian package manifest links): [`latest.json`](https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest.json).
+
+## Installation & VM Quickstart
+
+1. **Flash or attach ISO:** Write the ISO to an 8 GB+ USB drive using Ventoy, BalenaEtcher, Rufus (DD mode), or `dd`. For virtual machines (QEMU/KVM, VirtualBox, VMware, UTM), allocate at least **6 GB RAM** (8 GB recommended), **25 GB disk**, and **UEFI**.
+2. **Choose boot language:** GRUB boots **English** (`Start NidoOS`) by default for international testers and VMs, with **`Start NidoOS (Vietnamese)`** directly beneath it. You can also switch languages on the first screen of the graphical installer.
+3. **First-login AI choice:** Live ISO sessions skip onboarding so you can test or install immediately. After installation, NidoHub prompts once to turn **AI ON** (local Ollama or cloud accounts) or **AI OFF** completely.
+4. **Stay updated:** System security updates come from official Ubuntu LTS archives and NidoOS packages update via `apt.nido-holdings.com` (`sudo apt update && sudo apt upgrade`).
 
 ## System Requirements
 
@@ -60,6 +72,7 @@ EXT_DIR=/path/to/external-workspace make iso-arm64-fast
 
 ## Trademark & License
 
-- Licensed under the [NidoOS & NidoHub Proprietary Software License](LICENSE) (`All Rights Reserved`). Aggregated independent third-party open-source packages remain governed by their own original licenses as listed in [THIRD_PARTY_PROVENANCE.md](THIRD_PARTY_PROVENANCE.md).
-- Security architecture and vulnerability reporting policy: [docs/SECURITY.md](docs/SECURITY.md).
+- **Free Desktop Distribution & Dual-Layer Terms:** Governed by [LICENSE](LICENSE). NidoOS desktop ISOs are free to download, verify, boot, install, use, and update worldwide; OS build recipes under [`iso-builder/`](iso-builder/LICENSE) are open-source under the **Apache License 2.0**; first-party compiled Nido applications remain proprietary to Nido Holdings (`All Rights Reserved`, free for desktop use on NidoOS).
+- **Third-Party Provenance:** All aggregated open-source packages remain governed by their original upstream licenses as documented in [THIRD_PARTY_PROVENANCE.md](THIRD_PARTY_PROVENANCE.md).
+- **Security & Releases:** [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/DISTROWATCH_SUBMISSION.md](docs/DISTROWATCH_SUBMISSION.md).
 - NidoOS is an independent distribution built on Ubuntu LTS packages and is not affiliated with or endorsed by Canonical Ltd. Ubuntu is a registered trademark of Canonical Ltd.

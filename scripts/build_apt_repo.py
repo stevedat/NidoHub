@@ -269,6 +269,44 @@ def build_apt_repo(
         )
         (out_dir / "_headers").write_text(headers_txt, encoding="utf-8")
 
+    index_html = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NidoOS Official APT Repository</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0B1117; color: #EDF3F2; margin: 0; padding: 3rem 1.5rem; line-height: 1.6; }
+    main { max-width: 720px; margin: 0 auto; }
+    h1 { font-size: 1.75rem; margin-bottom: 0.5rem; }
+    p, li { color: #8FA5A3; }
+    a { color: #14B8A6; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    pre { background: #121B24; border: 1px solid rgba(215, 234, 230, 0.12); border-radius: 8px; padding: 1rem; overflow-x: auto; color: #EDF3F2; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>NidoOS Official APT Repository</h1>
+    <p>GPG-signed Debian package repository for <a href="https://nidoos.nido-holdings.com">NidoOS</a> supporting Ubuntu 26.04 LTS (<code>resolute</code>) and Ubuntu 24.04 LTS (<code>noble</code>) on <code>amd64</code> and <code>arm64</code>.</p>
+    <ul>
+      <li>Website: <a href="https://nidoos.nido-holdings.com">https://nidoos.nido-holdings.com</a></li>
+      <li>Repository Signing Key: <a href="/ubuntu-nido.asc">ubuntu-nido.asc</a> (Fingerprint: <code>AC980631CB8BA9D2602A0990528AF2083F61DC2F</code>)</li>
+      <li>Release Metadata: <a href="/dists/resolute/InRelease">dists/resolute/InRelease</a> &middot; <a href="/dists/noble/InRelease">dists/noble/InRelease</a></li>
+      <li>Source &amp; Issue Tracker: <a href="https://github.com/stevedat/NidoHub">github.com/stevedat/NidoHub</a></li>
+    </ul>
+    <pre><code>Types: deb
+URIs: https://apt.nido-holdings.com
+Suites: resolute
+Components: main
+Signed-By: /etc/apt/keyrings/ubuntu-nido.asc</code></pre>
+  </main>
+</body>
+</html>
+"""
+    (out_dir / "index.html").write_text(index_html, encoding="utf-8")
+
     total_pkgs = len(deb_files) + len(native_files)
     print(f"Generated static APT repository in {out_dir} ({total_pkgs} package(s))")
 

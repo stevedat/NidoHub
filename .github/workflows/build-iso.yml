@@ -570,27 +570,46 @@ jobs:
       - name: Record ISO checksum & metadata
         run: |
           ISO_PATH="iso-builder/NidoOS-desktop-${{ matrix.arch }}.iso"
+          MF_SRC="iso-builder/NidoOS-desktop-${{ matrix.arch }}.manifest"
           ISO_SIZE="$(du -h "$ISO_PATH" | cut -f1)"
           ISO_BYTES="$(stat -c%s "$ISO_PATH")"
           ISO_SHA="$(sha256sum "$ISO_PATH" | cut -d' ' -f1)"
           mkdir -p iso-builder/checksums
           printf '%s  NidoOS-desktop-%s.iso\n' "$ISO_SHA" "${{ matrix.arch }}" > "iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.sha256"
-          python3 - "${{ matrix.arch }}" "$ISO_SHA" "$ISO_BYTES" "iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.json" <<'PY'
+          MF_SHA=""
+          MF_COUNT="0"
+          if [ -s "$MF_SRC" ]; then
+            cp "$MF_SRC" "iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.manifest"
+            MF_SHA="$(sha256sum "$MF_SRC" | cut -d' ' -f1)"
+            MF_COUNT="$(wc -l < "$MF_SRC" | tr -d ' ')"
+          fi
+          python3 - "${{ matrix.arch }}" "$ISO_SHA" "$ISO_BYTES" "iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.json" "$MF_SHA" "$MF_COUNT" <<'PY'
           import json, sys
           from pathlib import Path
-          arch, sha, size_bytes, out_path = sys.argv[1], sys.argv[2], int(sys.argv[3]), Path(sys.argv[4])
-          out_path.write_text(json.dumps({
+          arch, sha, size_bytes, out_path, mf_sha, mf_count = (
+              sys.argv[1], sys.argv[2], int(sys.argv[3]), Path(sys.argv[4]), sys.argv[5], int(sys.argv[6])
+          )
+          payload = {
               "arch": arch,
               "filename": f"NidoOS-desktop-{arch}.iso",
               "sha256": sha,
               "size_bytes": size_bytes,
-          }, indent=2) + "\n", encoding="utf-8")
+          }
+          if mf_sha:
+              payload["package_manifest_filename"] = f"NidoOS-desktop-{arch}.manifest"
+              payload["package_manifest_sha256"] = mf_sha
+              if mf_count > 0:
+                  payload["package_count"] = mf_count
+          out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
           PY
           {
             echo "### NidoOS ISO (${{ matrix.arch }})"
             echo "- File: \`NidoOS-desktop-${{ matrix.arch }}.iso\`"
             echo "- Size: \`${ISO_SIZE}\` (${ISO_BYTES} bytes)"
             echo "- SHA256: \`${ISO_SHA}\`"
+            if [ -n "$MF_SHA" ]; then
+              echo "- Package Manifest: \`NidoOS-desktop-${{ matrix.arch }}.manifest\` (${MF_COUNT} packages)"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload ISO to immutable CDN prefix (staging or tag only; never touches latest/)
@@ -640,6 +659,13 @@ jobs:
             --s3-no-check-bucket \
             --header-upload "Content-Type: text/plain; charset=utf-8" \
             --header-upload "Cache-Control: public, max-age=31536000, immutable"
+          MF_PATH="iso-builder/checksums/NidoOS-desktop-${{ matrix.arch }}.manifest"
+          if [ -s "$MF_PATH" ]; then
+            rclone copyto "$MF_PATH" "cdn:${CDN_BUCKET}/${IMMUTABLE_PREFIX}/NidoOS-desktop-${{ matrix.arch }}.manifest" \
+              --s3-no-check-bucket \
+              --header-upload "Content-Type: text/plain; charset=utf-8" \
+              --header-upload "Cache-Control: public, max-age=31536000, immutable"
+          fi
           if [ -n "$PUB_BASE" ]; then
             echo "- Immutable Staging/Release CDN (${IMMUTABLE_PREFIX}): [${ISO_NAME}](${PUB_BASE}/${IMMUTABLE_PREFIX}/${ISO_NAME})" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -728,6 +754,7 @@ jobs:
           path: |
             cdn-checksums/SHA256SUMS.txt
             cdn-checksums/release-manifest.json
+            cdn-checksums/NidoOS-desktop-*.manifest
           retention-days: 7
 
       - name: Candidate Summary (latest/ untouched)
@@ -832,7 +859,9 @@ jobs:
           - **amd64 (x86_64 PC/Laptop):** [NidoOS-desktop-amd64.iso](${PUB_BASE}/${IMMUTABLE_PREFIX}/NidoOS-desktop-amd64.iso)
           - **arm64 (Apple Silicon VM / ARM64):** [NidoOS-desktop-arm64.iso](${PUB_BASE}/${IMMUTABLE_PREFIX}/NidoOS-desktop-arm64.iso)
           - **Checksums:** [SHA256SUMS.txt](${PUB_BASE}/${IMMUTABLE_PREFIX}/SHA256SUMS.txt)
-          - **Manifest:** [release-manifest.json](${PUB_BASE}/${IMMUTABLE_PREFIX}/release-manifest.json)
+          - **Package Manifests:** [amd64](${PUB_BASE}/${IMMUTABLE_PREFIX}/NidoOS-desktop-amd64.manifest) · [arm64](${PUB_BASE}/${IMMUTABLE_PREFIX}/NidoOS-desktop-arm64.manifest)
+          - **Release Metadata:** [release-manifest.json](${PUB_BASE}/${IMMUTABLE_PREFIX}/release-manifest.json)
+          - **Website & Changelog:** [nidoos.nido-holdings.com](https://nidoos.nido-holdings.com)
 
           > Note: Publishing a tag does not overwrite \`latest.json\`. Run \`Promote NidoOS ISO\` after VM/hardware verification to flip \`latest.json\` atomically.
 
@@ -841,10 +870,11 @@ jobs:
           \`\`\`
           EOF
 
-      - name: Publish GitHub Release (SHA256SUMS + release-manifest + immutable CDN links)
+      - name: Publish GitHub Release (SHA256SUMS + manifests + immutable CDN links)
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           body_path: release-assets/RELEASE_BODY.md
           files: |
             release-assets/SHA256SUMS.txt
             release-assets/release-manifest.json
+            release-assets/NidoOS-desktop-*.manifest

@@ -364,6 +364,19 @@ step_repack_squashfs() {
 
   reset_and_prune_snap_seed "$WORK_DIR/squashfs" 0
 
+  # Export sorted Debian package manifest (Package<TAB>Version) for DistroWatch & release auditing
+  local pkg_manifest="${OUTPUT_DIR}/${OUTPUT_ISO%.iso}.manifest"
+  mkdir -p "$OUTPUT_DIR"
+  if [ -d "$WORK_DIR/squashfs/var/lib/dpkg" ] && command -v dpkg-query >/dev/null 2>&1; then
+    dpkg-query --admindir="$WORK_DIR/squashfs/var/lib/dpkg" -W -f='${Package}\t${Version}\n' \
+      | LC_ALL=C sort > "$pkg_manifest"
+    cp "$pkg_manifest" "$WORK_DIR/custom/casper/filesystem.manifest"
+    if [ -f "$WORK_DIR/custom/casper/minimal.manifest" ]; then
+      cp "$pkg_manifest" "$WORK_DIR/custom/casper/minimal.manifest"
+    fi
+    info "  → Wrote Debian package manifest ($(wc -l < "$pkg_manifest" | tr -d ' ') packages) -> $(basename "$pkg_manifest")"
+  fi
+
   local out_sfs="$WORK_DIR/custom/casper/${squashfs_target}"
   info "  → Packing ${squashfs_target} (${SQUASHFS_COMP})..."
   mksquashfs "$WORK_DIR/squashfs" "$out_sfs" -comp "$SQUASHFS_COMP" "${SQUASHFS_OPTS[@]}"

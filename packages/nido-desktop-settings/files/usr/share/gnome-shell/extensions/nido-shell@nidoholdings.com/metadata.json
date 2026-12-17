@@ -4,6 +4,6 @@
   "description": "First-party NidoOS desktop shell: 3-island top bar, active-only Stage Capsule / Focus Rail bottom bar, Quick Bar search (Super+K), unified NidoBox indicator, and Quick Settings NidoAI toggle backed by Nido Core/host-bridge.",
   "shell-version": ["46", "48", "49", "50"],
   "settings-schema": "org.nidoholdings.shell",
-  "url": "https://nido-holdings.com",
+  "url": "https://nidoos.nido-holdings.com",
   "version": 12
 }

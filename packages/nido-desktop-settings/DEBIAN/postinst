@@ -222,6 +222,7 @@ if [ -f /etc/nido-release ]; then
       || ! grep -qs '^NAME="NidoOS"$' /usr/lib/os-release 2>/dev/null \
       || ! grep -qs '^LOGO=nidoos-logo$' /usr/lib/os-release 2>/dev/null \
       || ! grep -qs '^PRETTY_NAME="NidoOS ' /usr/lib/os-release 2>/dev/null \
+      || ! grep -qs '^HOME_URL="https://nidoos\.nido-holdings\.com"$' /usr/lib/os-release 2>/dev/null \
       || grep -qs '^PRETTY_NAME=.*[Uu]buntu' /usr/lib/os-release 2>/dev/null; then
       if [ ! -e /usr/lib/os-release ] || [ -e /usr/lib/os-release.ubuntu ] || [ -L /usr/lib/os-release.ubuntu ] || grep -qs '^NAME="NidoOS"$' /usr/lib/os-release 2>/dev/null; then
         cat > /usr/lib/os-release <<OSREL
@@ -235,8 +236,8 @@ ID_LIKE="ubuntu debian"
 ANSI_COLOR="0;36"
 VENDOR_NAME="Nido Holdings"
 VENDOR_URL="https://nido-holdings.com"
-HOME_URL="https://nido-holdings.com"
-SUPPORT_URL="https://nido-holdings.com"
+HOME_URL="https://nidoos.nido-holdings.com"
+SUPPORT_URL="https://nidoos.nido-holdings.com"
 BUG_REPORT_URL="https://github.com/stevedat/NidoHub/issues"
 UBUNTU_CODENAME=${NIDO_CODENAME}
 LOGO=nidoos-logo

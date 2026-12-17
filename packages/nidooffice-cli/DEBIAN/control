@@ -7,7 +7,7 @@ Architecture: all
 Depends: python3
 Recommends: nidoagent-cli, nodejs
 Maintainer: Nido Holdings <support@nido-holdings.com>
-Homepage: https://nido-holdings.com
+Homepage: https://nidoos.nido-holdings.com
 Description: Headless Office document CLI for Ubuntu-Nido
  Lightweight OOXML CLI for reading and creating DOCX, XLSX, and PPTX
  documents and reports from the terminal or via NidoAgent.

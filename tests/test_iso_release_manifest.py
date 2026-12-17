@@ -238,6 +238,57 @@ class IsoReleaseManifestTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 irm.verify_sums(sums_path=sums_path, manifest_path=manifest_path, require_dual_arch=True)
 
+    def test_package_manifest_metadata_propagates_to_manifest_and_pointer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "meta"
+            meta.mkdir(parents=True, exist_ok=True)
+            for arch, iso_sha, mf_sha, count in (
+                ("amd64", AMD64_SHA, "1" * 64, 1842),
+                ("arm64", ARM64_SHA, "2" * 64, 1810),
+            ):
+                (meta / f"NidoOS-desktop-{arch}.json").write_text(
+                    json.dumps(
+                        {
+                            "arch": arch,
+                            "filename": f"NidoOS-desktop-{arch}.iso",
+                            "sha256": iso_sha,
+                            "size_bytes": 2_000_000_000,
+                            "package_manifest_filename": f"NidoOS-desktop-{arch}.manifest",
+                            "package_manifest_sha256": mf_sha,
+                            "package_count": count,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            manifest_path = root / "release-manifest.json"
+            sums_path = root / "SHA256SUMS.txt"
+            ptr_path = root / "latest.json"
+            manifest = irm.build_manifest(
+                release_id="v0.2.1",
+                version="0.2.1",
+                ubuntu_version="26.04",
+                commit_sha="7284aae",
+                build_run_id="50000",
+                prefix="releases/v0.2.1",
+                public_base="https://cdn.example.test",
+                meta_dir=meta,
+                out_manifest=manifest_path,
+                out_sums=sums_path,
+                require_dual_arch=True,
+            )
+            self.assertEqual(
+                manifest["artifacts"]["amd64"]["package_manifest_url"],
+                "https://cdn.example.test/releases/v0.2.1/NidoOS-desktop-amd64.manifest",
+            )
+            self.assertEqual(manifest["artifacts"]["amd64"]["package_count"], 1842)
+            pointer = irm.build_pointer(manifest_path=manifest_path, out_pointer=ptr_path)
+            self.assertEqual(
+                pointer["artifacts"]["arm64"]["package_manifest_url"],
+                "https://cdn.example.test/releases/v0.2.1/NidoOS-desktop-arm64.manifest",
+            )
+            irm.verify_pointer(pointer_path=ptr_path, manifest_path=manifest_path, expected_release_id="v0.2.1")
+
 
 if __name__ == "__main__":
     unittest.main()
