@@ -562,7 +562,7 @@ def live_verify_backend(
             }
         proxy_url = (
             nido_ai_proxy_url.strip()
-            or "https://educenter-ai-proxy.ttd1232004.workers.dev/functions/v1/ai-proxy"
+            or "https://ai-proxy.nido-holdings.com/functions/v1/ai-proxy"
         ).rstrip("/")
         hdrs: dict[str, str] = {
             "Authorization": f"Bearer {token}",

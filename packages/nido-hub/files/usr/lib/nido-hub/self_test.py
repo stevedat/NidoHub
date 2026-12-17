@@ -1137,7 +1137,7 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
                     "userId": "u-1",
                     "planCode": "companion",
                     "isCompanionPro": True,
-                    "source": "educenter",
+                    "source": "nido",
                     "quotaSnapshot": {"aiCreditsQuota": 1500, "aiCreditsUsed": 120, "aiCreditsRemaining": 1380},
                 }, ""
             return 404, {"error": "not found"}, "not found"

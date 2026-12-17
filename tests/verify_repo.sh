@@ -3908,6 +3908,7 @@ for rel in rel_paths:
         continue
     if rel != "tests/verify_repo.sh":
         assert "support@" + "nido-holdings.com" not in text, f"Deprecated support email found in {rel}; use contact@nido-holdings.com"
+        assert "educenter-ai-" + "proxy" not in text, f"Deprecated cross-brand AI proxy URL found in {rel}; use ai-proxy.nido-holdings.com"
     for tok in forbidden_tokens:
         if tok in text:
             raise AssertionError(f"Forbidden local path or secret prefix '{tok}' found in {rel}")

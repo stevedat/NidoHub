@@ -29,7 +29,7 @@ DEFAULT_NIDO_ANON_KEY = (
     "QciPYGj8ic8Ltk6UStUNTv1RsHrEhcs4vwWlGBCApl4"
 )
 DEFAULT_NIDO_AI_PROXY_URL = (
-    "https://educenter-ai-proxy.ttd1232004.workers.dev/functions/v1/ai-proxy"
+    "https://ai-proxy.nido-holdings.com/functions/v1/ai-proxy"
 )
 DEFAULT_NIDO_MODEL = "nido-llama"
 
@@ -70,7 +70,7 @@ class NidoAccountProviderConfig:
 TRUSTED_PROVIDER_HOSTS = frozenset(
     {
         "ahjpwfyaadpqyldxfjvi.supabase.co",
-        "educenter-ai-proxy.ttd1232004.workers.dev",
+        "ai-proxy.nido-holdings.com",
     }
 )
 
@@ -183,6 +183,7 @@ def default_http_json_requester(
     """Perform an HTTPS/loopback JSON request returning ``(status, parsed_json, raw_err)``."""
     data_bytes = None
     req_headers = dict(headers or {})
+    req_headers.setdefault("User-Agent", "NidoHub-Account/1.0")
     if payload is not None:
         data_bytes = json.dumps(payload).encode("utf-8")
         req_headers.setdefault("Content-Type", "application/json")

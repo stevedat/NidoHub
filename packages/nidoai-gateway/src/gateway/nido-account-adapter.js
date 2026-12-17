@@ -9,7 +9,7 @@ export const DEFAULT_NIDO_AUTH_URL = 'https://ahjpwfyaadpqyldxfjvi.supabase.co';
 export const DEFAULT_NIDO_ANON_KEY =
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFoanB3ZnlhYWRwcXlsZHhmanZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzI4MTY3NzYsImV4cCI6MjA4ODM5Mjc3Nn0.QciPYGj8ic8Ltk6UStUNTv1RsHrEhcs4vwWlGBCApl4';
 export const DEFAULT_NIDO_AI_PROXY_URL =
-    'https://educenter-ai-proxy.ttd1232004.workers.dev/functions/v1/ai-proxy';
+    'https://ai-proxy.nido-holdings.com/functions/v1/ai-proxy';
 export const DEFAULT_NIDO_MODEL = 'nido-llama';
 export const NIDO_CURATED_MODELS = ['nido-llama', 'gemini-2.5-flash'];
 
@@ -34,7 +34,7 @@ const SAFE_PROFILE_KEYS = new Set([
 
 const TRUSTED_PROVIDER_HOSTS = new Set([
     'ahjpwfyaadpqyldxfjvi.supabase.co',
-    'educenter-ai-proxy.ttd1232004.workers.dev',
+    'ai-proxy.nido-holdings.com',
 ]);
 
 function isTrustedProviderHostname(hostname) {
