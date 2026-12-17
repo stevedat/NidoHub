@@ -8,25 +8,30 @@ Save optimized `.webp` captures to `assets/screenshots/` in the [`nidoos-website
 
 | Filename | What to capture |
 | :--- | :--- |
-| `desktop.webp` | Clean Nido Calm Shell desktop (Ha Long Jade wallpaper, Top Bar with Nido Menu + NidoBox + SenBoard/Sen Việt badge, floating Nido Stage Capsule) |
-| `nidohub-ai.webp` | NidoHub Control Center showing the explicit **AI ON/OFF** toggle / provider setup |
-| `nidooffice.webp` | NidoOffice open with a sample `.docx` / `.xlsx` or PDF document |
-| `senboard-box.webp` | NidoBox utility window or `Super+Shift+S` Capture/OCR alongside SenBoard (EN) / Sen Việt (VI) input |
+| `desktop.webp` | Clean Nido Calm Shell desktop (Ha Long Jade wallpaper, Top Bar, Nido Menu, floating Nido Stage Capsule) |
+| `nidohub-ai.webp` | NidoHub Control Center showing the explicit **AI ON/OFF** toggle, offline Ollama, and cloud account status |
+| `nidooffice.webp` | NidoOffice open with a sample `.docx` / `.xlsx` document and integrated Nido AI sidebar |
+| `about.webp` | GNOME Settings → About screen displaying **NidoOS 0.2.1 LTS** with floating Stage Capsule |
 
 ## Quick Optimization Command
 
 If you have captured `.png` files in a temporary folder (e.g. `~/Pictures/nidoos-shots/`):
 
 ```sh
-OUT_DIR=../nidoos-website/assets/screenshots
-mkdir -p "$OUT_DIR"
-for name in desktop nidohub-ai nidooffice senboard-box; do
+LANG_DIR=en # or vi
+OUT_WEB="../nidoos-website/assets/screenshots/${LANG_DIR}"
+OUT_DOC="docs/screenshots/${LANG_DIR}"
+mkdir -p "$OUT_WEB" "$OUT_DOC"
+for name in desktop nidohub-ai nidooffice about; do
   python3 -c "
 import os
 from PIL import Image
-im = Image.open(os.path.expanduser('~/Pictures/nidoos-shots/${name}.png'))
+im = Image.open(os.path.expanduser('~/Pictures/nidoos-shots/${name}.png')).convert('RGB')
+if im.size == (1280, 803):
+    im = im.crop((0, 0, 1280, 800))
 im.thumbnail((1920, 1200))
-im.save('${OUT_DIR}/${name}.webp', 'WEBP', quality=86, method=6)
+im.save('${OUT_WEB}/${name}.webp', 'WEBP', quality=88, method=6)
+im.save('${OUT_DOC}/${name}.webp', 'WEBP', quality=88, method=6)
 "
 done
 ```

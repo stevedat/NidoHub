@@ -14,6 +14,18 @@
 - **Kho cập nhật APT ký GPG:** [apt.nido-holdings.com](https://apt.nido-holdings.com/) (`resolute` & `noble`, `amd64` & `arm64`)
 - **Cộng đồng & Hỗ trợ:** [GitHub Issues](https://github.com/stevedat/NidoHub/issues) · [GitHub Discussions](https://github.com/stevedat/NidoHub/discussions)
 
+<p align="center">
+  <img src="screenshots/vi/desktop.webp" alt="NidoOS 0.2.1 LTS — Giao diện Nido Calm Shell tiếng Việt" width="900" />
+</p>
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/vi/nidohub-ai.webp" alt="NidoHub — Bật/Tắt Trợ lý AI ngoại tuyến và đám mây" width="290" /><br /><sub>NidoHub — Bật/Tắt Trợ lý AI</sub></td>
+    <td align="center"><img src="screenshots/vi/nidooffice.webp" alt="NidoOffice — Bảng tính dự toán tiếng Việt tích hợp Nido AI" width="290" /><br /><sub>NidoOffice — Bảng tính tích hợp Nido AI</sub></td>
+    <td align="center"><img src="screenshots/vi/about.webp" alt="Cài đặt — Giới thiệu NidoOS 0.2.1 LTS" width="290" /><br /><sub>Thông tin hệ thống NidoOS 0.2.1 LTS</sub></td>
+  </tr>
+</table>
+
 ## Tải Bộ Cài
 
 | Kiến trúc | Bộ cài (CDN tốc độ cao) | Phần cứng hỗ trợ |

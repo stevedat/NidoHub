@@ -15,6 +15,18 @@
 - **Release Feeds:** [English RSS](https://nidoos.nido-holdings.com/en/rss.xml) · [GitHub Releases Atom](https://github.com/stevedat/NidoHub/releases.atom)
 - **Community & Support:** [GitHub Issues](https://github.com/stevedat/NidoHub/issues) · [GitHub Discussions](https://github.com/stevedat/NidoHub/discussions)
 
+<p align="center">
+  <img src="docs/screenshots/en/desktop.webp" alt="NidoOS 0.2.1 LTS — Nido Calm Shell Desktop" width="900" />
+</p>
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/en/nidohub-ai.webp" alt="NidoHub — Explicit AI ON/OFF &amp; Offline Ollama + Cloud Accounts" width="290" /><br /><sub>NidoHub — Explicit AI ON/OFF</sub></td>
+    <td align="center"><img src="docs/screenshots/en/nidooffice.webp" alt="NidoOffice — Native OOXML Editor with Integrated Nido AI" width="290" /><br /><sub>NidoOffice — Integrated Nido AI</sub></td>
+    <td align="center"><img src="docs/screenshots/en/about.webp" alt="Settings — About NidoOS 0.2.1 LTS" width="290" /><br /><sub>NidoOS 0.2.1 LTS System Details</sub></td>
+  </tr>
+</table>
+
 ## Downloads
 
 | Architecture | Installer (Fast Edge CDN) | Target Hardware |
