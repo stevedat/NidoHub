@@ -193,6 +193,35 @@ PY
       fi
     fi
   fi
+  if [ "$IS_HEADLESS" -eq 0 ] && [ "$SYS_MANAGED_DISABLED" -eq 0 ] && [ -n "${HOME:-}" ]; then
+    # NidoOffice v0.13.3/v0.13.4 prepareAntigravityCleanHome() isolates agy under
+    # $TMPDIR/nidooffice-agy-home/.gemini but omits the agy 1.5.32+ keyring marker
+    # ~/.gemini/antigravity-unified-session. Sync it safely (0700, anti-symlink guard)
+    # and unlink when the user logs out.
+    _agy_tmp="${TMPDIR:-/tmp}"
+    _agy_tmp="${_agy_tmp%/}"
+    _agy_clean="${_agy_tmp}/nidooffice-agy-home"
+    _agy_gem="${_agy_clean}/.gemini"
+    _agy_src="${HOME}/.gemini/antigravity-unified-session"
+    _agy_dst="${_agy_gem}/antigravity-unified-session"
+    if [ -f "$_agy_src" ]; then
+      if [ ! -e "$_agy_clean" ] && [ ! -L "$_agy_clean" ]; then
+        mkdir -m 0700 "$_agy_clean" 2>/dev/null || true
+      fi
+      if [ -d "$_agy_clean" ] && [ ! -L "$_agy_clean" ] && [ -O "$_agy_clean" ]; then
+        chmod 0700 "$_agy_clean" 2>/dev/null || true
+        if [ ! -e "$_agy_gem" ] && [ ! -L "$_agy_gem" ]; then
+          mkdir -m 0700 "$_agy_gem" 2>/dev/null || true
+        fi
+        if [ -d "$_agy_gem" ] && [ ! -L "$_agy_gem" ] && [ -O "$_agy_gem" ]; then
+          chmod 0700 "$_agy_gem" 2>/dev/null || true
+          ln -sfn "$_agy_src" "$_agy_dst" 2>/dev/null || true
+        fi
+      fi
+    elif [ -L "$_agy_dst" ] && [ -d "$_agy_clean" ] && [ ! -L "$_agy_clean" ] && [ -O "$_agy_clean" ]; then
+      rm -f "$_agy_dst" 2>/dev/null || true
+    fi
+  fi
 fi
 
 # Resolve optional nidooffice:// URI deep-link into a safe local document path

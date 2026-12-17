@@ -151,8 +151,8 @@ expected = [
     "nido-desktop-settings_0.2.71_all.deb",
     "nido-hub_0.3.22_all.deb",
     "nidooffice-cli_0.2.6_all.deb",
-    "nidooffice-desktop_0.13.4-1_all.deb",
-    "nido-desktop_0.2.89_all.deb",
+    "nidooffice-desktop_0.13.4-2_all.deb",
+    "nido-desktop_0.2.90_all.deb",
 ]
 
 def parse_ar(raw: bytes) -> dict[str, bytes]:
@@ -427,7 +427,7 @@ for fname in expected:
             ctrl_tar = lzma.decompress(ctrl_raw) if ctrl_key.endswith(".xz") else (gzip.decompress(ctrl_raw) if ctrl_key.endswith(".gz") else subprocess.run(["zstd", "-dc"], input=ctrl_raw, check=True, capture_output=True).stdout)
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 assert "Protected: yes" in ctf.extractfile("./control").read().decode("utf-8"), f"{fname}: missing Protected: yes"
-        elif fname == "nido-desktop_0.2.89_all.deb":
+        elif fname == "nido-desktop_0.2.90_all.deb":
             ctrl_key = next((k for k in members if k.startswith("control.tar")), None)
             ctrl_raw = members[ctrl_key]
             if ctrl_key.endswith(".gz"):
@@ -441,7 +441,7 @@ for fname in expected:
             with tarfile.open(fileobj=io.BytesIO(ctrl_tar), mode="r:") as ctf:
                 ctrl_txt = ctf.extractfile("./control").read().decode("utf-8")
                 assert "Protected: yes" in ctrl_txt, f"{fname}: missing Protected: yes"
-                for dep in ("nido-desktop-settings (>= 0.2.71)", "nido-hub (>= 0.3.22)", "nidoagent-cli (>= 0.2.21)", "nidoai-gateway (>= 0.2.18)", "nidooffice-cli (>= 0.2.6)", "nidooffice-desktop (>= 0.13.4-1)", "vielotus (>= 2.1.3)", "nido-ime-bridge (>= 0.2.18)", "nidobox (>= 1.5.19)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
+                for dep in ("nido-desktop-settings (>= 0.2.71)", "nido-hub (>= 0.3.22)", "nidoagent-cli (>= 0.2.21)", "nidoai-gateway (>= 0.2.18)", "nidooffice-cli (>= 0.2.6)", "nidooffice-desktop (>= 0.13.4-2)", "vielotus (>= 2.1.3)", "nido-ime-bridge (>= 0.2.18)", "nidobox (>= 1.5.19)", "nido-browser-companion (>= 0.1.0)", "ffmpeg", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0", "gstreamer1.0-pipewire", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "ntfs-3g", "pulseaudio-utils", "python3-gi-cairo", "tesseract-ocr", "tesseract-ocr-vie", "tesseract-ocr-eng", "wl-clipboard", "xclip", "showtime | totem", "gnome-calendar", "evolution-ews-core | evolution-data-server (<< 3.56~)"):
                     assert dep in ctrl_txt, f"{fname}: missing dependency {dep}"
                 assert "nidocut" not in ctrl_txt and "nidoagent-desktop" not in ctrl_txt, f"{fname}: optional apps nidocut/nidoagent-desktop must NOT be in nido-desktop Depends"
                 assert "ptyxis | gnome-terminal" in ctrl_txt, f"{fname}: Recommends must prefer ptyxis | gnome-terminal"
@@ -452,7 +452,7 @@ for fname in expected:
                 "./usr/lib/systemd/system/nido-native-first-cleanup.service",
             ):
                 assert req_st in names, f"{fname}: missing {req_st}"
-        elif fname == "nidooffice-desktop_0.13.4-1_all.deb":
+        elif fname == "nidooffice-desktop_0.13.4-2_all.deb":
             for req_od in (
                 "./etc/apparmor.d/nidooffice",
                 "./etc/environment.d/61-nidooffice-app-bin.conf",
@@ -677,7 +677,7 @@ for deb_name in (
     "nido-desktop-settings_0.2.71_all.deb",
     "nido-hub_0.3.22_all.deb",
     "nidooffice-cli_0.2.6_all.deb",
-    "nidooffice-desktop_0.13.4-1_all.deb",
+    "nidooffice-desktop_0.13.4-2_all.deb",
 ):
     raw = (dist / deb_name).read_bytes()
     pos = 8
@@ -1928,6 +1928,36 @@ od_env["NIDO_VM_VIRT_TYPE"] = "none"
 subprocess.run([od_wrapper, "--headless-export", "deck.pptx", "--to", "pdf", "--out", "deck.pdf"], check=True, env=od_env)
 od_argv = office_electron_log.read_text(encoding="utf-8").splitlines()
 assert "--ozone-platform=x11" in od_argv and "--enable-wayland-ime" not in od_argv, od_argv
+
+# Verify nidooffice-desktop wrapper syncs ~/.gemini/antigravity-unified-session into 0700 $TMPDIR/nidooffice-agy-home
+# for agy 1.5.32+ keyring auth, cleans up on logout, and refuses symlink-attacked cleanHome dirs.
+agy_wrap_home = sandbox / "agy-wrap-home"
+agy_wrap_tmp = sandbox / "agy-wrap-tmp"
+(agy_wrap_home / ".gemini").mkdir(parents=True, exist_ok=True)
+agy_wrap_tmp.mkdir(parents=True, exist_ok=True)
+agy_src_marker = agy_wrap_home / ".gemini" / "antigravity-unified-session"
+agy_src_marker.write_text("", encoding="utf-8")
+od_gui_env = dict(od_env)
+od_gui_env["HOME"] = str(agy_wrap_home)
+od_gui_env["TMPDIR"] = str(agy_wrap_tmp)
+subprocess.run([od_wrapper], check=True, env=od_gui_env)
+agy_clean_dir = agy_wrap_tmp / "nidooffice-agy-home"
+agy_dst_marker = agy_clean_dir / ".gemini" / "antigravity-unified-session"
+assert (agy_clean_dir.stat().st_mode & 0o777) == 0o700, oct(agy_clean_dir.stat().st_mode)
+assert agy_dst_marker.is_symlink() and agy_dst_marker.resolve() == agy_src_marker.resolve()
+# Logout removes marker -> wrapper removes stale symlink
+agy_src_marker.unlink()
+subprocess.run([od_wrapper], check=True, env=od_gui_env)
+assert not agy_dst_marker.exists() and not agy_dst_marker.is_symlink()
+# Symlink attack on $TMPDIR/nidooffice-agy-home must be refused
+import shutil as _shutil_agy
+_shutil_agy.rmtree(agy_clean_dir)
+decoy_dir = sandbox / "decoy-agy-target"
+decoy_dir.mkdir(parents=True, exist_ok=True)
+agy_clean_dir.symlink_to(decoy_dir)
+agy_src_marker.write_text("", encoding="utf-8")
+subprocess.run([od_wrapper], check=True, env=od_gui_env)
+assert not (decoy_dir / ".gemini").exists(), "nidooffice-desktop must never follow symlinked nidooffice-agy-home"
 
 # Verify claude (~/.claude.json), codex (~/.codex/config.toml), gemini (~/.gemini/settings.json) synced cleanly without hylki
 claude_doc = _json.loads((mcp_home / ".claude.json").read_text(encoding="utf-8"))
