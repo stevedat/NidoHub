@@ -66,5 +66,5 @@ EXT_DIR=/duong/dan/o-ngoai make iso-arm64-fast
 
 - **Giấy phép hai lớp & quyền sử dụng miễn phí:** Phát hành theo [LICENSE](../LICENSE). Người dùng cá nhân, trường học và tổ chức được tải xuống, kiểm thử, cài đặt và cập nhật NidoOS miễn phí; toàn bộ kịch bản build ISO trong [`iso-builder/`](../iso-builder/LICENSE) dùng giấy phép mã nguồn mở **Apache License 2.0**; các ứng dụng first-party biên dịch sẵn thuộc bản quyền Nido Holdings (`All Rights Reserved`, miễn phí sử dụng trên NidoOS).
 - **Nguồn gốc mã nguồn bên thứ ba:** Mọi gói mã nguồn mở đi kèm tuân theo giấy phép gốc tại [THIRD_PARTY_PROVENANCE.md](../THIRD_PARTY_PROVENANCE.md).
-- **Bảo mật & Phát hành:** [SECURITY.md](SECURITY.md) · [CHANGELOG.md](../CHANGELOG.md) · [DISTROWATCH_SUBMISSION.md](DISTROWATCH_SUBMISSION.md).
+- **Bảo mật & Phát hành:** [SECURITY.md](SECURITY.md) · [CHANGELOG.md](../CHANGELOG.md) · [Mã nguồn Website](https://github.com/stevedat/nidoos-website).
 - NidoOS là bản phân phối độc lập xây dựng trên nền tảng gói Ubuntu LTS, không liên kết hay được bảo chứng bởi Canonical Ltd. Ubuntu là nhãn hiệu đã đăng ký của Canonical Ltd.

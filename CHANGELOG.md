@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.2.1] - 2026-12-17
 
 ### Added
-- **Official NidoOS Website & RSS Release Feeds (`website/`):** Bilingual English/Vietnamese project portal for `https://nidoos.nido-holdings.com` with live `latest.json` ISO hydration, SHA-256 verification snippets, system architecture overview, VM/USB installation guide, and RSS 2.0 release feeds (`/en/rss.xml`, `/vi/rss.xml`).
+- **Official NidoOS Website & RSS Release Feeds (`stevedat/nidoos-website`):** Bilingual English/Vietnamese project portal for `https://nidoos.nido-holdings.com` with live `latest.json` ISO hydration, SHA-256 verification snippets, VM/USB installation guide, and RSS 2.0 release feeds (`/en/rss.xml`, `/vi/rss.xml`).
 - **Bilingual GRUB Boot Menu (`iso-builder/scripts/boot_config.sh`):** Boots into English (`en_US.UTF-8`) by default for international testers and VMs, with a dedicated one-keystroke `Start NidoOS <version> (Vietnamese)` (`vi_VN.UTF-8`) entry directly beneath it and full language selection on screen 1 of the installer.
 - **Debian Package Manifest Export (`.manifest`):** `repack.sh`, `iso_release_manifest.py`, `build-iso.yml`, and `promote-iso.yml` now generate, archive, publish, and verify sorted `Package<TAB>Version` manifests (`NidoOS-desktop-{amd64,arm64}.manifest`) alongside ISO releases.
 - **Dual-Layer Distribution License (`LICENSE` + `iso-builder/LICENSE`):** Explicit free end-user desktop EULA to download, install, boot, use, and update NidoOS ISOs; Apache License 2.0 for OS build recipes under `iso-builder/`; clear boundary for proprietary first-party applications and upstream copyleft provenance.

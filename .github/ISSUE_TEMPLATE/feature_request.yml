@@ -16,7 +16,7 @@ body:
         - Email (Hylki / Geary / Himalaya)
         - NidoAI Gateway
         - NidoAgent CLI
-        - Website / Documentation
+        - Documentation
     validations:
       required: true
   - type: textarea

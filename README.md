@@ -74,5 +74,5 @@ EXT_DIR=/path/to/external-workspace make iso-arm64-fast
 
 - **Free Desktop Distribution & Dual-Layer Terms:** Governed by [LICENSE](LICENSE). NidoOS desktop ISOs are free to download, verify, boot, install, use, and update worldwide; OS build recipes under [`iso-builder/`](iso-builder/LICENSE) are open-source under the **Apache License 2.0**; first-party compiled Nido applications remain proprietary to Nido Holdings (`All Rights Reserved`, free for desktop use on NidoOS).
 - **Third-Party Provenance:** All aggregated open-source packages remain governed by their original upstream licenses as documented in [THIRD_PARTY_PROVENANCE.md](THIRD_PARTY_PROVENANCE.md).
-- **Security & Releases:** [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/DISTROWATCH_SUBMISSION.md](docs/DISTROWATCH_SUBMISSION.md).
+- **Security & Releases:** [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [Website Repo](https://github.com/stevedat/nidoos-website).
 - NidoOS is an independent distribution built on Ubuntu LTS packages and is not affiliated with or endorsed by Canonical Ltd. Ubuntu is a registered trademark of Canonical Ltd.
