@@ -722,6 +722,9 @@ def install_antigravity_cli(
     except Exception:
         pass
 
+    # Guard duplicate ~/.local/bin PATH entries that `agy install` may prepend to ~/.profile / ~/.bashrc
+    _guard_local_bin_path_in_rc(home_dir)
+
     # Sync NidoOS OS Skills + built-in local MCP servers immediately into ~/.gemini/config
     sync_agent_os_skills_and_mcp(home_dir)
 
@@ -805,6 +808,7 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         shutil.rmtree(tmp_extract, ignore_errors=True)
 
     npm_cli_final = runtime_dir / "package" / "bin" / "npm-cli.js"
+    npx_cli_final = runtime_dir / "package" / "bin" / "npx-cli.js"
     local_bin_dir = home_dir / ".local" / "bin"
     local_bin_dir.mkdir(parents=True, exist_ok=True)
     wrapper = local_bin_dir / "npm"
@@ -813,7 +817,47 @@ def bootstrap_user_npm(home_dir: Path) -> tuple[bool, str, str | None]:
         encoding="utf-8",
     )
     os.chmod(wrapper, 0o755)
+    if npx_cli_final.is_file():
+        npx_wrapper = local_bin_dir / "npx"
+        npx_wrapper.write_text(
+            f'#!/bin/sh\nexec "{node_bin}" "{npx_cli_final}" "$@"\n',
+            encoding="utf-8",
+        )
+        os.chmod(npx_wrapper, 0o755)
     return True, tx("Đã cài đặt thành phần hỗ trợ an toàn.", "Installed support runtime safely."), str(wrapper)
+
+
+def _guard_local_bin_path_in_rc(home_dir: Path) -> None:
+    """Wrap bare `export PATH="$HOME/.local/bin:$PATH"` lines added by installers so PATH never duplicates."""
+    bare_pat = 'export PATH="$HOME/.local/bin:$PATH"'
+    guarded = 'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
+    for rc_name in (".profile", ".bashrc"):
+        rc_path = home_dir / rc_name
+        if not rc_path.is_file():
+            continue
+        try:
+            raw = rc_path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if bare_pat not in raw:
+            continue
+        new_lines: list[str] = []
+        seen_guarded = guarded in raw
+        changed = False
+        for ln in raw.splitlines(keepends=True):
+            if ln.strip() == bare_pat:
+                changed = True
+                if not seen_guarded:
+                    eol = "\n" if ln.endswith("\n") else ""
+                    new_lines.append(f"{guarded}{eol}")
+                    seen_guarded = True
+            else:
+                new_lines.append(ln)
+        if changed:
+            try:
+                rc_path.write_text("".join(new_lines), encoding="utf-8")
+            except OSError:
+                pass
 
 
 def plan_managed_install_command(
@@ -935,8 +979,20 @@ def _needs_agent_skills_or_mcp_sync(home_dir: Path, entries: list[dict[str, Any]
         elif pid == "claude":
             if not (home_dir / ".claude" / "skills").is_dir():
                 return True
+            claude_cfg = home_dir / ".claude.json"
+            try:
+                if not claude_cfg.is_file() or claude_cfg.stat().st_size == 0:
+                    return True
+            except OSError:
+                return True
         elif pid == "codex":
             if not (home_dir / ".codex" / "skills").is_dir():
+                return True
+            codex_cfg = home_dir / ".codex" / "config.toml"
+            try:
+                if not codex_cfg.is_file() or codex_cfg.stat().st_size == 0:
+                    return True
+            except OSError:
                 return True
     return False
 

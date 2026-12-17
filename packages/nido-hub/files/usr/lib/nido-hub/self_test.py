@@ -26,6 +26,7 @@ import i18n  # noqa: E402
 from agent_accounts import (  # noqa: E402
     CommandResult,
     NidoSecretStore,
+    _guard_local_bin_path_in_rc,
     _needs_agent_skills_or_mcp_sync,
     default_command_runner,
     plan_managed_install_command,
@@ -377,7 +378,7 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
                 if argv[1:] == ["--version"]
                 else CommandResult(
                     0,
-                    "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\n",
+                    "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n",
                     "",
                 )
             ),
@@ -397,7 +398,22 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "agy", "installed": True}]) is False
         assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "claude", "installed": True}]) is True
         (sync_home / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "claude", "installed": True}]) is True
+        (sync_home / ".claude.json").write_text('{"mcpServers":{}}\n', encoding="utf-8")
         assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "claude", "installed": True}]) is False
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "codex", "installed": True}]) is True
+        (sync_home / ".codex" / "skills").mkdir(parents=True, exist_ok=True)
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "codex", "installed": True}]) is True
+        (sync_home / ".codex" / "config.toml").write_text('[mcp_servers.nido-kb]\ncommand = "/usr/bin/nido-kb"\n', encoding="utf-8")
+        assert _needs_agent_skills_or_mcp_sync(sync_home, [{"id": "codex", "installed": True}]) is False
+        # Verify _guard_local_bin_path_in_rc collapses duplicate unguarded PATH appends
+        (sync_home / ".bashrc").write_text(
+            'export PATH="$HOME/.local/bin:$PATH"\nexport PATH="$HOME/.local/bin:$PATH"\n',
+            encoding="utf-8",
+        )
+        _guard_local_bin_path_in_rc(sync_home)
+        rc_after = (sync_home / ".bashrc").read_text(encoding="utf-8")
+        assert rc_after.count('export PATH="$HOME/.local/bin:$PATH"') == 1 and 'case ":$PATH:"' in rc_after, rc_after
         _sync_calls: list[list[str]] = []
         assert (
             sync_agent_os_skills_and_mcp(
@@ -1204,6 +1220,28 @@ def _run_self_test_inner(app_mod: Any, root: Path) -> int:
         env_after_relogin = nido_backend.load_env_file_only()
         assert env_after_relogin.get("NIDOAI_ENABLED") == "1", f"login must flip NIDOAI_ENABLED=0 -> 1: {env_after_relogin}"
         assert len(env_after_relogin.get("NIDOAI_CLIENT_TOKEN", "")) >= 16
+
+        # Regression test: Free Nido Account (0/0 credits) must NOT hijack NIDOAI_PRIMARY_BACKEND=nido
+        def mock_nido_http_free(method: str, url: str, headers: dict[str, str] | None, payload: Any, _to: float):
+            if url.endswith("/quota"):
+                return 200, {
+                    "ok": True,
+                    "userId": "u-free",
+                    "planCode": "free",
+                    "isCompanionPro": False,
+                    "source": "nido",
+                    "quotaSnapshot": {"aiCreditsQuota": 0, "aiCreditsUsed": 0, "aiCreditsRemaining": 0},
+                }, ""
+            return mock_nido_http(method, url, headers, payload, _to)
+
+        nido_backend.nido_account.http_requester = mock_nido_http_free
+        nido_backend._write_env_file({"NIDOAI_ENABLED": "1", "NIDOAI_PRIMARY_BACKEND": "gemini"})
+        ok_free, _, prof_free = nido_backend.login_nido_account("free@nidoholdings.example", "secret123", restart_service=False)
+        assert ok_free and prof_free is not None and prof_free["isPro"] is False
+        assert nido_backend.load_env_file_only().get("NIDOAI_PRIMARY_BACKEND") == "gemini", (
+            "Free 0-credit Nido Account must NOT overwrite NIDOAI_PRIMARY_BACKEND=nido"
+        )
+        nido_backend.nido_account.http_requester = mock_nido_http
 
         nido_backend._write_env_file({"NIDOAI_ENABLED": "0"})
         def mock_nido_http_auto_signup(method: str, url: str, headers: dict[str, str] | None, payload: Any, _to: float):

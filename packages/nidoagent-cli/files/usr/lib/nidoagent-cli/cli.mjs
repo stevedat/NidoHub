@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.18';
+const VERSION = '0.2.19';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -365,7 +365,7 @@ Usage:
   nidoagent kb [sync|router|query|inspect|preflight|validate|mcp] [--json]
                                                                        Tra cứu & kiểm chứng Kho tri thức điều khiển App (PA4 RAG + Live State)
   nidoagent memory [list|get|set|delete] [--json]                      Quản lý bộ nhớ sở thích cá nhân không chứa bí mật (Kho B, quyền 0600)
-  nidoagent skills [list|sync] [--all] [--json]                        Liệt kê hoặc đồng bộ OS Skills & MCP bản địa cho agy / codex / claude
+  nidoagent skills [list|sync] [--all] [--json]                        Liệt kê hoặc đồng bộ OS Skills & MCP bản địa cho agy / claude / codex / gemini
   nidoagent mcp [list|sync] [--all] [--json]                           Liệt kê hoặc đăng ký các MCP server bản địa NidoOS (nido-kb, nidooffice, hylki)
   nidoagent ask [--model <id>] [--effort <lvl>] [--kb] [--json|--plain|--raw] [--no-history] [--file <p>] [--out <p>] <prompt>
                                                                        Gửi câu hỏi / tệp (streaming nhanh) & xuất báo cáo
@@ -599,7 +599,23 @@ function resolveExecutableBin(overrideVal, binName, fallbackPaths = []) {
   return null;
 }
 
-function listBuiltInMcpServers() {
+function hylkiHasConfiguredAccount(homeDir = os.homedir()) {
+  const override = (process.env.NIDO_HYLKI_ACCOUNTS_FILE || '').trim();
+  const xdgCfg = (process.env.XDG_CONFIG_HOME || '').trim();
+  const accFile = override
+    ? path.resolve(override)
+    : path.join(xdgCfg || path.join(homeDir, '.config'), 'hylki', 'accounts.toml');
+  if (!fs.existsSync(accFile)) return false;
+  try {
+    const raw = fs.readFileSync(accFile, 'utf8');
+    return raw.split(/\r?\n/).some((ln) => ln.trim().startsWith('[[accounts]]'));
+  } catch {
+    return false;
+  }
+}
+
+function listBuiltInMcpServers(options = {}) {
+  const includeUnconfigured = Boolean(options.includeUnconfigured);
   const servers = [];
 
   const kbBin = resolveExecutableBin(process.env.NIDO_KB_BIN, 'nido-kb', ['/usr/bin/nido-kb']);
@@ -608,6 +624,7 @@ function listBuiltInMcpServers() {
       name: 'nido-kb',
       command: kbBin,
       args: ['mcp'],
+      ready: true,
       description: 'NidoOS App Control Knowledge Base (PA4 RAG & Preflight)',
     });
   }
@@ -633,18 +650,26 @@ function listBuiltInMcpServers() {
       name: 'nidooffice',
       command: officeBin,
       args: ['mcp'],
+      ready: true,
       description: 'NidoOffice local document engine (DOCX/XLSX/PPTX/PDF)',
     });
   }
 
   const hylkiBin = resolveExecutableBin(process.env.NIDO_HYLKI_BIN, 'hylki', ['/usr/bin/hylki']);
   if (hylkiBin) {
-    servers.push({
-      name: 'hylki',
-      command: hylkiBin,
-      args: ['--mcp'],
-      description: 'Hylki local email reader & safe draft composer',
-    });
+    const hasAcct = hylkiHasConfiguredAccount();
+    if (hasAcct || includeUnconfigured) {
+      servers.push({
+        name: 'hylki',
+        command: hylkiBin,
+        args: ['--mcp'],
+        ready: hasAcct,
+        requiresAccount: true,
+        description: hasAcct
+          ? 'Hylki local email reader & safe draft composer'
+          : 'Hylki local email reader (chưa cấu hình tài khoản email trong ~/.config/hylki/accounts.toml)',
+      });
+    }
   }
 
   const nidocutOverride = (
@@ -658,6 +683,7 @@ function listBuiltInMcpServers() {
       name: 'nidocut',
       command: nidocutBin,
       args: [],
+      ready: true,
       description: 'NidoCut video timeline & media review server',
     });
   }
@@ -665,14 +691,197 @@ function listBuiltInMcpServers() {
   return servers;
 }
 
+function writeFileAtomic0600(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPath, content, { mode: 0o600 });
+    try {
+      fs.chmodSync(tmpPath, 0o600);
+    } catch {
+      // ignore chmod failures on exotic filesystems
+    }
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
+}
+
+function formatTomlMcpServerBlock(name, command, args) {
+  const safeHeader = /^[A-Za-z0-9_-]+$/.test(name) ? name : JSON.stringify(name);
+  const argsLit = `[${args.map((a) => JSON.stringify(String(a))).join(', ')}]`;
+  return `[mcp_servers.${safeHeader}]\ncommand = ${JSON.stringify(command)}\nargs = ${argsLit}\n`;
+}
+
+function parseTomlStringArray(rawVal) {
+  const trimmed = String(rawVal || '').trim();
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseTomlStringScalar(rawVal) {
+  const trimmed = String(rawVal || '').trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1);
+  }
+  return null;
+}
+
+function syncCodexTomlMcpTarget(target, servers) {
+  let raw = '';
+  let dirty = false;
+  const existed = fs.existsSync(target.configPath);
+  if (existed) {
+    try {
+      raw = fs.readFileSync(target.configPath, 'utf8');
+    } catch (err) {
+      return {
+        target: target.id,
+        configPath: target.configPath,
+        active: true,
+        error: err instanceof Error ? err.message : 'read_error',
+        items: [],
+      };
+    }
+  } else {
+    dirty = true;
+  }
+
+  let lines = raw ? raw.split(/\r?\n/) : [];
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+
+  const findSectionRange = (name) => {
+    const bareRe = new RegExp(`^\\s*\\[mcp_servers\\.(?:${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|"${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}")\\]\\s*(?:#.*)?$`);
+    let start = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (bareRe.test(lines[i])) {
+        start = i;
+        break;
+      }
+    }
+    if (start < 0) return null;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (/^\s*\[/.test(lines[i])) {
+        end = i;
+        break;
+      }
+    }
+    return { start, end };
+  };
+
+  const items = [];
+  for (const srv of servers) {
+    if (!srv.ready) {
+      items.push({ server: srv.name, status: 'skipped_unconfigured', command: srv.command });
+      continue;
+    }
+    const range = findSectionRange(srv.name);
+    if (!range) {
+      if (lines.length > 0 && lines[lines.length - 1].trim() !== '') {
+        lines.push('');
+      }
+      const blockLines = formatTomlMcpServerBlock(srv.name, srv.command, srv.args).trimEnd().split('\n');
+      lines.push(...blockLines);
+      dirty = true;
+      items.push({ server: srv.name, status: 'added', command: srv.command });
+      continue;
+    }
+
+    let existingCmd = null;
+    let existingArgs = null;
+    let hasCustomKeys = false;
+    for (let i = range.start + 1; i < range.end; i += 1) {
+      const stripped = lines[i].trim();
+      if (!stripped || stripped.startsWith('#')) continue;
+      const kv = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(stripped);
+      if (!kv) {
+        hasCustomKeys = true;
+        continue;
+      }
+      const k = kv[1];
+      const v = kv[2].replace(/\s+#.*$/, '').trim();
+      if (k === 'command') {
+        existingCmd = parseTomlStringScalar(v);
+      } else if (k === 'args') {
+        existingArgs = parseTomlStringArray(v);
+      } else {
+        hasCustomKeys = true;
+      }
+    }
+
+    const sameCmd = existingCmd === srv.command;
+    const normArgs = Array.isArray(existingArgs) ? existingArgs : [];
+    const sameArgs =
+      normArgs.length === srv.args.length && normArgs.every((v, idx) => v === srv.args[idx]);
+
+    if (!hasCustomKeys && sameCmd && sameArgs) {
+      items.push({ server: srv.name, status: 'unchanged', command: srv.command });
+      continue;
+    }
+
+    if (!hasCustomKeys && typeof existingCmd === 'string' && existingCmd && !isExecutableFile(existingCmd)) {
+      const blockLines = formatTomlMcpServerBlock(srv.name, srv.command, srv.args).trimEnd().split('\n');
+      let replaceEnd = range.end;
+      while (replaceEnd > range.start + 1 && lines[replaceEnd - 1].trim() === '') {
+        replaceEnd -= 1;
+      }
+      lines.splice(range.start, replaceEnd - range.start, ...blockLines);
+      dirty = true;
+      items.push({ server: srv.name, status: 'updated', command: srv.command });
+      continue;
+    }
+
+    items.push({ server: srv.name, status: 'skipped_user_override', command: existingCmd || '' });
+  }
+
+  if (dirty) {
+    const outText = lines.length > 0 ? `${lines.join('\n')}\n` : '';
+    try {
+      writeFileAtomic0600(target.configPath, outText);
+    } catch (err) {
+      return {
+        target: target.id,
+        configPath: target.configPath,
+        active: true,
+        error: err instanceof Error ? err.message : 'write_error',
+        items: [],
+      };
+    }
+  }
+
+  return { target: target.id, configPath: target.configPath, active: true, items };
+}
+
 function syncOsMcpServers(options = {}) {
   const syncAll = Boolean(options.syncAll);
   const home = os.homedir();
-  const servers = listBuiltInMcpServers();
+  const servers = listBuiltInMcpServers({ includeUnconfigured: true });
+  const readyServers = servers.filter((s) => s.ready);
 
   const targets = [
     {
       id: 'agy',
+      format: 'json-agy',
       parentDir: path.join(home, '.gemini', 'config'),
       configPath: path.join(home, '.gemini', 'config', 'mcp_config.json'),
       isActive: () =>
@@ -680,6 +889,7 @@ function syncOsMcpServers(options = {}) {
     },
     {
       id: 'antigravity-ide',
+      format: 'json-agy',
       parentDir: path.join(home, '.gemini', 'antigravity'),
       configPath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
       isActive: () =>
@@ -688,13 +898,66 @@ function syncOsMcpServers(options = {}) {
         fs.existsSync('/opt/Antigravity') ||
         Boolean(whichBinary('antigravity')),
     },
+    {
+      id: 'claude',
+      format: 'json-claude',
+      parentDir: path.join(home, '.claude'),
+      configPath: path.join(home, '.claude.json'),
+      isActive: () =>
+        fs.existsSync(path.join(home, '.claude')) ||
+        fs.existsSync(path.join(home, '.claude.json')) ||
+        Boolean(whichBinary('claude')),
+    },
+    {
+      id: 'codex',
+      format: 'toml-codex',
+      parentDir: path.join(home, '.codex'),
+      configPath: path.join(home, '.codex', 'config.toml'),
+      isActive: () =>
+        fs.existsSync(path.join(home, '.codex')) || Boolean(whichBinary('codex')),
+    },
+    {
+      id: 'gemini',
+      format: 'json-gemini',
+      parentDir: path.join(home, '.gemini'),
+      configPath: path.join(home, '.gemini', 'settings.json'),
+      isActive: () =>
+        fs.existsSync(path.join(home, '.gemini', 'settings.json')) || Boolean(whichBinary('gemini')),
+    },
   ];
+
+  const buildJsonEntry = (format, srv, disabled = false) => {
+    if (format === 'json-claude') {
+      return {
+        type: 'stdio',
+        command: srv.command,
+        args: [...srv.args],
+        env: {},
+      };
+    }
+    if (format === 'json-gemini') {
+      return {
+        command: srv.command,
+        args: [...srv.args],
+      };
+    }
+    return {
+      args: [...srv.args],
+      command: srv.command,
+      disabled,
+    };
+  };
 
   const results = [];
   for (const target of targets) {
     const active = syncAll || target.isActive();
     if (!active) {
       results.push({ target: target.id, configPath: target.configPath, active: false, items: [] });
+      continue;
+    }
+
+    if (target.format === 'toml-codex') {
+      results.push(syncCodexTomlMcpTarget(target, servers));
       continue;
     }
 
@@ -767,12 +1030,32 @@ function syncOsMcpServers(options = {}) {
     const items = [];
     for (const srv of servers) {
       const existing = mcpServers[srv.name];
+      if (!srv.ready) {
+        // Unconfigured optional server (e.g. hylki with 0 email accounts):
+        // never enable by default; if an unmodified Nido-managed agy entry was left enabled,
+        // auto-disable it cleanly to avoid ListTools session errors on every CLI launch.
+        if (
+          target.format === 'json-agy' &&
+          existing &&
+          typeof existing === 'object' &&
+          !Array.isArray(existing) &&
+          existing.disabled !== true &&
+          !existing.url &&
+          !existing.env &&
+          !existing.headers &&
+          existing.command === srv.command
+        ) {
+          mcpServers[srv.name] = { ...existing, disabled: true };
+          dirty = true;
+          items.push({ server: srv.name, status: 'disabled_unconfigured', command: srv.command });
+        } else {
+          items.push({ server: srv.name, status: 'skipped_unconfigured', command: srv.command });
+        }
+        continue;
+      }
+
       if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
-        mcpServers[srv.name] = {
-          args: [...srv.args],
-          command: srv.command,
-          disabled: false,
-        };
+        mcpServers[srv.name] = buildJsonEntry(target.format, srv, false);
         dirty = true;
         items.push({ server: srv.name, status: 'added', command: srv.command });
         continue;
@@ -784,7 +1067,9 @@ function syncOsMcpServers(options = {}) {
         existingArgs.length === srv.args.length &&
         existingArgs.every((v, idx) => v === srv.args[idx]);
       const isDisabled = existing.disabled === true;
-      const hasCustomExtras = Boolean(existing.url || existing.env || existing.headers);
+      const hasCustomEnv =
+        Boolean(existing.env && typeof existing.env === 'object' && Object.keys(existing.env).length > 0);
+      const hasCustomExtras = Boolean(existing.url || hasCustomEnv || existing.headers);
 
       if (!isDisabled && !hasCustomExtras && sameCmd && sameArgs) {
         items.push({ server: srv.name, status: 'unchanged', command: srv.command });
@@ -800,9 +1085,7 @@ function syncOsMcpServers(options = {}) {
       ) {
         mcpServers[srv.name] = {
           ...existing,
-          args: [...srv.args],
-          command: srv.command,
-          disabled: false,
+          ...buildJsonEntry(target.format, srv, false),
         };
         dirty = true;
         items.push({ server: srv.name, status: 'updated', command: srv.command });
@@ -817,22 +1100,9 @@ function syncOsMcpServers(options = {}) {
     }
 
     if (dirty) {
-      fs.mkdirSync(path.dirname(target.configPath), { recursive: true });
-      const tmpPath = `${target.configPath}.tmp.${process.pid}.${Date.now()}`;
       try {
-        fs.writeFileSync(tmpPath, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
-        try {
-          fs.chmodSync(tmpPath, 0o600);
-        } catch {
-          // ignore chmod failures on exotic filesystems
-        }
-        fs.renameSync(tmpPath, target.configPath);
+        writeFileAtomic0600(target.configPath, `${JSON.stringify(doc, null, 2)}\n`);
       } catch (err) {
-        try {
-          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-        } catch {
-          // ignore cleanup failure
-        }
         results.push({
           target: target.id,
           configPath: target.configPath,
@@ -849,8 +1119,8 @@ function syncOsMcpServers(options = {}) {
 
   return {
     ok: true,
-    serversCount: servers.length,
-    servers: servers.map((s) => ({ name: s.name, command: s.command, args: s.args })),
+    serversCount: readyServers.length,
+    servers: readyServers.map((s) => ({ name: s.name, command: s.command, args: s.args })),
     targets: results,
   };
 }
@@ -1280,13 +1550,19 @@ function ensureAgyEmptyWorkspace() {
   }
 }
 
+const DEFAULT_AGY_FAST_MODEL = 'gemini-4-hydrogen-low';
+const AGY_MODEL_EFFORT_SUFFIX_RE = /-(?:low|medium|high|xhigh|max)$/i;
+
 function buildAgyStreamArgs(options = {}) {
   const requestedModel = (options.model || process.env.NIDO_AGY_MODEL || process.env.NIDO_MODEL || '').trim();
   const useDefaultFast = !requestedModel || requestedModel === 'auto';
-  const model = options.skipModelOverride ? '' : (useDefaultFast ? 'gemini-3.8-flash-low' : requestedModel);
-  const effort = options.skipModelOverride
+  const model = options.skipModelOverride ? '' : (useDefaultFast ? DEFAULT_AGY_FAST_MODEL : requestedModel);
+  const rawEffort = options.skipModelOverride
     ? ''
-    : (options.effort || process.env.NIDO_AGY_EFFORT || (useDefaultFast ? 'low' : '')).trim();
+    : (options.effort || process.env.NIDO_AGY_EFFORT || '').trim();
+  // agy 1.5.32+ encodes reasoning effort directly into model IDs (e.g. gemini-4-hydrogen-low)
+  // and rejects `--effort` when combined with those models.
+  const effort = rawEffort && (!model || !AGY_MODEL_EFFORT_SUFFIX_RE.test(model)) ? rawEffort : '';
   const args = [];
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
@@ -1418,7 +1694,7 @@ function executeAgyStreamOnce(agent, promptText, options = {}) {
 
   return runAttempt(false).catch((err) => {
     const detail = String(err?.agyDetail || err?.message || '');
-    if (!options.model && /model|unknown|invalid|unavailable|not found/i.test(detail)) {
+    if (!options.model && /model|effort|unknown|invalid|unavailable|not found/i.test(detail)) {
       return runAttempt(true);
     }
     throw err;
@@ -2472,7 +2748,7 @@ function cmdMcp(args = []) {
     return;
   }
 
-  const servers = listBuiltInMcpServers();
+  const servers = listBuiltInMcpServers({ includeUnconfigured: flagAll });
   if (flagJson) {
     console.log(JSON.stringify({ ok: true, count: servers.length, servers }, null, 2));
     return;
@@ -2622,9 +2898,19 @@ async function probeGatewayReadiness(conn) {
     if (res.ok) {
       const payload = await res.json().catch(() => null);
       const pb = payload && typeof payload === 'object' ? payload.primaryBackend : null;
+      const nidoAcct = payload && typeof payload === 'object' ? payload.nidoAccount : null;
+      const nidoQuotaExhausted = Boolean(
+        pb &&
+          pb.kind === 'nido' &&
+          nidoAcct &&
+          nidoAcct.signedIn === true &&
+          (nidoAcct.isPro === false ||
+            (typeof nidoAcct.aiCreditsRemaining === 'number' && nidoAcct.aiCreditsRemaining <= 0))
+      );
       return {
         reachable: true,
-        configured: Boolean(pb && pb.configured && pb.reachable),
+        configured: Boolean(pb && pb.configured && pb.reachable && !nidoQuotaExhausted),
+        nidoQuotaExhausted,
         customEndpoint: false,
       };
     }
@@ -2697,8 +2983,14 @@ async function sendChatCompletion(conn, messages, options = {}) {
       }
 
       const msg = data?.error?.message || `HTTP ${res.status}`;
+      const errType = String(data?.error?.type || '').toLowerCase();
       const unconfigured = res.status === 503 || /not configured|not responding|missing.*key/i.test(msg);
-      if (unconfigured && fallbackAgents.length > 0) {
+      const quotaLimited =
+        res.status === 429 ||
+        res.status === 402 ||
+        errType === 'quota_exceeded' ||
+        /quota|hết lượt|rate.?limit/i.test(msg);
+      if ((unconfigured || quotaLimited) && fallbackAgents.length > 0) {
         const cliRes = await executeViaOfficialAgentCli(fallbackAgents[0], messages, options);
         return { ...cliRes, backend: fallbackAgents[0].id, model: options.model || 'default' };
       }
@@ -3799,7 +4091,7 @@ async function cmdChat(args = []) {
     }
   };
   const modeNote = warmAgy
-    ? `Google Antigravity Warm Session (${model || process.env.NIDO_AGY_MODEL || 'gemini-3.8-flash-low'})`
+    ? `Google Antigravity Warm Session (${model || process.env.NIDO_AGY_MODEL || DEFAULT_AGY_FAST_MODEL})`
     : conn.baseUrl;
   console.log(`NidoOS Agent Chat (${modeNote}) · Phiên: ${sessionId} — gõ "/history", "/clear" hoặc "exit".`);
   if (restoredMessages.length > 0) {
@@ -3902,7 +4194,7 @@ async function cmdChat(args = []) {
             model:
               resObj.model ||
               model ||
-              (warmAgy ? process.env.NIDO_AGY_MODEL || 'gemini-3.8-flash-low' : 'auto'),
+              (warmAgy ? process.env.NIDO_AGY_MODEL || DEFAULT_AGY_FAST_MODEL : 'auto'),
             cwd: process.cwd(),
             extraSecrets: [conn.clientToken],
           });

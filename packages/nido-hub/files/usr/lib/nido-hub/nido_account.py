@@ -547,10 +547,19 @@ class NidoAccountManager:
         fallback_name: str = "",
         set_as_primary: bool = True,
     ) -> dict[str, Any]:
-        self._save_tokens(access_token, refresh_token, set_as_primary=set_as_primary)
         quota_res = self._fetch_quota(cfg, access_token)
         prev = self.read_profile() or {}
         is_pro = bool(quota_res.get("isPro")) if quota_res.get("ok") else False
+        quota_snap = quota_res.get("quota") if quota_res.get("ok") else None
+        remaining = (
+            int((quota_snap or {}).get("aiCreditsRemaining") or 0)
+            if isinstance(quota_snap, dict)
+            else 0
+        )
+        # Never hijack NIDOAI_PRIMARY_BACKEND=nido for Free / 0-credit accounts so
+        # signed-in CLI agents (agy/codex/claude) or user API keys remain unaffected.
+        effective_primary = bool(set_as_primary and (is_pro and remaining > 0 if quota_res.get("ok") else True))
+        self._save_tokens(access_token, refresh_token, set_as_primary=effective_primary)
         plan_code = str(quota_res.get("planCode") or ("companion" if is_pro else "free"))
         meta = user_obj.get("user_metadata") if isinstance(user_obj.get("user_metadata"), dict) else {}
         full_name = (

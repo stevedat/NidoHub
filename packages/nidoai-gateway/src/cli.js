@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { ensureClientTokenBootstrapped, evaluateAiPolicyState, loadConfig, maskSecret } from './config.js';
 import { getRuntimeDiscoveryPath, readRuntimeDiscovery, resolveNidoAiStateDir, } from './runtime-discovery.js';
 
-const GATEWAY_VERSION = '0.2.15';
+const GATEWAY_VERSION = '0.2.16';
 let gatewayCrashReported = false;
 function reportGatewayCrash(err) {
     if (gatewayCrashReported)
@@ -80,7 +80,7 @@ function resolveIdleTimeoutMs(socketActivated) {
         const parsed = Number.parseInt(raw, 10);
         return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
     }
-    return socketActivated ? 600_000 : 0;
+    return socketActivated ? 1_800_000 : 0;
 }
 function removeStaleRuntimeDiscovery() {
     const runtimePath = getRuntimeDiscoveryPath();

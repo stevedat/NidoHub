@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NIDO_HUB_VERSION = "0.3.21"
+NIDO_HUB_VERSION = "0.3.22"
 
 # Ensure sibling helper modules resolve both installed and in sandbox tests.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -1731,6 +1731,17 @@ class NidoHubBackend(NidoCoreEngine):
         }.get(kind, kind)
         return True, tx(f"Trợ lý AI đang hoạt động ({kind_lbl} — {state_txt})", f"AI Assistant active ({kind_lbl} — {state_txt})")
 
+    @staticmethod
+    def _nido_profile_can_be_primary(profile: dict[str, Any] | None) -> bool:
+        if not isinstance(profile, dict):
+            return False
+        if not bool(profile.get("isPro", False)):
+            return False
+        quota = profile.get("quota")
+        if isinstance(quota, dict):
+            return int(quota.get("aiCreditsRemaining") or 0) > 0
+        return True
+
     def _activate_nido_account_gateway_env(self, set_as_primary: bool = True) -> None:
         env = self.load_env_file_only()
         if len(env.get("NIDOAI_CLIENT_TOKEN", "")) < 16:
@@ -1749,7 +1760,8 @@ class NidoHubBackend(NidoCoreEngine):
     ) -> tuple[bool, str, dict[str, Any] | None]:
         ok, msg, profile = self.nido_account.login(email, password, set_as_primary=set_as_primary)
         if ok:
-            self._activate_nido_account_gateway_env(set_as_primary=set_as_primary)
+            effective_primary = bool(set_as_primary and self._nido_profile_can_be_primary(profile))
+            self._activate_nido_account_gateway_env(set_as_primary=effective_primary)
             cur = self.load_ai_policy()
             providers = list(cur.get("signedInProviders") or [])
             if "nido" not in providers:
@@ -1770,7 +1782,10 @@ class NidoHubBackend(NidoCoreEngine):
             email, password, full_name=full_name, set_as_primary=set_as_primary
         )
         if ok and detail.get("profile"):
-            self._activate_nido_account_gateway_env(set_as_primary=set_as_primary)
+            effective_primary = bool(
+                set_as_primary and self._nido_profile_can_be_primary(detail.get("profile"))
+            )
+            self._activate_nido_account_gateway_env(set_as_primary=effective_primary)
             cur = self.load_ai_policy()
             providers = list(cur.get("signedInProviders") or [])
             if "nido" not in providers:

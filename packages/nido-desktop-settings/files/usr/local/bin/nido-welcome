@@ -191,9 +191,13 @@ if [[ ! -f "$SKILLS_STAMP" ]] || { [[ -d "$SKILLS_SRC" ]] && [[ "$SKILLS_SRC" -n
 elif { [[ -d "${HOME}/.gemini/config" ]] || [[ -x "${HOME}/.local/bin/agy" ]]; } \
   && { [[ ! -d "${HOME}/.gemini/config/skills" ]] || [[ ! -s "${HOME}/.gemini/config/mcp_config.json" ]]; }; then
   NEEDS_AGENT_SYNC=1
-elif [[ -d "${HOME}/.claude" && ! -d "${HOME}/.claude/skills" ]]; then
+elif { [[ -d "${HOME}/.claude" ]] || [[ -x "${HOME}/.local/bin/claude" ]]; } \
+  && { [[ ! -d "${HOME}/.claude/skills" ]] || [[ ! -s "${HOME}/.claude.json" ]]; }; then
   NEEDS_AGENT_SYNC=1
-elif [[ -d "${HOME}/.codex" && ! -d "${HOME}/.codex/skills" ]]; then
+elif { [[ -d "${HOME}/.codex" ]] || [[ -x "${HOME}/.local/bin/codex" ]]; } \
+  && { [[ ! -d "${HOME}/.codex/skills" ]] || [[ ! -s "${HOME}/.codex/config.toml" ]]; }; then
+  NEEDS_AGENT_SYNC=1
+elif [[ -x "${HOME}/.local/bin/gemini" && ! -s "${HOME}/.gemini/settings.json" ]]; then
   NEEDS_AGENT_SYNC=1
 fi
 if [[ "$MANAGED_AI_OFF" -eq 0 && "$USER_AI_OFF" -eq 0 && "$NEEDS_AGENT_SYNC" -eq 1 ]] \
