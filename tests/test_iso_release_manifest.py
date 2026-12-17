@@ -160,6 +160,13 @@ class IsoReleaseManifestTest(unittest.TestCase):
         text = wf.read_text(encoding="utf-8")
         self.assertIn("verify_pointer(", text)
         self.assertNotIn('ptr.get("complete_dual_arch")', text)
+        self.assertIn('- "release_prefix"', text)
+        self.assertIn('elif [ "${SOURCE_MODE}" = "release_prefix" ]; then', text)
+
+    def test_build_workflow_tag_summary_uses_release_prefix(self) -> None:
+        wf = Path(__file__).resolve().parents[1] / ".github/workflows/build-iso.yml"
+        text = wf.read_text(encoding="utf-8")
+        self.assertIn("source_mode=release_prefix", text)
 
     def test_build_pointer_rejects_non_immutable_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

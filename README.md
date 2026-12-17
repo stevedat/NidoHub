@@ -12,8 +12,8 @@
 
 - **Official Website:** [nidoos.nido-holdings.com](https://nidoos.nido-holdings.com) ([Tiếng Việt](https://nidoos.nido-holdings.com/vi/))
 - **Official APT Repository:** [apt.nido-holdings.com](https://apt.nido-holdings.com/) (GPG-signed `resolute` & `noble`, `amd64` & `arm64`)
-- **Release Feeds:** [English RSS](https://nidoos.nido-holdings.com/en/rss.xml) · [GitHub Releases Atom](https://github.com/stevedat/NidoHub/releases.atom)
-- **Community & Support:** [GitHub Issues](https://github.com/stevedat/NidoHub/issues) · [GitHub Discussions](https://github.com/stevedat/NidoHub/discussions)
+- **Release Feeds:** [English RSS](https://nidoos.nido-holdings.com/en/rss.xml) · [GitHub Releases Atom](https://github.com/stevedat/NidoOS/releases.atom)
+- **Community & Support:** [GitHub Issues](https://github.com/stevedat/NidoOS/issues) · [GitHub Discussions](https://github.com/stevedat/NidoOS/discussions)
 
 <p align="center">
   <img src="docs/screenshots/en/desktop.webp" alt="NidoOS 0.2.1 LTS — Nido Calm Shell Desktop" width="900" />

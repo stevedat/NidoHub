@@ -12,7 +12,7 @@
 
 - **Trang chủ chính thức:** [nidoos.nido-holdings.com/vi/](https://nidoos.nido-holdings.com/vi/) ([English](https://nidoos.nido-holdings.com/))
 - **Kho cập nhật APT ký GPG:** [apt.nido-holdings.com](https://apt.nido-holdings.com/) (`resolute` & `noble`, `amd64` & `arm64`)
-- **Cộng đồng & Hỗ trợ:** [GitHub Issues](https://github.com/stevedat/NidoHub/issues) · [GitHub Discussions](https://github.com/stevedat/NidoHub/discussions)
+- **Cộng đồng & Hỗ trợ:** [GitHub Issues](https://github.com/stevedat/NidoOS/issues) · [GitHub Discussions](https://github.com/stevedat/NidoOS/discussions)
 
 <p align="center">
   <img src="screenshots/vi/desktop.webp" alt="NidoOS 0.2.1 LTS — Giao diện Nido Calm Shell tiếng Việt" width="900" />

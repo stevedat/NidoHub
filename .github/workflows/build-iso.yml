@@ -765,7 +765,10 @@ jobs:
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- Architecture mode: \`${ARCH_MODE}\`"
             echo "- Production \`latest/\` and \`latest.json\`: **UNTOUCHED** (candidate only)"
-            if [ "${UPLOAD_STAGING}" = "true" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "- Immutable CDN prefix: \`${IMMUTABLE_PREFIX}\`"
+              echo "- To promote after VM verification, run \`promote-iso.yml\` with \`source_mode=release_prefix\` and \`release_id=${GITHUB_REF_NAME}\`."
+            elif [ "${UPLOAD_STAGING}" = "true" ]; then
               echo "- Immutable CDN prefix: \`${IMMUTABLE_PREFIX}\`"
               echo "- To promote after VM verification, run \`promote-iso.yml\` with \`source_mode=staging_prefix\` (\`staging_prefix=${IMMUTABLE_PREFIX}\`) or \`source_mode=github_run\` (\`run_id=${GITHUB_RUN_ID}\`)."
             else

@@ -294,7 +294,7 @@ def build_apt_repo(
       <li>Website: <a href="https://nidoos.nido-holdings.com">https://nidoos.nido-holdings.com</a></li>
       <li>Repository Signing Key: <a href="/ubuntu-nido.asc">ubuntu-nido.asc</a> (Fingerprint: <code>AC980631CB8BA9D2602A0990528AF2083F61DC2F</code>)</li>
       <li>Release Metadata: <a href="/dists/resolute/InRelease">dists/resolute/InRelease</a> &middot; <a href="/dists/noble/InRelease">dists/noble/InRelease</a></li>
-      <li>Source &amp; Issue Tracker: <a href="https://github.com/stevedat/NidoHub">github.com/stevedat/NidoHub</a></li>
+      <li>Source &amp; Issue Tracker: <a href="https://github.com/stevedat/NidoOS">github.com/stevedat/NidoOS</a></li>
     </ul>
     <pre><code>Types: deb
 URIs: https://apt.nido-holdings.com

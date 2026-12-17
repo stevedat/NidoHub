@@ -4,8 +4,8 @@ Thank you for your interest in improving **NidoOS**! Whether you are reporting a
 
 ## Ways to Contribute
 
-1. **Report bugs & hardware findings:** Open a structured report on [GitHub Issues](https://github.com/stevedat/NidoHub/issues/new/choose). Include your architecture (`amd64` or `arm64`), virtualization/hardware model, and sanitized `nido-doctor` output (never include tokens or private keys).
-2. **Ask questions & share ideas:** Join [GitHub Discussions](https://github.com/stevedat/NidoHub/discussions).
+1. **Report bugs & hardware findings:** Open a structured report on [GitHub Issues](https://github.com/stevedat/NidoOS/issues/new/choose). Include your architecture (`amd64` or `arm64`), virtualization/hardware model, and sanitized `nido-doctor` output (never include tokens or private keys).
+2. **Ask questions & share ideas:** Join [GitHub Discussions](https://github.com/stevedat/NidoOS/discussions).
 3. **Improve OS build recipes & documentation:** Open-source build recipes under `iso-builder/` are licensed under [Apache-2.0](iso-builder/LICENSE).
 4. **Report security issues privately:** Never disclose vulnerabilities in public issues. Follow [docs/SECURITY.md](docs/SECURITY.md) and email `contact@nido-holdings.com`.
 

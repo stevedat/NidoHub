@@ -11,6 +11,7 @@ on:
         options:
           - "github_run"
           - "staging_prefix"
+          - "release_prefix"
       run_id:
         description: "Build NidoOS ISO workflow run ID (required when source_mode=github_run)"
         required: false
@@ -96,6 +97,15 @@ jobs:
               echo "ERROR: staging_prefix must be staging/<candidate-dir> without traversal, got: ${STAGING_PREFIX}" >&2
               exit 1
             fi
+          elif [ "${SOURCE_MODE}" = "release_prefix" ]; then
+            if [ -n "${STAGING_PREFIX:-}" ]; then
+              CLEAN_REL="${STAGING_PREFIX#/}"
+              CLEAN_REL="${CLEAN_REL%/}"
+              if [ "$CLEAN_REL" != "releases/${RELEASE_ID}" ]; then
+                echo "ERROR: When source_mode=release_prefix, leave staging_prefix empty or set it to releases/${RELEASE_ID} (got: ${STAGING_PREFIX})." >&2
+                exit 1
+              fi
+            fi
           else
             echo "ERROR: Unsupported source_mode: ${SOURCE_MODE}" >&2
             exit 1
@@ -116,7 +126,12 @@ jobs:
           set -euo pipefail
           TARGET_PREFIX="releases/${RELEASE_ID}"
           existing="$(rclone lsf "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/release-manifest.json" --s3-no-check-bucket 2>/dev/null || true)"
-          if [ -n "$existing" ] && [ "${ALLOW_OVERWRITE}" != "true" ]; then
+          if [ "${SOURCE_MODE}" = "release_prefix" ]; then
+            if [ -z "$existing" ]; then
+              echo "ERROR: cdn:${CDN_BUCKET}/${TARGET_PREFIX}/release-manifest.json does not exist. Build the tag release first before promoting in-place." >&2
+              exit 1
+            fi
+          elif [ -n "$existing" ] && [ "${ALLOW_OVERWRITE}" != "true" ]; then
             echo "ERROR: cdn:${CDN_BUCKET}/${TARGET_PREFIX}/ already exists. Set allow_overwrite_release=true only for intentional recovery." >&2
             exit 1
           fi
@@ -228,7 +243,7 @@ jobs:
                   --header-upload "Cache-Control: public, max-age=31536000, immutable"
               fi
             done
-          else
+          elif [ "${SOURCE_MODE}" = "staging_prefix" ]; then
             CLEAN_STAGING="${STAGING_PREFIX#/}"
             CLEAN_STAGING="${CLEAN_STAGING%/}"
             STG_DIR="${WORK_DIR}/staging"
@@ -303,34 +318,76 @@ jobs:
                   --header-upload "Cache-Control: public, max-age=31536000, immutable"
               fi
             done
+          elif [ "${SOURCE_MODE}" = "release_prefix" ]; then
+            echo "==> Verifying existing immutable tag release cdn:${CDN_BUCKET}/${TARGET_PREFIX}/ in-place..."
+            rclone copyto "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/release-manifest.json" "${WORK_DIR}/release-manifest.json" --s3-no-check-bucket
+            rclone copyto "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/SHA256SUMS.txt" "${WORK_DIR}/SHA256SUMS.txt" --s3-no-check-bucket
+            python3 scripts/iso_release_manifest.py verify-sums \
+              --sums "${WORK_DIR}/SHA256SUMS.txt" \
+              --manifest "${WORK_DIR}/release-manifest.json" \
+              --require-dual-arch
+            actual_rel_id="$(jq -r '.release_id // ""' "${WORK_DIR}/release-manifest.json")"
+            actual_prefix="$(jq -r '.prefix // ""' "${WORK_DIR}/release-manifest.json")"
+            if [ "$actual_rel_id" != "${RELEASE_ID}" ] || [ "$actual_prefix" != "${TARGET_PREFIX}" ]; then
+              echo "ERROR: Manifest identity mismatch (release_id=${actual_rel_id}, prefix=${actual_prefix}, expected ${RELEASE_ID} / ${TARGET_PREFIX})." >&2
+              exit 1
+            fi
+            rclone lsjson "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/" --s3-no-check-bucket > "${WORK_DIR}/rel-remote.json"
+            for arch in amd64 arm64; do
+              ISO_NAME="NidoOS-desktop-${arch}.iso"
+              expected_sha="$(jq -r --arg a "$arch" '.artifacts[$a].sha256' "${WORK_DIR}/release-manifest.json")"
+              expected_bytes="$(jq -r --arg a "$arch" '.artifacts[$a].size_bytes' "${WORK_DIR}/release-manifest.json")"
+              actual_bytes="$(jq -r --arg n "$ISO_NAME" 'map(select(.Name == $n)) | .[0].Size // -1' "${WORK_DIR}/rel-remote.json")"
+              if [ "$actual_bytes" != "$expected_bytes" ]; then
+                echo "ERROR: Release ${ISO_NAME} size mismatch (${actual_bytes} != ${expected_bytes})." >&2
+                exit 1
+              fi
+              echo "==> Streaming SHA-256 verification of ${TARGET_PREFIX}/${ISO_NAME}..."
+              streamed_sha="$(rclone cat "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/${ISO_NAME}" --s3-no-check-bucket | sha256sum | cut -d' ' -f1)"
+              if [ "$streamed_sha" != "$expected_sha" ]; then
+                echo "ERROR: Release ${ISO_NAME} SHA-256 mismatch (${streamed_sha} != ${expected_sha})." >&2
+                exit 1
+              fi
+              expected_mf_sha="$(jq -r --arg a "$arch" '.artifacts[$a].package_manifest_sha256 // ""' "${WORK_DIR}/release-manifest.json")"
+              if [ -n "$expected_mf_sha" ]; then
+                mf_name="NidoOS-desktop-${arch}.manifest"
+                streamed_mf_sha="$(rclone cat "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/${mf_name}" --s3-no-check-bucket | sha256sum | cut -d' ' -f1)"
+                if [ "$streamed_mf_sha" != "$expected_mf_sha" ]; then
+                  echo "ERROR: Release ${mf_name} SHA-256 mismatch (${streamed_mf_sha} != ${expected_mf_sha})." >&2
+                  exit 1
+                fi
+              fi
+            done
           fi
 
-          # Generate and verify final immutable release-manifest.json & SHA256SUMS.txt
-          python3 scripts/iso_release_manifest.py build-manifest \
-            --release-id "${RELEASE_ID}" \
-            --version "${nido_version}" \
-            --ubuntu-version "${ubuntu_version}" \
-            --commit-sha "${commit_sha}" \
-            --run-id "${build_run_id}" \
-            --prefix "${TARGET_PREFIX}" \
-            --public-base "${PUB_BASE}" \
-            --meta-dir "${META_DIR}" \
-            --out-manifest "${WORK_DIR}/release-manifest.json" \
-            --out-sums "${WORK_DIR}/SHA256SUMS.txt" \
-            --require-dual-arch
-          python3 scripts/iso_release_manifest.py verify-sums \
-            --sums "${WORK_DIR}/SHA256SUMS.txt" \
-            --manifest "${WORK_DIR}/release-manifest.json" \
-            --require-dual-arch
+          if [ "${SOURCE_MODE}" != "release_prefix" ]; then
+            # Generate and verify final immutable release-manifest.json & SHA256SUMS.txt
+            python3 scripts/iso_release_manifest.py build-manifest \
+              --release-id "${RELEASE_ID}" \
+              --version "${nido_version}" \
+              --ubuntu-version "${ubuntu_version}" \
+              --commit-sha "${commit_sha}" \
+              --run-id "${build_run_id}" \
+              --prefix "${TARGET_PREFIX}" \
+              --public-base "${PUB_BASE}" \
+              --meta-dir "${META_DIR}" \
+              --out-manifest "${WORK_DIR}/release-manifest.json" \
+              --out-sums "${WORK_DIR}/SHA256SUMS.txt" \
+              --require-dual-arch
+            python3 scripts/iso_release_manifest.py verify-sums \
+              --sums "${WORK_DIR}/SHA256SUMS.txt" \
+              --manifest "${WORK_DIR}/release-manifest.json" \
+              --require-dual-arch
 
-          rclone copyto "${WORK_DIR}/SHA256SUMS.txt" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/SHA256SUMS.txt" \
-            --s3-no-check-bucket \
-            --header-upload "Content-Type: text/plain; charset=utf-8" \
-            --header-upload "Cache-Control: no-cache"
-          rclone copyto "${WORK_DIR}/release-manifest.json" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/release-manifest.json" \
-            --s3-no-check-bucket \
-            --header-upload "Content-Type: application/json; charset=utf-8" \
-            --header-upload "Cache-Control: no-cache"
+            rclone copyto "${WORK_DIR}/SHA256SUMS.txt" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/SHA256SUMS.txt" \
+              --s3-no-check-bucket \
+              --header-upload "Content-Type: text/plain; charset=utf-8" \
+              --header-upload "Cache-Control: no-cache"
+            rclone copyto "${WORK_DIR}/release-manifest.json" "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/release-manifest.json" \
+              --s3-no-check-bucket \
+              --header-upload "Content-Type: application/json; charset=utf-8" \
+              --header-upload "Cache-Control: no-cache"
+          fi
 
           # Post-upload remote size verification before flipping latest.json
           rclone lsjson "cdn:${CDN_BUCKET}/${TARGET_PREFIX}/" --s3-no-check-bucket > "${WORK_DIR}/target-remote.json"
