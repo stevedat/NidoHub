@@ -3820,6 +3820,12 @@ assert (root / "LICENSE").is_file(), "Missing LICENSE file"
 lic_text = (root / "LICENSE").read_text(encoding="utf-8")
 assert "All Rights Reserved" in lic_text and "GNU GENERAL PUBLIC LICENSE" not in lic_text[:400], "LICENSE must be Proprietary"
 assert (root / "THIRD_PARTY_PROVENANCE.md").is_file(), "Missing THIRD_PARTY_PROVENANCE.md"
+assert (root / "CHANGELOG.md").is_file(), "Missing CHANGELOG.md"
+assert (root / "CODE_OF_CONDUCT.md").is_file(), "Missing CODE_OF_CONDUCT.md"
+assert (root / "CONTRIBUTING.md").is_file(), "Missing CONTRIBUTING.md"
+assert (root / ".gitattributes").is_file(), "Missing .gitattributes"
+assert (root / ".editorconfig").is_file(), "Missing .editorconfig"
+assert (root / "iso-builder/LICENSE").is_file(), "Missing iso-builder/LICENSE"
 assert (root / "docs/INCIDENTS.md").is_file(), "Missing docs/INCIDENTS.md"
 sec_path = root / "docs/SECURITY.md"
 assert sec_path.is_file(), "Missing docs/SECURITY.md"
@@ -3843,6 +3849,8 @@ rel_paths = [p for p in res.stdout.decode("utf-8").split("\0") if p]
 assert rel_paths, "No non-ignored files found in repo"
 assert "AGENTS.md" not in rel_paths, "AGENTS.md must be gitignored from public repo"
 assert not any(p == ".agents" or p.startswith(".agents/") for p in rel_paths), ".agents/ must be gitignored from public repo"
+assert not any(p == ".vercel" or p.startswith(".vercel/") or "/.vercel/" in p for p in rel_paths), ".vercel/ must be gitignored from public repo"
+assert not any(p == ".wrangler" or p.startswith(".wrangler/") for p in rel_paths), ".wrangler/ must be gitignored from public repo"
 
 nido_vl_txt = (root / "packages/nido-ime-bridge/files/usr/bin/nido-vielotus-settings").read_text(encoding="utf-8")
 assert "eduflows.app@gmail.com" not in nido_vl_txt, "Cross-project email must not appear in nido-vielotus-settings"
@@ -3889,10 +3897,17 @@ for rel in rel_paths:
     p = root / rel
     if not p.is_file():
         continue
+    if low.endswith((".jpg", ".jpeg", ".webp", ".png", ".svg")):
+        assert p.stat().st_size <= 2 * 1024 * 1024, f"Oversized media asset (> 2 MiB) in git tree: {rel}"
+    raw_bytes = p.read_bytes()
+    if low.endswith((".sh", ".py", ".yml", ".yaml", ".chroot")) or "/DEBIAN/" in rel:
+        assert b"\r\n" not in raw_bytes, f"CRLF line ending found in Linux/CI script: {rel}"
     try:
-        text = p.read_text(encoding="utf-8")
+        text = raw_bytes.decode("utf-8")
     except UnicodeDecodeError:
         continue
+    if rel != "tests/verify_repo.sh":
+        assert "support@" + "nido-holdings.com" not in text, f"Deprecated support email found in {rel}; use contact@nido-holdings.com"
     for tok in forbidden_tokens:
         if tok in text:
             raise AssertionError(f"Forbidden local path or secret prefix '{tok}' found in {rel}")

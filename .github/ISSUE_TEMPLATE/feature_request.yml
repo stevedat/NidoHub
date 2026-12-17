@@ -10,12 +10,13 @@ body:
       options:
         - ISO Builder / GNOME Desktop
         - NidoHub / App Store
-        - Sen Việt (VieLotusIM / nido-ime-bridge)
+        - SenBoard / Sen Việt (VieLotusIM / nido-ime-bridge)
         - NidoOffice
         - NidoBox
         - Email (Hylki / Geary / Himalaya)
         - NidoAI Gateway
         - NidoAgent CLI
+        - Website / Documentation
     validations:
       required: true
   - type: textarea
