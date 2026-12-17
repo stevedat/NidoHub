@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const VERSION = '0.2.19';
+const VERSION = '0.2.20';
 let agentCrashReported = false;
 
 function reportAgentCrash(err) {
@@ -1588,6 +1588,11 @@ function executeAgyStreamOnce(agent, promptText, options = {}) {
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
+      child.stdin?.on('error', () => {
+        // Prevent unhandled EPIPE / ERR_STREAM_DESTROYED when agy exits before reading stdin
+        // (e.g. invalid --model/--effort flag); child 'error' or 'close' listener handles retry.
+      });
+
       let stdoutBuf = '';
       let stderrBuf = '';
       let streamedText = '';
@@ -1737,6 +1742,23 @@ class AgyWarmSession {
       cwd: ensureAgyEmptyWorkspace(),
       env: buildSanitizedAgentEnv('agy'),
       stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child.stdin?.on('error', () => {
+      // Prevent unhandled EPIPE / ERR_STREAM_DESTROYED when warm agy exits early;
+      // child 'error' or 'close' listener handles rejecting any pending turn.
+    });
+    this.child.on('error', (err) => {
+      if (this.idleTimer) {
+        clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+      }
+      if (this.pending) {
+        const p = this.pending;
+        this.pending = null;
+        clearTimeout(p.timer);
+        p.reject(err);
+      }
+      this.child = null;
     });
     this.buf = '';
     this.stderrTail = '';

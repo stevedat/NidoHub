@@ -116,7 +116,7 @@ else
   cat > "${STAGE_DIR}/usr/lib/nidoai/package.json" <<'PKG'
 {
   "name": "nidoai-gateway",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "type": "module"
 }
 PKG
@@ -301,14 +301,14 @@ python3 "$DEB_BUILDER" \
   --extra-files "$STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoai-gateway_0.2.16${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoai-gateway_0.2.17${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nidoagent-cli" \
   --extra-files "$NIDOAGENT_STAGE_DIR" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nidoagent-cli_0.2.19${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nidoagent-cli_0.2.20${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop-settings" \
@@ -347,7 +347,7 @@ python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-desktop" \
   "${MANIFEST_ARGS[@]}" \
   ${VER_ARGS[@]+"${VER_ARGS[@]}"} \
-  --output "${DIST_DIR}/nido-desktop_0.2.87${DEB_VERSION_SUFFIX}_all.deb"
+  --output "${DIST_DIR}/nido-desktop_0.2.88${DEB_VERSION_SUFFIX}_all.deb"
 
 python3 "$DEB_BUILDER" \
   --source-dir "${SCRIPT_DIR}/nido-fleet-agent" \

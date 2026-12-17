@@ -41,8 +41,8 @@ fi
 
 # 1. Fresh install of portable Stage 1 core stack + arch-matched vendor browser companion
 CORE_DEBS=(
-  "${DIST_DIR}/nidoai-gateway_0.2.16_all.deb"
-  "${DIST_DIR}/nidoagent-cli_0.2.19_all.deb"
+  "${DIST_DIR}/nidoai-gateway_0.2.17_all.deb"
+  "${DIST_DIR}/nidoagent-cli_0.2.20_all.deb"
   "${DIST_DIR}/nido-hub_0.3.22_all.deb"
   "${DIST_DIR}/nido-desktop-settings_0.2.71_all.deb"
   "${DIST_DIR}/nidooffice-cli_0.2.5_all.deb"

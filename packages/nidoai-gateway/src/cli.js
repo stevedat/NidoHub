@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { ensureClientTokenBootstrapped, evaluateAiPolicyState, loadConfig, maskSecret } from './config.js';
 import { getRuntimeDiscoveryPath, readRuntimeDiscovery, resolveNidoAiStateDir, } from './runtime-discovery.js';
 
-const GATEWAY_VERSION = '0.2.16';
+const GATEWAY_VERSION = '0.2.17';
 let gatewayCrashReported = false;
 function reportGatewayCrash(err) {
     if (gatewayCrashReported)
