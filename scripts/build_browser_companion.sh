@@ -208,7 +208,7 @@ Section: web
 Priority: optional
 Protected: yes
 Architecture: ${arch}
-Maintainer: Nido Holdings <support@nido-holdings.com>
+Maintainer: Nido Holdings <contact@nido-holdings.com>
 Homepage: https://nido-holdings.com
 Depends: ca-certificates, python3
 Recommends: firefox | chromium, nidoai-gateway, nidooffice-cli

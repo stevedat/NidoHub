@@ -5,7 +5,7 @@ Priority: optional
 Protected: yes
 Architecture: all
 Depends: nodejs (>= 18.0.0) | nodejs
-Maintainer: Nido Holdings <support@nido-holdings.com>
+Maintainer: Nido Holdings <contact@nido-holdings.com>
 Homepage: https://nidoos.nido-holdings.com
 Description: Local AI Gateway for Ubuntu-Nido
  OpenAI-compatible loopback gateway with user daemon integration.

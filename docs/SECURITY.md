@@ -14,7 +14,7 @@ NidoOS v0.2.0 implements a 4-layer defense-in-depth architecture to protect user
 **Please do not open public GitHub Issues or Pull Requests for suspected security vulnerabilities.**
 
 Instead, report vulnerabilities privately via:
-- Email: `support@nido-holdings.com`
+- Email: `contact@nido-holdings.com`
 - GitHub Security Advisories / Private Vulnerability Reporting (when enabled on the repository)
 
 Include the affected package name and version, sanitized `nido-doctor` output (without tokens or personal data), minimal reproduction steps, and expected impact. Target initial acknowledgement is within 72 hours.

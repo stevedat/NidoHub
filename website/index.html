@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>NidoOS — AI-Native Linux Desktop Based on Ubuntu 26.04 LTS</title>
-  <meta name="description" content="NidoOS is a free desktop Linux distribution built on Ubuntu 26.04 LTS with GNOME (Nido Calm Shell), a local-first AI gateway with explicit ON/OFF control, native Vietnamese input (Sen Việt), NidoOffice, NidoBox, and dual-arch amd64 &amp; arm64 installers." />
+  <meta name="theme-color" content="#07090E" />
+  <title>NidoOS — Quiet Linux Desktop Based on Ubuntu 26.04 LTS</title>
+  <meta name="description" content="NidoOS is a free desktop Linux distribution built on Ubuntu 26.04 LTS with GNOME Wayland (Nido Calm Shell), an explicit ON/OFF local AI gateway, native Vietnamese input (Sen Việt), NidoOffice, and amd64/arm64 installers." />
   <link rel="canonical" href="https://nidoos.nido-holdings.com/" />
   <link rel="alternate" hreflang="en" href="https://nidoos.nido-holdings.com/" />
   <link rel="alternate" hreflang="vi" href="https://nidoos.nido-holdings.com/vi/" />
@@ -15,8 +16,8 @@
   <meta property="og:site_name" content="NidoOS" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://nidoos.nido-holdings.com/" />
-  <meta property="og:title" content="NidoOS — AI-Native Linux Desktop Based on Ubuntu 26.04 LTS" />
-  <meta property="og:description" content="Ubuntu 26.04 LTS desktop with GNOME Nido Calm Shell, explicit local-first AI ON/OFF gateway, Sen Việt IBus input, NidoOffice, NidoBox, and amd64/arm64 ISOs." />
+  <meta property="og:title" content="NidoOS — Quiet Linux Desktop Based on Ubuntu 26.04 LTS" />
+  <meta property="og:description" content="Ubuntu 26.04 LTS with GNOME Wayland, an explicit ON/OFF local AI gateway, native Vietnamese input (Sen Việt), and NidoOffice for amd64 and arm64." />
   <meta property="og:image" content="https://nidoos.nido-holdings.com/assets/wallpaper-halong.jpg" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:locale:alternate" content="vi_VN" />
@@ -50,14 +51,15 @@
     "publisher": {
       "@type": "Organization",
       "name": "Nido Holdings",
-      "url": "https://nido-holdings.com"
+      "url": "https://nido-holdings.com",
+      "email": "contact@nido-holdings.com"
     }
   }
   </script>
 </head>
-<body>
-  <header class="site-header">
-    <div class="wrap header-inner">
+<body data-asset-base="./assets">
+  <header class="nav">
+    <div class="wrap nav-inner">
       <a class="brand" href="./" aria-label="NidoOS home">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" aria-hidden="true">
           <defs>
@@ -83,19 +85,24 @@
         <span>NidoOS</span>
       </a>
 
-      <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#downloads">Downloads</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#features">Features</a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#highlights">Highlights</a>
         <a href="#install">Install</a>
         <a href="#releases">Releases</a>
-        <a href="#license">License</a>
+        <a href="https://github.com/stevedat/NidoHub">GitHub</a>
       </nav>
 
-      <div class="header-actions">
-        <a class="rss-link" href="./en/rss.xml" title="RSS Release Feed">RSS</a>
-        <div class="lang-switch" role="navigation" aria-label="Language switcher">
-          <span class="is-active" aria-current="page">EN</span>
+      <div class="nav-controls">
+        <button type="button" class="icon-btn" data-theme-toggle aria-label="Toggle light and dark theme" title="Switch Light / Dark theme">
+          <svg data-icon-sun width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg data-icon-moon width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+        <div class="lang-pill" role="navigation" aria-label="Language">
+          <span class="active" aria-current="page">EN</span>
           <a href="./vi/" lang="vi">VI</a>
         </div>
       </div>
@@ -103,514 +110,251 @@
   </header>
 
   <main>
-    <section class="hero">
-      <div class="wrap hero-grid">
+    <section class="hero" id="download">
+      <div class="wrap">
+        <div class="hero-copy">
+          <div class="release-line">
+            <span class="release-dot" aria-hidden="true"></span>
+            <span>NidoOS <strong data-release-version>0.2.1</strong> &middot; Ubuntu <span data-ubuntu-version>26.04</span> LTS &middot; Free Desktop OS</span>
+          </div>
+          <h1>A calm Linux desktop. Optional AI.</h1>
+          <p class="hero-sub">
+            Built on Ubuntu 26.04 LTS and GNOME Wayland with a local loopback AI gateway you can turn completely off,
+            native Vietnamese input (Sen Việt), and NidoOffice ready out of the box.
+          </p>
+
+          <div class="download-dock" role="region" aria-label="Download installer">
+            <div class="arch-toggle" role="group" aria-label="Select architecture">
+              <button type="button" class="arch-btn" data-arch="amd64" aria-pressed="true">amd64 &middot; PC &amp; VM</button>
+              <button type="button" class="arch-btn" data-arch="arm64" aria-pressed="false">arm64 &middot; Apple Silicon</button>
+            </div>
+            <a class="btn-download" data-primary-download href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-amd64.iso">
+              <span>Download ISO</span>
+              <span class="btn-size" data-primary-size>5.25 GiB</span>
+            </a>
+          </div>
+
+          <details class="verify-drawer">
+            <summary>Verify SHA-256 checksum, package manifest &amp; release metadata</summary>
+            <div class="verify-panel">
+              <div class="verify-row">
+                <span class="mono" data-active-sha>2df3638d7a50f96e6ee7c5bd0a3e6e0e42b74930452653c02ce3f0d6a701abd8</span>
+                <button type="button" class="copy-btn" data-copy-active-sha data-copy-value="2df3638d7a50f96e6ee7c5bd0a3e6e0e42b74930452653c02ce3f0d6a701abd8" data-copied-label="Copied">Copy SHA-256</button>
+              </div>
+              <div class="verify-row">
+                <span class="mono">sha256sum --ignore-missing -c SHA256SUMS.txt</span>
+                <button type="button" class="copy-btn" data-copy-value="sha256sum --ignore-missing -c SHA256SUMS.txt" data-copied-label="Copied">Copy command</button>
+              </div>
+              <div class="verify-links">
+                <a data-checksums-link href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/SHA256SUMS.txt">SHA256SUMS.txt</a>
+                <a data-release-manifest-link href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/release-manifest.json">release-manifest.json</a>
+                <a data-active-pkg-manifest href="#" hidden>Package manifest (.manifest)</a>
+                <a href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest.json">latest.json</a>
+                <a href="https://apt.nido-holdings.com/">APT Repository</a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="showcase">
+          <div class="showcase-frame">
+            <img class="showcase-real-img" data-real-screenshot alt="NidoOS real desktop screenshot" hidden />
+
+            <div class="showcase-ui" data-fallback-ui>
+              <div class="shell-topbar">
+                <span class="shell-pill">Nido Menu</span>
+                <span class="shell-pill">Thu 14:30</span>
+                <div class="shell-right">
+                  <span class="shell-pill">NidoBox</span>
+                  <span class="shell-pill">VI &middot; Telex</span>
+                </div>
+              </div>
+
+              <div class="shell-card" data-shot-panel="desktop">
+                <div class="shell-card-head">
+                  <span>Nido Calm Shell</span>
+                  <span class="shell-tag">GNOME Wayland</span>
+                </div>
+                <h3>Clean workspace, zero telemetry noise</h3>
+                <p>Floating Stage Capsule shows only open windows. Canonical telemetry, Ubuntu Pro nags, and pre-seeded Snap bloat are gone while standard Ubuntu APT stays 100% intact.</p>
+              </div>
+
+              <div class="shell-card" data-shot-panel="nidohub-ai" hidden>
+                <div class="shell-card-head">
+                  <span>Nido AI Gateway &middot; 127.0.0.1:18090</span>
+                  <span class="shell-tag">Explicit ON / OFF</span>
+                </div>
+                <h3>Local Ollama, cloud providers, or completely off</h3>
+                <p>First login asks once. Turn AI ON with offline Ollama or your own Gemini, ChatGPT, or Claude account — or turn AI OFF with strict fail-closed enforcement.</p>
+              </div>
+
+              <div class="shell-card" data-shot-panel="nidooffice" hidden>
+                <div class="shell-card-head">
+                  <span>NidoOffice &amp; Geary Email</span>
+                  <span class="shell-tag">Pre-installed</span>
+                </div>
+                <h3>Documents, PDF signing, and lightweight mail</h3>
+                <p>Native DOCX, XLSX, PPTX, PDF (with PKCS#11 USB token digital signatures), and Markdown replace LibreOffice, paired with GTK Geary + Himalaya CLI.</p>
+              </div>
+
+              <div class="shell-card" data-shot-panel="nidobox-senviet" hidden>
+                <div class="shell-card-head">
+                  <span>Sen Việt &amp; NidoBox</span>
+                  <span class="shell-tag">Native IBus</span>
+                </div>
+                <h3>Effortless Vietnamese typing and daily utilities</h3>
+                <p>IBus Telex &amp; VNI work on Wayland and X11 immediately (Super+Space), alongside Super+Shift+S screenshot + offline OCR, LAN QR sharing, and NTFS unlock.</p>
+              </div>
+
+              <div style="height:8px;"></div>
+            </div>
+          </div>
+
+          <div class="showcase-switcher">
+            <div class="tab-strip" role="tablist" aria-label="Explore NidoOS">
+              <button type="button" class="tab-btn" role="tab" aria-selected="true" data-shot="desktop">Desktop</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="nidohub-ai">AI ON/OFF</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="nidooffice">NidoOffice</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="nidobox-senviet">Sen Việt &amp; Box</button>
+            </div>
+            <span class="showcase-note" data-showcase-note data-real-note="Real unedited capture from NidoOS 0.2.1">Adaptive Ha Long Jade preview &middot; Toggle Light/Dark above</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="highlights">
+      <div class="wrap">
+        <h2 class="band-title">Designed to stay out of your way until you need it</h2>
+        <div class="pillars">
+          <div class="pillar">
+            <h3>Explicit AI ON/OFF gateway</h3>
+            <p>One loopback daemon (<code>127.0.0.1:18090</code>, AppArmor-confined) serves NidoHub, NidoOffice, and NidoAgent. Live ISO skips onboarding; after install, turning AI OFF stops every AI hook completely.</p>
+          </div>
+          <div class="pillar">
+            <h3>Nido Calm Shell on GNOME</h3>
+            <p>Refined Wayland desktop with Be Vietnam Pro typography, adaptive Vietnamese nature wallpapers, and automatic safe fallback to stock GNOME if the shell extension is disabled.</p>
+          </div>
+          <div class="pillar">
+            <h3>Bilingual boot &amp; native Sen Việt</h3>
+            <p>GRUB boots in English by default with a direct Vietnamese entry one key down. Native IBus Telex and VNI work immediately across Wayland and X11 via <code>Super+Space</code>.</p>
+          </div>
+          <div class="pillar">
+            <h3>Standard Ubuntu APT + GPG updates</h3>
+            <p>OS security patches stream directly from Ubuntu 26.04 LTS archives, while Nido packages update through GPG-signed <code>apt.nido-holdings.com</code> with Btrfs pre-upgrade snapshots.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="install">
+      <div class="wrap split">
         <div>
-          <div class="hero-meta">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span>NidoOS <strong data-release-version>0.2.1</strong> based on Ubuntu <span data-ubuntu-version>26.04</span> LTS</span>
-          </div>
-          <h1>A calm Linux desktop with an optional local-first AI stack</h1>
-          <p class="hero-lead">
-            NidoOS pairs standard Ubuntu 26.04 LTS packages and GNOME Wayland with a centralized loopback AI gateway,
-            explicit first-login AI ON/OFF control, native Vietnamese input (Sen Việt), NidoOffice, NidoBox, and lightweight Geary email — for both amd64 and arm64 systems.
-          </p>
-          <div class="cta-row">
-            <a class="btn btn-primary" data-iso-link="amd64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-amd64.iso">
-              Download amd64 ISO
-            </a>
-            <a class="btn btn-secondary" data-iso-link="arm64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-arm64.iso">
-              Download arm64 ISO
-            </a>
-            <a class="btn btn-secondary" href="https://github.com/stevedat/NidoHub">Source &amp; Issues</a>
-          </div>
-          <div class="hero-facts">
-            <span><strong>Origin:</strong> Vietnam</span>
-            <span><strong>Desktop:</strong> GNOME (Nido Calm Shell)</span>
-            <span><strong>Updates:</strong> Ubuntu APT + GPG-signed Nido Repo</span>
-            <span><strong>Price:</strong> Free to download &amp; install</span>
-          </div>
+          <h2>Quick start on USB or VM</h2>
+          <ol class="step-list">
+            <li>
+              <span class="step-idx">01</span>
+              <div>
+                <strong>Flash ISO or attach to a VM</strong>
+                <span>Write to an 8 GB+ USB with Ventoy, BalenaEtcher, or Rufus (DD mode). For QEMU, VirtualBox, VMware, or UTM, assign 6–8 GB RAM, 25 GB disk, and UEFI.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-idx">02</span>
+              <div>
+                <strong>Pick English or Vietnamese at boot</strong>
+                <span>Default GRUB boots English cleanly; press Down once for Vietnamese. Screen 1 of the installer also switches language anytime.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-idx">03</span>
+              <div>
+                <strong>Choose AI ON or OFF, update via APT</strong>
+                <span>Complete the one-time AI choice after installation. Keep everything current through NidoHub or <code>sudo apt update &amp;&amp; sudo apt upgrade</code>.</span>
+              </div>
+            </li>
+          </ol>
         </div>
 
-        <div class="stage-frame" aria-label="Interactive Nido Calm Shell desktop preview">
-          <div class="stage-viewport">
-            <div class="gnome-topbar">
-              <span class="topbar-pill">Nido Menu</span>
-              <span class="topbar-pill">Dec 17 &nbsp; 14:30</span>
-              <div class="topbar-right">
-                <span class="topbar-pill">NidoBox</span>
-                <span class="topbar-pill">VI · Telex</span>
-                <span class="topbar-pill">AI Ready</span>
-              </div>
+        <div>
+          <h2>System profile</h2>
+          <dl class="spec-rows">
+            <div class="spec-row">
+              <dt>Base OS</dt>
+              <dd>Ubuntu 26.04 LTS (<code>resolute</code>), standard Linux kernel</dd>
             </div>
-
-            <div class="stage-window" data-stage-panel="desktop">
-              <div class="stage-window-bar">
-                <span class="stage-window-title">Nido Calm Shell</span>
-                <span class="stage-badge">GNOME Wayland</span>
-              </div>
-              <h3>Focused desktop, zero telemetry clutter</h3>
-              <p>
-                A quiet floating Stage Capsule keeps only active windows on the bottom bar. Canonical telemetry, Ubuntu Pro nags,
-                and heavy Snaps (Thunderbird, Snap Store) are removed while preserving 100% Ubuntu APT compatibility.
-              </p>
-              <div class="stage-pills">
-                <span class="stage-chip">Super+K Quick Bar</span>
-                <span class="stage-chip">Be Vietnam Pro</span>
-                <span class="stage-chip">Btrfs Snapshots</span>
-              </div>
+            <div class="spec-row">
+              <dt>Architectures</dt>
+              <dd><code>amd64</code> (Intel Gen 6+ / Ryzen 1000+) &amp; UEFI <code>arm64</code></dd>
             </div>
-
-            <div class="stage-window" data-stage-panel="ai" hidden>
-              <div class="stage-window-bar">
-                <span class="stage-window-title">Nido AI Gateway · 127.0.0.1:18090</span>
-                <span class="stage-badge">Explicit ON/OFF</span>
-              </div>
-              <h3>You decide whether AI runs at all</h3>
-              <p>
-                First login asks clearly: turn AI ON (local Ollama offline models or cloud providers like Gemini, ChatGPT, Claude)
-                or turn AI OFF completely with fail-closed policy enforcement across NidoHub, NidoOffice, and NidoAgent.
-              </p>
-              <div class="stage-pills">
-                <span class="stage-chip">Local Ollama</span>
-                <span class="stage-chip">Systemd Socket</span>
-                <span class="stage-chip">AppArmor Confined</span>
-              </div>
+            <div class="spec-row">
+              <dt>Minimum</dt>
+              <dd>6 GB RAM, 25 GB SSD (Standard desktop + Cloud AI or AI OFF)</dd>
             </div>
-
-            <div class="stage-window" data-stage-panel="office" hidden>
-              <div class="stage-window-bar">
-                <span class="stage-window-title">NidoOffice &amp; NidoBox</span>
-                <span class="stage-badge">Pre-installed</span>
-              </div>
-              <h3>Ready for documents, PDF signing &amp; utilities</h3>
-              <p>
-                Opens DOCX, XLSX, PPTX, PDF (with PAdES PKCS#11 USB token digital signatures), and Markdown out of the box.
-                NidoBox adds Super+Shift+S screenshot + offline OCR, LAN QR transfer, and NTFS dirty-bit repair.
-              </p>
-              <div class="stage-pills">
-                <span class="stage-chip">OOXML Native</span>
-                <span class="stage-chip">PKCS#11 Signing</span>
-                <span class="stage-chip">Offline OCR</span>
-              </div>
+            <div class="spec-row">
+              <dt>Local AI</dt>
+              <dd>16 GB+ RAM recommended for offline Ollama models</dd>
             </div>
-
-            <div class="stage-window" data-stage-panel="input" hidden>
-              <div class="stage-window-bar">
-                <span class="stage-window-title">Sen Việt (VieLotusIM)</span>
-                <span class="stage-badge">Native IBus</span>
-              </div>
-              <h3>Bilingual boot and instant Vietnamese typing</h3>
-              <p>
-                GRUB offers direct English and Vietnamese boot modes. Both IBus Telex and VNI work immediately across Wayland and X11
-                (Super+Space) with zero manual Fcitx5 setup and crisp Vietnamese diacritics everywhere.
-              </p>
-              <div class="stage-pills">
-                <span class="stage-chip">IBus Telex &amp; VNI</span>
-                <span class="stage-chip">Wayland + X11</span>
-                <span class="stage-chip">GPL-3.0 Upstream</span>
-              </div>
+            <div class="spec-row">
+              <dt>Origin</dt>
+              <dd>Vietnam &middot; Built by Nido Holdings</dd>
             </div>
-
-            <div class="stage-capsule" role="tablist" aria-label="Preview desktop components">
-              <div class="capsule-bar">
-                <button type="button" class="capsule-btn" role="tab" aria-selected="true" data-stage-tab="desktop">Desktop</button>
-                <button type="button" class="capsule-btn" role="tab" aria-selected="false" data-stage-tab="ai">AI ON/OFF</button>
-                <button type="button" class="capsule-btn" role="tab" aria-selected="false" data-stage-tab="office">Office &amp; Box</button>
-                <button type="button" class="capsule-btn" role="tab" aria-selected="false" data-stage-tab="input">Sen Việt</button>
-              </div>
-            </div>
-          </div>
-          <div class="stage-caption">
-            <span>Wallpaper: Ha Long Jade (NidoOS original QHD artwork)</span>
-            <span>Switch tabs in the capsule above to inspect each layer</span>
-          </div>
+          </dl>
         </div>
       </div>
     </section>
 
-    <section class="section" id="downloads">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Downloads &amp; verification</h2>
-          <p>
-            Direct HTTPS ISO downloads with immutable release paths, SHA-256 checksums, and atomic JSON release pointers.
-            Release ID: <code class="mono" data-release-id>v0.2.1-20261217-7284aae</code>.
-          </p>
-        </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Architecture</th>
-                <th>Target hardware</th>
-                <th>Size</th>
-                <th>SHA-256 digest</th>
-                <th>Files</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>amd64 (x86_64)</strong></td>
-                <td>Intel / AMD desktop PCs, laptops, QEMU, VirtualBox, VMware (Recommended)</td>
-                <td class="mono" data-iso-size="amd64">5.25 GiB</td>
-                <td>
-                  <div class="digest-cell">
-                    <span class="digest-code" data-iso-sha="amd64">2df3638d7a50f96e6ee7c5bd0a3e6e0e42b74930452653c02ce3f0d6a701abd8</span>
-                    <button type="button" class="btn btn-secondary btn-small" data-copy-sha="amd64" data-copy-value="2df3638d7a50f96e6ee7c5bd0a3e6e0e42b74930452653c02ce3f0d6a701abd8" data-copied-label="Copied">Copy</button>
-                  </div>
-                </td>
-                <td>
-                  <a class="btn btn-primary btn-small" data-iso-link="amd64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-amd64.iso">Download ISO</a>
-                  <a data-pkg-manifest-link="amd64" href="#" hidden style="display:inline-block;margin-top:6px;font-size:0.82rem;">Package manifest</a>
-                </td>
-              </tr>
-              <tr>
-                <td><strong>arm64 (aarch64)</strong></td>
-                <td>Apple Silicon VMs (UTM, VMware Fusion, Parallels) &amp; UEFI ARM64 laptops (Beta)</td>
-                <td class="mono" data-iso-size="arm64">3.50 GiB</td>
-                <td>
-                  <div class="digest-cell">
-                    <span class="digest-code" data-iso-sha="arm64">09467cc3076688fa2be702d643e6d63882067d4193b3c24022656beead7f803b</span>
-                    <button type="button" class="btn btn-secondary btn-small" data-copy-sha="arm64" data-copy-value="09467cc3076688fa2be702d643e6d63882067d4193b3c24022656beead7f803b" data-copied-label="Copied">Copy</button>
-                  </div>
-                </td>
-                <td>
-                  <a class="btn btn-secondary btn-small" data-iso-link="arm64" href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/NidoOS-desktop-arm64.iso">Download ISO</a>
-                  <a data-pkg-manifest-link="arm64" href="#" hidden style="display:inline-block;margin-top:6px;font-size:0.82rem;">Package manifest</a>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="verify-box">
-          <div>
-            <strong>Verify downloaded ISO integrity</strong>
-            <pre><code>curl -fsSLO https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest/SHA256SUMS.txt
-sha256sum --ignore-missing -c SHA256SUMS.txt</code></pre>
-            <div class="meta-links">
-              <a data-checksums-link href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/SHA256SUMS.txt">SHA256SUMS.txt</a>
-              <a data-release-manifest-link href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/releases/v0.2.1-20261217-7284aae/release-manifest.json">release-manifest.json</a>
-              <a href="https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest.json">latest.json pointer</a>
-              <a href="https://apt.nido-holdings.com/">Official APT repository</a>
-              <a href="https://github.com/stevedat/NidoHub/releases">GitHub Releases</a>
-            </div>
-          </div>
-          <button type="button" class="btn btn-secondary btn-small" data-copy-value="sha256sum --ignore-missing -c SHA256SUMS.txt" data-copied-label="Copied">Copy command</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="architecture">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>System architecture</h2>
-          <p>
-            NidoOS keeps Ubuntu's kernel, systemd, and APT security update pipeline untouched, layering a unified AI gateway,
-            desktop shell, and productivity applications cleanly on top.
-          </p>
-        </div>
-
-        <div class="arch-stack">
-          <div class="arch-layer">
-            <div>
-              <div class="arch-layer-name">Productivity &amp; Input</div>
-              <div class="arch-layer-sub">User applications</div>
-            </div>
-            <div class="arch-items">
-              <span class="arch-tag">NidoOffice (DOCX / XLSX / PPTX / PDF)</span>
-              <span class="arch-tag">NidoBox (Capture / OCR / NidoDrop)</span>
-              <span class="arch-tag">Geary + Himalaya Email</span>
-              <span class="arch-tag">Sen Việt (VieLotusIM IBus)</span>
-              <span class="arch-tag">NidoAgent CLI</span>
-            </div>
-          </div>
-
-          <div class="arch-layer is-amber">
-            <div>
-              <div class="arch-layer-name">Control &amp; AI Gateway</div>
-              <div class="arch-layer-sub">127.0.0.1:18090 loopback</div>
-            </div>
-            <div class="arch-items">
-              <span class="arch-tag">NidoHub Control Center (GTK4 / Libadwaita)</span>
-              <span class="arch-tag">nidoai-gateway (AppArmor + systemd socket)</span>
-              <span class="arch-tag">Local Ollama (Offline)</span>
-              <span class="arch-tag">Optional Cloud OAuth / API Keys</span>
-              <span class="arch-tag">Fail-closed AI OFF Policy</span>
-            </div>
-          </div>
-
-          <div class="arch-layer">
-            <div>
-              <div class="arch-layer-name">Desktop Environment</div>
-              <div class="arch-layer-sub">GNOME Wayland</div>
-            </div>
-            <div class="arch-items">
-              <span class="arch-tag">Nido Calm Shell</span>
-              <span class="arch-tag">Nido Stage Capsule</span>
-              <span class="arch-tag">Be Vietnam Pro &amp; Noto Sans</span>
-              <span class="arch-tag">PipeWire Audio</span>
-              <span class="arch-tag">Zero Canonical Telemetry</span>
-            </div>
-          </div>
-
-          <div class="arch-layer is-slate">
-            <div>
-              <div class="arch-layer-name">Operating System Base</div>
-              <div class="arch-layer-sub">Dual-architecture LTS</div>
-            </div>
-            <div class="arch-items">
-              <span class="arch-tag">Ubuntu 26.04 LTS (resolute)</span>
-              <span class="arch-tag">Standard Linux Kernel</span>
-              <span class="arch-tag">Ubuntu APT + GPG-signed apt.nido-holdings.com</span>
-              <span class="arch-tag">amd64 &amp; arm64</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="features">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>What makes NidoOS distinct</h2>
-          <p>
-            Designed for everyday office work, schools, developers, and local-first AI workflows without forcing cloud lock-in.
-          </p>
-        </div>
-
-        <div class="spec-list">
-          <div class="spec-item">
-            <h3>Shared local AI gateway with explicit ON/OFF control</h3>
-            <p>
-              Instead of embedding isolated chatbots into every app, NidoOS runs a loopback-only <code>nidoai-gateway</code> daemon
-              confined by AppArmor. On first login after installation, users explicitly turn AI ON (local Ollama or Gemini/ChatGPT/Claude)
-              or turn AI OFF completely — with zero silent cloud requests.
-            </p>
-          </div>
-          <div class="spec-item">
-            <h3>Clean GNOME Wayland desktop (Nido Calm Shell)</h3>
-            <p>
-              Removes Canonical desktop branding, Ubuntu Pro reminders, and pre-seeded Snap bloat while keeping GNOME Quick Settings,
-              standard accessibility, and instant safe fallback if the shell extension is disabled.
-            </p>
-          </div>
-          <div class="spec-item">
-            <h3>Native Vietnamese input &amp; typography out of the box</h3>
-            <p>
-              Ships Sen Việt (VieLotusIM) over native GNOME IBus for Telex and VNI on both Wayland and X11 (<code>Super+Space</code>),
-              paired with static Be Vietnam Pro and Noto Sans fonts so Vietnamese diacritics render cleanly from boot to desktop.
-            </p>
-          </div>
-          <div class="spec-item">
-            <h3>Integrated NidoOffice, NidoBox &amp; lightweight email</h3>
-            <p>
-              Replaces heavy LibreOffice and Thunderbird Snap defaults with NidoOffice (OOXML, PDF, PAdES PKCS#11 USB token signing),
-              NidoBox (<code>Super+Shift+S</code> capture + offline OCR, LAN QR sharing, archive &amp; NTFS tools), and Geary + Himalaya CLI.
-            </p>
-          </div>
-          <div class="spec-item">
-            <h3>Standard Ubuntu APT + GPG-signed Nido updates</h3>
-            <p>
-              Base security patches come directly from official Ubuntu repositories, while NidoOS packages update through our GPG-signed
-              repository at <a href="https://apt.nido-holdings.com/">apt.nido-holdings.com</a> with automatic pre-upgrade Btrfs snapshot support.
-            </p>
-          </div>
-          <div class="spec-item">
-            <h3>Built for both x86_64 PCs and ARM64 systems</h3>
-            <p>
-              Every release is built and QEMU-boot-verified for both <code>amd64</code> laptops/desktops and UEFI <code>arm64</code>
-              environments (Apple Silicon VMs and ARM64 laptops) from the same reproducible CI pipeline.
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="install">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Installation &amp; VM testing guide</h2>
-          <p>
-            NidoOS boots as a standard Live ISO on physical hardware (UEFI/BIOS USB) and virtual machines (QEMU/KVM, VirtualBox, VMware, UTM).
-          </p>
-        </div>
-
-        <ol class="steps-grid">
-          <li class="step-item">
-            <span class="step-num">Step 1</span>
-            <h3>Download &amp; verify the ISO</h3>
-            <p>
-              Download the <code>amd64</code> (PC/VM) or <code>arm64</code> (Apple Silicon/ARM VM) image above and verify its digest against <code>SHA256SUMS.txt</code>.
-            </p>
-          </li>
-          <li class="step-item">
-            <span class="step-num">Step 2</span>
-            <h3>Create a Live USB or attach to a VM</h3>
-            <p>
-              Write the ISO to an 8 GB+ USB stick using Ventoy, BalenaEtcher, Rufus (DD mode), or <code>dd</code>. For VMs, assign at least 6 GB RAM (8 GB recommended) and 25 GB virtual disk with UEFI enabled.
-            </p>
-          </li>
-          <li class="step-item">
-            <span class="step-num">Step 3</span>
-            <h3>Choose English or Vietnamese at GRUB</h3>
-            <p>
-              Select <code>Start NidoOS</code> (English default) or <code>Start NidoOS (Vietnamese)</code> in the boot menu. The graphical installer also lets you switch languages on the very first screen.
-            </p>
-          </li>
-          <li class="step-item">
-            <span class="step-num">Step 4</span>
-            <h3>Complete setup &amp; keep updated via APT</h3>
-            <p>
-              On first login after installation, choose AI ON or AI OFF in NidoHub. System and NidoOS updates install automatically through NidoHub or standard <code>sudo apt update &amp;&amp; sudo apt upgrade</code>.
-            </p>
-          </li>
-        </ol>
-
-        <div class="two-col" style="margin-top:32px;">
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Hardware</th>
-                  <th>Minimum</th>
-                  <th>Recommended</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>CPU</strong></td>
-                  <td>Intel Core Gen 6+ / AMD Ryzen 1000+ / UEFI ARM64</td>
-                  <td>Intel Core Gen 8+ / Ryzen 2000+ / Apple Silicon VM</td>
-                </tr>
-                <tr>
-                  <td><strong>Memory</strong></td>
-                  <td>6 GB RAM (Standard + Cloud AI / AI OFF)</td>
-                  <td>8–16 GB+ RAM (16 GB+ for local offline Ollama)</td>
-                </tr>
-                <tr>
-                  <td><strong>Storage</strong></td>
-                  <td>25 GB SSD</td>
-                  <td>64 GB+ SSD</td>
-                </tr>
-                <tr>
-                  <td><strong>Firmware</strong></td>
-                  <td>64-bit UEFI or BIOS (<code>amd64</code>), UEFI (<code>arm64</code>)</td>
-                  <td>UEFI + TPM 2.0</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="callout">
-            <h3>Notes for reviewers &amp; testers</h3>
-            <p>
-              Live ISO sessions suppress the post-install AI onboarding wizard so you can evaluate the desktop or launch the installer immediately without prompts.
-            </p>
-            <p>
-              After installation, clicking <strong>Turn AI OFF</strong> disables all local/cloud AI connectors immediately and keeps NidoOffice, NidoBox, Geary, Sen Việt, and GNOME fully functional offline.
-            </p>
-            <p>
-              Report bugs or packaging issues on <a href="https://github.com/stevedat/NidoHub/issues">GitHub Issues</a> or join <a href="https://github.com/stevedat/NidoHub/discussions">GitHub Discussions</a>.
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="releases">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Releases &amp; changelog</h2>
-          <p>
-            Track official releases via <a href="./en/rss.xml">English RSS</a>, <a href="https://github.com/stevedat/NidoHub/blob/main/CHANGELOG.md">CHANGELOG.md</a>, or <a href="https://github.com/stevedat/NidoHub/releases.atom">GitHub Releases Atom feed</a>.
-          </p>
-        </div>
-
-        <article class="release-entry">
-          <div class="release-top">
-            <h3>NidoOS 0.2.1 — Dual-Arch Public Preview</h3>
-            <span class="release-date">December 17, 2026 · Ubuntu 26.04 LTS base</span>
-          </div>
-          <ul>
-            <li>Dual-arch <code>amd64</code> and <code>arm64</code> ISOs with immutable release URLs, <code>SHA256SUMS.txt</code>, and atomic <code>latest.json</code> verification.</li>
-            <li>Bilingual GRUB boot menu offering English default and direct Vietnamese boot alongside full installer language switching.</li>
-            <li>Upgraded Sen Việt input (<code>vielotus 2.1.3</code> with JIS/EU keyboard parity &amp; <code>nido-ime-bridge 0.2.18</code>), NidoOffice <code>0.13.4</code>, and NidoBox <code>1.5.19</code>.</li>
-            <li>Hardened AI gateway with automatic multi-CLI MCP/skills sync, 30-minute warm daemon lifecycle, and strict fail-closed AI OFF enforcement.</li>
-            <li>Exported sorted Debian package manifests (<code>.manifest</code>) alongside ISO releases for full package transparency.</li>
+    <section class="band" id="releases">
+      <div class="wrap split">
+        <div>
+          <h2>Release 0.2.1</h2>
+          <ul class="release-bullets">
+            <li>Dual-arch <code>amd64</code> &amp; <code>arm64</code> ISOs with immutable links, <code>SHA256SUMS.txt</code>, and sorted Debian <code>.manifest</code> package lists.</li>
+            <li>Bilingual English/Vietnamese GRUB boot menu and full installer language switching.</li>
+            <li>Updated Sen Việt (<code>vielotus 2.1.3</code>), NidoOffice <code>0.13.4</code>, NidoBox <code>1.5.19</code>, and Geary + Himalaya CLI.</li>
+            <li>Hardened AI gateway with multi-CLI MCP sync and strict fail-closed AI OFF mode.</li>
           </ul>
-        </article>
-
-        <article class="release-entry">
-          <div class="release-top">
-            <h3>NidoOS 0.2.0 — Ubuntu 26.04 LTS &amp; Nido Calm Shell</h3>
-            <span class="release-date">December 1, 2026 · Ubuntu 26.04 LTS base</span>
+          <div class="inline-links">
+            <a href="https://github.com/stevedat/NidoHub/blob/main/CHANGELOG.md">Full changelog</a>
+            <a href="./en/rss.xml">RSS feed</a>
+            <a href="https://github.com/stevedat/NidoHub/releases">GitHub Releases</a>
           </div>
-          <ul>
-            <li>Transitioned OS foundation to Ubuntu 26.04 LTS (<code>resolute</code>) with GNOME Wayland Nido Calm Shell and Nido Stage Capsule.</li>
-            <li>Replaced Thunderbird Snap and LibreOffice defaults with Geary + Himalaya CLI and NidoOffice Suite.</li>
-            <li>Launched GPG-signed APT repository (<code>apt.nido-holdings.com</code>) and curated original Vietnamese nature wallpapers.</li>
-          </ul>
-        </article>
-      </div>
-    </section>
-
-    <section class="section" id="license">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Licensing, provenance &amp; security</h2>
-          <p>
-            NidoOS is free for individuals, schools, and organizations to download, install, and update, with transparent separation between open-source OS build recipes and first-party Nido applications.
-          </p>
         </div>
 
-        <div class="two-col">
-          <div class="callout">
-            <h3>Two-layer distribution license</h3>
-            <p>
-              <strong>Free Desktop EULA:</strong> Anyone worldwide may freely download, verify, boot, install, use, and update NidoOS desktop ISOs without fees or licensing barriers.
-            </p>
-            <p>
-              <strong>Open-Source OS Build Recipes (Apache-2.0):</strong> The ISO remastering pipeline, bootloader scripts, and release manifest tooling under <code>iso-builder/</code> are openly licensed under <a href="https://github.com/stevedat/NidoHub/blob/main/iso-builder/LICENSE">Apache License 2.0</a>.
-            </p>
-            <p>
-              <strong>First-Party &amp; Third-Party Packages:</strong> First-party compiled Nido applications remain proprietary to Nido Holdings (free to run on NidoOS), while all aggregated upstream packages (Linux kernel, Ubuntu, GNOME, VieLotus-IM GPL-3.0, Geary LGPL-2.1+, Hylki AGPL-3.0+, Himalaya MIT, fonts SIL OFL 1.1) stay strictly under their original licenses.
-            </p>
-          </div>
-
-          <div class="callout">
-            <h3>Verification &amp; documentation links</h3>
-            <p><a href="https://github.com/stevedat/NidoHub/blob/main/LICENSE">Full Distribution &amp; Software License (LICENSE)</a></p>
-            <p><a href="https://github.com/stevedat/NidoHub/blob/main/THIRD_PARTY_PROVENANCE.md">Third-Party &amp; Upstream Provenance Ledger</a></p>
-            <p><a href="https://github.com/stevedat/NidoHub/blob/main/docs/SECURITY.md">Security Architecture &amp; Vulnerability Reporting</a></p>
-            <p><a href="https://github.com/stevedat/NidoHub/blob/main/docs/RECOVERY_GUIDE.md">Recovery &amp; Btrfs Snapshot Guide</a></p>
-            <p><a href="https://apt.nido-holdings.com/ubuntu-nido.asc">APT Repository GPG Public Key</a></p>
+        <div>
+          <h2>Transparent two-layer license</h2>
+          <p class="prose">
+            NidoOS desktop ISOs are free to download, verify, install, and update for personal, educational, and organizational use.
+          </p>
+          <p class="prose">
+            OS remaster recipes under <code>iso-builder/</code> are open-source under <strong>Apache License 2.0</strong>. First-party compiled apps remain proprietary to Nido Holdings (free on NidoOS), while all upstream open-source packages remain under their original licenses.
+          </p>
+          <div class="inline-links">
+            <a href="https://github.com/stevedat/NidoHub/blob/main/LICENSE">LICENSE</a>
+            <a href="https://github.com/stevedat/NidoHub/blob/main/THIRD_PARTY_PROVENANCE.md">Provenance</a>
+            <a href="https://github.com/stevedat/NidoHub/blob/main/docs/SECURITY.md">Security</a>
+            <a href="https://github.com/stevedat/NidoHub/blob/main/CONTRIBUTING.md">Contributing</a>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
+  <footer class="footer">
     <div class="wrap">
-      <div class="footer-grid">
-        <div>
-          <strong style="color:#edf3f2;">NidoOS Project</strong>
-          <div>Developed by <a href="https://nido-holdings.com">Nido Holdings</a> · Contact: <a href="mailto:support@nido-holdings.com">support@nido-holdings.com</a></div>
-        </div>
+      <div class="footer-top">
+        <span><strong style="color:var(--ink);">NidoOS</strong> &middot; <a href="https://nido-holdings.com">Nido Holdings</a> &middot; <a href="mailto:contact@nido-holdings.com">contact@nido-holdings.com</a></span>
         <div class="footer-links">
           <a href="https://github.com/stevedat/NidoHub">GitHub</a>
-          <a href="https://github.com/stevedat/NidoHub/issues">Bug Tracker</a>
+          <a href="https://github.com/stevedat/NidoHub/issues">Issues</a>
           <a href="https://github.com/stevedat/NidoHub/discussions">Discussions</a>
-          <a href="https://apt.nido-holdings.com/">APT Repository</a>
-          <a href="./en/rss.xml">RSS (EN)</a>
+          <a href="https://apt.nido-holdings.com/">APT</a>
+          <a href="./en/rss.xml">RSS</a>
           <a href="./vi/">Tiếng Việt</a>
         </div>
       </div>
-      <div class="footer-note">
-        NidoOS is an independent Linux distribution built on Ubuntu LTS packages and is not affiliated with or endorsed by Canonical Ltd. Ubuntu is a registered trademark of Canonical Ltd.
+      <div class="footer-legal">
+        Independent Linux distribution built on Ubuntu LTS packages; not affiliated with or endorsed by Canonical Ltd. Ubuntu is a registered trademark of Canonical Ltd.
       </div>
     </div>
   </footer>

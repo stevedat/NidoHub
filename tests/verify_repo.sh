@@ -3823,7 +3823,7 @@ assert (root / "THIRD_PARTY_PROVENANCE.md").is_file(), "Missing THIRD_PARTY_PROV
 assert (root / "docs/INCIDENTS.md").is_file(), "Missing docs/INCIDENTS.md"
 sec_path = root / "docs/SECURITY.md"
 assert sec_path.is_file(), "Missing docs/SECURITY.md"
-assert "support@nido-holdings.com" in sec_path.read_text(encoding="utf-8"), "docs/SECURITY.md must include private reporting contact"
+assert "contact@nido-holdings.com" in sec_path.read_text(encoding="utf-8"), "docs/SECURITY.md must include private reporting contact"
 assert (root / ".github/dependabot.yml").is_file(), "Missing .github/dependabot.yml"
 assert (root / ".github/PULL_REQUEST_TEMPLATE.md").is_file(), "Missing .github/PULL_REQUEST_TEMPLATE.md"
 assert (root / ".github/ISSUE_TEMPLATE/config.yml").is_file(), "Missing .github/ISSUE_TEMPLATE/config.yml"
