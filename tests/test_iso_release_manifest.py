@@ -103,6 +103,63 @@ class IsoReleaseManifestTest(unittest.TestCase):
                 pointer["artifacts"]["amd64"]["url"],
                 "https://cdn.example.test/releases/v0.2.1-20261207-1455c9f/NidoOS-desktop-amd64.iso",
             )
+            irm.verify_pointer(
+                pointer_path=ptr_path,
+                manifest_path=manifest_path,
+                expected_release_id="v0.2.1-20261207-1455c9f",
+                expected_prefix="releases/v0.2.1-20261207-1455c9f",
+            )
+
+    def test_verify_pointer_rejects_tampered_manifest_or_missing_arch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "meta"
+            _write_meta(meta, "amd64", AMD64_SHA, 2_200_000_002)
+            _write_meta(meta, "arm64", ARM64_SHA, 2_100_000_001)
+            manifest_path = root / "release-manifest.json"
+            sums_path = root / "SHA256SUMS.txt"
+            ptr_path = root / "latest.json"
+            irm.build_manifest(
+                release_id="v0.2.1-20261217-7284aae",
+                version="0.2.1",
+                ubuntu_version="26.04",
+                commit_sha="7284aae",
+                build_run_id="49984576796",
+                prefix="releases/v0.2.1-20261217-7284aae",
+                public_base="https://cdn.example.test",
+                meta_dir=meta,
+                out_manifest=manifest_path,
+                out_sums=sums_path,
+                require_dual_arch=True,
+            )
+            irm.build_pointer(manifest_path=manifest_path, out_pointer=ptr_path)
+
+            # Wrong expected release_id
+            with self.assertRaises(ValueError):
+                irm.verify_pointer(
+                    pointer_path=ptr_path,
+                    manifest_path=manifest_path,
+                    expected_release_id="v0.2.1-other",
+                )
+
+            # Tampered pointer missing arm64
+            bad_ptr = json.loads(ptr_path.read_text(encoding="utf-8"))
+            del bad_ptr["artifacts"]["arm64"]
+            bad_ptr_path = root / "bad-latest.json"
+            bad_ptr_path.write_text(json.dumps(bad_ptr), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                irm.verify_pointer(pointer_path=bad_ptr_path, manifest_path=manifest_path)
+
+            # Tampered manifest bytes -> manifest_sha256 mismatch
+            manifest_path.write_text(manifest_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                irm.verify_pointer(pointer_path=ptr_path, manifest_path=manifest_path)
+
+    def test_promote_workflow_uses_verify_pointer_not_missing_key(self) -> None:
+        wf = Path(__file__).resolve().parents[1] / ".github/workflows/promote-iso.yml"
+        text = wf.read_text(encoding="utf-8")
+        self.assertIn("verify_pointer(", text)
+        self.assertNotIn('ptr.get("complete_dual_arch")', text)
 
     def test_build_pointer_rejects_non_immutable_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

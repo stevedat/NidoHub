@@ -23,7 +23,7 @@ Verify checksums with [`SHA256SUMS.txt`](https://pub-1972d169061247c2aec05aa7ba6
 sha256sum -c SHA256SUMS.txt
 ```
 
-> **Note:** As of 2026-12-09, `NidoOS-desktop-arm64.iso` and its entry in `latest/SHA256SUMS.txt` are published; `NidoOS-desktop-amd64.iso` and `latest.json` are pending the next dual-arch promotion.
+> **Release metadata:** Atomic dual-arch release pointer (version, commit SHA, immutable URLs, and checksums): [`latest.json`](https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest.json).
 
 ## System Requirements
 

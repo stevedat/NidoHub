@@ -345,21 +345,27 @@ jobs:
 
           # Post-promotion public CDN verification (HTTP 200 + exact Content-Length + atomic pointer check)
           echo "==> Verifying live public CDN endpoints under ${PUB_BASE}..."
-          python3 - "${PUB_BASE}" "${RELEASE_ID}" "${TARGET_PREFIX}" "${WORK_DIR}/release-manifest.json" "${WORK_DIR}/SHA256SUMS.txt" "${SYNC_LEGACY}" <<'PY'
+          python3 - "${PUB_BASE}" "${RELEASE_ID}" "${TARGET_PREFIX}" "${WORK_DIR}/release-manifest.json" "${WORK_DIR}/SHA256SUMS.txt" "${SYNC_LEGACY}" "${WORK_DIR}" <<'PY'
           import json, sys, urllib.request
           from pathlib import Path
 
-          pub_base, rel_id, target_prefix, man_path, sums_path, sync_legacy = sys.argv[1:7]
+          sys.path.insert(0, str(Path("scripts").resolve()))
+          import iso_release_manifest as irm
+
+          pub_base, rel_id, target_prefix, man_path, sums_path, sync_legacy, work_dir = sys.argv[1:8]
           manifest = json.loads(Path(man_path).read_text(encoding="utf-8"))
           expected_sums = Path(sums_path).read_text(encoding="utf-8").strip()
           ua = {"User-Agent": "nidoos-promote-verify/1.0"}
 
-          def http_get(url: str) -> str:
+          def http_get_bytes(url: str) -> bytes:
               req = urllib.request.Request(url, headers=ua)
               with urllib.request.urlopen(req, timeout=30) as r:
                   if r.status != 200:
                       raise SystemExit(f"ERROR: GET {url} returned HTTP {r.status}")
-                  return r.read().decode("utf-8")
+                  return r.read()
+
+          def http_get(url: str) -> str:
+              return http_get_bytes(url).decode("utf-8")
 
           def http_head_len(url: str) -> int:
               req = urllib.request.Request(url, headers=ua, method="HEAD")
@@ -368,9 +374,16 @@ jobs:
                       raise SystemExit(f"ERROR: HEAD {url} returned HTTP {r.status}")
                   return int(r.headers.get("Content-Length") or -1)
 
-          ptr = json.loads(http_get(f"{pub_base}/latest.json"))
-          if ptr.get("release_id") != rel_id or ptr.get("complete_dual_arch") is not True:
-              raise SystemExit(f"ERROR: Public latest.json mismatch: {ptr}")
+          pub_ptr_path = Path(work_dir) / "pub-latest.json"
+          pub_man_path = Path(work_dir) / "pub-release-manifest.json"
+          pub_ptr_path.write_bytes(http_get_bytes(f"{pub_base}/latest.json"))
+          pub_man_path.write_bytes(http_get_bytes(f"{pub_base}/{target_prefix}/release-manifest.json"))
+          irm.verify_pointer(
+              pointer_path=pub_ptr_path,
+              manifest_path=pub_man_path,
+              expected_release_id=rel_id,
+              expected_prefix=target_prefix,
+          )
           for arch, art in manifest["artifacts"].items():
               iso_name = art["filename"]
               expected_len = int(art["size_bytes"])

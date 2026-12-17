@@ -265,6 +265,59 @@ def verify_sums(*, sums_path: Path, manifest_path: Path, require_dual_arch: bool
         raise ValueError(f"SHA256SUMS mismatch vs manifest: sums={parsed!r}, manifest={expected!r}")
 
 
+def verify_pointer(
+    *,
+    pointer_path: Path,
+    manifest_path: Path,
+    expected_release_id: str | None = None,
+    expected_prefix: str | None = None,
+) -> None:
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+
+    if not isinstance(manifest, dict) or not isinstance(pointer, dict):
+        raise ValueError("Pointer and manifest must be JSON objects")
+    if manifest.get("complete_dual_arch") is not True:
+        raise ValueError("Manifest is not complete_dual_arch")
+
+    rel_id = validate_release_id(str(manifest.get("release_id", "")))
+    prefix = _clean_prefix(str(manifest.get("prefix", "")))
+    if expected_release_id is not None and rel_id != expected_release_id:
+        raise ValueError(f"Manifest release_id mismatch: {rel_id!r} != {expected_release_id!r}")
+    if expected_prefix is not None and prefix != _clean_prefix(expected_prefix):
+        raise ValueError(f"Manifest prefix mismatch: {prefix!r} != {expected_prefix!r}")
+    if not prefix.startswith("releases/") or prefix == "latest" or prefix.startswith("latest/"):
+        raise ValueError(f"Pointer prefix must be under releases/, got {prefix!r}")
+
+    if pointer.get("channel") != "latest":
+        raise ValueError(f"Pointer channel must be 'latest', got {pointer.get('channel')!r}")
+    if pointer.get("release_id") != rel_id:
+        raise ValueError(f"Pointer release_id mismatch: {pointer.get('release_id')!r} != {rel_id!r}")
+    if pointer.get("prefix") != prefix:
+        raise ValueError(f"Pointer prefix mismatch: {pointer.get('prefix')!r} != {prefix!r}")
+
+    expected_manifest_path = f"{prefix}/release-manifest.json"
+    if pointer.get("manifest_path") != expected_manifest_path:
+        raise ValueError(
+            f"Pointer manifest_path mismatch: {pointer.get('manifest_path')!r} != {expected_manifest_path!r}"
+        )
+    expected_manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    if pointer.get("manifest_sha256") != expected_manifest_sha:
+        raise ValueError(
+            f"Pointer manifest_sha256 mismatch: {pointer.get('manifest_sha256')!r} != {expected_manifest_sha!r}"
+        )
+    if pointer.get("checksums_sha256") != manifest.get("checksums_sha256"):
+        raise ValueError("Pointer checksums_sha256 does not match manifest")
+
+    ptr_artifacts = pointer.get("artifacts")
+    man_artifacts = manifest.get("artifacts")
+    if not isinstance(ptr_artifacts, dict) or not all(a in ptr_artifacts for a in EXPECTED_ARCHES):
+        raise ValueError(f"Pointer missing required dual-arch artifacts: {ptr_artifacts!r}")
+    if ptr_artifacts != man_artifacts:
+        raise ValueError("Pointer artifacts do not match release manifest artifacts")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Manage NidoOS ISO release manifests and latest.json pointer.")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -295,6 +348,12 @@ def main() -> int:
     p_ver.add_argument("--sums", required=True, type=Path)
     p_ver.add_argument("--manifest", required=True, type=Path)
     p_ver.add_argument("--require-dual-arch", action="store_true")
+
+    p_vptr = sub.add_parser("verify-pointer", help="Verify latest.json pointer matches release-manifest.json.")
+    p_vptr.add_argument("--pointer", required=True, type=Path)
+    p_vptr.add_argument("--manifest", required=True, type=Path)
+    p_vptr.add_argument("--expected-release-id", default=None)
+    p_vptr.add_argument("--expected-prefix", default=None)
 
     args = parser.parse_args()
     try:
@@ -329,6 +388,14 @@ def main() -> int:
                 sums_path=args.sums,
                 manifest_path=args.manifest,
                 require_dual_arch=args.require_dual_arch,
+            )
+            return 0
+        if args.cmd == "verify-pointer":
+            verify_pointer(
+                pointer_path=args.pointer,
+                manifest_path=args.manifest,
+                expected_release_id=args.expected_release_id,
+                expected_prefix=args.expected_prefix,
             )
             return 0
     except ValueError as exc:

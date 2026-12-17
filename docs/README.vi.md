@@ -23,7 +23,7 @@ Kiểm tra toàn vẹn tệp bằng [`SHA256SUMS.txt`](https://pub-1972d16906124
 sha256sum -c SHA256SUMS.txt
 ```
 
-> **Lưu ý:** Tính đến 2026-12-09, `NidoOS-desktop-arm64.iso` và checksum tương ứng trong `latest/SHA256SUMS.txt` đã sẵn sàng; `NidoOS-desktop-amd64.iso` và `latest.json` đang chờ đợt promote dual-arch kế tiếp.
+> **Siêu dữ liệu phát hành:** Con trỏ phát hành dual-arch nguyên tử (phiên bản, commit SHA, liên kết bất biến và checksum): [`latest.json`](https://pub-1972d169061247c2aec05aa7ba69026f.r2.dev/latest.json).
 
 ## Yêu cầu phần cứng
 
